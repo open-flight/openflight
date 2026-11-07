@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+from inspection_camera import InspectionCamera  # noqa: E402
 from retained_inspection_camera import RetainedInspectionCompanion  # noqa: E402
 
 
@@ -30,14 +31,19 @@ class FakeCamera:
         self.started = True
         if self.failed:
             raise RuntimeError("fake start failure")
+        self._publish_frame()
 
     def recent_frames(self, *_args, **_kwargs):
         return []
 
     @property
     def latest_frame(self):
-        if self.stalled and self.frame is not None:
-            return self.frame
+        delivered = self.frame
+        if not self.stalled:
+            self._publish_frame()
+        return delivered
+
+    def _publish_frame(self):
         self.sequence += 1
         self.frame = SimpleNamespace(
             sensor_timestamp_ns=self.sequence,
@@ -49,10 +55,22 @@ class FakeCamera:
             scaler_crop=None,
             frame_duration_us=3333,
         )
-        return self.frame
 
     def stop(self):
         self.stopped = True
+
+
+def test_fake_frame_is_delivered_before_observation_with_precise_clock(tmp_path, monkeypatch):
+    ticks = iter(range(1_000_000, 2_000_000, 100))
+    monkeypatch.setattr(time, "monotonic_ns", lambda: next(ticks))
+    camera = InspectionCamera(tmp_path, "session", "attempt", camera_factory=FakeCamera)
+    try:
+        camera.start()
+        assert camera.baseline is not None, list(camera.observations)
+        metadata = camera.baseline[0]
+        assert metadata["host_callback_monotonic_ns"] < metadata["host_observed_monotonic_ns"]
+    finally:
+        camera.stop()
 
 
 def wait_for(predicate, timeout=3):
