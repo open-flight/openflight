@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from ops_sample_clock import dump_summary  # noqa: E402
 from tester_sync_session import camera_evidence  # noqa: E402
 
+from openflight.camera import swing_exposure  # noqa: E402
 from openflight.camera.optical_quality import controls_match  # noqa: E402
 from openflight.capture_trigger import CaptureRequest  # noqa: E402
 from openflight.ops_sync import analyze_recording  # noqa: E402
@@ -287,6 +288,7 @@ def execute(args):
 
     args.output.mkdir(parents=True, exist_ok=False)
     try:
+        swing_exposure.load_config()
         require_unowned()
         boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
         camera = CameraCaptureRuntime(
@@ -341,10 +343,16 @@ def main(argv=None):
     parser.add_argument("--wait-s", type=int, choices=range(4, 31), default=4)
     args = parser.parse_args(argv)
     if not args.execute:
+        try:
+            swing_exposure.load_config()
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            parser.error(f"camera configuration validation failed: {error}")
         print(
             json.dumps(
                 {
                     "devices_opened": False,
+                    "configuration_checked": True,
+                    "configuration_check": "structural_only",
                     "acquisition_mode": "software_control",
                     "iwr_used": False,
                     "production_self_trigger": False,

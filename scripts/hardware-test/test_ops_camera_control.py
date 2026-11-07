@@ -396,7 +396,31 @@ def test_ownership_guard_refuses_without_touching_iwr(owner, service):
 def test_default_cli_is_device_free_and_execute_needs_unique_output(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(bench, "execute", lambda _: pytest.fail("hardware path entered"))
     assert bench.main([]) == 0
-    assert json.loads(capsys.readouterr().out)["devices_opened"] is False
+    preflight = json.loads(capsys.readouterr().out)
+    assert preflight["devices_opened"] is False
+    assert preflight["configuration_checked"] is True
+    assert preflight["configuration_check"] == "structural_only"
     for argv in (["--execute"], ["--execute", "--output", str(tmp_path)]):
         with pytest.raises(SystemExit):
             bench.main(argv)
+
+
+def test_missing_camera_configuration_refuses_device_free_preflight(tmp_path, monkeypatch):
+    from openflight.camera import swing_exposure
+
+    monkeypatch.setattr(swing_exposure, "DEFAULT_CONFIG_PATH", tmp_path / "missing.json")
+    monkeypatch.setattr(bench, "execute", lambda _: pytest.fail("hardware path entered"))
+    with pytest.raises(SystemExit):
+        bench.main([])
+
+
+def test_execute_checks_configuration_before_ownership_or_device_open(tmp_path, monkeypatch):
+    from openflight.camera import swing_exposure
+
+    monkeypatch.setattr(swing_exposure, "DEFAULT_CONFIG_PATH", tmp_path / "missing.json")
+    monkeypatch.setattr(bench, "require_unowned", lambda: pytest.fail("ownership probe entered"))
+    output = tmp_path / "refused"
+    assert bench.execute(SimpleNamespace(output=output, wait_s=4)) == 1
+    result = json.loads((output / "RESULT.json").read_text())
+    assert result["status"] == "refused"
+    assert "FileNotFoundError" in result["error"]
