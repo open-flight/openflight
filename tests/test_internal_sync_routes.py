@@ -30,7 +30,7 @@ class Jobs:
 
 
 @pytest.fixture
-def setup(tmp_path):
+def setup(tmp_path, request):
     package = tmp_path / "package"
     package.mkdir()
     (package / "MANIFEST.json").write_text("{}")
@@ -41,6 +41,7 @@ def setup(tmp_path):
         jobs=jobs,
         source=Path(__file__).parents[1],
         release=lambda: released.append(True),
+        stationary_ball_box=getattr(request, "param", None),
     )
     app = Flask(__name__)
     register(app, controller, Path(__file__).parents[1] / "ui/public/internal-sync.html")
@@ -60,6 +61,8 @@ def test_start_uses_same_job_owner_and_fixed_script(setup):
     action, commands, _ = jobs.started[0]
     assert action == "internal_sync" and len(commands) == 1
     assert commands[0][2].endswith("tester_sync_session.py")
+    assert "--stationary-ball-box" not in commands[0]
+    assert "configured_stationary_ball_guard" not in response.json
     assert response.json["physical_timing_qualified"] is False
     assert client.post("/api/tester/internal-sync/start").status_code == 409
 
@@ -69,6 +72,51 @@ def test_missing_package_opens_no_job(setup):
     controller.package = None
     assert client.post("/api/tester/internal-sync/start").status_code == 409
     assert jobs.started == released == []
+
+
+@pytest.mark.parametrize("setup", [(10, 20, 90, 120)], indirect=True)
+def test_opt_in_stationary_box_reaches_normal_worker_with_qualified_configuration(setup):
+    client, _, jobs, _ = setup
+    response = client.post("/api/tester/internal-sync/start")
+    command = jobs.started[0][1][0]
+    index = command.index("--stationary-ball-box")
+    assert command[index + 1 : index + 5] == ["10", "20", "90", "120"]
+    assert response.json["configured_stationary_ball_guard"] == {
+        "box_px": [10, 20, 90, 120],
+        "applicable_to": "capture",
+        "qualification": "image_plane_only",
+        "radar_association": "unverified",
+        "box_confirmation": "operator_declared",
+    }
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        (True, 0, 20, 20),
+        (1.5, 0, 20, 20),
+        ("1", 0, 20, 20),
+        (0, 1, 20),
+        (-1, 0, 20, 20),
+        (0, 0, 641, 20),
+        (0, 0, 20, 401),
+        (20, 0, 20, 20),
+        (0, 20, 20, 0),
+        (0, 0, 640, 400),
+    ],
+)
+def test_malformed_stationary_box_is_refused_before_start(tmp_path, box):
+    jobs, released = Jobs(), []
+    with pytest.raises(ValueError, match="Stationary ball box"):
+        InternalSyncController(
+            root=tmp_path / "sessions",
+            package=None,
+            jobs=jobs,
+            source=tmp_path,
+            release=lambda: released.append(True),
+            stationary_ball_box=box,
+        )
+    assert jobs.started == released == [] and not (tmp_path / "sessions").exists()
 
 
 @pytest.mark.parametrize(
@@ -256,6 +304,16 @@ def test_default_start_never_uses_diagnostic_package_or_preflight(inspection_set
     command = jobs.started[0][1][0]
     assert command[command.index("--clock-package") + 1] == str(controller.package)
     assert "--inspect-ball-lock" not in command and checks == []
+
+
+@pytest.mark.parametrize("setup", [(10, 20, 90, 120)], indirect=True)
+def test_configured_stationary_box_never_changes_diagnostic_first_lock(inspection_setup):
+    client, _, jobs, _, checks = inspection_setup
+    response = client.post("/api/tester/internal-sync/start", json={"mode": "ball_lock_inspection"})
+    assert response.status_code == 202
+    assert "--stationary-ball-box" not in jobs.started[0][1][0]
+    assert "--stationary-ball-box" not in checks[0][0]
+    assert response.json["configured_stationary_ball_guard"]["applicable_to"] == "capture"
 
 
 @pytest.mark.parametrize(

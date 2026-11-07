@@ -30,6 +30,22 @@ ARTIFACTS = (
 )
 
 
+def validate_stationary_ball_box(box):
+    """Accept only a declared subrectangle in the fixed inspection image plane."""
+    if box is None:
+        return None
+    if (
+        not isinstance(box, (list, tuple))
+        or len(box) != 4
+        or any(type(value) is not int for value in box)
+    ):
+        raise ValueError("Stationary ball box requires four plain integer image coordinates")
+    x0, y0, x1, y1 = box
+    if not (0 <= x0 < x1 <= 640 and 0 <= y0 < y1 <= 400) or tuple(box) == (0, 0, 640, 400):
+        raise ValueError("Stationary ball box must be a proper subrectangle of the 640x400 image")
+    return tuple(box)
+
+
 class InternalSyncController:
     """Prepare one isolated session; operators confirm physical steps in the page."""
 
@@ -44,7 +60,9 @@ class InternalSyncController:
         release,
         job_action="internal_sync",
         capture_plan=iwr_capture_plan.DEFAULT,
+        stationary_ball_box=None,
     ):
+        self.stationary_ball_box = validate_stationary_ball_box(stationary_ball_box)
         iwr_capture_plan.phase_line(capture_plan)  # an unknown plan never starts a session
         self.capture_plan = capture_plan
         self.root = Path(root).expanduser().resolve()
@@ -138,6 +156,14 @@ class InternalSyncController:
                         attempt["artifacts"].append(artifact)
         state["configured"] = self.package is not None
         state["inspection_configured"] = self.inspection_package is not None
+        if self.stationary_ball_box is not None:
+            state["configured_stationary_ball_guard"] = {
+                "box_px": list(self.stationary_ball_box),
+                "applicable_to": "capture",
+                "qualification": "image_plane_only",
+                "radar_association": "unverified",
+                "box_confirmation": "operator_declared",
+            }
         reason = self.start_reason(state)
         state.update(
             start_available=reason is None, start_reason=reason or "Ready for a fresh session."
@@ -248,6 +274,10 @@ class InternalSyncController:
             command.append("--resume-zero-attempt")
         if mode == "ball_lock_inspection":
             command.append("--inspect-ball-lock")
+        elif self.stationary_ball_box is not None:
+            command.extend(
+                ["--stationary-ball-box", *(str(value) for value in self.stationary_ball_box)]
+            )
         (folder / "session.json").write_text(
             json.dumps({"mode": mode}, indent=2) + "\n", encoding="utf-8"
         )

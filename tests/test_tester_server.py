@@ -84,10 +84,12 @@ def test_inspection_package_is_explicit_and_separate_from_native_capture(
         sessions_root=tmp_path / "sessions",
         internal_sync_clock_package=normal,
         internal_sync_diagnostic_package=diagnostic,
+        internal_sync_stationary_ball_box=(10, 20, 90, 120),
     )
     controller = app.extensions["openflight_internal_sync"]
     assert controller.package == normal
     assert controller.inspection_package == diagnostic.resolve()
+    assert controller.stationary_ball_box == (10, 20, 90, 120)
     state = app.test_client().get("/api/tester/internal-sync").json
     assert state["configured"] is normal_configured and state["inspection_configured"] is True
     native = app.test_client().get("/api/tester/free-play/native-sync").json

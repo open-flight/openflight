@@ -8749,6 +8749,7 @@ def create_app(
     bind_host: str = "127.0.0.1",
     internal_sync_clock_package: Path | None = None,
     internal_sync_diagnostic_package: Path | None = None,
+    internal_sync_stationary_ball_box: tuple[int, int, int, int] | None = None,
     iwr_capture_plan: str = "default",
     package_manager: TesterJobManager | None = None,
     static_radar=None,
@@ -8968,6 +8969,7 @@ def create_app(
             source=REPO_ROOT,
             release=release_for_internal_sync,
             capture_plan=iwr_capture_plan,
+            stationary_ball_box=internal_sync_stationary_ball_box,
         ),
         REPO_ROOT / "ui/public/internal-sync.html",
     )
@@ -13258,6 +13260,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="INSPECTION ONLY: explicitly select the matched experimental ball-detector RAM package",
     )
     parser.add_argument(
+        "--internal-sync-stationary-ball-box",
+        type=int,
+        nargs=4,
+        metavar=("X0", "Y0", "X1", "Y1"),
+        help="OPT-IN CAPTURE ONLY: declared ball-position subrectangle in the 640x400 image; radar association remains unverified",
+    )
+    parser.add_argument(
         "--iwr-capture-plan",
         choices=capture_plan_names(),
         default="default",
@@ -13288,6 +13297,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="The visible folder each finished bundle is also put in, to send from",
     )
     args = parser.parse_args(argv)
+    from openflight.camera.internal_sync_routes import validate_stationary_ball_box
+
+    try:
+        stationary_ball_box = validate_stationary_ball_box(args.internal_sync_stationary_ball_box)
+    except ValueError as error:
+        parser.error(str(error))
     if args.ball_hint_independent and args.ball_hint_model is None:
         parser.error("--ball-hint-independent requires --ball-hint-model")
     if (args.camera_optical_calibration is None) != (args.camera_placement is None):
@@ -13356,6 +13371,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             bind_host=args.host,
             internal_sync_clock_package=clock_package,
             internal_sync_diagnostic_package=args.internal_sync_diagnostic_package,
+            internal_sync_stationary_ball_box=stationary_ball_box,
             iwr_capture_plan=args.iwr_capture_plan,
             ball_hint_model=args.ball_hint_model,
             ball_hint_independent=args.ball_hint_independent,
