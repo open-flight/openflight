@@ -10,6 +10,8 @@ from collections import deque
 from copy import deepcopy
 from pathlib import Path
 
+import cv2
+import numpy as np
 from inspection_camera import InspectionCamera
 
 
@@ -86,6 +88,9 @@ class RetainedInspectionCompanion:
         self.cleanup_uncertain = False
         self.saved_current = False
         self.last_frame_progress = None
+        self.last_preview_at = None
+        self.preview_image = None
+        self.preview_metadata = None
         self.view = {
             "schema": "openflight.retained_inspection_camera.v1",
             "session_id": session_id,
@@ -96,6 +101,7 @@ class RetainedInspectionCompanion:
             "physical_timing_qualified": False,
             "observation_source": "external_status_poll",
             "output_dir": str(self.output_dir),
+            "settings": {"fps": 30, "exposure_us": 10000, "gain": 4, "stationary_inspection": True},
         }
 
     def _set(self, **fields):
@@ -106,6 +112,52 @@ class RetainedInspectionCompanion:
         """Read current camera status without waiting for camera or analysis."""
         with self.lock:
             return deepcopy(self.view)
+
+    def preview(self):
+        """Return the worker's latest unmodified PNG without touching the camera."""
+        with self.lock:
+            if self.preview_image is None:
+                return None
+            return self.preview_image, deepcopy(self.preview_metadata)
+
+    def _update_preview(self, retained=None, *, force=False):
+        now = time.monotonic()
+        if not force and self.last_preview_at is not None and now - self.last_preview_at < 1:
+            return
+        if retained is None:
+            retained = self.camera.frames[-1] if self.camera.frames else self.camera.baseline
+        if retained is None:
+            return
+        metadata, pixels = retained
+        p01, p50, p99 = np.percentile(pixels, [1, 50, 99]).tolist()
+        saturated = float(np.mean(pixels >= 250))
+        status = "too_dark" if p99 < 24 else "saturated" if saturated > 0.5 else "visible"
+        encoded, png = cv2.imencode(".png", pixels)
+        if not encoded:
+            raise RuntimeError("Camera preview encoding failed")
+        view = {
+            key: metadata[key]
+            for key in ("frame_id", "host_callback_monotonic_ns", "exposure_us", "analogue_gain")
+        }
+        view.update(
+            p01=p01,
+            p50=p50,
+            p99=p99,
+            saturated_fraction=saturated,
+            status=status,
+            qualification="operational_image_visibility_only",
+        )
+        with self.lock:
+            self.preview_image, self.preview_metadata = png.tobytes(), view
+            self.view["preview"] = deepcopy(view)
+            if self.view["state"] == "ready":
+                self.view.update(
+                    next_ready=status == "visible",
+                    reason=None
+                    if status == "visible"
+                    else "Camera image " + status.replace("_", " "),
+                )
+        self.last_preview_at = now
 
     def _write_status(self):
         InspectionCamera._write(
@@ -240,7 +292,11 @@ class RetainedInspectionCompanion:
             "done": threading.Event(),
         }
         with self.lock:
-            if session_id != self.session_id or self.view.get("state") != "ready":
+            if (
+                session_id != self.session_id
+                or self.view.get("state") != "ready"
+                or self.view.get("next_ready") is not True
+            ):
                 raise RuntimeError("Camera baseline is not ready for this session")
             if self.reservation is not None or self.baseline_request is not None:
                 raise RuntimeError("Next already reserved")
@@ -288,6 +344,9 @@ class RetainedInspectionCompanion:
                 self.ending.wait(self.poll_s)
             else:
                 raise TimeoutError("Operational camera baseline timeout; no new frame")
+            self._update_preview(self.camera.baseline, force=True)
+            if self.preview_metadata["status"] != "visible":
+                raise ValueError("Camera baseline visibility failed; Next was not authorized")
             current = self._read_state(fresh_owner=True)
             if any(
                 current.get(key) != state.get(key)
@@ -343,6 +402,13 @@ class RetainedInspectionCompanion:
         self.last_updated = state["updated_mono_ns"]
 
     def _new_camera(self):
+        with self.lock:
+            self.preview_image, self.preview_metadata = None, None
+            self.last_preview_at = None
+            self.view.pop("preview", None)
+            self.view.update(
+                state="starting", next_ready=False, reason="Starting camera; Next unavailable"
+            )
         folder = self.output_dir / f"attempt-{self.expected:03d}"
         folder.mkdir(exist_ok=False)
         self.camera = InspectionCamera(
@@ -351,14 +417,18 @@ class RetainedInspectionCompanion:
             None,
             camera_factory=self.camera_factory,
             locator=self.locator,
+            stationary_inspection=True,
         )
-        self._set(state="starting", next_ready=False, reason="Starting camera; Next unavailable")
         self.camera.start()
         if self.camera.baseline is None or self.camera.errors:
             raise RuntimeError("Camera start did not produce valid raw baseline")
         self._set(
-            state="ready", next_ready=True, expected_attempt_number=self.expected, reason=None
+            state="ready",
+            next_ready=False,
+            expected_attempt_number=self.expected,
+            reason="Checking image visibility",
         )
+        self._update_preview(force=True)
         self.last_frame_progress = time.monotonic()
 
     def _result(self, state):
@@ -581,6 +651,7 @@ class RetainedInspectionCompanion:
                     self.camera.observe(f"external_status_poll:{phase}", time.monotonic_ns())
                     if self.camera.last_sensor != previous_sensor:
                         self.last_frame_progress = time.monotonic()
+                    self._update_preview()
                     if (
                         self.camera.errors
                         or time.monotonic() - self.last_frame_progress > self.baseline_timeout_s

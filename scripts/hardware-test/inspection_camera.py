@@ -16,13 +16,23 @@ import numpy as np
 class InspectionCamera:
     """Sample pixels without processing them until this attempt's camera is stopped."""
 
-    def __init__(self, folder, session_id, attempt_id, *, camera_factory=None, locator=None):
+    def __init__(
+        self,
+        folder,
+        session_id,
+        attempt_id,
+        *,
+        camera_factory=None,
+        locator=None,
+        stationary_inspection=False,
+    ):
         self.folder = Path(folder) / "camera-evidence"
         self.session_id = session_id
         self.attempt_id = attempt_id
         self.runtime_id = uuid.uuid4().hex
         self.factory = camera_factory
         self.locator = locator
+        self.stationary_inspection = stationary_inspection
         self.camera = None
         self.started_ns = None
         self.stopped_ns = None
@@ -60,10 +70,10 @@ class InspectionCamera:
                     settings=CameraCaptureSettings(
                         width=640,
                         height=400,
-                        fps=300,
+                        fps=30 if self.stationary_inspection else 300,
                         pre_ms=200,
                         post_ms=150,
-                        exposure_us=300,
+                        exposure_us=10000 if self.stationary_inspection else 300,
                         gain=4,
                         auto_exposure=False,
                         diagnostic_capture=True,

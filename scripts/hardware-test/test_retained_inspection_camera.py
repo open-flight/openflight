@@ -25,6 +25,7 @@ class FakeCamera:
         self.started = False
         self.sequence = 0
         self.frame = None
+        self.level = 128
         self._ring = self
 
     def start(self):
@@ -48,7 +49,7 @@ class FakeCamera:
         self.frame = SimpleNamespace(
             sensor_timestamp_ns=self.sequence,
             host_timestamp_ns=time.monotonic_ns(),
-            image=np.full((4, 6), self.sequence % 255, dtype=np.uint8),
+            image=np.full((4, 6), self.level, dtype=np.uint8),
             capture_mode={"settings": {}},
             exposure_us=300,
             analogue_gain=4,
@@ -71,6 +72,102 @@ def test_fake_frame_is_delivered_before_observation_with_precise_clock(tmp_path,
         assert metadata["host_callback_monotonic_ns"] < metadata["host_observed_monotonic_ns"]
     finally:
         camera.stop()
+
+
+def test_dark_preview_withholds_prepare_then_recovers_without_radar_command(rig):
+    companion = rig.create()
+    companion.start()
+    wait_for(lambda: companion.snapshot()["next_ready"])
+    rig.cameras[0].level = 7
+    companion.last_preview_at = None
+    wait_for(lambda: companion.snapshot().get("preview", {}).get("status") == "too_dark")
+    assert companion.snapshot()["next_ready"] is False
+    with pytest.raises(RuntimeError):
+        companion.reserve_next(rig.session_id, "next-five")
+    rig.cameras[0].level = 128
+    companion.last_preview_at = None
+    wait_for(lambda: companion.snapshot()["next_ready"])
+    pixels, metadata = companion.preview()
+    assert pixels.startswith(b"\x89PNG\r\n\x1a\n")
+    assert metadata["status"] == "visible" and metadata["p50"] == 128
+
+
+def test_saturated_preview_withholds_prepare_and_does_not_mutate_pixels(rig):
+    companion = rig.create()
+    companion.start()
+    wait_for(lambda: companion.snapshot()["next_ready"])
+    rig.cameras[0].level = 255
+    companion.last_preview_at = None
+    wait_for(lambda: companion.snapshot().get("preview", {}).get("status") == "saturated")
+    assert companion.snapshot()["next_ready"] is False
+    _, metadata = companion.preview()
+    assert metadata["p99"] == 255
+    assert companion.camera.frames[-1][1].min() == 255
+
+
+def test_prepare_rechecks_new_baseline_even_when_cached_preview_was_bright(rig):
+    companion = rig.create()
+    companion.start()
+    wait_for(lambda: companion.snapshot()["next_ready"])
+    rig.cameras[0].level = 7
+    rig.cameras[0]._publish_frame()
+    companion.last_preview_at = time.monotonic()
+    with pytest.raises(RuntimeError, match="visibility"):
+        companion.reserve_next(rig.session_id, "next-five")
+    assert companion.reservation is None
+
+
+@pytest.mark.parametrize("blocked", ["factory", "preview"])
+def test_start_discards_old_preview_and_waits_for_new_visibility(rig, monkeypatch, blocked):
+    companion = rig.create()
+    old_metadata = {"frame_id": "old-camera", "status": "visible"}
+    companion.preview_image, companion.preview_metadata = b"old-png", old_metadata
+    companion.view["preview"] = old_metadata
+    entered, release = threading.Event(), threading.Event()
+    original = companion.camera_factory if blocked == "factory" else companion._update_preview
+
+    def delayed(*args, **kwargs):
+        entered.set()
+        assert release.wait(2)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(
+        companion, "camera_factory" if blocked == "factory" else "_update_preview", delayed
+    )
+    companion.start()
+    try:
+        assert entered.wait(2)
+        assert companion.snapshot()["next_ready"] is False
+        assert companion.preview() is None
+        assert "preview" not in companion.snapshot()
+    finally:
+        release.set()
+    wait_for(lambda: companion.snapshot()["next_ready"])
+
+
+def test_companion_requests_private_stationary_camera_settings(rig, monkeypatch):
+    from openflight.camera import capture_runtime
+
+    requested = {}
+
+    def factory(**kwargs):
+        requested.update(kwargs)
+        return FakeCamera()
+
+    monkeypatch.setattr(capture_runtime, "CameraCaptureRuntime", factory)
+    companion = rig.create()
+    companion.camera_factory = None
+    ready(companion)
+    settings = requested["settings"]
+    assert (
+        settings.width,
+        settings.height,
+        settings.fps,
+        settings.exposure_us,
+        settings.gain,
+    ) == (640, 400, 30, 10000, 4)
+    assert settings.diagnostic_capture and not settings.auto_exposure
+    assert requested["use_gpio_trigger"] is False
 
 
 def wait_for(predicate, timeout=3):
@@ -189,7 +286,7 @@ def rig(tmp_path):
 
 def ready(companion):
     companion.start()
-    wait_for(lambda: companion.snapshot()["state"] == "ready")
+    wait_for(lambda: companion.snapshot()["next_ready"])
 
 
 def reserve(companion, rig):
