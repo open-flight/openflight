@@ -63,6 +63,18 @@ def eligible_app(**kwargs):
     return ts.create_app(setup_policy=_EligibleSetup(), **kwargs)
 
 
+def test_standalone_trigger_policy_configuration_reaches_controller(tmp_path):
+    app = eligible_app(sessions_root=tmp_path / "sessions", internal_sync_trigger_policy="iwr_led")
+    controller = app.extensions["openflight_internal_sync"]
+    assert controller.trigger_policy_name == "iwr_led"
+    assert (
+        app.test_client()
+        .get("/api/tester/internal-sync")
+        .json["configured_trigger_policy"]["policy"]
+        == "iwr_led"
+    )
+
+
 # Free play runs only a chosen trigger architecture, which needs the reviewed IWR package.
 FREE_PLAY_ROUTE = {"trigger_policy": "ops_led"}
 

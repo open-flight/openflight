@@ -67,6 +67,26 @@ def test_start_uses_same_job_owner_and_fixed_script(setup):
     assert client.post("/api/tester/internal-sync/start").status_code == 409
 
 
+def test_configured_iwr_led_policy_reaches_normal_worker(tmp_path):
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "MANIFEST.json").write_text("{}")
+    jobs = Jobs()
+    controller = InternalSyncController(
+        root=tmp_path / "sessions",
+        package=package,
+        jobs=jobs,
+        source=Path(__file__).parents[1],
+        release=lambda: None,
+        trigger_policy_name="iwr_led",
+    )
+    controller.start()
+    command = jobs.started[0][1][0]
+    assert command[command.index("--trigger-policy") + 1] == "iwr_led"
+    assert controller.status()["configured_trigger_policy"]["policy"] == "iwr_led"
+    assert controller.status()["configured_trigger_policy"]["ops_pre_trigger_segments"] == 16
+
+
 def test_missing_package_opens_no_job(setup):
     client, controller, jobs, released = setup
     controller.package = None

@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from run_joint_clock import load_package, open_existing_serial  # noqa: E402
 
-from openflight.camera import iwr_capture_plan  # noqa: E402
+from openflight.camera import iwr_capture_plan, trigger_policy  # noqa: E402
 from openflight.camera.sync_resume import inspect_prior  # noqa: E402
 
 RESTORE_INSTRUCTIONS = (
@@ -949,8 +949,13 @@ def run(
     resume=False,
     diagnostic=False,
     stationary_ball_box=None,
+    trigger_policy_name="independent",
 ):
     """The UI supplies real switch/RESET confirmations; upload is RAM-only."""
+    if trigger_policy_name not in trigger_policy.CAPTURE_SESSION_POLICIES:
+        raise ValueError("Unknown standalone capture trigger policy")
+    if diagnostic and trigger_policy_name != "independent":
+        raise ValueError("Trigger policy selection applies only to normal capture")
     if stationary_ball_box is not None:
         from stationary_ball_check import validate_box
 
@@ -969,6 +974,7 @@ def run(
         ),
     )
     if not diagnostic:
+        files.state["trigger_policy"] = trigger_policy.snapshot(trigger_policy_name)
         files.state["stationary_ball_policy"] = {
             "enabled": stationary_ball_box is not None,
             "qualification": "image_plane_only",
@@ -1071,6 +1077,12 @@ def main():
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--resume-zero-attempt", action="store_true")
     parser.add_argument(
+        "--trigger-policy",
+        choices=trigger_policy.CAPTURE_SESSION_POLICIES,
+        default="independent",
+        help="Normal capture retention route; no sound trigger",
+    )
+    parser.add_argument(
         "--stationary-ball-box",
         nargs=4,
         type=int,
@@ -1089,6 +1101,8 @@ def main():
         help="IWR phaseCaptureCfg plan for the shot session (only the pre phase differs)",
     )
     args = parser.parse_args()
+    if args.inspect_ball_lock and args.trigger_policy != "independent":
+        parser.error("--trigger-policy applies only to normal capture")
     if args.inspect_ball_lock and args.resume_zero_attempt:
         parser.error("--inspect-ball-lock requires a fresh runtime; resume unsupported")
     if args.stationary_ball_box is not None:
@@ -1114,6 +1128,11 @@ def main():
                     "devices_opened": False,
                     "physical_timing_qualified": False,
                     "iwr_capture_plan": args.iwr_capture_plan,
+                    **(
+                        {"trigger_policy": trigger_policy.snapshot(args.trigger_policy)}
+                        if not args.inspect_ball_lock
+                        else {}
+                    ),
                     **(
                         {
                             "stationary_ball_policy": {
@@ -1151,6 +1170,8 @@ def main():
         options["diagnostic"] = True
     if args.stationary_ball_box is not None:
         options["stationary_ball_box"] = args.stationary_ball_box
+    if not args.inspect_ball_lock and args.trigger_policy != "independent":
+        options["trigger_policy_name"] = args.trigger_policy
     run(
         args.clock_package.resolve(),
         args.output,

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from flask import jsonify, request, send_file
 
-from openflight.camera import iwr_capture_plan, sync_resume
+from openflight.camera import iwr_capture_plan, sync_resume, trigger_policy
 
 SESSION = re.compile(r"[a-f0-9]{32}")
 COMMANDS = {"switches": "switches_set", "reset": "reset_pressed", "next": "next", "paused": "retry"}
@@ -61,7 +61,11 @@ class InternalSyncController:
         job_action="internal_sync",
         capture_plan=iwr_capture_plan.DEFAULT,
         stationary_ball_box=None,
+        trigger_policy_name="independent",
     ):
+        if trigger_policy_name not in trigger_policy.CAPTURE_SESSION_POLICIES:
+            raise ValueError("Unknown standalone capture trigger policy")
+        self.trigger_policy_name = trigger_policy_name
         self.stationary_ball_box = validate_stationary_ball_box(stationary_ball_box)
         iwr_capture_plan.phase_line(capture_plan)  # an unknown plan never starts a session
         self.capture_plan = capture_plan
@@ -82,6 +86,7 @@ class InternalSyncController:
         """Read retained state; missing configuration never starts hardware."""
         state = {
             "configured": self.package is not None,
+            "configured_trigger_policy": trigger_policy.snapshot(self.trigger_policy_name),
             "inspection_configured": self.inspection_package is not None,
             "mode": "capture",
             "session_id": self.session,
@@ -274,10 +279,12 @@ class InternalSyncController:
             command.append("--resume-zero-attempt")
         if mode == "ball_lock_inspection":
             command.append("--inspect-ball-lock")
-        elif self.stationary_ball_box is not None:
-            command.extend(
-                ["--stationary-ball-box", *(str(value) for value in self.stationary_ball_box)]
-            )
+        else:
+            command.extend(["--trigger-policy", self.trigger_policy_name])
+            if self.stationary_ball_box is not None:
+                command.extend(
+                    ["--stationary-ball-box", *(str(value) for value in self.stationary_ball_box)]
+                )
         (folder / "session.json").write_text(
             json.dumps({"mode": mode}, indent=2) + "\n", encoding="utf-8"
         )

@@ -9,6 +9,62 @@ import pytest
 from tester_sync_session import SessionFiles, camera_evidence
 
 
+@pytest.mark.parametrize("selection", [None, "independent", "iwr_led"])
+def test_cli_trigger_policy_is_frozen_before_normal_runtime(tmp_path, monkeypatch, selection):
+    import sys
+
+    import tester_sync_session as session
+
+    observed = {}
+    argv = [
+        "tester",
+        "--clock-package",
+        str(tmp_path),
+        "--output",
+        str(tmp_path / "session"),
+        "--execute",
+    ]
+    if selection is not None:
+        argv.extend(["--trigger-policy", selection])
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(session, "load_package", lambda *_a, **_kw: None)
+    monkeypatch.setattr(session.signal, "signal", lambda *_a: None)
+
+    def runtime(_package, files, **_kwargs):
+        observed.update(files.state)
+        raise RuntimeError("fake runtime boundary")
+
+    monkeypatch.setattr(session, "open_runtime", runtime)
+    with pytest.raises(RuntimeError, match="fake runtime boundary"):
+        session.main()
+    policy = observed["trigger_policy"]
+    assert policy["policy"] == (selection or "independent")
+    assert policy["ops_pre_trigger_segments"] == (16 if selection == "iwr_led" else 6)
+    assert policy["physical_timing_qualified"] is False
+
+
+def test_iwr_led_policy_refuses_ball_lock_diagnostic_before_package(tmp_path, monkeypatch):
+    import sys
+
+    import tester_sync_session as session
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tester",
+            "--clock-package",
+            str(tmp_path),
+            "--inspect-ball-lock",
+            "--trigger-policy",
+            "iwr_led",
+        ],
+    )
+    monkeypatch.setattr(session, "load_package", lambda *_a, **_kw: pytest.fail("package opened"))
+    with pytest.raises(SystemExit):
+        session.main()
+
+
 @pytest.mark.parametrize(
     "condition", ["moving", "stable", "fresh_iwr_loss", "worker_cleanup", "cleanup_late"]
 )

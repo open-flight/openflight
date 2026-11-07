@@ -14,8 +14,8 @@ from tests import test_internal_sync_routes as route_tests
 
 
 @pytest.fixture
-def setup(tmp_path):
-    return route_tests.setup.__wrapped__(tmp_path)
+def setup(tmp_path, request):
+    return route_tests.setup.__wrapped__(tmp_path, request)
 
 
 def test_stop_attempt_does_not_kill_job_and_duplicate_is_idempotent(setup):

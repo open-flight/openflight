@@ -8750,6 +8750,7 @@ def create_app(
     internal_sync_clock_package: Path | None = None,
     internal_sync_diagnostic_package: Path | None = None,
     internal_sync_stationary_ball_box: tuple[int, int, int, int] | None = None,
+    internal_sync_trigger_policy: str = "independent",
     iwr_capture_plan: str = "default",
     package_manager: TesterJobManager | None = None,
     static_radar=None,
@@ -8970,6 +8971,7 @@ def create_app(
             release=release_for_internal_sync,
             capture_plan=iwr_capture_plan,
             stationary_ball_box=internal_sync_stationary_ball_box,
+            trigger_policy_name=internal_sync_trigger_policy,
         ),
         REPO_ROOT / "ui/public/internal-sync.html",
     )
@@ -13260,6 +13262,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="INSPECTION ONLY: explicitly select the matched experimental ball-detector RAM package",
     )
     parser.add_argument(
+        "--internal-sync-trigger-policy",
+        choices=("independent", "iwr_led"),
+        default="independent",
+        help="Standalone normal capture retention route",
+    )
+    parser.add_argument(
         "--internal-sync-stationary-ball-box",
         type=int,
         nargs=4,
@@ -13372,6 +13380,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             internal_sync_clock_package=clock_package,
             internal_sync_diagnostic_package=args.internal_sync_diagnostic_package,
             internal_sync_stationary_ball_box=stationary_ball_box,
+            internal_sync_trigger_policy=args.internal_sync_trigger_policy,
             iwr_capture_plan=args.iwr_capture_plan,
             ball_hint_model=args.ball_hint_model,
             ball_hint_independent=args.ball_hint_independent,

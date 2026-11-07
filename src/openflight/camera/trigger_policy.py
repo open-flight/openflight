@@ -38,6 +38,7 @@ POLICIES = {
     ),
 }
 FREE_PLAY_POLICIES = ("ops_led", "iwr_led", "independent", "hybrid", "common_hardware")
+CAPTURE_SESSION_POLICIES = ("independent", "iwr_led")
 CONFIRMATION_RULE = "owned_event_valid_gpio_and_iwr_frame_interval_overlaps_actual_camera_coverage"
 # OPS S#n: blocks of 128 samples (4.267 ms at 30 ksps) kept before the capture request.
 NATIVE_OPS_SPLIT = 6

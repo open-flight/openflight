@@ -29,8 +29,8 @@ STATS = (
 
 
 @pytest.fixture
-def setup(tmp_path):
-    return route_tests.setup.__wrapped__(tmp_path)
+def setup(tmp_path, request):
+    return route_tests.setup.__wrapped__(tmp_path, request)
 
 
 def probe(request=RUNTIME, runtime=RUNTIME, build=BUILD, frame=0, seq=0):
