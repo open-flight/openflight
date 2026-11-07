@@ -166,7 +166,10 @@ class InspectionCamera:
             record["status"] = "sample_error"
             self._error("sample", error)
         self.counts[record["status"]] += 1
-        if phase == "place_ball" and self.first_waiting is None:
+        if (
+            phase in {"place_ball", "external_status_poll:place_ball"}
+            and self.first_waiting is None
+        ):
             self.first_waiting = deepcopy(record)
             self.waiting_frame = next(
                 (

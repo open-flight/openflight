@@ -520,3 +520,25 @@ def test_cancelled_accepted_next_refuses_with_companion_only_restart(rig):
     assert "restart only the camera companion" in companion.snapshot()["reason"]
     assert manifest(companion)["attempt_id"] is None
     assert not rig.analyses
+
+
+def test_first_external_waiting_frame_survives_suffix_rollover(rig):
+    companion = rig.create()
+    ready(companion)
+    reserve(companion, rig)
+    rig.publish(phase="place_ball")
+    wait_for(lambda: companion.camera.first_waiting is not None)
+    waiting = deepcopy(companion.camera.first_waiting)
+    first_sequence = companion.camera.sequence
+    wait_for(lambda: companion.camera.sequence > first_sequence + 33)
+    value = rig.result()
+    rig.publish(
+        phase="next", phase_token="six", attempt_number=6, attempts=rig.state["attempts"] + [value]
+    )
+    wait_for(lambda: companion.snapshot().get("expected_attempt_number") == 6)
+    saved = manifest(companion)
+    assert saved["first_waiting_observation"]["phase"] == "external_status_poll:place_ball"
+    assert waiting["frame_id"] in {frame["frame_id"] for frame in saved["frames"]}
+    assert len(saved["frames"]) <= 34
+    assert saved["lock_observation"] is None
+    assert saved["observer_provenance"]["exact_lock_frame_guaranteed"] is False
