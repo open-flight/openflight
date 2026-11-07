@@ -25,6 +25,8 @@ ARTIFACTS = (
     "ball-evidence/exchange.json",
     "ball-evidence/decoded.json",
     "ball-evidence/coverage.json",
+    "camera-evidence/manifest.json",
+    "camera-evidence/frames.zip",
 )
 
 

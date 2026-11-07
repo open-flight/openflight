@@ -82,6 +82,72 @@ function inspected(index, extra = {}) {
 }
 
 for (const [width, height] of [[1024, 600], [800, 480], [800, 400]]) {
+  test(`inspection camera evidence stays historical and unqualified at ${width}x${height}`, async () => {
+    const f = await fixture({ width, height });
+    try {
+      const line = f.page.locator('#inspection-camera');
+      await f.phase('learning_background', { mode: 'ball_lock_inspection', attempts: [], iwr: healthyIwr() });
+      assert.equal(await line.innerText(), 'Camera evidence not available.');
+      assert.match(await f.page.locator('#message').innerText(), /before learning.*stops the radar before image analysis/);
+      assert.doesNotMatch(await f.page.locator('main').innerText(), /before any OPS or camera|No OPS\/camera/);
+      const result = inspected(1, {
+        camera_evidence: { status: 'saved_unqualified', frames_saved: 3, physical_ball_confirmed: false },
+        artifacts: [...inspectionArtifacts, 'camera-evidence/manifest.json', 'camera-evidence/frames.zip'],
+        iwr_lifecycle: { stop_acknowledged: true, stop_verified: true },
+      });
+      await f.phase('next', { attempts: [result] });
+      assert.equal(await line.innerText(), 'Last inspection camera (attempt-001): 3 raw frames saved · ball unconfirmed.');
+      for (const id of ['inspection-outcome', 'inspection-camera', 'confirm', 'stop', 'end']) {
+        const box = await f.page.locator('#' + id).boundingBox();
+        assert.ok(box.y >= 0 && box.y + box.height <= height, `${id} visible without scrolling`);
+      }
+      if (process.env.OPENFLIGHT_UI_EVIDENCE) {
+        fs.mkdirSync(process.env.OPENFLIGHT_UI_EVIDENCE, { recursive: true });
+        await f.page.screenshot({ path: path.join(process.env.OPENFLIGHT_UI_EVIDENCE, `inspection-camera-saved-${width}x${height}.png`) });
+      }
+      assert.equal(await f.page.locator('.attempt').first().getByRole('link', { name: 'Camera evidence manifest', exact: true }).count(), 1);
+      assert.equal(await f.page.locator('.attempt').first().getByRole('link', { name: 'Camera raw frames', exact: true }).count(), 1);
+      for (const [label, filename] of [['Camera evidence manifest', 'manifest.json'], ['Camera raw frames', 'frames.zip']]) {
+        const download = f.page.waitForEvent('download');
+        await f.page.getByRole('link', { name: label, exact: true }).tap();
+        const file = await download;
+        assert.equal(file.suggestedFilename(), filename);
+        assert.equal(fs.readFileSync(await file.path(), 'utf8'), '{}');
+      }
+      assert.equal(f.files.length, 2);
+      await f.page.evaluate(() => scrollTo(0, 0));
+      for (const phase of ['learning_background', 'waiting_ball', 'inspection_locked', 'saving']) {
+        await f.phase(phase);
+        assert.match(await line.innerText(), /Last inspection camera \(attempt-001\): 3 raw frames saved/);
+        assert.doesNotMatch(await line.innerText(), /recording|pending|confirmed ball|ball detected|no ball/i);
+      }
+      f.mock.network = 'offline';await f.page.evaluate(() => refresh());
+      assert.match(await line.innerText(), /Last inspection camera \(attempt-001\)/);
+      assert.match(await f.page.locator('#instruction').innerText(), /Status unavailable.*do not swing/i);
+      f.mock.network = 'ok';
+      const unavailable = inspected(2, { camera_evidence: { status: 'unavailable', frames_saved: 0, reason: 'camera start failed' } });
+      await f.phase('paused', { attempts: [result, unavailable], retry_available: true });
+      assert.match(await line.innerText(), /attempt-002.*camera unavailable.*ball unconfirmed/);
+      assert.match(await f.page.locator('.attempt').nth(1).innerText(), /Reason: camera start failed/);
+      const incomplete = inspected(3, { camera_evidence: { status: 'incomplete', frames_saved: 1, reason: 'stale camera frame' } });
+      await f.phase('next', { attempts: [result, unavailable, incomplete] });
+      assert.match(await line.innerText(), /attempt-003.*camera incomplete.*1 raw frame saved.*ball unconfirmed/);
+      assert.match(await f.page.locator('.attempt').nth(2).innerText(), /stale camera frame/);
+      await f.phase('next', { attempts: [inspected(4)] });
+      assert.equal(await line.innerText(), 'Last inspection camera (attempt-004): camera evidence not recorded.');
+      assert.equal(await f.page.getByRole('link', { name: 'Camera raw frames', exact: true }).count(), 0);
+      await f.page.reload();
+      await f.page.waitForFunction(() => document.querySelector('#connection').textContent === 'Status connected');
+      assert.match(await line.innerText(), /attempt-004.*camera evidence not recorded/);
+      assert.deepEqual(f.commands, []);assert.deepEqual(f.errors, []);
+      assert.equal(await f.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      if (process.env.OPENFLIGHT_UI_EVIDENCE) {
+        fs.mkdirSync(process.env.OPENFLIGHT_UI_EVIDENCE, { recursive: true });
+        await f.page.screenshot({ path: path.join(process.env.OPENFLIGHT_UI_EVIDENCE, `inspection-camera-legacy-${width}x${height}.png`) });
+      }
+    } finally { await f.context.close(); }
+  });
+
   test(`completed inspection returning to Next shows its outcome above the fold at ${width}x${height}`, async () => {
     const f = await fixture({ width, height });
     try {

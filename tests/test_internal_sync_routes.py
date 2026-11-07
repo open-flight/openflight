@@ -410,7 +410,47 @@ def test_attempt_artifact_links_only_report_files_present_in_retained_attempt(in
     )
     state = client.get("/api/tester/internal-sync").json
     assert state["attempts"][0]["artifacts"] == ["RESULT.json", "ball-evidence/reply.bin"]
+    assert "camera_evidence" not in state["attempts"][0]
     assert state["attempts"][1]["artifacts"] == []
+
+
+def test_inspection_camera_artifacts_are_listed_and_downloaded_exactly(inspection_setup):
+    client, controller, _, _, _ = inspection_setup
+    client.post("/api/tester/internal-sync/start", json={"mode": "ball_lock_inspection"})
+    folder = controller.root / controller.session / "attempt-001"
+    camera = folder / "camera-evidence"
+    camera.mkdir(parents=True)
+    manifest = b'{"physical_ball_confirmed":false,"frames_saved":1}'
+    archive = b"PK\x03\x04raw-camera-fixture"
+    (camera / "manifest.json").write_bytes(manifest)
+    (camera / "frames.zip").write_bytes(archive)
+    (camera / "not-an-artifact.json").write_text("{}")
+    evidence = {
+        "status": "saved_unqualified",
+        "frames_saved": 1,
+        "physical_ball_confirmed": False,
+        "details": "camera-evidence/manifest.json",
+    }
+    phase(
+        controller,
+        "next",
+        attempts=[{"name": "attempt-001", "diagnostic": True, "camera_evidence": evidence}],
+    )
+    attempt = client.get("/api/tester/internal-sync").json["attempts"][0]
+    assert attempt["camera_evidence"] == evidence
+    assert attempt["artifacts"] == ["camera-evidence/manifest.json", "camera-evidence/frames.zip"]
+    for name, content in (("manifest.json", manifest), ("frames.zip", archive)):
+        response = client.get(
+            f"/api/tester/internal-sync/file/{controller.session}/attempt-001/camera-evidence/{name}"
+        )
+        assert response.status_code == 200 and response.data == content
+        if name == "frames.zip":
+            assert response.headers["Content-Disposition"].startswith("attachment;")
+        response.close()
+    (camera / "frames.zip").unlink()
+    assert client.get("/api/tester/internal-sync").json["attempts"][0]["artifacts"] == [
+        "camera-evidence/manifest.json"
+    ]
 
 
 @pytest.mark.parametrize("metadata", ['{"mode":"unknown"}', '{"mode":[]}', '{"mode":', "{}"])
