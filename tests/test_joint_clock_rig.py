@@ -248,7 +248,8 @@ def test_iwr_request_mode_needs_a_whole_ops_split(tmp_path, split):
         iwr_rig(tmp_path, SimpleNamespace(), pre_trigger_segments=split)
 
 
-def test_iwr_request_mode_guards_the_speed_trigger_and_sets_the_chosen_split(tmp_path):
+@pytest.mark.parametrize("mode", ["iwr_request", "software_control"])
+def test_requested_modes_guard_the_speed_trigger_and_set_the_chosen_split(tmp_path, mode):
     configured = []
 
     class Radar:
@@ -289,7 +290,7 @@ def test_iwr_request_mode_guards_the_speed_trigger_and_sets_the_chosen_split(tmp
         radar=Radar(),
         camera=camera,
         recorder=recorder,
-        mode="iwr_request",
+        mode=mode,
         pre_trigger_segments=16,
     )
     try:
@@ -442,7 +443,7 @@ def test_start_wait_cannot_create_a_second_uart_reader(tmp_path):
     assert calls == [True]
 
 
-def borrowed_iwr_rig(tmp_path, monkeypatch):
+def borrowed_iwr_rig(tmp_path, monkeypatch, *, mode="iwr_request"):
     """Use the real reader, replacing only devices and setup exchanges."""
     from tests.test_ops243_software_trigger_wait import RequestedCapturePort, make_radar
 
@@ -478,7 +479,7 @@ def borrowed_iwr_rig(tmp_path, monkeypatch):
         radar=radar,
         camera=camera,
         recorder=recorder,
-        mode="iwr_request",
+        mode=mode,
         keep_radar=True,
         keep_camera=True,
     )
@@ -760,4 +761,186 @@ def test_notice_during_an_existing_dump_does_not_claim_a_software_requested_capt
     assert port.writes == []
     assert rig.radar.last_hardware_capture_evidence["software_trigger_command"] is None
     assert not rig.native_capture and rig.ops_capture_origin == "unrequested"
+    assert (rig.folder / "ops-response.raw").read_bytes() == raw
+
+
+def software_control_rig(tmp_path):
+    return rig_module.RigControl(
+        folder=tmp_path,
+        boot_id="boot-a",
+        radar=SimpleNamespace(),
+        camera=SimpleNamespace(notify_capture_request=lambda _item: True),
+        recorder=lambda *_args, **_kwargs: None,
+        mode="software_control",
+    )
+
+
+def test_software_control_requests_never_impersonate_an_iwr_notice(tmp_path):
+    rig = software_control_rig(tmp_path)
+    with pytest.raises(ValueError, match="IWR capture requests"):
+        rig.request_ops_capture({"notice_source": "fabricated"})
+    assert not rig.request_software_control_capture()
+    rig.arm_id = rig.router.arm(time.monotonic_ns())
+    assert rig.request_software_control_capture()
+    assert not rig.request_software_control_capture()
+    rows = [json.loads(line) for line in (tmp_path / "ops-control.jsonl").read_text().splitlines()]
+    assert [row["outcome"] for row in rows] == ["refused_unarmed", "requested", "refused_duplicate"]
+    assert {row["type"] for row in rows} == {"software_control_capture_request"}
+    assert all(row["acquisition_mode"] == "software_control" for row in rows)
+    assert all(
+        "iwr_notice" not in row and row["physical_timing_qualified"] is False for row in rows
+    )
+
+
+@pytest.mark.parametrize("mode", ["ops_speed_trigger", "iwr_request"])
+def test_software_control_method_is_not_available_to_normal_modes(tmp_path, mode):
+    rig = rig_module.RigControl(
+        folder=tmp_path,
+        boot_id="boot-a",
+        radar=SimpleNamespace(),
+        camera=SimpleNamespace(notify_capture_request=lambda _item: True),
+        recorder=lambda *_args, **_kwargs: None,
+        mode=mode,
+    )
+    with pytest.raises(ValueError, match="software control"):
+        rig.request_software_control_capture()
+
+
+@pytest.mark.parametrize("terminal", ["cancelled", "completed", "closed"])
+def test_software_control_refuses_a_late_request(tmp_path, terminal):
+    rig = software_control_rig(tmp_path)
+    rig.keep_camera = True
+    rig.arm_id = rig.router.arm(time.monotonic_ns())
+    if terminal == "cancelled":
+        rig.stop.set()
+    elif terminal == "completed":
+        rig.radar = SimpleNamespace(
+            wait_for_hardware_trigger=lambda **_: "", last_hardware_trigger_outcome="timeout"
+        )
+        rig.start_wait()
+        rig.capture_thread.join(3)
+        assert not rig.capture_thread.is_alive()
+    else:
+        rig.close()
+    assert not rig.request_software_control_capture()
+    assert not rig.request_event.is_set()
+    row = json.loads((tmp_path / "ops-control.jsonl").read_text().splitlines()[-1])
+    assert row["outcome"] == "refused_late"
+
+
+@pytest.mark.parametrize(
+    "fault", ["native_notice", "no_command", "short_write", "no_flush", "error"]
+)
+def test_software_control_origin_requires_its_actual_confirmed_write(tmp_path, fault):
+    rig = software_control_rig(tmp_path)
+    rig.arm_id = rig.router.arm(time.monotonic_ns())
+    assert rig.request_software_control_capture()
+    command = {"bytes_written": 3, "flush_return_mono_ns": 100, "error": None}
+    payload = b"{}"
+    if fault == "native_notice":
+        payload = rig_module.NATIVE_NOTICE
+    elif fault == "no_command":
+        command = None
+    elif fault == "short_write":
+        command["bytes_written"] = 2
+    elif fault == "no_flush":
+        command["flush_return_mono_ns"] = None
+    else:
+        command["error"] = "SerialException"
+    rig.radar.last_hardware_capture_evidence = {"software_trigger_command": command}
+    origin, refusal = rig._origin(payload)
+    assert refusal and origin != "software_control"
+    assert "IWR" not in refusal
+
+
+def test_software_control_reader_gpio_and_typed_camera_route_stay_distinct(tmp_path, monkeypatch):
+    rig, port, _callback, disconnected = borrowed_iwr_rig(
+        tmp_path, monkeypatch, mode="software_control"
+    )
+    camera = CameraCaptureRuntime(
+        output_dir=tmp_path / "camera",
+        use_gpio_trigger=False,
+        settings=CameraCaptureSettings(fps=300, pre_ms=10, post_ms=10, auto_exposure=False),
+    )
+    camera._running = True
+    monkeypatch.setattr(camera, "start", lambda: None)
+    rig.camera = camera
+    monkeypatch.setattr(rig, "_frames", lambda: None)
+    pulse, routed = Event(), Event()
+
+    def notify(request):
+        accepted = camera.notify_capture_request(request)
+        routed.set()
+        return accepted
+
+    rig.router = rig_module.CaptureTriggerRouter(rig.capture_source, "boot-a", {"camera": notify})
+    api, gpio, _settings = fake_api()
+    stamps = []
+    monkeypatch.setattr(
+        gpio, "wait_edge_events", lambda timeout: pulse.wait(timeout.total_seconds())
+    )
+
+    def edges(max_events):
+        assert max_events == 64
+        pulse.clear()
+        return [
+            SimpleNamespace(
+                timestamp_ns=stamps[0] + index,
+                event_type=index + 1,
+                line_offset=27,
+                global_seqno=index + 1,
+                line_seqno=index + 1,
+            )
+            for index in range(2)
+        ]
+
+    monkeypatch.setattr(gpio, "read_edge_events", edges)
+
+    def recorder(chip, line, duration, emit, **kwargs):
+        assert line == 27
+        cli.record_gpio(chip, line, duration, emit, api=api, **kwargs)
+
+    rig.recorder = recorder
+    monkeypatch.setattr(capture_runtime, "_boottime_ns", time.monotonic_ns)
+    raw = (
+        json.dumps(
+            {"sample_time": "1", "trigger_time": "1.0256", "I": [2048] * 4096, "Q": [2048] * 4096}
+        ).encode("ascii")
+        + b"\r\n"
+    )
+
+    def write(command):
+        port.writes.append((command, get_ident()))
+        stamp = time.monotonic_ns()
+        stamps.append(stamp)
+        for offset in (-3, -2, -1):
+            camera._ring.add_frame(
+                CameraFrame(
+                    np.zeros((2, 3), dtype=np.uint8), stamp + offset, stamp + offset, 300, 4
+                )
+            )
+        pulse.set()
+        assert routed.wait(2)
+        port.chunks.append(raw)
+        return len(command)
+
+    monkeypatch.setattr(port, "write", write)
+    try:
+        rig.prepare()
+        assert rig.request_software_control_capture()
+        rig.start_wait()
+    finally:
+        rig.close()
+    result = json.loads((rig.folder / "RESULT.json").read_text())
+    assert result["acquisition_mode"] == result["ops_capture_origin"] == "software_control"
+    assert result["ops_capture_observed"] is result["software_control_capture_observed"] is True
+    assert result["native_capture_observed"] is result["ops_native_trigger_used"] is False
+    assert result["iwr_software_capture_requested"] is result["physical_timing_qualified"] is False
+    assert port.writes[0][0] == b"S!\r" and len(port.writes) == 1
+    assert {writer for _command, writer in port.writes} == port.reader_threads
+    assert get_ident() not in port.reader_threads and disconnected == []
+    clocks = camera._trigger_clocks.get_nowait()
+    assert clocks["trigger_source"] == "ops_requested_capture"
+    assert clocks["capture_request"]["arm_id"] == rig.arm_id
+    assert "gate_event" not in clocks
     assert (rig.folder / "ops-response.raw").read_bytes() == raw

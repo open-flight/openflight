@@ -16,7 +16,7 @@ NATIVE_NOTICE = b'"trigger_velocity_detected"'
 
 
 class RigControl:
-    """Observe OPS captures, native or IWR-requested; never send an IWR capture or use sound."""
+    """Observe native or requested OPS captures without requesting IWR or sound."""
 
     def __init__(
         self,
@@ -35,15 +35,15 @@ class RigControl:
     ):
         if type(wait_s) is not int or not 4 <= wait_s <= 30:
             raise ValueError("native wait must be an integer in 4..30 seconds")
-        if mode not in ("ops_speed_trigger", "iwr_request"):
+        if mode not in ("ops_speed_trigger", "iwr_request", "software_control"):
             raise ValueError("unknown OPS acquisition mode")
         if type(pre_trigger_segments) is not int or not 0 <= pre_trigger_segments <= 32:
             raise ValueError("OPS pre-trigger split must be a whole number of segments, 0..32")
         self.mode, self.pre_trigger_segments = mode, pre_trigger_segments
-        self.request_event = threading.Event() if mode == "iwr_request" else None
+        self.request_event = threading.Event() if mode != "ops_speed_trigger" else None
         self.ops_capture_origin = None
         self.capture_source = (
-            "ops_requested_capture" if mode == "iwr_request" else "ops_speed_trigger"
+            "ops_requested_capture" if self.request_event is not None else "ops_speed_trigger"
         )
         self.wait_s = wait_s
         self.keep_camera = keep_camera
@@ -181,7 +181,7 @@ class RigControl:
         )
         detector = (
             IWR_REQUEST_GUARD
-            if self.mode == "iwr_request"
+            if self.request_event is not None
             else {"trigger_threshold_mph": 25, "trigger_magnitude": 25}
         )
         self.radar.configure_for_internal_speed_trigger(
@@ -232,8 +232,17 @@ class RigControl:
 
     def request_ops_capture(self, notice):
         """One IWR notice per armed attempt asks the single OPS reader for one S! capture."""
-        if self.request_event is None:
+        if self.mode != "iwr_request":
             raise ValueError("this rig does not take IWR capture requests")
+        return self._request_capture("iwr_capture_request", {"iwr_notice": notice})
+
+    def request_software_control_capture(self):
+        """Queue one explicit no-shot control for the existing OPS reader."""
+        if self.mode != "software_control":
+            raise ValueError("this rig does not take software control capture requests")
+        return self._request_capture("software_control_capture_request", {})
+
+    def _request_capture(self, request_type, evidence):
         with self.lock:
             arm_id = self.arm_id
             outcome = (
@@ -250,11 +259,12 @@ class RigControl:
         self.emit(
             "ops-control.jsonl",
             {
-                "type": "iwr_capture_request",
+                "type": request_type,
+                "acquisition_mode": self.mode,
                 "outcome": outcome,
                 "mono_ns": self.now(),
                 "arm_id": arm_id,
-                "iwr_notice": notice,
+                **evidence,
                 "physical_timing_qualified": False,
             },
         )
@@ -265,7 +275,7 @@ class RigControl:
         if self.mode == "ops_speed_trigger":
             return "native_speed", None
         if NATIVE_NOTICE in payload:
-            return "native_speed", "native speed dump while waiting for the IWR request"
+            return "native_speed", f"native speed dump while waiting for {self.mode}"
         evidence = getattr(self.radar, "last_hardware_capture_evidence", None)
         command = evidence.get("software_trigger_command") if isinstance(evidence, dict) else None
         if (
@@ -275,8 +285,8 @@ class RigControl:
             or command.get("flush_return_mono_ns") is None
             or command.get("error") is not None
         ):
-            return "unrequested", "OPS dump without a confirmed IWR-requested S! write"
-        return "iwr_request", None
+            return "unrequested", f"OPS dump without a confirmed {self.mode} S! write"
+        return self.mode, None
 
     def _capture(self):
         try:
@@ -393,7 +403,11 @@ class RigControl:
                         "ops_connected": self.ops_connected,
                         "iwr_software_capture_requested": False,
                         "camera_sound_gpio_used": False,
-                        "native_capture_observed": self.native_capture,
+                        "ops_capture_observed": self.native_capture,
+                        "native_capture_observed": self.native_capture
+                        and self.mode != "software_control",
+                        "software_control_capture_observed": self.native_capture
+                        and self.mode == "software_control",
                         "status": "failed" if self.errors else "complete",
                         "errors": self.errors,
                         "physical_timing_qualified": False,
