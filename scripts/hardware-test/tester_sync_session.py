@@ -34,6 +34,8 @@ RESTORE_INSTRUCTIONS = (
 class AttemptStopped(InterruptedError):
     """Pause only this standalone attempt at an exchange boundary."""
 
+    pause_attempt = True
+
 
 class SessionEnded(InterruptedError):
     """Close the loaded owner after bounded acquisition cleanup."""
@@ -117,8 +119,15 @@ class SessionFiles:
         """Keep stopped Next waits open; physical confirmations retain their deadline."""
         deadline = None if expected in {"next", "retry"} else time.monotonic() + 900
         while deadline is None or time.monotonic() < deadline:
-            if self.command() == expected:
-                return
+            command = self.command()
+            manual = (
+                expected == "next"
+                and command == "manual"
+                and self.cooperative
+                and self.state.get("mode") == "capture"
+            )
+            if command == expected or manual:
+                return command
             time.sleep(0.1)
         raise TimeoutError("operator confirmation expired")
 
@@ -996,7 +1005,7 @@ def run(
             options["diagnostic"] = True
         with open_runtime(package, files, capture_plan=capture_plan, **options) as collector:
             collector.command_boundary = files.cancelled
-            index, retry, previous = 1, False, None
+            index, retry, previous, manual = 1, False, None, False
             while index <= 100:
                 if not retry:
                     files.publish(
@@ -1008,7 +1017,7 @@ def run(
                         retry_available=False,
                     )
                     try:
-                        files.wait("next")
+                        manual = files.wait("next") == "manual"
                     except AttemptStopped:
                         wait_retry(collector, files, previous)
                 files.publish(
@@ -1019,13 +1028,18 @@ def run(
                     if diagnostic
                     else "Preparing a fresh attempt; keep the lane empty and do not swing.",
                 )
-                selected_attempt = inspect_ball_lock if diagnostic else attempt
+                if manual:
+                    from manual_sensor_control import manual_attempt
+
+                    selected_attempt = manual_attempt
+                else:
+                    selected_attempt = inspect_ball_lock if diagnostic else attempt
                 previous = selected_attempt(collector, files, output / f"attempt-{index:03d}")
                 if previous is None:
                     previous = {}
                 if previous.get("companion_error"):
                     raise RuntimeError("Companion cleanup failed; session cannot retry")
-                if not diagnostic and not previous.get("aborted"):
+                if not diagnostic and not manual and not previous.get("aborted"):
                     files.state["planned_activity_index"] += 1
                 index += 1
                 retry = bool(previous.get("pause_requested"))

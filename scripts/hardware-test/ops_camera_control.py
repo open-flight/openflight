@@ -242,18 +242,27 @@ def wait_camera(camera, *, warm, timeout_s=5, now=time.monotonic, sleep=time.sle
     raise TimeoutError(f"camera {'prebuffer' if warm else 'tail/save'} deadline: {snapshot!r}")
 
 
-def run_control(folder, rig, *, now=time.monotonic, sleep=time.sleep):
+def run_control(
+    folder,
+    rig,
+    *,
+    collect_iwr=None,
+    result_name="RESULT.json",
+    now=time.monotonic,
+    sleep=time.sleep,
+):
     """Always close ownership, preserving partial UART and cleanup failures."""
     result = {
         "status": "failed",
         "acquisition_mode": "software_control",
-        "iwr_used": False,
+        "iwr_used": collect_iwr is not None,
         "production_self_trigger": False,
         "sound_gpio_used": False,
         "physical_timing_qualified": False,
         "sample_mapping": None,
         "errors": [],
     }
+    interruption = None
     try:
         rig.prepare()
         result["ops_rearm_settle"] = {"requested_s": 0.35, "started_mono_s": now()}
@@ -263,12 +272,20 @@ def run_control(folder, rig, *, now=time.monotonic, sleep=time.sleep):
         rig.start_wait()
         if not rig.request_software_control_capture():
             raise RuntimeError("software capture request refused")
+        if collect_iwr is not None:
+            result["iwr_raw"] = collect_iwr()
         rig.capture_thread.join(rig.wait_s + 9)
         if rig.capture_thread.is_alive():
             raise TimeoutError("OPS reader exceeded capture bound")
         result["camera_settled"] = wait_camera(rig.camera, warm=False, now=now, sleep=sleep)
     except BaseException as error:  # Preserve interruption as a failed bounded control.
         result["errors"].append({"component": "acquisition", "error": repr(error)})
+        if (
+            collect_iwr is not None
+            and isinstance(error, (InterruptedError, KeyboardInterrupt))
+            and not getattr(error, "pause_attempt", False)
+        ):
+            interruption = error
     finally:
         try:
             rig.close()
@@ -300,7 +317,9 @@ def run_control(folder, rig, *, now=time.monotonic, sleep=time.sleep):
             result["errors"].append({"component": "verification", "error": repr(error)})
         if not result["errors"] and not result["rig_errors"]:
             result["status"] = "complete"
-        (folder / "RESULT.json").write_text(json.dumps(result, indent=2) + "\n")
+        (folder / result_name).write_text(json.dumps(result, indent=2) + "\n")
+    if interruption is not None:
+        raise interruption
     return result
 
 
@@ -321,44 +340,49 @@ def require_unowned(*, run=subprocess.run):
         raise RuntimeError("inactive application and unowned OPS UART required")
 
 
-def execute(args):
-    """Hardware path only after explicit opt-in; never opens an IWR device."""
+def build_rig(folder, boot_id, *, wait_s=4):
+    """Construct the same diagnostic camera and software OPS owner for both controls."""
     from joint_clock_rig import RigControl
     from record_ops_sync import record_gpio
 
     from openflight.camera.capture_runtime import CameraCaptureRuntime, CameraCaptureSettings
     from openflight.ops243 import OPS243Radar
 
+    camera = CameraCaptureRuntime(
+        output_dir=folder / "camera",
+        use_gpio_trigger=False,
+        settings=CameraCaptureSettings(
+            width=640,
+            height=400,
+            fps=300,
+            pre_ms=200,
+            post_ms=150,
+            exposure_us=300,
+            gain=4,
+            auto_exposure=False,
+            diagnostic_capture=True,
+        ),
+        vertical_offset_path=folder.parent / "private-view-offset.txt",
+    )
+    return RigControl(
+        folder=folder,
+        boot_id=boot_id,
+        radar=OPS243Radar(port="/dev/ttyAMA0"),
+        camera=camera,
+        recorder=record_gpio,
+        mode="software_control",
+        wait_s=wait_s,
+    )
+
+
+def execute(args):
+    """Hardware path only after explicit opt-in; never opens an IWR device."""
     args.output.mkdir(parents=True, exist_ok=False)
     try:
         swing_exposure.load_config()
         require_unowned()
         boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
-        camera = CameraCaptureRuntime(
-            output_dir=args.output / "ops-camera/camera",
-            use_gpio_trigger=False,
-            settings=CameraCaptureSettings(
-                width=640,
-                height=400,
-                fps=300,
-                pre_ms=200,
-                post_ms=150,
-                exposure_us=300,
-                gain=4,
-                auto_exposure=False,
-                diagnostic_capture=True,
-            ),
-            vertical_offset_path=args.output / "private-view-offset.txt",
-        )
-        rig = RigControl(
-            folder=args.output / "ops-camera",
-            boot_id=boot,
-            radar=OPS243Radar(port="/dev/ttyAMA0"),
-            camera=camera,
-            recorder=record_gpio,
-            mode="software_control",
-            wait_s=args.wait_s,
-        )
+        rig = build_rig(args.output / "ops-camera", boot, wait_s=args.wait_s)
     except Exception as error:
         (args.output / "RESULT.json").write_text(
             json.dumps(

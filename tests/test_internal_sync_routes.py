@@ -87,6 +87,40 @@ def test_configured_iwr_led_policy_reaches_normal_worker(tmp_path):
     assert controller.status()["configured_trigger_policy"]["ops_pre_trigger_segments"] == 16
 
 
+@pytest.mark.parametrize(
+    "mode,phase_name,accepted",
+    [
+        ("capture", "next", True),
+        ("capture", "armed", False),
+        ("ball_lock_inspection", "next", False),
+    ],
+)
+def test_manual_command_is_bound_to_normal_stopped_next(setup, mode, phase_name, accepted):
+    client, controller, _, _ = setup
+    client.post("/api/tester/internal-sync/start")
+    (controller.root / controller.session / "session.json").write_text(json.dumps({"mode": mode}))
+    phase(controller, phase_name, mode=mode)
+    response = client.post(
+        "/api/tester/internal-sync/command", json={"command": "manual", "phase_token": "token"}
+    )
+    assert response.status_code == (200 if accepted else 409)
+    path = controller.root / controller.session / "commands.jsonl"
+    assert path.exists() is accepted
+
+
+@pytest.mark.parametrize("first,second", [("manual", "next"), ("next", "manual")])
+def test_one_next_token_cannot_accept_conflicting_capture_actions(setup, first, second):
+    client, controller, _, _ = setup
+    client.post("/api/tester/internal-sync/start")
+    phase(controller, "next")
+    endpoint = "/api/tester/internal-sync/command"
+    assert client.post(endpoint, json={"command": first, "phase_token": "token"}).status_code == 200
+    assert (
+        client.post(endpoint, json={"command": second, "phase_token": "token"}).status_code == 409
+    )
+    assert client.post(endpoint, json={"command": first, "phase_token": "token"}).json["duplicate"]
+
+
 def test_missing_package_opens_no_job(setup):
     client, controller, jobs, released = setup
     controller.package = None

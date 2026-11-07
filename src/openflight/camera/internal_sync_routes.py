@@ -411,7 +411,16 @@ class InternalSyncController:
                 raise RuntimeError("No matching running session worker")
             if command == "retry" and state.get("retry_available") is not True:
                 raise RuntimeError(state.get("retry_reason", "Retry is not safe"))
-            if command not in {"stop", "end"} and COMMANDS.get(state["phase"]) != command:
+            manual = (
+                command == "manual"
+                and state["phase"] == "next"
+                and self.session_mode(state) == "capture"
+            )
+            if (
+                command not in {"stop", "end"}
+                and COMMANDS.get(state["phase"]) != command
+                and not manual
+            ):
                 raise ValueError("Command is not valid in the current phase")
             path = self.root / self.session / "commands.jsonl"
             previous = (
@@ -419,6 +428,15 @@ class InternalSyncController:
                 if path.exists()
                 else []
             )
+            if command in {"next", "manual"} and any(
+                row.get("phase_token") == token
+                and row.get("command") in {"next", "manual"}
+                and row.get("command") != command
+                for row in previous
+            ):
+                raise RuntimeError(
+                    "This phase already selected another capture action; refresh status"
+                )
             if any(
                 row.get("command") == command and row.get("phase_token") == token
                 for row in previous
