@@ -140,18 +140,49 @@ def verify(folder, rig):
     ):
         raise ValueError("saved clip does not match the accepted GPIO capture request")
     settings = rig.camera.settings
-    count = settings.pre_frames + settings.post_frames
+    count = clip["pre_frames"] + clip["post_frames"]
     with np.load(
         folder / Path(clip["metadata"]).parent / "frames.npz", allow_pickle=False
     ) as arrays:
         if (
             np.shape(arrays["frames"]) != (count, settings.height, settings.width)
             or clip["pre_frames"] != settings.pre_frames
-            or clip["post_frames"] != settings.post_frames
+            or metadata.get("frame_count") != count
         ):
             raise ValueError(
                 "saved camera dimensions or pre/post counts differ from requested mode"
             )
+        clocks = metadata["trigger_clocks"]
+        bounds = clocks["boottime_minus_monotonic_bounds_ns"]
+        event_interval = [
+            request["kernel_mono_interval_ns"][index] + bounds[index] for index in range(2)
+        ]
+        cut = event_interval[1]
+        sensor = np.asarray(arrays["sensor_timestamp_ns"])
+        tail_count = int(np.count_nonzero(sensor > cut))
+        exposure_pre = int(np.count_nonzero(sensor <= clocks["boottime_ns"]))
+        if (
+            clocks["capture_event_boottime_interval_ns"] != event_interval
+            or not np.array_equal(arrays["capture_event_boottime_interval_ns"], event_interval)
+            or metadata.get("tail_after_sensor_ns") != cut
+            or tail_count != settings.post_frames
+            or metadata.get("post_tail_frames_by_sensor_timestamp") != tail_count
+            or metadata.get("pre_trigger_frames_by_exposure") != exposure_pre
+        ):
+            raise ValueError(
+                "saved sensor tail differs from the mapped capture event or required tail"
+            )
+        expected_scalars = {
+            "pre_trigger_count": settings.pre_frames,
+            "tail_after_sensor_ns": cut,
+            "pre_trigger_count_by_capture_event": count - tail_count,
+            "pre_trigger_count_by_exposure": exposure_pre,
+            "trigger_boottime_ns": clocks["boottime_ns"],
+        }
+        for key, expected in expected_scalars.items():
+            value = np.asarray(arrays[key])
+            if np.shape(value) != () or value.dtype.kind not in "iu" or int(value) != expected:
+                raise ValueError(f"saved camera sensor-tail field differs: {key}")
         controls = {}
         for key in ("exposure_us", "analogue_gain"):
             values = arrays[key]
@@ -167,6 +198,8 @@ def verify(folder, rig):
         "width": settings.width,
         "height": settings.height,
         "frame_count": count,
+        "post_tail_frames_by_sensor_timestamp": tail_count,
+        "tail_after_sensor_ns": cut,
         "observed_controls": controls,
     }
     return {

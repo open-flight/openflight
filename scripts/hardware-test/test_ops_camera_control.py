@@ -13,6 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 import ops_camera_control as bench  # noqa: E402
 
+from openflight.camera.triggered_buffer import CameraFrame, TriggeredFrameBuffer  # noqa: E402
 from openflight.capture_trigger import CaptureRequest  # noqa: E402
 from openflight.ops_capture_evidence import OpsCaptureEvidence  # noqa: E402
 
@@ -127,9 +128,18 @@ def write_fixture(rig):
     (clip / "metadata.json").write_text(
         json.dumps(
             {
-                "trigger_clocks": {"capture_request": request},
+                "trigger_clocks": {
+                    "capture_request": request,
+                    "boottime_ns": 12,
+                    "boottime_minus_monotonic_bounds_ns": [-398, -398],
+                    "capture_event_boottime_interval_ns": [2, 2],
+                },
+                "frame_count": 3,
                 "pre_trigger_frames": 2,
                 "post_trigger_frames": 1,
+                "tail_after_sensor_ns": 2,
+                "post_tail_frames_by_sensor_timestamp": 1,
+                "pre_trigger_frames_by_exposure": 3,
                 "gap_count": 0,
             }
         )
@@ -141,6 +151,12 @@ def write_fixture(rig):
         host_timestamp_ns=np.array([4, 5, 6]),
         exposure_us=np.array([300] * 3),
         analogue_gain=np.array([4.0] * 3),
+        pre_trigger_count=np.int32(2),
+        tail_after_sensor_ns=np.int64(2),
+        capture_event_boottime_interval_ns=np.array([2, 2]),
+        pre_trigger_count_by_capture_event=np.int32(2),
+        pre_trigger_count_by_exposure=np.int32(3),
+        trigger_boottime_ns=np.int64(12),
     )
 
 
@@ -459,4 +475,97 @@ def test_timeout_without_response_file_reports_capture_outcome(rig):
     rig.ops_capture_origin = None
     (rig.folder / "ops-response.raw").unlink()
     with pytest.raises(ValueError, match="timeout"):
+        bench.verify(rig.folder, rig)
+
+
+def late_frame_clip(rig):
+    ring = TriggeredFrameBuffer(60, 45)
+    for index in range(1, 61):
+        ring.add_frame(CameraFrame(np.zeros((2, 2), dtype=np.uint8), index, index + 100, 300, 4.0))
+    assert ring.trigger(410, sensor_timestamp_ns=62)
+    for index in range(61, 108):
+        ring.add_frame(CameraFrame(np.zeros((2, 2), dtype=np.uint8), index, index + 100, 300, 4.0))
+    capture = ring.pop_capture()
+    assert len(capture.frames) == 107
+    assert capture.post_trigger_count == 47
+    rig.camera.settings.pre_frames, rig.camera.settings.post_frames = 60, 45
+    clip = rig.folder / "camera/clip-1"
+    metadata = json.loads((clip / "metadata.json").read_text())
+    metadata.update(
+        frame_count=107,
+        pre_trigger_frames=60,
+        post_trigger_frames=47,
+        tail_after_sensor_ns=62,
+        post_tail_frames_by_sensor_timestamp=45,
+        pre_trigger_frames_by_exposure=72,
+    )
+    metadata["trigger_clocks"].update(
+        capture_event_boottime_interval_ns=[62, 62],
+        boottime_minus_monotonic_bounds_ns=[-338, -338],
+        boottime_ns=72,
+    )
+    (clip / "metadata.json").write_text(json.dumps(metadata))
+    np.savez(
+        clip / "frames.npz",
+        frames=np.stack([frame.image for frame in capture.frames]),
+        sensor_timestamp_ns=np.array([frame.sensor_timestamp_ns for frame in capture.frames]),
+        host_timestamp_ns=np.array([frame.host_timestamp_ns for frame in capture.frames]),
+        exposure_us=np.array([frame.exposure_us for frame in capture.frames]),
+        analogue_gain=np.array([frame.analogue_gain for frame in capture.frames]),
+        pre_trigger_count=np.int32(capture.pre_trigger_count),
+        tail_after_sensor_ns=np.int64(capture.tail_after_sensor_ns),
+        capture_event_boottime_interval_ns=np.array([62, 62]),
+        pre_trigger_count_by_capture_event=np.int32(62),
+        pre_trigger_count_by_exposure=np.int32(72),
+        trigger_boottime_ns=np.int64(72),
+    )
+
+
+def test_real_buffer_retains_inflight_frames_before_exact_sensor_tail(rig):
+    late_frame_clip(rig)
+    result = bench.verify(rig.folder, rig)
+    assert result["camera_evidence"]["saved_profile"]["frame_count"] == 107
+    assert result["camera_evidence"]["saved_profile"]["post_tail_frames_by_sensor_timestamp"] == 45
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "short_tail",
+        "falsified_cut",
+        "count_mismatch",
+        "tail_metadata",
+        "tail_scalar",
+        "event_pre_count",
+    ],
+)
+def test_late_frame_clip_still_requires_exact_sensor_tail_and_consistent_evidence(rig, fault):
+    late_frame_clip(rig)
+    clip = rig.folder / "camera/clip-1"
+    metadata = json.loads((clip / "metadata.json").read_text())
+    with np.load(clip / "frames.npz") as saved:
+        arrays = dict(saved)
+    if fault == "short_tail":
+        for key, value in arrays.items():
+            if np.shape(value) and np.shape(value)[0] == 107:
+                arrays[key] = value[:-1]
+        metadata.update(
+            frame_count=106, post_trigger_frames=46, post_tail_frames_by_sensor_timestamp=44
+        )
+    elif fault == "falsified_cut":
+        metadata["tail_after_sensor_ns"] = 63
+        metadata["trigger_clocks"]["capture_event_boottime_interval_ns"] = [63, 63]
+        arrays["tail_after_sensor_ns"] = np.int64(63)
+        arrays["capture_event_boottime_interval_ns"] = np.array([63, 63])
+    elif fault == "count_mismatch":
+        metadata["frame_count"] = 108
+    elif fault == "tail_metadata":
+        metadata["post_tail_frames_by_sensor_timestamp"] = 44
+    elif fault == "tail_scalar":
+        arrays["tail_after_sensor_ns"] = np.int64(63)
+    else:
+        arrays["pre_trigger_count_by_capture_event"] = np.int32(60)
+    (clip / "metadata.json").write_text(json.dumps(metadata))
+    np.savez(clip / "frames.npz", **arrays)
+    with pytest.raises(ValueError):
         bench.verify(rig.folder, rig)
