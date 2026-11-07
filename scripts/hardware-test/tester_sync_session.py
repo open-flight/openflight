@@ -276,6 +276,7 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
     from joint_shot_clock import CandidateUnavailable
     from ops_serial_journal import SerialJournal
     from record_ops_sync import record_gpio
+    from stationary_ball_check import validate_box, wait_for_stationary_ball
 
     from openflight.camera.capture_runtime import CameraCaptureRuntime, CameraCaptureSettings
     from openflight.iwr6843.driver import IWR6843Radar
@@ -286,6 +287,11 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
     if policy is not None:
         (folder / "trigger-policy.json").write_text(json.dumps(policy, indent=2) + "\n")
     iwr_master = (policy or {}).get("policy") == "iwr_led"
+    stationary_box = files.state.get("stationary_ball_box")
+    guarded = (
+        stationary_box is not None
+        or files.state.get("stationary_ball_policy", {}).get("enabled") is True
+    )
 
     def observe(phase, state):
         with (folder / "iwr-observations.jsonl").open("a", encoding="utf-8") as stream:
@@ -329,6 +335,18 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
         "sound_gpio_used": False,
         "iwr_forced_capture": False,
         "iwr_capture_plan": deepcopy(collector.capture_plan),
+        "stationary_ball_policy": {
+            "enabled": guarded,
+            "box_px": stationary_box,
+            "qualification": "image_plane_only",
+        },
+        "stationary_ball_witness": {
+            "state": "pending" if guarded else "not_requested",
+            "eligible": False,
+            "qualification": "image_plane_only",
+            "physical_ball_confirmed": False,
+            "radar_camera_association": "unverified",
+        },
     }
 
     def trigger_observed(event):
@@ -346,6 +364,12 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
     row_start = len(collector.rows)
     notice_start = len(collector.notice_rows)
     try:
+        if guarded:
+            try:
+                stationary_box = validate_box(stationary_box)
+            except ValueError as error:
+                result["stationary_ball_witness"].update(state="withheld", reason=str(error))
+                raise
         if files.cooperative:
             files.cancelled()
         collector.begin()
@@ -389,6 +413,37 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
         if files.cooperative:
             files.cancelled()
         rig.prepare()
+        if guarded:
+            files.publish(
+                "checking_stationary_ball",
+                message="Checking stationary image support in the confirmed box; do not swing. This does not verify physical ball identity or radar association.",
+            )
+            try:
+                result["stationary_ball_witness"] = wait_for_stationary_ball(
+                    camera,
+                    stationary_box,
+                    deadline_ns=collector.deadline_ns,
+                    cancelled=cancelled,
+                    now_ns=collector.now,
+                )
+            except BaseException as error:
+                result["stationary_ball_witness"] = getattr(
+                    error,
+                    "stationary_ball_witness",
+                    {
+                        "state": "withheld",
+                        "eligible": False,
+                        "qualification": "image_plane_only",
+                        "physical_ball_confirmed": False,
+                        "radar_camera_association": "unverified",
+                        "reason": repr(error),
+                    },
+                )
+                if result["stationary_ball_witness"].get("worker_cleanup_error"):
+                    result["companion_error"] = result["stationary_ball_witness"][
+                        "worker_cleanup_error"
+                    ]
+                raise
         if files.cooperative:
             files.cancelled()
         collector.arm(index)
@@ -886,8 +941,22 @@ def inspect_ball_lock(collector, files, folder):
     return result
 
 
-def run(package, output, *, capture_plan=iwr_capture_plan.DEFAULT, resume=False, diagnostic=False):
+def run(
+    package,
+    output,
+    *,
+    capture_plan=iwr_capture_plan.DEFAULT,
+    resume=False,
+    diagnostic=False,
+    stationary_ball_box=None,
+):
     """The UI supplies real switch/RESET confirmations; upload is RAM-only."""
+    if stationary_ball_box is not None:
+        from stationary_ball_check import validate_box
+
+        if diagnostic:
+            raise ValueError("Stationary-ball capture guard cannot change first-lock diagnostics")
+        stationary_ball_box = validate_box(stationary_ball_box)
     files = SessionFiles(output, cooperative=True)
     files.state.update(
         mode="ball_lock_inspection" if diagnostic else "capture",
@@ -899,6 +968,14 @@ def run(package, output, *, capture_plan=iwr_capture_plan.DEFAULT, resume=False,
             else {"planned_activity_index": 1}
         ),
     )
+    if not diagnostic:
+        files.state["stationary_ball_policy"] = {
+            "enabled": stationary_ball_box is not None,
+            "qualification": "image_plane_only",
+            "radar_camera_association": "unverified",
+        }
+    if stationary_ball_box is not None:
+        files.state["stationary_ball_box"] = list(stationary_ball_box)
     try:
         files.publish(
             "starting",
@@ -994,6 +1071,13 @@ def main():
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--resume-zero-attempt", action="store_true")
     parser.add_argument(
+        "--stationary-ball-box",
+        nargs=4,
+        type=int,
+        metavar=("X0", "Y0", "X1", "Y1"),
+        help="Opt-in normal capture guard: confirmed box pixels in640x400; image-plane evidence only",
+    )
+    parser.add_argument(
         "--inspect-ball-lock",
         action="store_true",
         help="Explicit diagnostic: stop on first host-observed lock; never arm a shot",
@@ -1007,6 +1091,17 @@ def main():
     args = parser.parse_args()
     if args.inspect_ball_lock and args.resume_zero_attempt:
         parser.error("--inspect-ball-lock requires a fresh runtime; resume unsupported")
+    if args.stationary_ball_box is not None:
+        from stationary_ball_check import validate_box
+
+        if args.inspect_ball_lock:
+            parser.error(
+                "--stationary-ball-box is only for normal capture, not first-lock diagnostics"
+            )
+        try:
+            args.stationary_ball_box = validate_box(args.stationary_ball_box)
+        except ValueError as error:
+            parser.error(str(error))
     load_package(
         args.clock_package,
         **({"diagnostic": True} if args.inspect_ball_lock else {"shot_dumps": True}),
@@ -1019,6 +1114,18 @@ def main():
                     "devices_opened": False,
                     "physical_timing_qualified": False,
                     "iwr_capture_plan": args.iwr_capture_plan,
+                    **(
+                        {
+                            "stationary_ball_policy": {
+                                "enabled": args.stationary_ball_box is not None,
+                                "box_px": args.stationary_ball_box,
+                                "qualification": "image_plane_only",
+                                "radar_camera_association": "unverified",
+                            }
+                        }
+                        if not args.inspect_ball_lock
+                        else {}
+                    ),
                     **(
                         {
                             "diagnostic": True,
@@ -1042,6 +1149,8 @@ def main():
     options = {"resume": True} if args.resume_zero_attempt else {}
     if args.inspect_ball_lock:
         options["diagnostic"] = True
+    if args.stationary_ball_box is not None:
+        options["stationary_ball_box"] = args.stationary_ball_box
     run(
         args.clock_package.resolve(),
         args.output,

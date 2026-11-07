@@ -9,6 +9,175 @@ import pytest
 from tester_sync_session import SessionFiles, camera_evidence
 
 
+@pytest.mark.parametrize(
+    "condition", ["moving", "stable", "fresh_iwr_loss", "worker_cleanup", "cleanup_late"]
+)
+def test_configured_optical_guard_precedes_actual_iwr_arm(tmp_path, monkeypatch, condition):
+    import threading
+
+    import joint_clock_rig
+    import stationary_ball_check as check
+    import tester_sync_session as session
+    from test_joint_shot_clock import wire
+    from test_stationary_ball_check import BOX, Camera, Worker
+
+    collector, port = wire()
+    events = []
+    camera = Camera(
+        SimpleNamespace(now=collector.now), "buffered" if condition == "buffered" else None
+    )
+    camera.output_dir = tmp_path / "camera-source/camera"
+    worker = Worker(moving=condition == "moving")
+    if condition == "worker_cleanup":
+
+        def close_worker():
+            worker.closed = True
+            raise RuntimeError("worker cleanup uncertain")
+
+        worker.close = close_worker
+    if condition == "cleanup_late":
+
+        def close_late():
+            worker.closed = True
+            collector.sleep(60)
+
+        worker.close = close_late
+
+    class Rig:
+        arm_id, boot_id, native_capture = "arm", "synthetic-boot", False
+        trace_attempt_id = "stationary-guard"
+
+        def __init__(self, **_kwargs):
+            self.stop = threading.Event()
+
+        def prepare(self):
+            events.append("prepare")
+            if condition == "buffered":
+                collector.deadline_ns = collector.now() + 2_000_000_000
+
+        def start_wait(self):
+            port.active, port.held = False, True
+
+        def close(self):
+            events.append("close")
+
+    original_check, original_arm = check.wait_for_stationary_ball, collector.arm
+
+    def stationary(*args, **kwargs):
+        assert events[-1] == "prepare"
+        witness = original_check(*args, **kwargs, sleep=collector.sleep, worker=worker)
+        events.append("optical_witness")
+        if condition == "fresh_iwr_loss":
+            port.ball_bin += 1
+        return witness
+
+    def arm(index):
+        events.append("arm")
+        return original_arm(index)
+
+    monkeypatch.setattr(joint_clock_rig, "RigControl", Rig)
+    monkeypatch.setattr(check, "wait_for_stationary_ball", stationary)
+    monkeypatch.setattr(collector, "arm", arm)
+    monkeypatch.setattr(collector, "read_raw_dump", lambda _radar: (b"raw", {"bytes": 3}))
+    files = SessionFiles(tmp_path / "control")
+    files.state["stationary_ball_box"] = list(BOX)
+    if condition == "fresh_iwr_loss":
+        from joint_shot_clock import CandidateUnavailable
+
+        with pytest.raises(CandidateUnavailable):
+            session.attempt(collector, files, tmp_path / "attempt-001", camera=camera)
+        result = json.loads((tmp_path / "attempt-001/RESULT.json").read_text())
+    else:
+        result = session.attempt(collector, files, tmp_path / "attempt-001", camera=camera)
+    optical_pass = condition in {"stable", "fresh_iwr_loss"}
+    assert ("arm" in events) is optical_pass
+    assert camera.calls >= 3 and worker.closed
+    assert result["stationary_ball_witness"]["eligible"] is optical_pass
+    assert collector.state["stop_verified"] is True
+    if optical_pass:
+        assert events.index("optical_witness") < events.index("arm")
+    assert ("armed_mono_ns" in result) is (condition == "stable")
+    if condition == "worker_cleanup":
+        assert "worker cleanup uncertain" in result["companion_error"]
+
+
+def test_buffered_sensor_burst_delivered_slowly_does_not_arm(tmp_path, monkeypatch):
+    test_configured_optical_guard_precedes_actual_iwr_arm(tmp_path, monkeypatch, "buffered")
+
+
+@pytest.mark.parametrize("box", [None, []])
+def test_guarded_attempt_without_confirmed_box_refuses_before_rf(tmp_path, monkeypatch, box):
+    import tester_sync_session as session
+    from test_joint_shot_clock import wire
+
+    collector, _port = wire()
+    monkeypatch.setattr(collector, "begin", lambda: pytest.fail("RF started without confirmed box"))
+    files = SessionFiles(tmp_path / "control")
+    files.state["stationary_ball_policy"] = {"enabled": True}
+    if box is not None:
+        files.state["stationary_ball_box"] = box
+    with pytest.raises(ValueError):
+        session.attempt(collector, files, tmp_path / "attempt-001")
+    result = json.loads((tmp_path / "attempt-001/RESULT.json").read_text())
+    assert result["stationary_ball_witness"]["state"] == "withheld"
+
+
+@pytest.mark.parametrize("invalid", ["whole_frame", "diagnostic"])
+def test_cli_rejects_unconfirmed_or_diagnostic_box_before_package_open(
+    tmp_path, monkeypatch, invalid
+):
+    import sys
+
+    import tester_sync_session as session
+
+    box = [0, 0, 640, 400] if invalid == "whole_frame" else [60, 60, 240, 220]
+    argv = ["tester", "--clock-package", str(tmp_path), "--stationary-ball-box", *map(str, box)]
+    if invalid == "diagnostic":
+        argv.append("--inspect-ball-lock")
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(session, "load_package", lambda *_a, **_kw: pytest.fail("package opened"))
+    with pytest.raises(SystemExit):
+        session.main()
+
+
+def test_cli_guard_reaches_normal_run_and_persists_policy_before_runtime(tmp_path, monkeypatch):
+    import sys
+
+    import tester_sync_session as session
+
+    observed = {}
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tester",
+            "--clock-package",
+            str(tmp_path),
+            "--output",
+            str(tmp_path / "session"),
+            "--execute",
+            "--stationary-ball-box",
+            "60",
+            "60",
+            "240",
+            "220",
+        ],
+    )
+    monkeypatch.setattr(session, "load_package", lambda *_a, **_kw: None)
+    monkeypatch.setattr(session.signal, "signal", lambda *_a: None)
+
+    def runtime(_package, files, **_kwargs):
+        observed.update(files.state)
+        raise RuntimeError("fake runtime boundary")
+
+    monkeypatch.setattr(session, "open_runtime", runtime)
+    with pytest.raises(RuntimeError, match="fake runtime boundary"):
+        session.main()
+    assert observed["stationary_ball_box"] == [60, 60, 240, 220]
+    assert observed["stationary_ball_policy"]["enabled"] is True
+    assert observed["stationary_ball_policy"]["radar_camera_association"] == "unverified"
+
+
 @pytest.mark.parametrize("error_type", [None, OSError, KeyboardInterrupt])
 def test_attempt_persists_full_or_interrupted_notice_with_global_index(
     tmp_path, monkeypatch, error_type

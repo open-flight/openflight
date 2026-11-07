@@ -215,6 +215,25 @@ def setup_causes(
         observed = ball_look.get("observed_at")  # type: ignore[union-attr]
         if observed is not None and now - float(observed) <= BALL_LOOK_MAX_AGE_S:
             causes.append(("amber", words))
+    elif box_in_force and (ball_look or {}).get("state") == "in_box":
+        observed = ball_look.get("observed_at")
+        support = ball_look.get("stationary_support")
+        stationary = (
+            isinstance(support, Mapping)
+            and support.get("eligible") is True
+            and support.get("state") == "stationary_image_candidate"
+            and support.get("qualification") == "image_plane_only"
+            and support.get("time_basis") == "host_callback_monotonic_ns"
+            and support.get("captured_span_supported") is True
+        )
+        try:
+            age = now - float(observed)
+        except (TypeError, ValueError):
+            age = float("inf")
+        if not 0 <= age <= BALL_LOOK_MAX_AGE_S:
+            causes.append(("amber", "waiting for a fresh ball look"))
+        elif not stationary:
+            causes.append(("amber", "waiting for a stationary ball look"))
     return causes
 
 

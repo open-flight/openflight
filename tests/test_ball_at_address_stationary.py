@@ -24,6 +24,7 @@ def look(
     at,
     frame_id,
     callback_ns=UNSET,
+    sensor_ns=UNSET,
     found=None,
     pixels=IMAGE,
     controls=None,
@@ -31,6 +32,8 @@ def look(
     metadata = dict(controls or {})
     if callback_ns is not UNSET:
         metadata["host_timestamp_ns"] = callback_ns
+    if sensor_ns is not UNSET:
+        metadata["sensor_timestamp_ns"] = sensor_ns
     return locator.observe(
         pixels,
         at=at,
@@ -68,6 +71,8 @@ def test_three_distinct_frames_over_one_second_have_exact_nonmetric_support():
         "physical_ball_confirmed": False,
         "qualification": "image_plane_only",
         "time_basis": "host_callback_monotonic_ns",
+        "sensor_span_s": None,
+        "captured_span_supported": False,
     }
     assert results[-1]["state"] == "in_box" and results[-1]["range_m"] is None
 
@@ -82,6 +87,85 @@ def test_callback_span_overrides_a_slow_analysis_wall_clock():
         result = look(locator, at=at, frame_id=frame_id, callback_ns=callback)
     assert result["stationary_support"]["span_s"] == pytest.approx(0.2)
     assert result["stationary_support"]["eligible"] is False
+
+
+def test_buffered_frames_cannot_turn_host_delivery_delay_into_capture_span():
+    locator = monitor()
+    for frame_id, callback, sensor in (
+        (1, 1_000_000_000, 10_000_000_000),
+        (2, 1_500_000_000, 10_033_000_000),
+        (3, 2_000_000_000, 10_066_000_000),
+    ):
+        result = look(
+            locator, at=100 + frame_id, frame_id=frame_id, callback_ns=callback, sensor_ns=sensor
+        )
+    proof = result["stationary_support"]
+    assert proof["eligible"] is True and proof["span_s"] == 1.0
+    assert proof["sensor_span_s"] == pytest.approx(0.066)
+    assert proof["captured_span_supported"] is False
+
+
+def test_independent_host_and_sensor_spans_both_support_the_fixed_candidate():
+    locator = monitor()
+    for frame_id, callback, sensor in (
+        (1, 1_000_000_000, 900_000_000_000),
+        (2, 1_500_000_000, 900_500_000_000),
+        (3, 2_000_000_000, 901_000_000_000),
+    ):
+        result = look(
+            locator, at=100 + frame_id, frame_id=frame_id, callback_ns=callback, sensor_ns=sensor
+        )
+    proof = result["stationary_support"]
+    assert proof["span_s"] == proof["sensor_span_s"] == 1.0
+    assert proof["captured_span_supported"] is True
+    repeated = look(locator, at=104.0, frame_id=3)
+    assert repeated["stationary_support"]["captured_span_supported"] is False
+
+
+def test_a_long_sensor_span_cannot_replace_a_short_host_span():
+    locator = monitor()
+    for frame_id, callback, sensor in (
+        (1, 1_000_000_000, 10_000_000_000),
+        (2, 1_033_000_000, 10_500_000_000),
+        (3, 1_066_000_000, 11_000_000_000),
+    ):
+        result = look(
+            locator, at=100 + frame_id, frame_id=frame_id, callback_ns=callback, sensor_ns=sensor
+        )
+    assert result["stationary_support"]["sensor_span_s"] == 1.0
+    assert result["stationary_support"]["eligible"] is False
+    assert result["stationary_support"]["captured_span_supported"] is False
+
+
+@pytest.mark.parametrize("sensor", [None, True, 0, 1_000_000_000])
+def test_invalid_or_nonadvancing_sensor_timestamp_resets_support(sensor):
+    locator = monitor()
+    look(locator, at=100.0, frame_id=1, callback_ns=1_000_000_000, sensor_ns=1_000_000_000)
+    result = look(locator, at=101.0, frame_id=2, callback_ns=2_000_000_000, sensor_ns=sensor)
+    assert result["stationary_support"]["unique_frames"] == 0
+    assert result["stationary_support"]["sensor_span_s"] is None
+    assert result["stationary_support"]["captured_span_supported"] is False
+
+
+def test_sensor_timestamp_becoming_available_starts_a_new_capture_span():
+    locator = monitor()
+    look(locator, at=100.0, frame_id=1, callback_ns=1_000_000_000)
+    look(locator, at=100.5, frame_id=2, callback_ns=1_500_000_000)
+    result = look(
+        locator, at=101.0, frame_id=3, callback_ns=2_000_000_000, sensor_ns=50_000_000_000
+    )
+    assert result["stationary_support"]["unique_frames"] == 1
+    assert result["stationary_support"]["sensor_span_s"] == 0.0
+    assert result["stationary_support"]["captured_span_supported"] is False
+
+
+def test_observation_clock_fallback_does_not_qualify_capture_span():
+    locator = monitor()
+    for frame_id, sensor in ((1, 1_000_000_000), (2, 1_500_000_000), (3, 2_000_000_000)):
+        result = look(locator, at=100 + frame_id, frame_id=frame_id, sensor_ns=sensor)
+    assert result["stationary_support"]["eligible"] is True
+    assert result["stationary_support"]["sensor_span_s"] == 1.0
+    assert result["stationary_support"]["captured_span_supported"] is False
 
 
 def test_slow_drift_cannot_chain_same_ball_identity_into_rest():

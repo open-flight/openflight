@@ -337,6 +337,78 @@ def test_ready_light_amber_when_ball_not_in_box(state):
 
 
 @pytest.mark.parametrize(
+    "support",
+    [
+        None,
+        {"eligible": False},
+        {"eligible": True, "state": "stabilizing"},
+        {
+            "eligible": True,
+            "state": "stationary_image_candidate",
+            "qualification": "image_plane_only",
+            "time_basis": "observation_at",
+        },
+        {
+            "eligible": True,
+            "state": "stationary_image_candidate",
+            "qualification": "image_plane_only",
+            "time_basis": "host_callback_monotonic_ns",
+            "captured_span_supported": False,
+        },
+        {
+            "eligible": True,
+            "state": "stationary_image_candidate",
+            "qualification": "image_plane_only",
+            "time_basis": "host_callback_monotonic_ns",
+        },
+    ],
+)
+def test_current_image_candidate_waits_for_stationary_support(support):
+    look = {**_look("in_box"), "stationary_support": support}
+    light = compute_state(_states(setup=_setup(), ball_look=look), NOW)
+    assert light["state"] == "amber"
+    assert light["cause"] == "waiting for a stationary ball look"
+
+
+def test_stationary_image_support_clears_only_the_ball_wait():
+    look = {
+        **_look("in_box"),
+        "stationary_support": {
+            "eligible": True,
+            "state": "stationary_image_candidate",
+            "qualification": "image_plane_only",
+            "time_basis": "host_callback_monotonic_ns",
+            "captured_span_supported": True,
+            "physical_ball_confirmed": False,
+        },
+    }
+    assert compute_state(_states(setup=_setup(), ball_look=look), NOW)["state"] == "green"
+    assert (
+        compute_state(_states(setup=_setup(), ball_look=look, setup_problems=("test fault",)), NOW)[
+            "state"
+        ]
+        == "red"
+    )
+
+
+@pytest.mark.parametrize("at", [NOW + 1, NOW - 6, None, float("nan"), "invalid"])
+def test_stationary_support_never_turns_an_unfresh_look_green(at):
+    look = {
+        **_look("in_box", at=at),
+        "stationary_support": {
+            "eligible": True,
+            "state": "stationary_image_candidate",
+            "qualification": "image_plane_only",
+            "time_basis": "host_callback_monotonic_ns",
+            "captured_span_supported": True,
+        },
+    }
+    light = compute_state(_states(setup=_setup(), ball_look=look), NOW)
+    assert light["state"] == "amber"
+    assert light["cause"] == "waiting for a fresh ball look"
+
+
+@pytest.mark.parametrize(
     "look",
     [None, _look("not_seen", at=NOW - 31.0), _look("unknown")],
     ids=["no look yet", "too old", "unknown state"],

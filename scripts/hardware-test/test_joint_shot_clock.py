@@ -311,6 +311,30 @@ def test_arm_rechecks_the_same_current_ball_lock_before_enabling(monkeypatch, ba
     assert b"triggerCfg 20 1 1\n" not in port.writes[before:]
 
 
+@pytest.mark.parametrize("expired_before_query", [False, True])
+def test_arm_never_enables_after_capture_deadline(monkeypatch, expired_before_query):
+    collector, port = wire()
+    collector.begin()
+    index, _ = collector.wait_ball(lambda *_: None, lambda: False)
+    collector.deadline_ns = collector.now() + 1_000_000
+    snapshot = collector.snapshot
+
+    def delayed_snapshot():
+        state = snapshot()
+        port.clock.ns = collector.deadline_ns
+        return state
+
+    if expired_before_query:
+        port.clock.ns = collector.deadline_ns
+    else:
+        monkeypatch.setattr(collector, "snapshot", delayed_snapshot)
+    before = len(port.writes)
+    with pytest.raises(TimeoutError, match="deadline"):
+        collector.arm(index)
+    assert f"triggerCfg {index} 1 1\n".encode() not in port.writes[before:]
+    assert not collector.failed
+
+
 def test_initial_gone_lock_waits_for_healthy_candidate_without_a_confidence_floor():
     collector, port = wire()
     port.ball_reason = "gone"

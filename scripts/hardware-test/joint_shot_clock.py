@@ -283,6 +283,8 @@ class ShotCollector(ActiveCollector):
             or self.observed_ball[:2] != (self.generation, index)
         ):
             raise ValueError("observed tee bin outside profile")
+        if self.now() >= self.deadline_ns:
+            raise TimeoutError("Capture deadline expired before arming")
         state = self.snapshot()
         self._require_candidate(state, index, self.observed_ball[2]["ball"])
         if (
@@ -291,6 +293,8 @@ class ShotCollector(ActiveCollector):
             or state["trigger"]["enabled"] != "0"
         ):
             raise ValueError("IWR not ready before arming")
+        if self.now() >= self.deadline_ns:
+            raise TimeoutError("Capture deadline expired before trigger enable")
         self.command(f"triggerCfg {index} 1 1")
         state = self.snapshot()
         if state["trigger"]["latched"] == "1":

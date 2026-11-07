@@ -24,6 +24,8 @@ look before its trigger, and none older than ``MAX_LOOK_AGE_S``.
 ``stationary_support`` separately records image-plane support against a fixed
 candidate anchor: three distinct frames spanning one second. Supplied host
 callback timestamps determine that span; ``time_basis`` identifies the clock.
+``captured_span_supported`` additionally requires a one-second span within the
+independent sensor clock, without subtracting clocks from each other.
 This operational evidence leaves physical ball identity and radar association
 unqualified and preserves the existing state, range and shot-selection meanings.
 
@@ -283,6 +285,9 @@ class BallAtAddress:
         self._stationary_frame_id = None
         self._stationary_observed_at = None
         self._stationary_callback_ns = None
+        self._stationary_sensor_ns = None
+        self._stationary_sensor_start = self._stationary_sensor_end = None
+        self._stationary_sensor_present = None
 
     def _stationary_result(self, reason=None, *, eligible=False) -> dict:
         span = 0.0
@@ -290,6 +295,11 @@ class BallAtAddress:
             span = self._stationary_end - self._stationary_start
             if self._stationary_basis == "host_callback_monotonic_ns":
                 span /= 1e9
+        sensor_span = (
+            (self._stationary_sensor_end - self._stationary_sensor_start) / 1e9
+            if self._stationary_sensor_start is not None
+            else None
+        )
         return {
             "state": "stationary_image_candidate"
             if eligible
@@ -304,6 +314,13 @@ class BallAtAddress:
             "physical_ball_confirmed": False,
             "qualification": "image_plane_only",
             "time_basis": self._stationary_basis,
+            "sensor_span_s": sensor_span,
+            "captured_span_supported": bool(
+                eligible
+                and self._stationary_basis == "host_callback_monotonic_ns"
+                and sensor_span is not None
+                and sensor_span >= STATIONARY_IMAGE_MIN_SPAN_S
+            ),
         }
 
     def _unsupported_stationary(self, reason) -> dict:
@@ -312,12 +329,16 @@ class BallAtAddress:
         self._stationary_start = self._stationary_end = None
         self._stationary_basis = None
         self._stationary_context = None
+        self._stationary_sensor_start = self._stationary_sensor_end = None
+        self._stationary_sensor_present = None
         return self._stationary_result(reason)
 
     def _repeated_look(self, reason) -> dict:
         look = deepcopy(self._looks[-1])
         if look["stationary_support"]["eligible"]:
-            look["stationary_support"].update(state="not_supported", eligible=False, reason=reason)
+            look["stationary_support"].update(
+                state="not_supported", eligible=False, captured_span_supported=False, reason=reason
+            )
             self._looks[-1]["stationary_support"] = deepcopy(look["stationary_support"])
         return look
 
@@ -350,6 +371,17 @@ class BallAtAddress:
                 )
             basis = "host_callback_monotonic_ns"
             self._stationary_callback_ns = current
+        sensor_present = frame_metadata is not None and "sensor_timestamp_ns" in frame_metadata
+        sensor = frame_metadata["sensor_timestamp_ns"] if sensor_present else None
+        if sensor_present:
+            if (
+                not isinstance(sensor, int)
+                or isinstance(sensor, bool)
+                or sensor <= 0
+                or (self._stationary_sensor_ns is not None and sensor <= self._stationary_sensor_ns)
+            ):
+                return self._unsupported_stationary("sensor timestamp must be valid and advancing")
+            self._stationary_sensor_ns = sensor
         self._stationary_frame_id, self._stationary_observed_at = frame_id, observed
         candidate = found.get("in_box")
         if failure is not None or found.get("ambiguous") or candidate is None:
@@ -365,6 +397,7 @@ class BallAtAddress:
             self._stationary_anchor is None
             or basis != self._stationary_basis
             or image_context != self._stationary_context
+            or sensor_present != self._stationary_sensor_present
             or not _same_ball(self._stationary_anchor, candidate)
         ):
             self._stationary_anchor = candidate
@@ -372,9 +405,12 @@ class BallAtAddress:
             self._stationary_start = current
             self._stationary_basis = basis
             self._stationary_context = image_context
+            self._stationary_sensor_start = sensor
+            self._stationary_sensor_present = sensor_present
         else:
             self._stationary_count += 1
         self._stationary_end = current
+        self._stationary_sensor_end = sensor
         span = (current - self._stationary_start) / (
             1e9 if basis == "host_callback_monotonic_ns" else 1
         )
