@@ -261,7 +261,7 @@ class InspectionCamera:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def finish(self, *, radar_stopped=True):
+    def finish(self, *, radar_stopped=True, observer_provenance=None):
         """Persist stopped raw pixels and at most three unique diagnostic analyses."""
         if self.stopped_ns is None:
             raise RuntimeError("stop camera before finishing inspection evidence")
@@ -314,6 +314,16 @@ class InspectionCamera:
             "archive": None,
         }
         saved = 0
+        if observer_provenance is not None:
+            summary["observer_provenance"] = deepcopy(observer_provenance)
+            lock_ns = observer_provenance.get("original_host_lock_monotonic_ns")
+            if not isinstance(lock_ns, int) or isinstance(lock_ns, bool) or lock_ns <= 0:
+                lock_ns = None
+            for row in summary["frames"]:
+                host = row["host_callback_monotonic_ns"]
+                row["host_callback_delivery_relative_to_original_host_lock"] = (
+                    "unknown" if lock_ns is None else "before" if host < lock_ns else "at_or_after"
+                )
         archive_bytes = io.BytesIO()
         try:
             self.folder.mkdir(parents=True, exist_ok=False)
