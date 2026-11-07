@@ -16,6 +16,25 @@ import ball_lock_inspection as inspection
 BUILD = "a" * 64
 
 
+@pytest.fixture(autouse=True)
+def fake_inspection_camera(monkeypatch):
+    """Radar lifecycle regressions must never try to open a physical camera."""
+    import inspection_camera
+
+    helper = inspection_camera.InspectionCamera
+
+    def factory(*args):
+        camera = SimpleNamespace(
+            start=lambda: None,
+            stop=lambda: None,
+            recent_frames=lambda *_args, **_kwargs: [],
+            _ring=SimpleNamespace(latest_frame=None),
+        )
+        return helper(*args, camera_factory=lambda: camera)
+
+    monkeypatch.setattr(inspection_camera, "InspectionCamera", factory)
+
+
 def packet(calls=0, bins=1):
     counts = [calls] if calls < 24 else [24, calls % 24]
     retained = sum(counts)

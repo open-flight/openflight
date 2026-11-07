@@ -1,7 +1,8 @@
 Ball-lock inspection (explicit CLI or touchscreen opt-in)
 
 The tester_sync_session.py --inspect-ball-lock selection is an explicit stopped
-inspection. It never prepares camera/OPS, arms a trigger, or requests a swing.
+inspection. It starts an attempt-owned diagnostic camera before radar learning,
+never prepares OPS, arms a trigger, or requests a swing.
 Normal capture and native fusion retain their existing shot path. Do not swing
 during an inspection.
 
@@ -17,7 +18,7 @@ For the first empty/still control, leave the lane empty throughout and stay
 still. Do not add a ball merely because background learning has finished.
 A later deliberate placement check may add a ball after learning finishes;
 the software does not verify the physical condition of either check. The first
-reported lock stops the radar before any OPS/camera preparation. Timeout and
+reported lock stops the radar, then the camera, before visual analysis. Timeout and
 Stop retain available evidence. A saved trace is not verified ball presence or
 a correction to false locks. No RESET is needed between inspections while the
 same loaded session stays open. Explicit Next/Retry requires the existing
@@ -43,7 +44,7 @@ When an independently authorized execution adds --execute --output NEW_FOLDER,
 the existing SessionFiles switch/reset/Next controls and open_runtime UART owner
 are used. Each finite RF attempt learns background and stops immediately when
 the existing wait_ball callback first observes state=locked (including reason=gone),
-before further status commands or companion preparation. This is a host
+before further status commands or shot preparation. This is a host
 observation, not proof that the detector's first acquisition was retained.
 Faulty/inactive stats rejected before that callback remain in the journal and
 cannot produce a first-observed-lock claim. Timeout or operator Stop also
@@ -59,6 +60,18 @@ owner/package identity/errors), decoded.json (strict raw float32 words) and
 coverage.json. Result status is diagnostic_saved_unqualified, never a captured
 shot; planned shot activity does not advance. Host receipt times are not sample
 or contact times. A failed stop or ambiguous exchange ends the session.
+
+The camera requests 640x400 at 300 fps, 300 us exposure and gain 4, with no
+automatic exposure or GPIO trigger. Delivered mode, exposure, gain and orientation
+come from each saved frame's metadata; missing metadata remains unavailable.
+camera-evidence/manifest.json binds raw PGM hashes, timing domains, observations
+and analysis to the attempt; camera-evidence/frames.zip contains the retained PGMs.
+Host-polled frames are a bounded suffix with separate baseline and first waiting
+frame pins, not continuous video or synchronized radar/camera acquisitions.
+At most three unique frames receive a full-frame pixel search after stopping.
+Pixel candidates remain unqualified, without confirmed physical ball identity or
+independent range. Camera failures retain radar evidence and remain explicit;
+camera cleanup failure prevents retry. Earlier attempts may have no camera record.
 
 Only source-derived canonical OFBLTR01 header/body + Done\nDone\nl3dump:/>
 framing is accepted. The 20-byte header is bounded before payload allocation;

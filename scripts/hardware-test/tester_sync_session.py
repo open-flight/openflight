@@ -844,7 +844,9 @@ def inspect_ball_lock(collector, files, folder):
                 finally:
                     camera.stop()
                     if camera.cleanup_failed:
-                        result["companion_error"] = "Inspection camera cleanup failed; retry is unsafe."
+                        result["companion_error"] = (
+                            "Inspection camera cleanup failed; retry is unsafe."
+                        )
                 files.publish(
                     "saving",
                     diagnostic=True,
@@ -870,9 +872,11 @@ def inspect_ball_lock(collector, files, folder):
                 )
             except Exception as error:  # pylint: disable=broad-exception-caught
                 result["camera_evidence"] = {
-                    "status": "unavailable", "frames_saved": 0,
+                    "status": "unavailable",
+                    "frames_saved": 0,
                     "reason": f"Camera evidence processing failed: {error!r}",
-                    "physical_ball_confirmed": False, "details": None,
+                    "physical_ball_confirmed": False,
+                    "details": None,
                     "cleanup_failed": camera.cleanup_failed,
                 }
             result["iwr_lifecycle"] = deepcopy(collector.state)

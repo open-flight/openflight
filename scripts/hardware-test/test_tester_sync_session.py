@@ -517,6 +517,9 @@ def test_inspection_labels_boot_wait_lock_save_and_repeated_same_owner_retry(tmp
 
     import ball_lock_inspection as inspection
     import tester_sync_session as session
+    from test_ball_lock_inspection import fake_inspection_camera
+
+    fake_inspection_camera.__wrapped__(monkeypatch)
 
     monkeypatch.syspath_prepend(str(Path(__file__).parents[2]))
     from tests.test_internal_sync_pause import parser
