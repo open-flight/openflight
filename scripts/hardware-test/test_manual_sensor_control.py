@@ -155,6 +155,26 @@ def test_session_wait_accepts_manual_only_at_normal_stopped_next(tmp_path, monke
     assert files.wait("next") == "manual"
 
 
+def test_competing_ops_owner_refuses_before_rf_or_camera_construction(tmp_path, monkeypatch):
+    import manual_sensor_control as manual
+
+    collector = Collector([])
+    files = SessionFiles(tmp_path, cooperative=True)
+
+    def refuse():
+        raise RuntimeError("OPS UART already owned")
+
+    monkeypatch.setattr(manual, "require_unowned", refuse)
+    monkeypatch.setattr(
+        manual, "build_rig", lambda *_a: pytest.fail("camera/OPS construction entered")
+    )
+    result = manual_attempt(collector, files, tmp_path / "attempt-001")
+    assert result["status"] == "manual_control_failed"
+    assert collector.actions == [] and collector.port.writes == []
+    assert result["iwr_used"] is False
+    assert "OPS UART already owned" in result["errors"][0]["error"]
+
+
 @pytest.mark.parametrize("interruption", ["stop", "end", "signal", "keyboard"])
 def test_manual_interruptions_close_owned_sensors_and_preserve_termination(tmp_path, interruption):
     from tester_sync_session import AttemptStopped, SessionEnded

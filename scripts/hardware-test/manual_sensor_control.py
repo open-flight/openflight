@@ -5,7 +5,7 @@ import hashlib
 import json
 import time
 
-from ops_camera_control import build_rig, run_control
+from ops_camera_control import build_rig, require_unowned, run_control
 from ops_serial_journal import SerialJournal
 
 from openflight.iwr6843.driver import IWR6843Radar
@@ -29,7 +29,7 @@ def manual_attempt(collector, files, folder, *, rig=None, sleep=time.sleep):
         "pause_requested": False,
     }
     row_start, notice_start = len(collector.rows), len(collector.notice_rows)
-    control, interruption = None, None
+    control, interruption, began = None, None, False
 
     def collect_iwr():
         files.cancelled()
@@ -82,10 +82,13 @@ def manual_attempt(collector, files, folder, *, rig=None, sleep=time.sleep):
 
     try:
         files.cancelled()
+        if rig is None:
+            require_unowned()
         files.publish(
             "manual_capture",
             message="Preparing manual room snapshots; no native detector test or strike.",
         )
+        began = True
         collector.begin()
         result["iwr_used"] = True
         state = collector.snapshot()
@@ -119,7 +122,8 @@ def manual_attempt(collector, files, folder, *, rig=None, sleep=time.sleep):
         boundary = collector.command_boundary
         collector.command_boundary = None
         try:
-            collector.finish()
+            if began:
+                collector.finish()
             result["iwr_lifecycle"] = dict(collector.state)
             if collector.failed or (
                 collector.state["rf_start_attempted"] and not collector.state["stop_verified"]
