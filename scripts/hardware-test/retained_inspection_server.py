@@ -171,6 +171,14 @@ def create_app(*, owner, controller, guard, source_session_dir, output_dir, scre
                     attempt["retained_camera"] = result
         return jsonify(state)
 
+    @app.get(API + "/camera-preview.png")
+    def camera_preview():
+        preview = controller.preview()
+        if preview is None:
+            abort(404)
+        png, _metadata = preview
+        return app.response_class(png, mimetype="image/png")
+
     @app.post(API + "/command")
     def command():
         origin = request.headers.get("Origin")

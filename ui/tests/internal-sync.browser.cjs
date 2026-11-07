@@ -22,7 +22,7 @@ after(async () => { await browser.close(); await new Promise(resolve => server.c
 async function fixture(viewport = { width: 800, height: 400 }, initial = {}) {
   const context = await browser.newContext({ viewport, hasTouch: true });
   const page = await context.newPage();
-  const errors = [], commands = [], files = [];
+  const errors = [], commands = [], files = [], previewRequests=[];
   currentDownloads = files;
   page.on('pageerror', error => errors.push(String(error)));
   const mock = {
@@ -33,6 +33,7 @@ async function fixture(viewport = { width: 800, height: 400 }, initial = {}) {
     const url = new URL(route.request().url());
     assert.equal(url.origin, origin);
     if (url.pathname === '/internal-sync.html') return route.fulfill({ contentType: 'text/html', body: html });
+    if (url.pathname === '/api/tester/internal-sync/camera-preview.png') {previewRequests.push(url.pathname);return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});}
     if (url.pathname.includes('/file/')||url.pathname.includes('/observer-file/')) { files.push(url.pathname); return route.fulfill({ contentType: 'application/json', body: '{}' }); }
     if (route.request().method() === 'POST') {
       const payload = route.request().postDataJSON();
@@ -66,7 +67,7 @@ async function fixture(viewport = { width: 800, height: 400 }, initial = {}) {
     await page.evaluate(() => refresh());
     await page.waitForFunction(() => document.querySelector('#phase').textContent !== 'Loading status…');
   }
-  return { context, page, mock, commands, files, errors, phase };
+  return { context, page, mock, commands, files, errors, phase, previewRequests };
 }
 
 function saved(index, status = 'captured_unqualified') {
@@ -80,6 +81,48 @@ function healthyIwr() {
 const inspectionArtifacts = ['RESULT.json', 'iwr-exchanges.json', 'ball-evidence/reply.bin', 'ball-evidence/exchange.json', 'ball-evidence/decoded.json', 'ball-evidence/coverage.json'];
 function inspected(index, extra = {}) {
   return { name: `attempt-${String(index).padStart(3, '0')}`, diagnostic: true, status: 'diagnostic_saved_unqualified', outcome: 'host_observed_lock', artifacts: inspectionArtifacts, ...extra };
+}
+
+for(const [width,height] of [[1024,600],[800,480],[800,400]]){
+ test(`stationary camera preview visibility and collapsed refresh at ${width}x${height}`,async()=>{
+  const f=await fixture({width,height});
+  try{
+   await f.page.evaluate(()=>{window.previewClock=0;performance.now=()=>window.previewClock;});
+   const camera={state:'ready',next_ready:false,settings:{fps:30,exposure_us:10000,gain:4,stationary_inspection:true},preview:{frame_id:'frame-1',host_callback_monotonic_ns:100,exposure_us:9998,analogue_gain:4,p01:4,p50:6,p99:9,status:'too_dark',qualification:'operational_image_visibility_only'}};
+   await f.phase('next',{mode:'ball_lock_inspection',diagnostic:true,retained_camera:camera,job:{...f.mock.state.job,timeout_s:null}});
+   assert.equal(await f.page.locator('#camera-view').getAttribute('open'),null);
+   assert.deepEqual(f.previewRequests,[]);
+   assert.match(await f.page.locator('#instruction').innerText(),/Camera too dark.*do not swing/);
+   assert.match(await f.page.locator('#message').innerText(),/Improve room lighting/);
+   assert.equal(await f.page.locator('#confirm').isDisabled(),true);
+   for(const id of ['stop','end']){const button=f.page.locator('#'+id),box=await button.boundingBox();assert.equal(await button.isEnabled(),true);assert.ok(box.y+box.height<=height,`${id} visible with dark camera`);}
+   const details=f.page.locator('#camera-view');await details.locator('summary').tap();
+   await f.page.waitForFunction(()=>document.querySelector('#camera-preview-image').naturalWidth===1);
+   assert.equal(f.previewRequests.length,1);
+   assert.match(await f.page.locator('#camera-preview-settings').innerText(),/30 fps requested, 10 ms requested exposure; actual 9.998 ms, gain 4/);
+   assert.match(await details.innerText(),/Unmodified grayscale.*operational check only; ball presence.*unverified/);
+   assert.equal(await f.page.locator('#camera-preview-image').evaluate(image=>getComputedStyle(image).filter),'none');
+   await f.page.evaluate(()=>{window.previewClock=500;});
+   await f.phase('next',{retained_camera:{...camera,preview:{...camera.preview,frame_id:'frame-2'}}});assert.equal(f.previewRequests.length,1);
+   await f.page.evaluate(()=>{window.previewClock=1000;render();});
+   await f.page.waitForFunction(()=>document.querySelector('#camera-preview-image').src.includes('frame-2'));
+   assert.equal(f.previewRequests.length,2);
+   await f.page.evaluate(()=>{window.previewClock=1500;render();render();});assert.equal(f.previewRequests.length,2);
+   await f.page.evaluate(()=>{window.previewClock=2000;});
+   await f.phase('next',{retained_camera:{...camera,preview:{...camera.preview,frame_id:'frame-2',host_callback_monotonic_ns:200}}});
+   await f.page.waitForFunction(()=>document.querySelector('#camera-preview-image').src.includes('received=200'));assert.equal(f.previewRequests.length,3);
+   await f.phase('next',{retained_camera:{...camera,preview:{...camera.preview,status:'saturated'}}});
+   assert.match(await f.page.locator('#instruction').innerText(),/Camera saturated/);
+   assert.match(await f.page.locator('#message').innerText(),/Reduce glare or room lighting/);
+   await details.locator('summary').tap();
+   await f.page.evaluate(()=>{window.previewClock=3000;});
+   await f.phase('paused',{retry_available:true,retained_camera:{...camera,preview:{...camera.preview,frame_id:'frame-3'}}});
+   assert.equal(f.previewRequests.length,3);assert.equal(await f.page.locator('#retry').isDisabled(),true);
+   await f.phase('paused',{retained_camera:{...camera,next_ready:true,preview:{...camera.preview,frame_id:'frame-4',status:'visible',p50:90,p99:150}}});
+   assert.equal(await f.page.locator('#retry').isEnabled(),true);
+   assert.deepEqual(f.commands,[]);assert.deepEqual(f.errors,[]);
+  }finally{await f.context.close();}
+ });
 }
 
 for (const [width, height] of [[1024, 600], [800, 480], [800, 400]]) {

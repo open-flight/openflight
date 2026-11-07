@@ -33,6 +33,7 @@ main{padding:.65rem 1rem}h1{font-size:1.25rem;margin:0}section{margin:.65rem 0;p
 <p id="session-note" class="muted">Keep power and USB connected. Do not press RESET while waiting for current status.</p>
 <p id="error" role="alert"></p>
 </section>
+<section id="camera-preview-section" hidden><details id="camera-view"><summary>Camera view</summary><p id="camera-preview-settings" class="muted"></p><p id="camera-preview-status"></p><img id="camera-preview-image" alt="Last received unmodified grayscale inspection camera frame" style="max-width:100%;height:auto" hidden><p>Use this to check the intended ball position is in view. Remove the ball before Prepare; add it only when Place the ball appears.</p><p class="muted">Last received frame. Unmodified grayscale image. Visibility is an operational check only; ball presence and physical timing remain unverified.</p></details></section>
 <section><div id="capture-plan" hidden><h2>Three planned activities</h2><ol><li>Dry swing: place the ball when asked, swing past it; the ball stays put.</li><li>One real strike.</li><li>One more real strike, then pause for review.</li></ol><p>These slots describe the plan, not verified labels of what happened. Wait for <strong>Armed</strong> before each single swing. Partial files are retained; a dry-swing timeout can be useful evidence.</p></div><div id="inspection-plan" hidden><h2>Ball-lock inspection — do not swing</h2><p>Start with an empty lane and stay still. Camera evidence collection starts before background learning; the first reported lock stops the radar before image analysis. OPS is not prepared. Timeout or Stop retains available evidence. For a later deliberate placement check, add a ball only after background learning finishes. The software does not verify whether the lane was empty or a ball was placed. This records a detector trace, not independently verified ball presence or a false-lock correction. No shot metrics are produced.</p></div><p class="notice">Timing experiment: physical sub-ms synchronization, impact timing and metric accuracy are not validated. Saved files do not prove the sensors captured the same event. No shot metrics are published to the kiosk.</p><details><summary>Capture settings and navigation</summary><p id="setup" class="muted"></p><a href="/">Return to Tester</a></details></section>
 <section id="restore" hidden><h2>Restore normal IWR boot</h2><p id="restore-message"></p><p>Keep the original saved firmware. The experiment used RAM only.</p><button id="restored" type="button">Normal switches restored; IWR USB reconnected</button></section>
 <section><h2>Sensor status</h2><div id="sensors">No live IWR state yet.</div><details><summary>Recorded state</summary><pre id="raw"></pre></details></section>
@@ -41,6 +42,7 @@ main{padding:.65rem 1rem}h1{font-size:1.25rem;margin:0}section{margin:.65rem 0;p
 <script>
 let state={}, busy=false, attemptsKey='', lastStatus=0, connected=false, refreshing=false, pending=null, pendingCommand=null, interruptionRefused=false, statusError='', commandError='';
 let commandSequence=0;
+let lastPreviewRequest=-Infinity,lastPreviewFrame=null;
 const byId=id=>document.getElementById(id);
 const phases={idle:'Ready',starting:'Preparing session',resuming:'Checking loaded runtime',switches:'Set RAM boot switches',reset:'Press IWR RESET',loading:'Loading temporary firmware',next:'Prepare next attempt',preparing_attempt:'Preparing attempt',learning_background:'Learning the empty hitting area',place_ball:'Place the ball',preparing_sensors:'Preparing OPS and camera',armed:'Armed — IWR candidate only',candidate_lost:'IWR candidate lost',pausing:'Stopping attempt',stopping:'Stopping attempt',paused:'Attempt paused',ending:'Ending session',saving:'Saving captures',stopped:'Stopped',failed:'Session stopped with an error',finished:'Finished'};
 const controls={switches:['switches_set','Switches set; RESET not pressed'],reset:['reset_pressed','RESET pressed; waited at least one second'],next:['next','Prepare next attempt']};
@@ -112,12 +114,26 @@ function guide(phase){
 }
 function link(label,name){const a=document.createElement('a');a.textContent=label;a.href='/api/tester/internal-sync/file/'+encodeURIComponent(state.session_id)+'/'+name.split('/').map(encodeURIComponent).join('/');a.download=name.split('/').at(-1);return a;}
 function observerLink(label,name){const a=link(label,name);a.href=a.href.replace('/internal-sync/file/','/internal-sync/observer-file/');return a;}
+function visibilityMessage(){return {too_dark:'Camera too dark. Improve room lighting and wait for a visible preview.',saturated:'Camera saturated. Reduce glare or room lighting and wait for a visible preview.'}[state.retained_camera?.preview?.status]||'';}
 function companionMessage(){
  const camera=state.retained_camera;if(!camera)return '';
+ if(visibilityMessage())return visibilityMessage();
  if(camera.next_ready===true)return 'Camera ready. Prepare starts only when you choose it.';
  if(['failed','closed'].includes(camera.state))return 'Camera unavailable. Use Stop or End; preserve partial evidence.';
  if(['observing','saving'].includes(camera.state))return 'Camera '+(camera.state==='saving'?'saving evidence.':'observing this inspection.');
  return 'Camera preparing — wait. Stop and End remain available.';
+}
+function updateCameraPreview(fresh){
+ const camera=state.retained_camera,details=byId('camera-view'),image=byId('camera-preview-image'),preview=camera?.preview,settings=camera?.settings;
+ byId('camera-preview-section').hidden=!camera;
+ byId('camera-preview-settings').textContent=settings?'Static inspection: '+settings.fps+' fps requested, '+settings.exposure_us/1000+' ms requested exposure; '+(preview?'actual '+preview.exposure_us/1000+' ms, gain '+preview.analogue_gain+'.':'waiting for actual settings.'):'Static inspection settings unavailable.';
+ byId('camera-preview-status').textContent=!fresh?'Preview paused while session status is unavailable.':visibilityMessage()||(preview?'Image visibility check: '+preview.status+'. Ball presence remains unverified.':'Waiting for a camera preview.');
+ if(!details.open||!fresh||!preview?.frame_id){image.hidden=true;return;}
+ const previewKey=preview.frame_id+':'+preview.host_callback_monotonic_ns;
+ if(lastPreviewFrame===previewKey){image.hidden=!(image.complete&&image.naturalWidth>0);return;}
+ if(performance.now()-lastPreviewRequest<1000)return;
+ lastPreviewRequest=performance.now();lastPreviewFrame=previewKey;image.hidden=true;
+ image.src='/api/tester/internal-sync/camera-preview.png?frame='+encodeURIComponent(preview.frame_id)+'&received='+encodeURIComponent(preview.host_callback_monotonic_ns);
 }
 function render(){
  if(pending&&pending!==stateKey()&&(!['stop','end'].includes(pendingCommand)||terminal.includes(state.phase)||pendingCommand==='stop'&&state.phase==='paused'||JSON.parse(pending)[0]!==state.session_id)){pending=null;pendingCommand=null;interruptionRefused=false;commandError='';}
@@ -129,7 +145,8 @@ function render(){
  const outcome=inspectionOutcome(phase,fresh);byId('inspection-outcome').hidden=!outcome;byId('inspection-outcome').textContent=outcome;
  const lastInspection=latestInspection();byId('inspection-camera').hidden=!diagnostic;byId('inspection-camera').textContent=lastInspection?'Last inspection camera ('+lastInspection.name+'): '+cameraEvidence(lastInspection)+'.':'Camera evidence not available.';
  if(state.retained_camera)byId('inspection-camera').textContent=companionMessage();
- if(state.retained_camera&&['next','paused'].includes(phase)&&state.retained_camera.next_ready!==true&&fresh){const failed=['failed','closed'].includes(state.retained_camera.state);byId('instruction').textContent=(failed?'Camera unavailable':'Camera preparing')+' — do not swing.';byId('message').textContent=failed?'Camera unavailable. Preserve partial evidence; use Stop or End.':'Keep the lane empty and stay still. Wait for camera readiness; Stop and End remain available.';}
+ if(state.retained_camera&&['next','paused'].includes(phase)&&state.retained_camera.next_ready!==true&&fresh){const failed=['failed','closed'].includes(state.retained_camera.state),visibility=visibilityMessage();byId('instruction').textContent=(visibility?state.retained_camera.preview.status==='too_dark'?'Camera too dark':'Camera saturated':failed?'Camera unavailable':'Camera preparing')+' — do not swing.';byId('message').textContent=visibility?visibility+' Stop and End remain available.':failed?'Camera unavailable. Preserve partial evidence; use Stop or End.':'Keep the lane empty and stay still. Wait for camera readiness; Stop and End remain available.';}
+ updateCameraPreview(fresh);
  byId('heading').textContent=!lastStatus?'Internal-trigger experiments':diagnostic?'Ball-lock inspection':'First trigger test';
  byId('capture-plan').hidden=diagnostic||!lastStatus;byId('inspection-plan').hidden=!diagnostic;byId('saved-note').hidden=!lastStatus;
  byId('progress').textContent=!lastStatus?'Waiting for session status':'Session '+(state.session_id?state.session_id.slice(0,8):'not loaded')+' · '+(state.attempts||[]).length+' saved'+(diagnostic?' · Detector evidence only':' · '+(plannedIndex()<=3?'Planned slot '+plannedIndex()+' of 3':'Review pause'));
@@ -198,6 +215,9 @@ byId('stop').onclick=()=>post('command',{command:'stop',phase_token:state.phase_
 byId('retry').onclick=()=>post('command',{command:'retry',phase_token:state.phase_token});
 byId('end').onclick=()=>post('command',{command:'end',phase_token:state.phase_token});
 byId('restored').onclick=()=>post('command',{command:'restored',phase_token:state.phase_token});
+byId('camera-view').ontoggle=()=>{lastPreviewFrame=null;if(!byId('camera-view').open)byId('camera-preview-image').removeAttribute('src');updateCameraPreview(connected&&Date.now()-lastStatus<4000);};
+byId('camera-preview-image').onload=()=>{byId('camera-preview-image').hidden=!byId('camera-view').open||!connected||Date.now()-lastStatus>=4000;};
+byId('camera-preview-image').onerror=()=>{byId('camera-preview-image').hidden=true;byId('camera-preview-status').textContent='Preview unavailable; wait for a fresh image.';lastPreviewFrame=null;};
 let drag=null,suppressClick=false;
 const main=document.querySelector('main');
 main.addEventListener('dragstart',event=>event.preventDefault());

@@ -53,9 +53,13 @@ class FakeController:
         self.reservations = []
         self.notes = []
         self.on_reserve = lambda: None
+        self.cached_preview = None
 
     def snapshot(self):
         return copy.deepcopy(self.view)
+
+    def preview(self):
+        return self.cached_preview
 
     def reserve_next(self, session_id, phase_token, *, command):
         self.reservations.append((session_id, phase_token, command))
@@ -123,6 +127,40 @@ def test_get_enrichment_binds_exact_original_identity_and_never_commands(rig):
         assert "retained_camera" not in client.get(API).json["attempts"][0]
     assert original["attempts"][0].get("retained_camera") is None
     assert owner.commands == camera.reservations == camera.notes == []
+
+
+def test_cached_preview_get_is_png_no_store_and_does_not_contact_owner(rig, monkeypatch):
+    app, owner, camera, _, _ = rig
+    monkeypatch.setattr(owner, "status", lambda: pytest.fail("preview contacted original owner"))
+    with app.test_client() as client:
+        assert client.get(API + "/camera-preview.png").status_code == 404
+        png = b"\x89PNG\r\n\x1a\nunchanged-cached-preview"
+        metadata = {"frame_id": "frame-1", "status": "too_dark", "p99": 9}
+        camera.cached_preview = (png, metadata)
+        for _ in range(3):
+            response = client.get(API + "/camera-preview.png?frame=frame-1")
+            assert response.status_code == 200
+            assert response.data == png
+            assert response.mimetype == "image/png"
+            assert response.headers["Cache-Control"] == "no-store"
+        assert client.post(API + "/camera-preview.png").status_code == 405
+        assert camera.cached_preview == (png, metadata)
+    assert owner.commands == camera.reservations == camera.notes == []
+
+
+@pytest.mark.parametrize("visibility", ["too_dark", "saturated"])
+def test_bad_visibility_keeps_stop_end_available_and_blocks_prepare(rig, visibility):
+    app, owner, camera, _, _ = rig
+    camera.view.update(next_ready=False, preview={"status": visibility})
+    with app.test_client() as client:
+        assert post(client).status_code == 409
+        assert post(client, "stop").status_code == 200
+        assert post(client, "end").status_code == 200
+        owner.state.update(phase="paused", retry_available=True)
+        assert post(client, "retry").status_code == 409
+        camera.view.update(next_ready=True, preview={"status": "visible"})
+        assert post(client, "retry").status_code == 200
+    assert [command["command"] for command in owner.commands] == ["stop", "end", "retry"]
 
 
 @pytest.mark.parametrize(
