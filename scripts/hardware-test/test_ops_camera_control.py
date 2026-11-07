@@ -424,3 +424,39 @@ def test_execute_checks_configuration_before_ownership_or_device_open(tmp_path, 
     result = json.loads((output / "RESULT.json").read_text())
     assert result["status"] == "refused"
     assert "FileNotFoundError" in result["error"]
+
+
+def test_request_waits_for_explicit_post_rearm_settle(tmp_path):
+    rig = FakeRig(tmp_path / "ops-camera")
+    elapsed = [0.0]
+    request = rig.request_software_control_capture
+
+    def settled_request():
+        assert elapsed[0] >= 0.35
+        return request()
+
+    rig.request_software_control_capture = settled_request
+    result = bench.run_control(
+        tmp_path,
+        rig,
+        now=lambda: elapsed[0],
+        sleep=lambda duration: elapsed.__setitem__(0, elapsed[0] + duration),
+    )
+    assert result["status"] == "complete"
+    assert result["ops_rearm_settle"]["requested_s"] == 0.35
+    assert result["ops_rearm_settle"]["completed_mono_s"] >= 0.35
+
+
+def test_timeout_without_response_file_reports_capture_outcome(rig):
+    evidence = OpsCaptureEvidence(
+        {"command_started_mono_ns": 200, "command_completed_mono_ns": 250, "error": None}
+    )
+    evidence.software_trigger_command = rig.radar.last_hardware_capture_evidence[
+        "software_trigger_command"
+    ]
+    rig.radar.last_hardware_capture_evidence = evidence.finish("timeout")
+    rig.native_capture = False
+    rig.ops_capture_origin = None
+    (rig.folder / "ops-response.raw").unlink()
+    with pytest.raises(ValueError, match="timeout"):
+        bench.verify(rig.folder, rig)

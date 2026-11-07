@@ -31,6 +31,13 @@ def read_rows(folder, name):
 def verify(folder, rig):
     """Require original UART, a unique associated pulse, and the same saved camera event."""
     evidence = rig.radar.last_hardware_capture_evidence
+    outcome = evidence.get("outcome") if isinstance(evidence, dict) else None
+    if (
+        outcome != "capture"
+        or not rig.native_capture
+        or rig.ops_capture_origin != "software_control"
+    ):
+        raise ValueError(f"no accepted OPS software-control capture: outcome={outcome!r}")
     raw = base64.b64decode(evidence["raw_capture_base64"], validate=True)
     if raw != (folder / "ops-response.raw").read_bytes():
         raise ValueError("OPS response differs from original UART bytes")
@@ -216,6 +223,9 @@ def run_control(folder, rig, *, now=time.monotonic, sleep=time.sleep):
     }
     try:
         rig.prepare()
+        result["ops_rearm_settle"] = {"requested_s": 0.35, "started_mono_s": now()}
+        sleep(0.35)
+        result["ops_rearm_settle"]["completed_mono_s"] = now()
         result["camera_ready"] = wait_camera(rig.camera, warm=True, now=now, sleep=sleep)
         rig.start_wait()
         if not rig.request_software_control_capture():
