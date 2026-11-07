@@ -21,6 +21,12 @@ A ball outside the box, or none, is the shot's label (``outside_box``,
 ``not_seen``) and carries no range; nothing is filled in. A shot takes the last
 look before its trigger, and none older than ``MAX_LOOK_AGE_S``.
 
+``stationary_support`` separately records image-plane support against a fixed
+candidate anchor: three distinct frames spanning one second. Supplied host
+callback timestamps determine that span; ``time_basis`` identifies the clock.
+This operational evidence leaves physical ball identity and radar association
+unqualified and preserves the existing state, range and shot-selection meanings.
+
 The look's search (``locate``) is pure numpy/scipy work. The kiosk runs it in a worker
 process (``LookWorker``): on a kiosk thread it held the interpreter lock against the
 camera's frame callback, and the frames the sensor took meanwhile were lost
@@ -47,6 +53,8 @@ SCHEMA = "openflight.ball_at_address.v1"
 SAME_SPOT_DIAMETERS = 0.5
 MAX_LOOK_AGE_S = 5.0
 IDENTITY_CONFIRM_LOOKS = 2
+STATIONARY_IMAGE_MIN_FRAMES = 3
+STATIONARY_IMAGE_MIN_SPAN_S = 1.0
 # the tuned detector's size limits (9-30 px at 640x400) are centred on the setup ball
 _TUNED_GEOMETRIC_MIDDLE_PX = math.sqrt(9.0 * 30.0)
 
@@ -233,6 +241,7 @@ class BallAtAddress:
         self._support = 0
         self._reacquiring = False
         self._last_frame_id = None
+        self._reset_stationary()
 
     def reconfigure(  # pylint: disable=too-many-arguments
         self, box_px, setup_ball, setup_range_m, range_prior, *, outline_px=None
@@ -262,7 +271,123 @@ class BallAtAddress:
             self._support = 0
             self._reacquiring = False
             self._last_frame_id = None
+            self._reset_stationary()
             self._generation += 1
+
+    def _reset_stationary(self) -> None:
+        self._stationary_anchor = None
+        self._stationary_count = 0
+        self._stationary_start = self._stationary_end = None
+        self._stationary_basis = None
+        self._stationary_context = None
+        self._stationary_frame_id = None
+        self._stationary_observed_at = None
+        self._stationary_callback_ns = None
+
+    def _stationary_result(self, reason=None, *, eligible=False) -> dict:
+        span = 0.0
+        if self._stationary_start is not None:
+            span = self._stationary_end - self._stationary_start
+            if self._stationary_basis == "host_callback_monotonic_ns":
+                span /= 1e9
+        return {
+            "state": "stationary_image_candidate"
+            if eligible
+            else "stabilizing"
+            if self._stationary_count
+            else "not_supported",
+            "eligible": eligible,
+            "unique_frames": self._stationary_count,
+            "span_s": span,
+            "anchor_px": list(self._stationary_anchor) if self._stationary_anchor else None,
+            "reason": reason,
+            "physical_ball_confirmed": False,
+            "qualification": "image_plane_only",
+            "time_basis": self._stationary_basis,
+        }
+
+    def _unsupported_stationary(self, reason) -> dict:
+        self._stationary_anchor = None
+        self._stationary_count = 0
+        self._stationary_start = self._stationary_end = None
+        self._stationary_basis = None
+        self._stationary_context = None
+        return self._stationary_result(reason)
+
+    def _repeated_look(self, reason) -> dict:
+        look = deepcopy(self._looks[-1])
+        if look["stationary_support"]["eligible"]:
+            look["stationary_support"].update(state="not_supported", eligible=False, reason=reason)
+            self._looks[-1]["stationary_support"] = deepcopy(look["stationary_support"])
+        return look
+
+    def _observe_stationary(
+        self, found, at, frame_id, frame_metadata, failure, image_context
+    ) -> dict:
+        observed = float(at)
+        if not math.isfinite(observed) or (
+            self._stationary_observed_at is not None and observed <= self._stationary_observed_at
+        ):
+            return self._unsupported_stationary("observation time must be finite and advancing")
+        if not isinstance(frame_id, int) or isinstance(frame_id, bool) or frame_id <= 0:
+            return self._unsupported_stationary("an advancing captured-frame identity is required")
+        if self._stationary_frame_id is not None and frame_id <= self._stationary_frame_id:
+            return self._unsupported_stationary("captured-frame identity did not advance")
+        basis, current = "observation_at", observed
+        if frame_metadata is not None and "host_timestamp_ns" in frame_metadata:
+            current = frame_metadata["host_timestamp_ns"]
+            if (
+                not isinstance(current, int)
+                or isinstance(current, bool)
+                or current <= 0
+                or (
+                    self._stationary_callback_ns is not None
+                    and current <= self._stationary_callback_ns
+                )
+            ):
+                return self._unsupported_stationary(
+                    "host callback timestamp must be valid and advancing"
+                )
+            basis = "host_callback_monotonic_ns"
+            self._stationary_callback_ns = current
+        self._stationary_frame_id, self._stationary_observed_at = frame_id, observed
+        candidate = found.get("in_box")
+        if failure is not None or found.get("ambiguous") or candidate is None:
+            return self._unsupported_stationary("no unambiguous current candidate in the image box")
+        candidate = tuple(float(value) for value in candidate)
+        if (
+            len(candidate) != 3
+            or not all(math.isfinite(value) for value in candidate)
+            or candidate[2] <= 0
+        ):
+            return self._unsupported_stationary("image candidate geometry is invalid")
+        if (
+            self._stationary_anchor is None
+            or basis != self._stationary_basis
+            or image_context != self._stationary_context
+            or not _same_ball(self._stationary_anchor, candidate)
+        ):
+            self._stationary_anchor = candidate
+            self._stationary_count = 1
+            self._stationary_start = current
+            self._stationary_basis = basis
+            self._stationary_context = image_context
+        else:
+            self._stationary_count += 1
+        self._stationary_end = current
+        span = (current - self._stationary_start) / (
+            1e9 if basis == "host_callback_monotonic_ns" else 1
+        )
+        eligible = (
+            self._stationary_count >= STATIONARY_IMAGE_MIN_FRAMES
+            and span >= STATIONARY_IMAGE_MIN_SPAN_S
+        )
+        return self._stationary_result(
+            None
+            if eligible
+            else "waiting for a fixed image candidate across three frames and one second",
+            eligible=eligible,
+        )
 
     def _pixel_scale(self) -> float | None:
         if not self.setup_ball:
@@ -320,7 +445,7 @@ class BallAtAddress:
                 and frame_id <= self._last_frame_id
                 and self._looks
             ):
-                return deepcopy(self._looks[-1])
+                return self._repeated_look("captured-frame identity did not advance")
             box, outline, scale = self.box, self.outline_px, self._pixel_scale()
             anchor = self._candidate
         search = locate or self._locate_here
@@ -337,13 +462,19 @@ class BallAtAddress:
                     "reason": "address configuration changed during the look",
                 }
             if self._looks and float(at) <= self._looks[-1]["observed_at"]:
-                return deepcopy(self._looks[-1])
-            look = self._keep_look(found, at, frame_id, frame_metadata, failure)
+                return self._repeated_look("observation time did not advance")
+            context = (
+                tuple(image.shape),
+                image.dtype.str,
+                (frame_metadata or {}).get("exposure_us"),
+                (frame_metadata or {}).get("analogue_gain"),
+            )
+            look = self._keep_look(found, at, frame_id, frame_metadata, failure, context)
         if failure is not None:
             raise failure
         return deepcopy(look)
 
-    def _keep_look(self, found, at, frame_id, frame_metadata, failure) -> dict:
+    def _keep_look(self, found, at, frame_id, frame_metadata, failure, image_context) -> dict:
         state, reason = "not_seen", "no ball in the box"
         center = diameter = range_m = source = None
         if failure is not None:
@@ -403,6 +534,9 @@ class BallAtAddress:
             "box_px": list(self.box),
             "outline_px": [list(point) for point in self.outline_px] if self.outline_px else None,
             "lens": self.lens,
+            "stationary_support": self._observe_stationary(
+                found, at, frame_id, frame_metadata, failure, image_context
+            ),
         }
         self._last_frame_id = frame_id
         self._looks = [*self._looks[-9:], look]
