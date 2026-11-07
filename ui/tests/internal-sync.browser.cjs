@@ -9,7 +9,7 @@ const html = fs.readFileSync(path.resolve(__dirname, '../public/internal-sync.ht
 let browser, server, origin, currentDownloads;
 before(async () => {
   server = http.createServer((request, response) => {
-    if (request.url.includes('/file/')) currentDownloads.push(request.url);
+    if (request.url.includes('/file/')||request.url.includes('/observer-file/')) currentDownloads.push(request.url);
     response.writeHead(200, { 'Content-Type': 'application/json' });
     response.end('{}');
   });
@@ -33,10 +33,11 @@ async function fixture(viewport = { width: 800, height: 400 }, initial = {}) {
     const url = new URL(route.request().url());
     assert.equal(url.origin, origin);
     if (url.pathname === '/internal-sync.html') return route.fulfill({ contentType: 'text/html', body: html });
-    if (url.pathname.includes('/file/')) { files.push(url.pathname); return route.fulfill({ contentType: 'application/json', body: '{}' }); }
+    if (url.pathname.includes('/file/')||url.pathname.includes('/observer-file/')) { files.push(url.pathname); return route.fulfill({ contentType: 'application/json', body: '{}' }); }
     if (route.request().method() === 'POST') {
       const payload = route.request().postDataJSON();
       commands.push(payload);
+      if(mock.commandGate&&['next','retry'].includes(payload.command))await mock.commandGate;
       if (url.pathname.endsWith('/start')) {
         if (mock.advance) mock.state = { ...mock.state, mode: payload.mode || 'capture', session_id: 'c'.repeat(32), phase: 'switches', phase_token: 'switches-start', job: { action: 'internal_sync', state: 'running', timeout_s: null }, start_available: false };
         if (mock.network === 'command-failure') return route.abort();
@@ -80,6 +81,69 @@ const inspectionArtifacts = ['RESULT.json', 'iwr-exchanges.json', 'ball-evidence
 function inspected(index, extra = {}) {
   return { name: `attempt-${String(index).padStart(3, '0')}`, diagnostic: true, status: 'diagnostic_saved_unqualified', outcome: 'host_observed_lock', artifacts: inspectionArtifacts, ...extra };
 }
+
+for (const [width, height] of [[1024, 600], [800, 480], [800, 400]]) {
+  test(`retained companion readiness, historical evidence and explicit Retry at ${width}x${height}`, async () => {
+    const f = await fixture({ width, height });
+    try {
+      const historical=inspected(4), camera={state:'starting',next_ready:false,results:[]};
+      await f.phase('next',{mode:'ball_lock_inspection',diagnostic:true,attempts:[historical],retained_camera:camera,job:{...f.mock.state.job,timeout_s:null}});
+      assert.match(await f.page.locator('#instruction').innerText(),/Camera preparing.*do not swing/);
+      assert.match(await f.page.locator('#message').innerText(),/lane empty.*Stop and End remain available/);
+      if(process.env.OPENFLIGHT_UI_EVIDENCE){fs.mkdirSync(process.env.OPENFLIGHT_UI_EVIDENCE,{recursive:true});await f.page.screenshot({path:path.join(process.env.OPENFLIGHT_UI_EVIDENCE,`retained-camera-preparing-${width}x${height}.png`)});}
+      assert.equal(await f.page.locator('#confirm').isDisabled(),true);
+      for(const id of ['stop','end']){
+        assert.equal(await f.page.locator('#'+id).isEnabled(),true);
+        const box=await f.page.locator('#'+id).boundingBox();
+        assert.ok(box.y>=0&&box.y+box.height<=height,`${id} visible while camera prepares`);
+      }
+      assert.match(await f.page.locator('.attempt').innerText(),/camera evidence not recorded/);
+      assert.match(await f.page.locator('#setup').textContent(),/external host polling.*not synchronized/);
+      await f.phase('next',{retained_camera:{...camera,state:'ready',next_ready:true}});
+      assert.equal(await f.page.locator('#confirm').isEnabled(),true);
+      assert.match(await f.page.locator('#inspection-camera').innerText(),/Camera ready/);
+      if(process.env.OPENFLIGHT_UI_EVIDENCE)await f.page.screenshot({path:path.join(process.env.OPENFLIGHT_UI_EVIDENCE,`retained-camera-ready-${width}x${height}.png`)});
+      assert.deepEqual(f.commands,[]);
+      const result={camera_evidence:{status:'saved_unqualified',frames_saved:3},manifest:'attempt-005/camera-evidence/manifest.json',archive:'attempt-005/camera-evidence/frames.zip'};
+      await f.phase('paused',{attempts:[historical,inspected(5,{retained_camera:result})],retry_available:true,retained_camera:{...camera,state:'saving',next_ready:false}});
+      assert.match(await f.page.locator('#inspection-camera').innerText(),/Camera saving/);
+      assert.equal(await f.page.locator('#retry').isDisabled(),true);
+      const row=f.page.locator('.attempt').nth(1);
+      assert.match(await row.innerText(),/3 raw frames saved.*ball unconfirmed/);
+      const download=f.page.waitForEvent('download');
+      await row.getByRole('link',{name:'Observer camera manifest',exact:true}).tap();
+      assert.equal((await download).suggestedFilename(),'manifest.json');
+      assert.match(f.files.at(-1),/\/observer-file\//);
+      await f.page.evaluate(()=>scrollTo(0,0));
+      await f.phase('paused',{retained_camera:{...camera,state:'failed',reason:'camera start failed'}});
+      assert.match(await f.page.locator('#inspection-camera').innerText(),/Camera unavailable.*Stop or End/);
+      assert.equal(await f.page.locator('#end').isEnabled(),true);
+      await f.phase('paused',{retained_camera:{...camera,state:'ready',next_ready:true}});
+      assert.equal(await f.page.locator('#retry').isEnabled(),true);
+      await f.page.locator('#retry').tap();
+      assert.deepEqual(f.commands.map(row=>row.command),['retry']);
+      assert.equal(await f.page.locator('#retry').isDisabled(),true);
+      assert.deepEqual(f.errors,[]);
+    } finally {await f.context.close();}
+  });
+}
+
+test('retained companion pending baseline leaves Stop accessible without repeating Prepare',async()=>{
+  const f=await fixture();let release;
+  try{
+    await f.phase('next',{mode:'ball_lock_inspection',diagnostic:true,retained_camera:{state:'ready',next_ready:true}});
+    f.mock.commandGate=new Promise(resolve=>{release=resolve;});
+    await f.page.locator('#confirm').tap();
+    await f.page.waitForFunction(()=>!document.querySelector('#stop').disabled);
+    assert.equal(await f.page.locator('#confirm').isDisabled(),true);
+    await f.page.locator('#stop').tap();
+    await f.page.waitForFunction(()=>document.querySelector('#instruction').textContent.includes('stopping'));
+    assert.deepEqual(f.commands.map(row=>row.command),['next','stop']);
+    release();await f.page.waitForTimeout(100);
+    assert.deepEqual(f.commands.map(row=>row.command),['next','stop']);
+    assert.deepEqual(f.errors,[]);
+  }finally{if(release)release();await f.context.close();}
+});
 
 for (const [width, height] of [[1024, 600], [800, 480], [800, 400]]) {
   test(`inspection camera evidence stays historical and unqualified at ${width}x${height}`, async () => {

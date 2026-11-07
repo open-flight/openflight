@@ -40,6 +40,7 @@ main{padding:.65rem 1rem}h1{font-size:1.25rem;margin:0}section{margin:.65rem 0;p
 </main>
 <script>
 let state={}, busy=false, attemptsKey='', lastStatus=0, connected=false, refreshing=false, pending=null, pendingCommand=null, interruptionRefused=false, statusError='', commandError='';
+let commandSequence=0;
 const byId=id=>document.getElementById(id);
 const phases={idle:'Ready',starting:'Preparing session',resuming:'Checking loaded runtime',switches:'Set RAM boot switches',reset:'Press IWR RESET',loading:'Loading temporary firmware',next:'Prepare next attempt',preparing_attempt:'Preparing attempt',learning_background:'Learning the empty hitting area',place_ball:'Place the ball',preparing_sensors:'Preparing OPS and camera',armed:'Armed — IWR candidate only',candidate_lost:'IWR candidate lost',pausing:'Stopping attempt',stopping:'Stopping attempt',paused:'Attempt paused',ending:'Ending session',saving:'Saving captures',stopped:'Stopped',failed:'Session stopped with an error',finished:'Finished'};
 const controls={switches:['switches_set','Switches set; RESET not pressed'],reset:['reset_pressed','RESET pressed; waited at least one second'],next:['next','Prepare next attempt']};
@@ -57,7 +58,7 @@ function plannedIndex(){return Number.isInteger(state.planned_activity_index)&&s
 function reviewPaused(){if(inspection())return false;const done=completedAttempts();return done.length>=3||done.some((item,index)=>(item.planned_activity_index||index+1)>1&&(item.status!=='captured_unqualified'||item.error));}
 function latestInspection(){return inspection()?(state.attempts||[]).at(-1):null;}
 function cameraEvidence(item){
- const camera=item.camera_evidence;if(!camera)return 'camera evidence not recorded';
+ const camera=item.retained_camera?.camera_evidence||item.camera_evidence;if(!camera)return 'camera evidence not recorded';
  const count=Number.isInteger(camera.frames_saved)&&camera.frames_saved>=0?camera.frames_saved:null;
  const frames=count===null?'frame count not reported':count+' raw frame'+(count===1?'':'s')+' saved';
  if(camera.status==='saved_unqualified'&&count>0)return frames+' · ball unconfirmed';
@@ -110,6 +111,14 @@ function guide(phase){
  return [phases[phase]||phase,state.message||'Use only the reviewed session setup.'];
 }
 function link(label,name){const a=document.createElement('a');a.textContent=label;a.href='/api/tester/internal-sync/file/'+encodeURIComponent(state.session_id)+'/'+name.split('/').map(encodeURIComponent).join('/');a.download=name.split('/').at(-1);return a;}
+function observerLink(label,name){const a=link(label,name);a.href=a.href.replace('/internal-sync/file/','/internal-sync/observer-file/');return a;}
+function companionMessage(){
+ const camera=state.retained_camera;if(!camera)return '';
+ if(camera.next_ready===true)return 'Camera ready. Prepare starts only when you choose it.';
+ if(['failed','closed'].includes(camera.state))return 'Camera unavailable. Use Stop or End; preserve partial evidence.';
+ if(['observing','saving'].includes(camera.state))return 'Camera '+(camera.state==='saving'?'saving evidence.':'observing this inspection.');
+ return 'Camera preparing — wait. Stop and End remain available.';
+}
 function render(){
  if(pending&&pending!==stateKey()&&(!['stop','end'].includes(pendingCommand)||terminal.includes(state.phase)||pendingCommand==='stop'&&state.phase==='paused'||JSON.parse(pending)[0]!==state.session_id)){pending=null;pendingCommand=null;interruptionRefused=false;commandError='';}
  const phase=phaseNow(),action=controls[phase],fresh=connected&&Date.now()-lastStatus<4000,end=deadline(),expired=end!==null&&Date.now()>=end,diagnostic=inspection(),canStart=state.start_available===true||(!state.session_id&&phase==='idle'&&state.start_available!==false),showStart=terminal.includes(phase)&&!ownerLive();
@@ -119,6 +128,8 @@ function render(){
  byId('message').textContent=!fresh?'Do not swing or repeat Prepare. Keep files and power; wait for fresh session status.':expired&&!terminal.includes(phase)?'No further attempts. Preserve files and wait for stopped status; restart needs physical switch/RESET access.':message;
  const outcome=inspectionOutcome(phase,fresh);byId('inspection-outcome').hidden=!outcome;byId('inspection-outcome').textContent=outcome;
  const lastInspection=latestInspection();byId('inspection-camera').hidden=!diagnostic;byId('inspection-camera').textContent=lastInspection?'Last inspection camera ('+lastInspection.name+'): '+cameraEvidence(lastInspection)+'.':'Camera evidence not available.';
+ if(state.retained_camera)byId('inspection-camera').textContent=companionMessage();
+ if(state.retained_camera&&['next','paused'].includes(phase)&&state.retained_camera.next_ready!==true&&fresh){const failed=['failed','closed'].includes(state.retained_camera.state);byId('instruction').textContent=(failed?'Camera unavailable':'Camera preparing')+' — do not swing.';byId('message').textContent=failed?'Camera unavailable. Preserve partial evidence; use Stop or End.':'Keep the lane empty and stay still. Wait for camera readiness; Stop and End remain available.';}
  byId('heading').textContent=!lastStatus?'Internal-trigger experiments':diagnostic?'Ball-lock inspection':'First trigger test';
  byId('capture-plan').hidden=diagnostic||!lastStatus;byId('inspection-plan').hidden=!diagnostic;byId('saved-note').hidden=!lastStatus;
  byId('progress').textContent=!lastStatus?'Waiting for session status':'Session '+(state.session_id?state.session_id.slice(0,8):'not loaded')+' · '+(state.attempts||[]).length+' saved'+(diagnostic?' · Detector evidence only':' · '+(plannedIndex()<=3?'Planned slot '+plannedIndex()+' of 3':'Review pause'));
@@ -126,6 +137,7 @@ function render(){
  byId('error').textContent=commandError||statusError;
  byId('deadline').textContent=timeoutSeconds()===null?'No overall session expiry. Each attempt still has finite capture limits; manual Stop is available while running.':end===null?'Session deadline unavailable. Older runners use a one-hour limit.':expired?'Session time limit reached. Preserve files; a new RAM load needs switch/RESET access.':'Session limit: '+Math.ceil((end-Date.now())/60000)+' min left; ends '+new Date(end).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'. Each attempt also has finite capture limits.';
  byId('setup').textContent=diagnostic?'Diagnostic package only. Camera evidence is unqualified. No OPS preparation or shot metrics. Host receipt times are not sample/contact times; original transition coverage needs offline review.':state.configured?'Camera: 640×400, 300 fps requested, 300 µs exposure requested, gain 4. Sound GPIO is not used.':'Enable this experiment by starting the tester with --internal-sync-clock-package and the reviewed firmware package.';
+ if(state.retained_camera)byId('setup').textContent+=' Camera is a separate observer using external host polling; radar and camera are not synchronized. Saved camera evidence is historical and unqualified.';
  byId('session-note').textContent=diagnostic?'No RESET between inspections while this session stays open. Do not swing. Keep power and USB connected.':'No RESET between normal attempts. Keep power and USB connected while this session is waiting.';
  byId('saved-note').textContent=diagnostic?'Saved detector traces are unqualified: they do not verify ball presence, fix false locks, or establish physical timing. Failed exports may retain only partial bytes and exchange records.':'Inspect the first two ball strikes before a larger block. “Captured” means files were saved, not that their metrics are accurate.';
  byId('inspection-availability').hidden=!showStart;
@@ -134,8 +146,10 @@ function render(){
  byId('inspect').hidden=!showStart;byId('inspect').disabled=!fresh||busy||Boolean(pending)||state.inspection_configured!==true||!canStart;
  byId('confirm').hidden=!action;byId('confirm').disabled=!fresh||!ownerLive()||busy||Boolean(pending)||expired||(phase==='next'&&reviewPaused());byId('confirm').textContent=phase==='next'?(diagnostic?'Prepare inspection':reviewPaused()?'Paused for review':plannedIndex()===1?'Prepare dry swing':'Prepare real strike'):action?action[1]:'Confirm';
  byId('retry').hidden=phase!=='paused';byId('retry').disabled=!fresh||!ownerLive()||busy||Boolean(pending)||expired||state.retry_available!==true||reviewPaused();byId('retry').textContent=diagnostic?'Retry inspection':plannedIndex()===1?'Retry dry swing':'Retry real strike';
- byId('stop').disabled=!fresh||!ownerLive()||busy||pendingCommand==='end'||pendingCommand==='stop'&&!interruptionRefused||terminal.includes(phase)||phase==='paused';
- byId('end').hidden=terminal.includes(phase);byId('end').disabled=!fresh||!ownerLive()||busy||pendingCommand==='end'&&!interruptionRefused||terminal.includes(phase);
+ if(state.retained_camera?.next_ready!==true&&state.retained_camera){byId('confirm').disabled=true;byId('retry').disabled=true;}
+ const reservingCamera=state.retained_camera&&['next','retry'].includes(pendingCommand);
+ byId('stop').disabled=!fresh||!ownerLive()||(busy&&!reservingCamera)||pendingCommand==='end'||pendingCommand==='stop'&&!interruptionRefused||terminal.includes(phase)||phase==='paused';
+ byId('end').hidden=terminal.includes(phase);byId('end').disabled=!fresh||!ownerLive()||(busy&&!reservingCamera)||pendingCommand==='end'&&!interruptionRefused||terminal.includes(phase);
  byId('resume').hidden=diagnostic||state.resume_available!==true||!terminal.includes(phase);byId('resume').disabled=diagnostic||!fresh||busy||Boolean(pending);
  byId('restored').disabled=!fresh||busy||Boolean(pending);
  byId('restore').hidden=!(state.normal_boot_restore_needed&&state.resources_released);
@@ -154,6 +168,7 @@ function render(){
    for(const error of [item.error,item.cleanup_error])if(error){const p=document.createElement('p');p.textContent=error;row.append(p);}
    const artifacts={'RESULT.json':'Attempt record','iwr-exchanges.json':'IWR exchanges','ball-evidence/reply.bin':'Detector reply.bin','ball-evidence/exchange.json':'Detector exchange.json','ball-evidence/decoded.json':'Detector decoded.json','ball-evidence/coverage.json':'Detector coverage.json','camera-evidence/manifest.json':'Camera evidence manifest','camera-evidence/frames.zip':'Camera raw frames'};
    for(const [name,label] of Object.entries(artifacts))if(item.artifacts?.includes(name))row.append(link(label,item.name+'/'+name));
+   for(const [key,label] of [['manifest','Observer camera manifest'],['archive','Observer camera raw frames']])if(item.retained_camera?.[key])row.append(observerLink(label,item.retained_camera[key]));
    if(!item.artifacts?.length){const p=document.createElement('p');p.textContent='File availability not reported. No export completeness claim; preserve the session records.';row.append(p);}
   }else{
    const slot=item.planned_activity_index||index+1;title.textContent=item.name+' · '+(slot===1?'Planned dry swing':slot<=3?'Planned strike':'Additional attempt')+' · '+(item.aborted===true?'Stopped attempt · partial files retained':item.status==='captured_unqualified'?'Files captured · unqualified':'Partial capture');row.append(title);if(item.error){const p=document.createElement('p');p.textContent=item.error;row.append(p);}row.append(document.createElement('br'),link('Attempt record',item.name+'/RESULT.json'));if(item.iwr_shot_id)row.append(link('IWR held result',item.name+'/iwr-held.json'),link('IWR raw dump',item.name+'/iwr-dump.bin'));for(const clip of item.camera?.clips||[])row.append(link('Camera timing',item.name+'/ops-camera/'+clip.metadata),link('Camera frames',item.name+'/ops-camera/'+clip.metadata.replace(/metadata\.json$/,'frames.npz')));
@@ -162,7 +177,19 @@ function render(){
  }
 }
 async function refresh(){if(refreshing)return;refreshing=true;try{const response=await fetch('/api/tester/internal-sync',{cache:'no-store',signal:AbortSignal.timeout(3000)});if(!response.ok)throw Error('Status request failed');state=await response.json();lastStatus=Date.now();connected=true;statusError='';}catch(error){connected=false;statusError=error.message;}finally{refreshing=false;render();}}
-async function post(path,payload){if(busy||!connected||Date.now()-lastStatus>=4000||(pending&&!(payload.command==='end'&&(pendingCommand!=='end'||interruptionRefused)||payload.command==='stop'&&(!['stop','end'].includes(pendingCommand)||pendingCommand==='stop'&&interruptionRefused))))return;busy=true;pending=stateKey();pendingCommand=payload.command||path;interruptionRefused=false;commandError='';render();try{const response=await fetch('/api/tester/internal-sync/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(3000)});const result=await response.json();if(!response.ok){if(['stop','end'].includes(pendingCommand))interruptionRefused=true;else{pending=null;pendingCommand=null;}throw Error(result.error||'Request failed');}await refresh();}catch(error){commandError=error.message+' — command response uncertain or refused; wait for current status. Do not repeat Prepare, Resume or Retry.';}finally{busy=false;render();}}
+async function post(path,payload){
+ const interrupt=state.retained_camera&&['next','retry'].includes(pendingCommand)&&['stop','end'].includes(payload.command);
+ if((busy&&!interrupt)||!connected||Date.now()-lastStatus>=4000||(pending&&!(payload.command==='end'&&(pendingCommand!=='end'||interruptionRefused)||payload.command==='stop'&&(!['stop','end'].includes(pendingCommand)||pendingCommand==='stop'&&interruptionRefused))))return;
+ const sequence=++commandSequence;busy=true;pending=stateKey();pendingCommand=payload.command||path;interruptionRefused=false;commandError='';render();
+ try{
+  const timeout=state.retained_camera&&['next','retry'].includes(payload.command)?8000:3000;
+  const response=await fetch('/api/tester/internal-sync/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(timeout)}),result=await response.json();
+  if(sequence!==commandSequence)return;
+  if(!response.ok){if(['stop','end'].includes(pendingCommand))interruptionRefused=true;else{pending=null;pendingCommand=null;}throw Error(result.error||'Request failed');}
+  await refresh();
+ }catch(error){if(sequence===commandSequence)commandError=error.message+' — command response uncertain or refused; wait for current status. Do not repeat Prepare, Resume or Retry.';}
+ finally{if(sequence===commandSequence)busy=false;render();}
+}
 byId('start').onclick=()=>post('start',{});
 byId('inspect').onclick=()=>post('start',{mode:'ball_lock_inspection'});
 byId('resume').onclick=()=>post('resume',{phase_token:state.phase_token});
