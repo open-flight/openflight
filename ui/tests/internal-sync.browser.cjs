@@ -364,7 +364,13 @@ for (const [width, height] of [[1024, 600], [800, 480], [800, 400]]) {
           assert.equal(await f.page.locator('#confirm').innerText(), 'Prepare inspection');
           assert.equal(await f.page.locator('#confirm').isEnabled(), true);
         }
-        if (name === 'place_ball') assert.match(await f.page.locator('#message').innerText(), /Keep the lane empty/);
+        if (['place_ball', 'waiting_ball'].includes(name)) {
+          assert.match(await f.page.locator('#instruction').innerText(), /Background learned/);
+          const message = await f.page.locator('#message').innerText();
+          assert.match(message, /empty check, keep the lane empty/);
+          assert.match(message, /placement check, place the ball now/);
+        }
+        if (['preparing_attempt', 'learning_background'].includes(name)) assert.doesNotMatch(await f.page.locator('#message').innerText(), /place the ball now/i);
         if (name === 'paused') {
           assert.equal(await f.page.locator('#retry').innerText(), 'Retry inspection');
           assert.equal(await f.page.locator('#retry').isEnabled(), true);
