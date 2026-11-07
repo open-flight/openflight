@@ -247,15 +247,22 @@ def run_control(
     rig,
     *,
     collect_iwr=None,
+    collect_iwr_first=None,
+    start_iwr=None,
     result_name="RESULT.json",
     now=time.monotonic,
     sleep=time.sleep,
 ):
     """Always close ownership, preserving partial UART and cleanup failures."""
+    if collect_iwr is not None and collect_iwr_first is not None:
+        raise ValueError("select one IWR collection order")
+    if start_iwr is not None and collect_iwr_first is None:
+        raise ValueError("IWR startup requires IWR-first collection")
+    iwr_used = collect_iwr is not None or collect_iwr_first is not None
     result = {
         "status": "failed",
         "acquisition_mode": "software_control",
-        "iwr_used": collect_iwr is not None,
+        "iwr_used": iwr_used,
         "production_self_trigger": False,
         "sound_gpio_used": False,
         "physical_timing_qualified": False,
@@ -269,11 +276,16 @@ def run_control(
         sleep(0.35)
         result["ops_rearm_settle"]["completed_mono_s"] = now()
         result["camera_ready"] = wait_camera(rig.camera, warm=True, now=now, sleep=sleep)
+        if start_iwr is not None:
+            result["iwr_start"] = start_iwr()
         rig.start_wait()
-        if not rig.request_software_control_capture():
-            raise RuntimeError("software capture request refused")
-        if collect_iwr is not None:
-            result["iwr_raw"] = collect_iwr()
+        if collect_iwr_first is not None:
+            result["iwr_raw"] = collect_iwr_first(rig.request_software_control_capture)
+        else:
+            if not rig.request_software_control_capture():
+                raise RuntimeError("software capture request refused")
+            if collect_iwr is not None:
+                result["iwr_raw"] = collect_iwr()
         rig.capture_thread.join(rig.wait_s + 9)
         if rig.capture_thread.is_alive():
             raise TimeoutError("OPS reader exceeded capture bound")
@@ -281,7 +293,7 @@ def run_control(
     except BaseException as error:  # Preserve interruption as a failed bounded control.
         result["errors"].append({"component": "acquisition", "error": repr(error)})
         if (
-            collect_iwr is not None
+            iwr_used
             and isinstance(error, (InterruptedError, KeyboardInterrupt))
             and not getattr(error, "pause_attempt", False)
         ):

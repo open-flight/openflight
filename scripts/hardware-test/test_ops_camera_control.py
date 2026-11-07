@@ -463,6 +463,37 @@ def test_request_waits_for_explicit_post_rearm_settle(tmp_path):
     assert result["ops_rearm_settle"]["completed_mono_s"] >= 0.35
 
 
+def test_iwr_first_control_warms_camera_before_rf_and_requests_ops_after_iwr_write(tmp_path):
+    rig = FakeRig(tmp_path / "ops-camera")
+
+    def start_iwr():
+        rig.actions.append("IWR-RF-start")
+        return {"rf_start_ns": 123}
+
+    def collect_first(request_ops):
+        rig.actions.append("IWR-request-written")
+        assert request_ops() is True
+        return {"source": "real_manual_clock_request"}
+
+    result = bench.run_control(
+        tmp_path, rig, start_iwr=start_iwr, collect_iwr_first=collect_first, sleep=lambda _: None
+    )
+    assert result["status"] == "complete"
+    assert rig.actions.index("snapshot") < rig.actions.index("IWR-RF-start")
+    assert rig.actions.index("IWR-RF-start") < rig.actions.index("wait")
+    assert rig.actions.index("IWR-request-written") < rig.actions.index("request")
+    assert rig.actions.count("request") == 1 and result["iwr_used"] is True
+
+
+def test_conflicting_collection_callbacks_refuse_before_any_device_open(tmp_path):
+    rig = FakeRig(tmp_path / "ops-camera")
+    with pytest.raises(ValueError, match="one IWR"):
+        bench.run_control(
+            tmp_path, rig, collect_iwr=lambda: None, collect_iwr_first=lambda _request: None
+        )
+    assert rig.actions == []
+
+
 def test_timeout_without_response_file_reports_capture_outcome(rig):
     evidence = OpsCaptureEvidence(
         {"command_started_mono_ns": 200, "command_completed_mono_ns": 250, "error": None}
