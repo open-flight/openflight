@@ -1319,7 +1319,8 @@ def estimate_camera_ball_flight(
             timestamp_source=timestamp_source,
         )
     contact_ns = contact.contact_ns
-    frame_indices = list(range(trigger_frame, min(len(frames), trigger_frame + 15)))
+    flight_start = contact.impact_frame + 1
+    frame_indices = list(range(flight_start, min(len(frames), flight_start + 15)))
     if len(frame_indices) < 4:
         return CameraBallEstimate(
             "rejected_insufficient_post_trigger_frames",

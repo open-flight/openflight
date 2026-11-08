@@ -282,7 +282,8 @@ def gate_latency_ns(metadata: Any) -> Optional[float]:
     return (low + high) / 2.0 if math.isfinite(low) and math.isfinite(high) else None
 
 
-def _capture_trigger_source(archive: Mapping[str, Any]) -> Optional[str]:
+def capture_trigger_source(archive: Mapping[str, Any]) -> Optional[str]:
+    """Read a scalar capture-source label; absent is legacy, malformed is invalid."""
     if "trigger_source" not in archive:
         return None
     try:
@@ -304,7 +305,7 @@ def head_track_context(
 ) -> HeadTrackContext:
     """Acoustic contact support only for sound or unlabelled legacy captures."""
     window, gate = None, None
-    source = _capture_trigger_source(archive)
+    source = capture_trigger_source(archive)
     sound_source = source is None or source == "sound_gate"
     if sound_source and archive.get("sensor_timestamp_ns") is not None:
         if "gate_boottime_interval_ns" in archive:

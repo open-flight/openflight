@@ -22,7 +22,7 @@ from openflight.camera.club_delivery import (
 from openflight.camera.club_motion import ReferenceBall
 from openflight.camera.fallback_chain import run_ball_fallback
 from openflight.camera.geometry_contract import EffectiveCameraGeometryInputs
-from openflight.camera.head_track import head_track_context
+from openflight.camera.head_track import capture_trigger_source, head_track_context
 from openflight.camera.lens_profiles import lens_record_focal_px  # noqa: F401 (re-exported)
 from openflight.camera.triggered_buffer import exposure_trigger_index
 from openflight.clubs import ClubType
@@ -325,13 +325,20 @@ def process_camera_fusion(context: Mapping[str, Any], archive: Mapping[str, Any]
         # the sound's own contact estimate beside it (C14); a disagreement labels it
         camera_facts = fallback.get("camera") or {}
         trigger = archive.get("trigger_boottime_ns")
-        check = acoustic_cross_check(
-            measured_contact,
-            trigger_boottime_ns=int(np.asarray(trigger)) if trigger is not None else None,
-            gate_latency_ns=context.get("gate_latency_ns"),
-            mic_camera_ruf_m=(context.get("sound_timing") or {}).get("mic_camera_ruf_m"),
-            ball_lfu_m=camera_facts.get("ball_lfu_m"),
-            origin_lfu_m=camera_facts.get("origin_lfu_m"),
+        check = (
+            acoustic_cross_check(
+                measured_contact,
+                trigger_boottime_ns=int(np.asarray(trigger)) if trigger is not None else None,
+                gate_latency_ns=context.get("gate_latency_ns"),
+                mic_camera_ruf_m=(context.get("sound_timing") or {}).get("mic_camera_ruf_m"),
+                ball_lfu_m=camera_facts.get("ball_lfu_m"),
+                origin_lfu_m=camera_facts.get("origin_lfu_m"),
+            )
+            if capture_trigger_source(archive) in (None, "sound_gate")
+            else {
+                "status": "not_measured",
+                "reason": "capture trigger is not acoustic",
+            }
         )
         measured_contact["acoustic"] = check
         if check.get("agrees_within_3_sigma") is False:

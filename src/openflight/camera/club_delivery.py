@@ -1241,6 +1241,12 @@ def _estimate_chained_delivery(
         notes.append(f"measured contact not used: {measured}")
     trigger_contact = contact is None
     if trigger_contact:
+        if head_track is not None and head_track.trigger_source not in (None, "sound_gate"):
+            return ChainedDelivery(
+                status="rejected_no_observed_contact",
+                scene_p995=scene_p995,
+                notes=tuple([*notes, "native capture trigger is not an observation of contact"]),
+            )
         if trigger_index is None or not 0 <= trigger_index < len(frames) - 1:
             return ChainedDelivery(
                 status="rejected_no_impact", scene_p995=scene_p995, notes=tuple(notes)
