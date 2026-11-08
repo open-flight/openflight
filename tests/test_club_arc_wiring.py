@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,6 +19,7 @@ from openflight.camera.club_motion import ReferenceBall
 from openflight.club_arc import MEASURED, MODEL_GEOMETRY, club_delivery_payload
 from openflight.clubs import ClubType
 from openflight.iwr6843.club import ClubRangeEvidence
+from openflight.iwr6843.tracking import BallTrack, Geometry
 
 CAMERA_HEIGHT_M, RADAR_HEIGHT_M, BALL_HEIGHT_M = 0.095, 0.051, 0.02135
 FOCAL_PX, WIDTH, HEIGHT = 933.33, 640, 400
@@ -83,11 +83,14 @@ def _scene(monkeypatch):
     )
     radar = np.array([0.0, 0.0, RADAR_HEIGHT_M])
     impact_t_s = 0.02
+
+    class SyntheticHeadTrack(BallTrack):
+        def range_at(self, t_s, _res):
+            return float(np.linalg.norm(_head(t_s - impact_t_s) - radar))
+
     evidence = ClubRangeEvidence(
-        track=SimpleNamespace(
-            range_at=lambda t_s, _res: float(np.linalg.norm(_head(t_s - impact_t_s) - radar))
-        ),
-        geometry=SimpleNamespace(range_res_m=0.046875),
+        track=SyntheticHeadTrack(SPEED_MS, 0.0, 0.0, 0.1, 8, 0.001, 0.05, False),
+        geometry=Geometry(100, 8, 2, 4, 64, 0.0035, 1),
         impact_t_s=impact_t_s,
         status="accepted",
     )

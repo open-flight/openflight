@@ -21,6 +21,7 @@ from openflight.camera.ball_flight import (
 )
 from openflight.camera.club_motion import ReferenceBall
 from openflight.iwr6843.lcmf import BallRangeEvidence, LCMFResult
+from openflight.iwr6843.tracking import BallTrack, Geometry
 
 
 def _project_world_point(
@@ -135,13 +136,16 @@ def _synthetic_path(
     radar_origin = np.array([0.0, 0.0, geometry.radar_height_m])
     radar_ranges = np.linalg.norm(positions - radar_origin, axis=1)
 
-    class SyntheticRangeTrack:
+    class SyntheticRangeTrack(BallTrack):
+        t_first = 0.007
+        t_last = 0.0315
+
         def range_at(self, time_s, _range_resolution_m):
             return float(np.interp(time_s, relative_times, radar_ranges))
 
-    evidence = SimpleNamespace(
-        track=SyntheticRangeTrack(),
-        geometry=SimpleNamespace(range_res_m=0.046875),
+    evidence = BallRangeEvidence(
+        track=SyntheticRangeTrack(speed_ms, 0.0, 0.0, 0.1, 8, 0.007, 0.0315, False),
+        geometry=Geometry(100, 8, 2, 4, 64, 0.0035, 1),
         impact_t_s=0.0,
     )
     return geometry, anchor, model, candidates, timestamps_ns, evidence, speed_ms
@@ -538,13 +542,18 @@ def _timed_flight(*, trigger_after_contact_s: float = 0.0026):
     radar = np.array([0.0, 0.0, geometry.radar_height_m])
     impact_t_s = 0.012
 
-    class Track:
+    class Track(BallTrack):
+        t_first = 0.012
+        t_last = 0.06
+
         def range_at(self, time_s, _resolution):
             flight = max(0.0, time_s - impact_t_s)
             return float(np.linalg.norm(tee + velocity * flight - radar))
 
-    evidence = SimpleNamespace(
-        track=Track(), geometry=SimpleNamespace(range_res_m=0.046875), impact_t_s=impact_t_s
+    evidence = BallRangeEvidence(
+        track=Track(speed_ms, 0.0, 0.0, 0.1, 8, 0.012, 0.06, False),
+        geometry=Geometry(100, 8, 2, 4, 64, 0.0035, 1),
+        impact_t_s=impact_t_s,
     )
     clock_offset_ns = 1_700_000_000
     sensor_ns = np.asarray(since_contact * 1e9, dtype=np.int64) + clock_offset_ns
@@ -753,3 +762,19 @@ def test_a_camera_ball_straight_down_the_target_line_reports_zero():
     fitted = _fit(geometry, model, candidates, timestamps, evidence, speed_ms)
 
     assert fitted.horizontal_deg == pytest.approx(0.0, abs=0.15)
+
+
+def test_direct_located_tee_evidence_reports_its_model_source(monkeypatch):
+    _stub_the_sweep(monkeypatch, [])
+    host = np.arange(40, dtype=np.int64) * 3_500_000
+    evidence = ball_flight_module.located_tee_range_evidence(1.5, 100.0)
+    result = estimate_camera_ball_flight(
+        _departing_ball_clip(19),
+        host,
+        trigger_ns=int(host[20]),
+        range_evidence=evidence,
+        geometry=_GEOMETRY_320,
+        ops_ball_speed_mph=100.0,
+    )
+    assert result.depth_source == ball_flight_module.LOCATED_TEE_DEPTH
+    assert result.range_evidence_status == "accepted_located_tee"

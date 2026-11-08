@@ -45,6 +45,7 @@ from openflight.camera.head_track import (
     estimate_head_track,
     observe_shaft_axis,
 )
+from openflight.camera.range_query import CameraRangeQuery
 from openflight.constants import BALL_DIAMETER_M as GOLF_BALL_DIAMETER_M
 from openflight.horizontal_frame import frame_for, to_reported_deg
 from openflight.iwr6843.tracking import accepted_range_evidence
@@ -288,6 +289,7 @@ class ChainedDelivery:
     # per metric ("attack_angle_deg", "club_path_deg"): {"plausibility": "implausible",
     # "bound_deg": [lo, hi], "note"} when its value lies outside the physical bound
     plausibility: dict = field(default_factory=dict)
+    range_query_diagnostics: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1277,9 +1279,7 @@ def _estimate_chained_delivery(
         )
 
     contact_camera_s = contact.contact_ns / 1e9
-    track = range_evidence.track if range_evidence is not None else None
-    radar_geo = range_evidence.geometry if range_evidence is not None else None
-    impact_t_s = range_evidence.impact_t_s if range_evidence is not None else None
+    range_query = CameraRangeQuery(range_evidence)
     pair_estimates: dict[tuple[int, int], ApproachPairEstimate] = {}
     head_thicknesses = []
     speed_mps = ops_club_speed_mph / 2.23694 if ops_club_speed_mph else None
@@ -1331,12 +1331,9 @@ def _estimate_chained_delivery(
                 )
             else:
                 relative_s = camera_times_s - contact_camera_s
-                radar_ranges_m = np.asarray(
-                    [
-                        float(track.range_at(impact_t_s + offset, radar_geo.range_res_m))
-                        for offset in relative_s
-                    ]
-                )
+                radar_ranges_m = np.asarray([range_query.relative(offset) for offset in relative_s])
+                if any(value is None for value in radar_ranges_m):
+                    continue
                 estimate = _delivery_from_feature_pair(
                     feature_tracks,
                     camera_times_s,
@@ -1360,6 +1357,7 @@ def _estimate_chained_delivery(
         "scene_p995": round(scene_p995, 1),
         "head_thickness_px": (round(head_thickness, 2) if head_thickness is not None else None),
         "range_evidence_status": range_evidence_status,
+        "range_query_diagnostics": range_query.diagnostics,
         "notes": tuple(notes),
         "camera_model": camera_check,
         "head_positions": _head_positions(pair_estimates, impact_idx, camera_s),
@@ -1386,11 +1384,7 @@ def _estimate_chained_delivery(
         impact_idx,
         contact_camera_s,
         range_at=(
-            (
-                lambda t: float(
-                    track.range_at(impact_t_s + t - contact_camera_s, radar_geo.range_res_m)
-                )
-            )
+            (lambda t: range_query.relative(t - contact_camera_s))
             if range_evidence is not None
             else None
         ),
@@ -1691,9 +1685,10 @@ def _shaft_at_contact(
                 "reason": f"no shaft line at f{index}: {refusal or 'no upper end'}",
             }
         points = np.array([anchor.point_px, anchor.shaft_top_px])
-        per_frame[index] = shaft_inclination_deg(
-            points, range_at(float(camera_s[index])), ball=ball, geometry=geometry
-        )
+        depth = range_at(float(camera_s[index]))
+        if depth is None:
+            return {"status": "not_measured", "reason": f"unsupported shaft range at f{index}"}
+        per_frame[index] = shaft_inclination_deg(points, depth, ball=ball, geometry=geometry)
     t0, t1 = (float(camera_s[i]) for i in frames_used)
     fraction = min(1.0, max(0.0, (contact_s - t0) / (t1 - t0))) if t1 > t0 else 0.5
     a0, a1 = (per_frame[i] for i in frames_used)

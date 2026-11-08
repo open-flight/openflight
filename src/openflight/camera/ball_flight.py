@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -32,6 +32,7 @@ from openflight.camera.geometry import (
     resting_ball_camera_model,
     unit_world_rays,
 )
+from openflight.camera.range_query import CameraRangeQuery
 from openflight.horizontal_frame import frame_for, to_boresight_deg, to_reported_deg
 from openflight.iwr6843.tracking import BallTrack, accepted_range_evidence
 
@@ -183,6 +184,7 @@ class CameraBallEstimate:
     first_frame: int | None = None
     last_frame: int | None = None
     depth_source: str | None = None
+    range_query_diagnostics: dict = field(default_factory=dict)
     reference_ball_diagnostics: dict[str, Any] | None = None
     # The IWR ball track's own status; a rejected track is never camera depth.
     range_evidence_status: str | None = None
@@ -1086,6 +1088,7 @@ def _path_estimate(
     geometry: CameraBallGeometry,
     thresholds: tuple[int, int, int],  # retained for replay/debug provenance
     appearance: dict[str, float] | None = None,
+    range_query: CameraRangeQuery | None = None,
 ) -> tuple[float, _PathEstimate] | None:
     del thresholds
     _focal_px, _pitch, _radar_from_camera = model
@@ -1093,16 +1096,14 @@ def _path_estimate(
     positions: list[np.ndarray] = []
     actual_frames: list[int] = []
     used_candidates: list[BallCandidate] = []
+    checked_range = range_query or CameraRangeQuery(range_evidence)
     for relative_frame, candidate in path:
         frame = frame_indices[relative_frame]
         # Radar time is the IWR's impact plus time since the camera saw contact.
         relative_time = (int(timestamps_ns[frame]) - contact_ns) / 1e9
-        radar_range = float(
-            range_evidence.track.range_at(
-                range_evidence.impact_t_s + relative_time,
-                range_evidence.geometry.range_res_m,
-            )
-        )
+        radar_range = checked_range.relative(relative_time)
+        if radar_range is None:
+            continue
         position = _project(candidate, radar_range, model=model, geometry=geometry)
         if position is not None:
             times.append(relative_time)
@@ -1240,7 +1241,9 @@ def estimate_camera_ball_flight(
         getattr(range_evidence, "status", "accepted") if range_evidence is not None else None
     )
     range_evidence = accepted_range_evidence(range_evidence)
-    depth_source = "iwr_range"
+    depth_source = (
+        LOCATED_TEE_DEPTH if isinstance(range_evidence, LocatedTeeRangeEvidence) else "iwr_range"
+    )
     if (
         range_evidence is None
         and isinstance(located_tee, dict)
@@ -1318,6 +1321,7 @@ def estimate_camera_ball_flight(
             timing_anchor=timing_anchor,
             timestamp_source=timestamp_source,
         )
+    range_query = CameraRangeQuery(range_evidence)
     contact_ns = contact.contact_ns
     flight_start = contact.impact_frame + 1
     frame_indices = list(range(flight_start, min(len(frames), flight_start + 15)))
@@ -1368,6 +1372,7 @@ def estimate_camera_ball_flight(
                                 geometry=geometry,
                                 thresholds=(bright, difference, min_area),
                                 appearance=appearance,
+                                range_query=range_query,
                             )
                         )
                         is not None
@@ -1380,6 +1385,12 @@ def estimate_camera_ball_flight(
     if not estimates:
         return CameraBallEstimate(
             "rejected_no_stable_path",
+            depth_source=depth_source,
+            range_evidence_status=range_evidence_status,
+            timing_anchor=timing_anchor,
+            timestamp_source=timestamp_source,
+            contact_frame=contact.impact_frame,
+            range_query_diagnostics=range_query.diagnostics,
             reference_ball_diagnostics=reference_diagnostics,
         )
     horizontal = np.asarray([estimate.horizontal_deg for estimate in estimates])
@@ -1406,6 +1417,7 @@ def estimate_camera_ball_flight(
         first_frame=representative.first_frame,
         last_frame=representative.last_frame,
         depth_source=depth_source,
+        range_query_diagnostics=range_query.diagnostics,
         reference_ball_diagnostics=reference_diagnostics,
         range_evidence_status=range_evidence_status,
         timing_anchor=timing_anchor,

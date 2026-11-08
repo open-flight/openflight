@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 
 from openflight.camera import fusion_processing as fp
+from openflight.camera.ball_flight import located_tee_range_evidence
 from openflight.camera.club_delivery import (
     APPROACH_PATH_OFFSETS,
     GOLF_BALL_DIAMETER_M,
@@ -117,13 +118,15 @@ def test_every_tracked_point_is_on_the_head_near_the_ball(archive, shot):
         assert np.linalg.norm(start[0] - heel) <= 6.0, (seed_offset, start[0], heel)
 
 
-def test_shot_4_attack_angle_and_heights_come_from_the_head(archive):
+def test_shot_4_explicit_located_tee_model_angles_and_heights_come_from_head(archive):
     case = _shot(archive, 4)
     result = estimate_chained_delivery(
         case["frames"],
         case["host"],
         trigger_index=case["trigger"],
-        range_evidence=case["range_evidence"],
+        range_evidence=located_tee_range_evidence(
+            case["geometry"].tee_range_m, case["ops_club_speed_mph"]
+        ),
         geometry=case["geometry"],
         ops_club_speed_mph=case["ops_club_speed_mph"],
         reference_ball=case["ball"],
@@ -131,6 +134,7 @@ def test_shot_4_attack_angle_and_heights_come_from_the_head(archive):
         sensor_timestamp_ns=case["sensor"],
     )
 
+    assert result.range_evidence_status == "accepted_located_tee"
     assert result.impact_frame == case["impact"]
     # impact-4: still on its approach (C18a), the head is taken at its heel - rendered and
     # checked (research/rig-geometry-lock-2026-11-02/club-arc/c18a-oct27-shot4-impact-4.png)
@@ -150,3 +154,27 @@ def test_shot_4_attack_angle_and_heights_come_from_the_head(archive):
         for position in result.head_positions
         if position.t_s >= late
     ), heights
+
+
+def test_shot_4_original_iwr_refuses_unsupported_pairs_and_preserves_shaft(archive):
+    case = _shot(archive, 4)
+    result = estimate_chained_delivery(
+        case["frames"],
+        case["host"],
+        trigger_index=case["trigger"],
+        range_evidence=case["range_evidence"],
+        geometry=case["geometry"],
+        ops_club_speed_mph=case["ops_club_speed_mph"],
+        reference_ball=case["ball"],
+        reference_ball_selected=True,
+        sensor_timestamp_ns=case["sensor"],
+    )
+    assert result.attack_angle_deg is None and result.club_path_deg is None
+    assert result.shaft["status"] == "measured"
+    diagnostics = result.range_query_diagnostics
+    assert diagnostics["capture_support_s"] == pytest.approx([0.0, 0.072])
+    assert diagnostics["fit_support_s"] == pytest.approx([0.0, 0.003945])
+    refused = [row for row in diagnostics["queries"] if "refusal" in row]
+    assert len(refused) == 4 and all(row["time_s"] < 0 for row in refused)
+    assert all("outside declared IWR capture" in row["refusal"] for row in refused)
+    assert result.range_evidence_status == "accepted"

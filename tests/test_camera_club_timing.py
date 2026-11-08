@@ -82,10 +82,11 @@ def _patch_scene(monkeypatch, seen):
 
 def _radar():
     from openflight.iwr6843.club import ClubRangeEvidence  # noqa: PLC0415
+    from openflight.iwr6843.tracking import BallTrack, Geometry  # noqa: PLC0415
 
     return ClubRangeEvidence(
-        track=SimpleNamespace(range_at=lambda t_s, _res: 1.2 + t_s),
-        geometry=SimpleNamespace(range_res_m=0.046875),
+        track=BallTrack(1.0, 1.0 / 0.09375, 1.2 / 0.09375, 0.1, 8, 0.1, 0.8, False),
+        geometry=Geometry(100, 8, 2, 4, 64, 0.01, 1),
         impact_t_s=0.5,
     )
 
