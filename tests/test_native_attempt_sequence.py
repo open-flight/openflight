@@ -160,6 +160,13 @@ def sequence(tmp_path, monkeypatch):
             calls.append((collector.index, "close"))
 
     monkeypatch.setitem(sys.modules, "joint_clock_rig", SimpleNamespace(RigControl=Rig))
+
+    class CandidateUnavailable(ValueError):
+        """Candidate loss from the fake collector, without loading hardware drivers."""
+
+    monkeypatch.setitem(
+        sys.modules, "joint_shot_clock", SimpleNamespace(CandidateUnavailable=CandidateUnavailable)
+    )
     owner = object.__new__(NativeFusionExtension)
     owner.tools, owner.files = tools, files
     owner.collector, owner.camera = collector, camera
