@@ -136,8 +136,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from openflight.camera.club_delivery import (
-    CONTACT_TANGENT_WINDOW_S,
-    HEEL_ANCHOR_ABOVE_SOLE_M,
+    SOLE_DATUM_REASON,
     HeadPosition,
 )
 from openflight.camera.head_track import SOURCE as HEAD_TRACK_SOURCE
@@ -264,6 +263,7 @@ class ClubArc:
     swing_plane_deg: Optional[float] = None
     swing_direction_deg: Optional[float] = None
     low_point_distance_mm: Optional[float] = None
+    # Tracked-point height relative to its fitted impact point, not sole clearance.
     low_point_height_mm: Optional[float] = None
     low_point_side_mm: Optional[float] = None
     # value +- RANGE_SIGMAS standard deviations, per output
@@ -288,6 +288,11 @@ class ClubArc:
     def to_dict(self) -> dict:
         data = asdict(self)
         data["ranges"] = {name: list(bounds) for name, bounds in self.ranges.items()}
+        data["height_reference"] = {
+            "low_point_height_mm": "tracked point relative to its fitted impact point",
+            "low_point_from_ball_mm.height_mm": "tracked point relative to the ball centre",
+            "sole_offset_known": False,
+        }
         return data
 
 
@@ -979,7 +984,9 @@ def _low_point_why(positions, impact_t_s, ball: Optional[Mapping]) -> Optional[s
     if ball is not None:
         surface = float(ball.get("up_m", 0.0)) - BALL_DIAMETER_M / 2.0
         if height < surface:
-            reasons.append(f"{1000 * (surface - height):.0f} mm under the surface")
+            reasons.append(
+                f"tracked point {1000 * (surface - height):.0f} mm below the ball-bottom plane; sole offset unknown"
+            )
     return "; ".join(reasons) or None
 
 
@@ -989,14 +996,10 @@ def _low_point_why(positions, impact_t_s, ball: Optional[Mapping]) -> Optional[s
 # propagated, is within LOW_POINT_FIT_SIGMA_MAX_MM; else the measured attack angle on a circle whose
 # radius is bounded by ARC_RADIUS_BOUNDS_M (Krasna 2019's near-impact radii are ~1.0-1.08 m;
 # the owner's bound is 1.0-1.6 m), estimated, with the range those bounds and the attack
-# angle's sigma give. Its HEIGHT is only the measured heel heights' own turn (each a
-# quadratic in time over the attack angle's window), read at most
-# LOW_POINT_HEIGHT_HORIZON_FRAMES past the last pre-contact frame, minus the heel anchor's
-# height over a grounded sole; never the bounded radius. Fat is a verdict of a measured
-# height only: the sole's lowest point under the ball's bottom before the ball.
+# angle's sigma give. Absolute sole height and ground-contact verdicts require a
+# tracked-point-to-sole conversion that current producers do not establish.
 LOW_POINT_FIT_SIGMA_MAX_MM = 60.0
 ARC_RADIUS_BOUNDS_M = (1.0, 1.6)
-LOW_POINT_HEIGHT_HORIZON_FRAMES = 1.0
 LOW_POINT_FIT_SOURCE = "club_arc:pre_contact_turn"
 LOW_POINT_ATTACK_SOURCE = "club_arc:attack_angle_bounded_radius"
 LOW_POINT_HEIGHT_SOURCE = "club_arc:heel_heights"
@@ -1016,22 +1019,6 @@ def _entry(value, status, source, *, range_=None, reason=None, note=None, **extr
         "note": note,
         **extra,
     }
-
-
-def _turn_with_sigma(x: np.ndarray, y: np.ndarray, noise_m: float):
-    """(x at the turn, its 1-sigma, curvature a) of the LS quadratic y(x); None if flat."""
-    centre = float(np.mean(x))
-    design = np.vander(x - centre, 3, increasing=True)  # c, b, a
-    if len(x) < 3 or np.linalg.matrix_rank(design) < 3:
-        return None
-    coefficients, *_ = np.linalg.lstsq(design, y, rcond=None)
-    c, b, a = (float(v) for v in coefficients)
-    if a <= 0.0:
-        return None
-    covariance = noise_m**2 * np.linalg.inv(design.T @ design)
-    gradient = np.array([0.0, -1.0 / (2.0 * a), b / (2.0 * a**2)])
-    sigma = math.sqrt(max(0.0, float(gradient @ covariance @ gradient)))
-    return centre - b / (2.0 * a), sigma, (c, b, a, centre)
 
 
 def _circle_bottom(x: np.ndarray, z: np.ndarray) -> Optional[tuple[float, float]]:
@@ -1074,11 +1061,12 @@ def low_point_estimate(
     horizontal_offset_deg: Optional[float] = None,
     noise_m: float = POSITION_NOISE_FLOOR_M,
 ) -> dict:
-    """The low point distance (mm past the ball, + after it) and the sole's low point height
-    (mm above the ball's bottom) from the pre-contact heel positions, each an entry like the
-    payload's metrics (see ``LOW_POINT_FIT_SIGMA_MAX_MM``)."""
+    """Relative low-point distance from tracked positions; absolute sole height is unknown.
+
+    Entries follow the payload metrics contract (see ``LOW_POINT_FIT_SIGMA_MAX_MM``).
+    """
     none = "no pre-contact head positions and resting ball"
-    if contact_t_s is None or ball is None:
+    if contact_t_s is None or ball is None or not positions:
         return {
             "low_point_distance_mm": _entry(None, NOT_MEASURED, None, reason=none),
             "low_point_height_mm": _entry(None, NOT_MEASURED, None, reason=none, verdict=None),
@@ -1097,16 +1085,12 @@ def low_point_estimate(
         np.array([[ball["forward_m"], ball.get("lateral_m", 0.0), ball["up_m"]]], dtype=float),
         horizontal_offset_deg,
     )[0]
-    surface = float(ball_xyz[2]) - BALL_DIAMETER_M / 2.0
     forward, up = turned[:, 0], turned[:, 2]
-    times = np.array([float(p["t_s"]) for p in points])
     return {
         "low_point_distance_mm": _low_point_distance(
             forward, up, float(ball_xyz[0]), attack_angle_deg, attack_sigma_deg, noise_m
         ),
-        "low_point_height_mm": _low_point_height(
-            times, forward, up, float(ball_xyz[0]), surface, noise_m
-        ),
+        "low_point_height_mm": _sole_height_unavailable(),
     }
 
 
@@ -1162,60 +1146,14 @@ def _low_point_distance(forward, up, ball_forward, attack_deg, attack_sigma, noi
     )
 
 
-def _low_point_height(times, forward, up, ball_forward, surface, noise_m) -> dict:
-    if len(times):
-        window = times >= (times.max() - CONTACT_TANGENT_WINDOW_S - 1e-9)
-        t, f, z = times[window], forward[window], up[window]
-    else:
-        t = f = z = times
-    if len(t) < 3:
-        return _entry(
-            None,
-            NOT_MEASURED,
-            None,
-            reason=f"{len(t)} pre-contact heel heights: fewer than 3 cannot turn",
-            verdict=None,
-            upper_bound_mm=None,
-        )
-    interval = float(np.median(np.diff(t)))
-    horizon = float(t.max()) + LOW_POINT_HEIGHT_HORIZON_FRAMES * interval
-    sole = z - HEEL_ANCHOR_ABOVE_SOLE_M - surface
-    turn = _turn_with_sigma(t, sole, noise_m)
-    if turn is not None:
-        c, b, a, centre = turn[2]
-        at_horizon = c + b * (horizon - centre) + a * (horizon - centre) ** 2
-    else:
-        slope = float(np.polyfit(t, sole, 1)[0])
-        at_horizon = float(sole[-1]) + slope * (horizon - float(t.max()))
-    upper = 1000.0 * min(float(sole.min()), at_horizon)
-    if turn is None or not float(t.min()) <= turn[0] <= horizon:
-        where = "does not turn upward" if turn is None else "turns"
-        return _entry(
-            None,
-            NOT_MEASURED,
-            None,
-            reason=(
-                f"the heel {where} more than one frame past the last pre-contact frame: the "
-                f"low point lies beyond the measured heights (the sole is at most "
-                f"{upper:+.0f} mm from the ball's bottom there)"
-            ),
-            verdict=None,
-            upper_bound_mm=round(upper, 1),
-        )
-    c, b, a, centre = turn[2]
-    height_mm = 1000.0 * (c - b**2 / (4.0 * a))
-    low_forward = float(np.polyval(np.polyfit(t, f, 1), turn[0]))
-    fat = height_mm < 0.0 and low_forward < ball_forward
+def _sole_height_unavailable() -> dict:
     return _entry(
-        height_mm,
-        MEASURED,
-        LOW_POINT_HEIGHT_SOURCE,
-        note=(
-            "the heel heights' own turn minus the heel anchor's height over a grounded sole "
-            f"({1000.0 * HEEL_ANCHOR_ABOVE_SOLE_M:.0f} mm)"
-        ),
-        verdict="fat" if fat else None,
-        upper_bound_mm=round(upper, 1),
+        None,
+        NOT_MEASURED,
+        None,
+        reason=SOLE_DATUM_REASON,
+        verdict=None,
+        upper_bound_mm=None,
     )
 
 
@@ -1332,6 +1270,15 @@ def club_delivery_payload(delivery: Any, *, club: Any, handedness: Optional[str]
                 reasons = [text for text in (metrics[name]["reason"], entry["reason"]) if text]
                 entry = {**metrics[name], **extra, "reason": "; ".join(reasons) or None}
             metrics[name] = entry
+    if data is not None and data.get("head_positions"):
+        previous_reason = metrics["low_point_height_mm"].get("reason")
+        metrics["low_point_height_mm"] = _sole_height_unavailable()
+        if previous_reason:
+            metrics["low_point_height_mm"]["reason"] = (
+                previous_reason
+                if SOLE_DATUM_REASON in previous_reason
+                else previous_reason + "; " + SOLE_DATUM_REASON
+            )
     if positions_label is not None:
         metrics = {
             name: _inherit_positions_label(entry, name, arc, positions_label)
@@ -1421,6 +1368,18 @@ def club_delivery_payload(delivery: Any, *, club: Any, handedness: Optional[str]
         "version": 1,
         "handedness": handed,
         "metrics": metrics,
+        "position_reference": {
+            "point_datums": sorted(
+                {
+                    str(item.get("point_datum") or "legacy_unknown")
+                    for item in (chained.get("head_positions") or ())
+                }
+            ),
+            "sole_offset_known": False,
+            "reason": SOLE_DATUM_REASON
+            if chained.get("head_positions")
+            else "no tracked club positions",
+        },
         "selection_rule": SELECTION_RULE,
         "cross_check": {
             "arc": {

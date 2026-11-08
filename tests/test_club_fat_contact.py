@@ -1,20 +1,8 @@
-"""The attack angle is read from the head's free flight only (C21a).
+"""Legacy tracked positions cannot establish sole contact or select a surface stop.
 
-The contact tangent was a constant-acceleration fit over the four pre-contact frames nearest
-contact (C10b, C18a). On Oct 27 shot 3 the heel reached the hitting surface at f42, ~180 mm
-before the ball, and rode it into contact: a quadratic through 135, 73, 31, 35 mm bends
-upward and read +15.5 deg (research/rig-geometry-lock-2026-11-02/c20/c20b-shot3-club.txt).
-A head on the surface is not in free flight. Free flight ends at the first frame whose heel is
-no higher above the surface than the heel anchor's own height over the sole
-(HEEL_ANCHOR_ABOVE_SOLE_M: the average iron's hosel foot is 35.2 mm above its sole) AND whose
-descent has stopped (the next position no lower, within HEAD_HEIGHT_NOISE_M): a head still
-falling is in flight whatever its height reads (C22c). The tangent fits the last
-CONTACT_TANGENT_WINDOW_S of free flight, read at its last frame (G2 C2).
-
-G2 C6 (4 Nov 2026) retired the fat-contact rule (C22c withheld the attack angle when the
-head reached the surface a ball diameter before the ball): the attack angle is always
-reported, and fat / thin is a verdict of the low point's MEASURED height only
-(club_arc.low_point_estimate).
+The existing15ms tangent support and within-support evaluation remain. Historical rows
+do not prove their tracked point's sole offset, so supplied surfaces cannot remove rows
+or turn their conditional tracked-point tangent into a qualified free-flight measurement.
 """
 
 from __future__ import annotations
@@ -93,15 +81,14 @@ def test_oct27_shot1_meets_the_surface_at_the_ball_and_is_unchanged():
     assert tangent.free_flight_frames == 4  # f40-f43: f39 is 17 ms out, beyond the window
 
 
-def test_oct27_shot3_is_read_from_its_free_flight_before_the_surface():
-    rows, live = LIVE[3]
+def test_oct27_shot3_unknown_sole_datum_cannot_truncate_its_supported_track():
+    rows, _live = LIVE[3]
     tangent = _tangent(rows)
     assert not hasattr(tangent, "fat_contact_mm")  # G2 C6: no fat-contact rule
-    assert tangent.free_flight_frames == 3  # f39-f41; f42 and f43 ride the surface
-    # the descent at the last free-flight frame (f41), no longer the +15.5 a fit across the
-    # floor read
-    assert tangent.attack_angle_deg == pytest.approx(AT_LAST_FRAME[3], abs=0.5)
-    assert tangent.attack_angle_deg < live - 40.0
+    relative = _tangent(rows, surface=None)
+    assert tangent.free_flight_frames == relative.free_flight_frames == 4
+    assert tangent.attack_angle_deg == pytest.approx(relative.attack_angle_deg)
+    assert "offset to the sole" in tangent.datum_note
 
 
 def test_oct27_shot4_is_still_descending_at_the_ball_and_reads_as_before():
@@ -130,11 +117,11 @@ def test_a_head_still_descending_below_the_floor_is_in_free_flight():
     assert tangent.attack_angle_deg is not None
 
 
-def test_fewer_than_three_free_flight_frames_withhold_the_attack_angle():
+def test_fewer_than_three_pre_contact_tracked_frames_withhold_the_attack_angle():
     rows, _live = LIVE[3]
-    tangent = _tangent(rows[1:])  # f40, f41 free; f42 lands
+    tangent = _tangent(rows[-3:])  # two pre-contact positions and one after contact
     assert tangent.attack_angle_deg is None
-    assert "fewer than 3 free-flight frames" in tangent.reason
+    assert "fewer than 3 pre-contact tracked frames" in tangent.reason
     assert "fat contact" not in tangent.reason
 
 
@@ -161,13 +148,14 @@ def test_the_window_is_time_not_a_frame_count():
     )
 
 
-def test_the_club_stage_reports_the_attack_angle_where_the_head_reached_the_surface_early(
+def test_legacy_sole_constants_cannot_change_the_club_stage_tangent(
     monkeypatch,
 ):
     # G2 C6: C22c's fat-contact rule withheld the attack angle here; it is always reported now
     from tests.test_camera_club_contact_tangent import _shot1_club  # noqa: PLC0415
 
     case = _shot1_club()
+    baseline = cd.estimate_chained_delivery(case["frames"], case["host"], **case["kwargs"])
     # a sole margin and a height noise high enough that the fixture's f42 (62 mm, 41 mm a
     # frame later) rides the surface ~200 mm before the ball, on real frames
     monkeypatch.setattr(cd, "HEEL_ANCHOR_ABOVE_SOLE_M", 0.07)
@@ -179,6 +167,8 @@ def test_the_club_stage_reports_the_attack_angle_where_the_head_reached_the_surf
     assert result.club_path_deg is not None and result.status != "approach_path_only"
     assert not any("fat contact" in note for note in result.notes)
     assert not hasattr(result, "attack_reason")
+    assert result.attack_angle_deg == pytest.approx(baseline.attack_angle_deg)
+    assert any("offset to the sole" in note for note in result.notes)
 
 
 def test_a_heel_below_the_surface_itself_leaves_the_surface_out_of_it():
@@ -197,4 +187,4 @@ def test_a_heel_below_the_surface_itself_leaves_the_surface_out_of_it():
     tangent = _tangent(rows, surface=0.04 - 0.02135)
     assert tangent.free_flight_frames == 5
     assert tangent.attack_angle_deg is not None
-    assert "below the hitting surface" in tangent.datum_note
+    assert "offset to the sole" in tangent.datum_note

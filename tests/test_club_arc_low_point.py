@@ -5,9 +5,8 @@ The arc fit's low point needs curvature the 4-6 pre-contact frames rarely fix (O
 all. Now: the low point DISTANCE comes from the pre-contact track's own turning point when
 its sigma is within LOW_POINT_FIT_SIGMA_MAX_MM, else from the measured attack angle on an arc
 whose radius is bounded (ARC_RADIUS_BOUNDS_M), labelled estimated with the range those
-bounds give. The low point HEIGHT comes only from the measured heel heights (their turning
-point, at most one frame past the data), never from the bounded radius; fat / thin is a
-verdict of a measured height only (below the ball's bottom before the ball: fat).
+bounds give. Absolute sole HEIGHT and fat/thin verdicts stay unavailable because current
+tracked points do not establish their offset to the sole, even on a clean synthetic arc.
 """
 
 from __future__ import annotations
@@ -60,7 +59,7 @@ def _estimate(positions, contact_t, *, attack=None, sigma=None, noise=0.001):
     )
 
 
-def test_a_synthetic_arc_s_low_point_is_recovered():
+def test_a_synthetic_track_recovers_relative_distance_but_not_absolute_sole_height():
     # 30 mm past the ball: 90 mm (under one frame at 33 m/s) past the last pre-contact frame
     positions, contact = _arc(low_from_ball_m=0.03, sole_low_m=-0.008)
     low = _estimate(positions, contact)
@@ -68,17 +67,17 @@ def test_a_synthetic_arc_s_low_point_is_recovered():
     assert distance["source"] == club_arc.LOW_POINT_FIT_SOURCE
     assert distance["value"] == pytest.approx(30.0, abs=5.0)
     assert distance["sigma_mm"] <= club_arc.LOW_POINT_FIT_SIGMA_MAX_MM
-    assert height["status"] == "measured"
-    assert height["value"] == pytest.approx(-8.0, abs=4.0)
-    assert height["verdict"] is None  # after the ball: not fat
+    assert height["status"] == "not_measured" and height["value"] is None
+    assert height["verdict"] is None and height["upper_bound_mm"] is None
+    assert "offset to the sole" in height["reason"]
 
 
-def test_a_low_point_before_the_ball_under_its_bottom_is_fat():
+def test_a_track_below_the_ball_cannot_prove_a_fat_strike_without_a_sole_datum():
     positions, contact = _arc(low_from_ball_m=-0.09, sole_low_m=-0.012, frames=6)
     height = _estimate(positions, contact)["low_point_height_mm"]
-    assert height["status"] == "measured"
-    assert height["value"] < 0.0
-    assert height["verdict"] == "fat"
+    assert height["status"] == "not_measured" and height["value"] is None
+    assert height["verdict"] is None and height["upper_bound_mm"] is None
+    assert "offset to the sole" in height["reason"]
 
 
 def test_a_noisy_track_reads_its_low_point_from_the_attack_angle_on_a_bounded_radius():
@@ -107,9 +106,9 @@ def test_the_height_is_never_set_by_the_bounded_radius():
     ]
     assert height["value"] is None
     assert height["status"] == "not_measured"
-    assert "more than one frame past" in height["reason"]
+    assert "offset to the sole" in height["reason"]
     assert height["verdict"] is None
-    assert height["upper_bound_mm"] is not None
+    assert height["upper_bound_mm"] is None
 
 
 def test_oct27_shot1_reports_a_labelled_low_point_distance_and_a_height_status():

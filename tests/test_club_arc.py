@@ -483,9 +483,10 @@ def test_the_low_point_distance_adds_the_clubs_fitted_offset_to_the_arc(club, of
     arc_low, arc_high = payload["arc"]["ranges"]["low_point_distance_mm"]
     assert (low, high) == pytest.approx((arc_low + offset, arc_high + offset), abs=0.01)
     assert f"{offset:+.1f} mm" in entry["note"]
-    assert payload["metrics"]["low_point_height_mm"]["value"] == pytest.approx(
-        payload["arc"]["low_point_height_mm"]
-    )
+    assert payload["arc"]["low_point_height_mm"] is not None
+    height = payload["metrics"]["low_point_height_mm"]
+    assert height["value"] is None and height["status"] == NOT_MEASURED
+    assert "offset to the sole" in height["reason"]
 
 
 @pytest.mark.parametrize("club", [ClubType.IRON_5, ClubType.WOOD_3, ClubType.SW, ClubType.UNKNOWN])
@@ -569,13 +570,16 @@ def test_head_track_positions_make_every_arc_output_experimental_or_the_prior_s(
     plane = metrics["swing_plane_deg"]
     assert plane["status"] == MODEL_GEOMETRY
     assert "prior" in plane["note"] and "%" in plane["note"]
-    for name in ("swing_direction_deg", "low_point_distance_mm", "low_point_height_mm"):
+    for name in ("swing_direction_deg", "low_point_distance_mm"):
         entry = metrics[name]
         assert entry["value"] is not None, name
         share = arc["prior_share"][name]
         expected = MODEL_GEOMETRY if share >= club_arc.PRIOR_SET_SHARE else EXPERIMENTAL
         assert entry["status"] == expected, (name, share)
         assert "head track" in entry["note"], name
+    height = metrics["low_point_height_mm"]
+    assert height["value"] is None and height["status"] == NOT_MEASURED
+    assert "offset to the sole" in height["reason"]
     # the head track's own path and attack stay: the arc reads the same points
     assert metrics["club_path_deg"]["value"] == pytest.approx(2.0)
     assert metrics["club_path_deg"]["status"] == EXPERIMENTAL

@@ -175,14 +175,18 @@ def _image_scale(shape: tuple[int, ...]) -> float:
     return ball_pixels.pixel_scale(shape[-1])
 
 
+SOLE_DATUM_REASON = "the tracked point's offset to the sole is unknown"
+
+
 @dataclass(frozen=True)
 class HeadPosition:
-    """One club-head position from the radar origin (lateral + right), on the camera clock."""
+    """One tracked image-feature position from the radar origin, on the camera clock."""
 
     t_s: float
     lateral_m: float
     up_m: float
     forward_m: float
+    point_datum: str = "legacy_unknown"
 
 
 @dataclass(frozen=True)
@@ -1097,6 +1101,7 @@ def _head_positions(
                 lateral_m=float(lateral),
                 up_m=float(up),
                 forward_m=float(forward),
+                point_datum="median_constructed_hosel_features",
             )
         )
     return tuple(positions)
@@ -1407,8 +1412,7 @@ def _estimate_chained_delivery(
         )
         if tangent.datum_note is not None:
             notes.append(tangent.datum_note)
-        # G2 C6: the attack angle is always reported (C22c's fat-contact rule withheld it);
-        # fat / thin is the low point's verdict on its measured height (club_arc)
+        # This tangent describes the tracked point; it does not establish sole contact.
         if tangent.attack_angle_deg is not None:
             notes.append(
                 f"attack angle {tangent.attack_angle_deg:.1f} +- {tangent.sigma_deg:.1f} deg "
@@ -1491,43 +1495,25 @@ def _chord_with_sigma(
 # (impact - 1, impact) is centred a frame before it, and a descending head steepens the
 # earlier it is read (Oct 27 shot 1: -13.2 deg as a chord, 3.6 ms before contact).
 CONTACT_TANGENT_MIN_FRAMES = 3
-# C21a (3 Nov 2026): the tangent is a constant-acceleration fit, and constant acceleration
-# only describes a head in FREE FLIGHT. Two things end it. (1) Time: over a longer approach
-# the head's path bends more than one constant acceleration describes, so the fit takes the
-# last CONTACT_TANGENT_WINDOW_S of free flight; a time, not a frame count, so 120, 288 and
-# 488 fps clips read the same stretch of swing (it replaces C18a's "four frames nearest
-# contact", chosen only so Oct 27 shot 1's f39 would not move it; at 288 fps 15 ms holds
-# the same four frames). (2) The hitting surface: a head whose heel anchor is no higher
-# above the surface than the anchor sits above a grounded sole rides the surface, and a
-# quadratic across that floor bends upward (Oct 27 shot 3: +15.5 deg from a heel at 135,
-# 73, 31, 35 mm). Such frames end free flight; the tangent is read where it ended.
+# Preserve the existing temporal fit support; this is not a physical free-flight gate.
 CONTACT_TANGENT_WINDOW_S = 0.015
-# The heel anchor (where the shaft axis leaves the head) above a grounded sole: the average
-# iron outline's hosel foot is 35.2 mm above its lowest sole point, the wedge's 34.1 mm
-# (the research club-model reference outline, square at its design lie). Oct 27 shots 1, 3
-# and 4 read 32-37 mm at the ball.
+# Legacy reference constants, not a conversion from current tracked points to the sole.
 HEEL_ANCHOR_ABOVE_SOLE_M = 0.035
-# A head that has reached the surface stops descending; one still falling is in free flight
-# whatever its height reads (a depth datum a few cm off reads every heel low). Its next
-# position no lower than this below it is a stopped descent (C22c): the head positions'
-# noise floor (club_arc.POSITION_NOISE_FLOOR_M).
 HEAD_HEIGHT_NOISE_M = 0.005
-# G2 C2: the 1-sigma of a head position per axis, propagated into the attack angle: the
-# axis/sole anchor's heights agree with the hand marks to rms ~3 mm on Oct 27 shot 1
-# (research club-path-audit VERDICT 2; ~1.7 px at the tee).
+# Existing per-axis tracked-position noise for propagation, not a sole-accuracy bound.
 HEAD_POSITION_SIGMA_M = 0.003
 
 
 @dataclass(frozen=True)
 class ContactTangent:
-    """The head's attack angle from its free flight."""
+    """The conditional tangent of supported pre-contact tracked positions."""
 
     attack_angle_deg: float | None
     free_flight_frames: int
     reason: str | None = None
-    # why the surface did not end free flight though one was given, or None
+    # Why the supplied surface cannot select the tracked-point fit support.
     datum_note: str | None = None
-    # C2: the angle's 1-sigma, where it is read (the last free-flight frame) and the contact
+    # The angle's 1-sigma, its last supported frame, and the contact reference.
     sigma_deg: float | None = None
     read_t_s: float | None = None
     contact_t_s: float | None = None
@@ -1572,51 +1558,23 @@ def contact_tangent(
     surface_up_m: float | None = None,
     position_sigma_m: float = HEAD_POSITION_SIGMA_M,
 ) -> ContactTangent:
-    """The head's attack angle from the free-flight positions up to the last frame the ball
-    rested in: a constant-acceleration fit (each axis quadratic in time) over the last
-    ``CONTACT_TANGENT_WINDOW_S`` of free flight, differentiated at the LAST free-flight frame
-    (C2: never beyond the data), with its propagated sigma. Free flight ends at the contact,
-    or at the first frame whose heel is within ``HEEL_ANCHOR_ABOVE_SOLE_M`` of
-    ``surface_up_m`` and whose descent has stopped: the next position no lower than
-    ``HEAD_HEIGHT_NOISE_M`` below it). A heel read below the surface itself shows the heights
-    are not on the surface's datum (the anchor rides ``HEEL_ANCHOR_ABOVE_SOLE_M`` over a
-    grounded sole): the surface then ends nothing and ``datum_note`` says why. None (with
-    the reason) under ``CONTACT_TANGENT_MIN_FRAMES`` free-flight frames; a straight approach
-    reads its chord."""
+    """Fit the last pre-contact tracked positions and read their tangent within support.
+
+    The unchanged time window and fit do not qualify physical free flight. No current
+    tracked-point datum establishes its sole offset, so a supplied surface cannot
+    select or truncate this window.
+    """
     ordered = sorted(head_positions, key=lambda p: p.t_s)
     pre = [p for p in ordered if p.t_s <= last_rest_t_s + 1e-9]
     end_t, free, datum_note = contact_t_s, pre, None
-    lowest = min((p.up_m for p in pre), default=None)
-    if surface_up_m is not None and lowest is not None and lowest < float(surface_up_m):
-        datum_note = (
-            f"a pre-contact heel reads {1000 * (float(surface_up_m) - lowest):.0f} mm below the "
-            "hitting surface: the heights are not on the surface's datum, so the surface ends "
-            "no free flight"
-        )
-        surface_up_m = None
     if surface_up_m is not None:
-        floor = float(surface_up_m) + HEEL_ANCHOR_ABOVE_SOLE_M
-
-        def rides_the_surface(index: int) -> bool:
-            position = ordered[index]
-            if position.up_m > floor or index + 1 >= len(ordered):
-                return False
-            return ordered[index + 1].up_m >= position.up_m - HEAD_HEIGHT_NOISE_M
-
-        landed = next(
-            (ordered[i] for i in range(len(pre)) if rides_the_surface(i)),
-            None,
-        )
-        if landed is not None:
-            end_t = landed.t_s
-            free = [p for p in pre if p.t_s < landed.t_s]
+        datum_note = SOLE_DATUM_REASON + "; the surface does not select tracked positions"
     window = [p for p in free if p.t_s >= end_t - CONTACT_TANGENT_WINDOW_S - 1e-9]
     count = len({p.t_s for p in window})
     if count < CONTACT_TANGENT_MIN_FRAMES:
-        ended = "contact" if end_t == contact_t_s else "the head reached the surface"
         reason = (
-            f"fewer than {CONTACT_TANGENT_MIN_FRAMES} free-flight frames in the last "
-            f"{CONTACT_TANGENT_WINDOW_S * 1e3:.0f} ms before {ended} ({count})"
+            f"fewer than {CONTACT_TANGENT_MIN_FRAMES} pre-contact tracked frames in the last "
+            f"{CONTACT_TANGENT_WINDOW_S * 1e3:.0f} ms before contact ({count})"
         )
         return ContactTangent(None, count, reason, datum_note=datum_note)
     times = np.asarray([p.t_s for p in window], dtype=float)
@@ -1625,7 +1583,7 @@ def contact_tangent(
     read = slope_with_sigma(times, xyz, at_s=read_t, degree=2, position_sigma_m=position_sigma_m)
     if read is None:
         return ContactTangent(
-            None, count, "the free-flight fit is not finite", datum_note=datum_note
+            None, count, "the tracked-position fit is not finite", datum_note=datum_note
         )
     return ContactTangent(
         read[0],
@@ -1644,7 +1602,7 @@ def attack_angle_at_contact(
     last_rest_t_s: float,
     surface_up_m: float | None = None,
 ) -> float | None:
-    """``contact_tangent``'s attack angle alone (read at the last free-flight frame, C2)."""
+    """``contact_tangent``'s angle alone, read at the last supported pre-contact frame."""
     return contact_tangent(
         head_positions,
         contact_t_s=contact_t_s,
@@ -1837,6 +1795,7 @@ def _head_track_positions(track, geometry: CameraDeliveryGeometry) -> tuple[Head
             lateral_m=lateral + float(point["lateral_m"]),
             up_m=up + float(point["up_m"]),
             forward_m=forward + float(point["forward_m"]),
+            point_datum="reconstructed_shaft_axis_endpoint",
         )
         for point in track.positions
     )
