@@ -171,9 +171,9 @@ def pipeline(tmp_path, monkeypatch):
     client = server.socketio.test_client(server.app)
     client.get_received()
 
-    def capture(number):
+    def capture(number, *, same_signal=False):
         entry = signals.ops_capture(number)
-        if number == 2:
+        if number == 2 and not same_signal:
             phase = 2 * np.pi * (2 * 30.0 / 0.01243) * np.arange(4096) / 30000
             entry["i_samples"] = (2048 + 500 * np.cos(phase)).astype(int).tolist()
             entry["q_samples"] = (2048 + 500 * np.sin(phase)).astype(int).tolist()
