@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import base64
 import hashlib
 import importlib
 import json
@@ -12,7 +13,7 @@ import threading
 import time
 from contextlib import ExitStack
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +21,7 @@ import numpy as np
 
 from openflight.camera import iwr_capture_plan, trigger_policy
 from openflight.camera.internal_sync_routes import validate_stationary_ball_box
+from openflight.capture_trigger import CaptureRequest
 from openflight.kiosk_extensions import KioskExtension
 from openflight.ops_sync import analyze_recording
 from openflight.rolling_buffer.trigger import HardwareTriggeredCapture
@@ -42,6 +44,244 @@ def _verify_iwr_evidence(folder, result, held):
     saved = result.get("iwr_raw", {})
     if len(raw) != saved.get("bytes") or hashlib.sha256(raw).hexdigest() != saved.get("sha256"):
         raise ValueError("IWR raw dump differs from this attempt's retained size or digest")
+    return raw
+
+
+def _rows(folder, name):
+    rows = [json.loads(line) for line in (folder / name).read_text().splitlines()]
+    if any(not isinstance(row, dict) for row in rows):
+        raise ValueError(f"{name} must contain evidence objects")
+    return rows
+
+
+def bind_radar_attempt(folder, result):
+    """Prove software ownership from the IWR request, without qualifying contact."""
+    dump_summary = importlib.import_module("ops_sample_clock").dump_summary
+
+    policy = folder / "trigger-policy.json"
+    settings = json.loads(policy.read_text()) if policy.exists() else {}
+    if not isinstance(settings, dict) or settings.get("policy") != "iwr_led":
+        raise ValueError("camera-free ownership requires the IWR-led policy")
+    if (
+        result.get("status") != "partial"
+        or any(key in result for key in ("error", "stop_error", "pre_stop_error"))
+        or any(result.get(key) for key in ("aborted", "pause_requested", "end_requested"))
+        or result.get("iwr_lifecycle", {}).get("stop_verified") is not True
+        or result.get("camera", {}).get("status") != "missing_or_ambiguous"
+        or result.get("camera", {}).get("clips")
+    ):
+        raise ValueError("native attempt is incomplete beyond camera loss")
+    if (
+        result.get("iwr_trigger_source") != "firmware_self_trigger"
+        or result.get("ops_trigger_source") != "iwr_request"
+        or result.get("sound_gpio_used") is not False
+        or result.get("iwr_forced_capture") is not False
+        or result.get("ops_capture_requested") is not True
+        or result.get("ops_capture_observed") is not True
+    ):
+        raise ValueError("IWR-led capture origins are unavailable or mismatched")
+    held = json.loads((folder / "iwr-held.json").read_text())
+    if not isinstance(held, dict) or not isinstance(held.get("record"), dict):
+        raise ValueError("held IWR evidence is malformed")
+    raw = _verify_iwr_evidence(folder, result, held)
+    timing = result["iwr_raw"]["transfer_timing"]
+    transfer_marks = [
+        timing[key]
+        for key in (
+            "request_written_ns",
+            "first_byte_ns",
+            "header_complete_ns",
+            "last_byte_ns",
+            "cli_ready_ns",
+        )
+    ]
+    if (
+        timing.get("clock") != "host_monotonic_ns"
+        or any(
+            not isinstance(mark, int) or isinstance(mark, bool) or mark < 0
+            for mark in transfer_marks
+        )
+        or transfer_marks != sorted(transfer_marks)
+    ):
+        raise ValueError("IWR raw transfer timing is incomplete or malformed")
+    notice = json.loads((folder / "iwr-trigger-observation.json").read_text())
+    if (
+        notice != result["iwr_trigger_observation"]
+        or notice.get("schema") != "openflight.iwr-trigger-observation.v1"
+        or notice.get("notice_source") not in {"triggered_line", "polled_latch"}
+    ):
+        raise ValueError("retained IWR notice differs from this attempt")
+    radar = folder / "ops-camera"
+    routes = _rows(radar, "routing.jsonl")
+    dispatched = [row["request"] for row in routes if row.get("status") == "dispatched"]
+    if len(dispatched) != 1 or len(routes) != 1:
+        raise ValueError("one owned OPS event required")
+    request = dispatched[0]
+    typed = CaptureRequest(
+        **{
+            key: tuple(value) if key == "kernel_mono_interval_ns" and value is not None else value
+            for key, value in request.items()
+            if key in {field.name for field in fields(CaptureRequest)}
+        }
+    )
+    if request != typed.to_dict():
+        raise ValueError("capture request serialization or clock provenance differs")
+    consumers = routes[0].get("consumers")
+    if (
+        not isinstance(consumers, dict)
+        or set(consumers) != {"camera"}
+        or not isinstance(consumers["camera"], dict)
+        or consumers["camera"].get("status") not in {"accepted", "rejected", "error"}
+    ):
+        raise ValueError("camera routing outcome is incomplete or ambiguous")
+    rig = json.loads((radar / "RESULT.json").read_text())
+    if not isinstance(rig, dict) or not isinstance(rig.get("errors"), list):
+        raise ValueError("native companion evidence is malformed")
+    errors = rig["errors"]
+    if any(not isinstance(error, dict) for error in errors):
+        raise ValueError("native companion errors are malformed")
+    camera_errors = all(
+        error.get("component") == "camera-clock"
+        and isinstance(error.get("error"), str)
+        or error.get("component") == "capture-routing"
+        and error.get("event_id") == typed.event_id
+        and isinstance(error.get("consumers"), dict)
+        and set(error.get("consumers", {})) == {"camera"}
+        and isinstance(error["consumers"]["camera"], dict)
+        and error["consumers"]["camera"].get("status") in {"rejected", "error"}
+        and error["consumers"] == consumers
+        for error in errors
+    )
+    if (
+        not camera_errors
+        or (
+            consumers["camera"]["status"] != "accepted"
+            and not any(error.get("component") == "capture-routing" for error in errors)
+        )
+        or (
+            errors
+            and result.get("companion_error")
+            != "RuntimeError('joint companion failed; original evidence retained')"
+        )
+        or (not errors and "companion_error" in result)
+    ):
+        raise ValueError("native companion failure is not camera-only")
+    if (
+        typed.source != "ops_requested_capture"
+        or typed.boot_id != held["host_boot"]
+        or rig.get("host_boot") != typed.boot_id
+        or rig.get("arm_id") != typed.arm_id
+        or rig.get("acquisition_mode") != "iwr_request"
+        or rig.get("ops_capture_origin") != "iwr_request"
+        or rig.get("ops_capture_observed") is not True
+        or rig.get("ops_software_capture_requested") is not True
+        or rig.get("pre_trigger_segments") != settings.get("ops_pre_trigger_segments")
+        or rig.get("status") != ("failed" if errors else "complete")
+    ):
+        raise ValueError("OPS origin, boot or arm ownership differs")
+    controls = _rows(radar, "ops-control.jsonl")
+    requests = [row for row in controls if row.get("type") == "iwr_capture_request"]
+    arms = [row for row in controls if row.get("type") == "arm_completed"]
+    if (
+        len(requests) != 1
+        or len(arms) != 1
+        or requests[0].get("outcome") != "requested"
+        or requests[0].get("acquisition_mode") != "iwr_request"
+        or requests[0].get("iwr_notice") != notice
+        or requests[0].get("arm_id") != typed.arm_id
+        or arms[0].get("arm_id") != typed.arm_id
+    ):
+        raise ValueError("one causal IWR notice and OPS request required")
+    evidence = _rows(radar, "ops.jsonl")
+    if len(evidence) != 1:
+        raise ValueError("one complete owned OPS capture required")
+    evidence = evidence[0]
+    ops_raw = (radar / "ops-response.raw").read_bytes()
+    summary = dump_summary(ops_raw, rig["pre_trigger_segments"])
+    digest = hashlib.sha256(ops_raw).hexdigest()
+    if (
+        evidence.get("schema") != "openflight.ops-capture-evidence.v1"
+        or evidence.get("boot_id") != typed.boot_id
+        or evidence.get("arm_command_error") is not None
+        or evidence.get("outcome") != "capture"
+        or evidence.get("error") is not None
+        or evidence.get("notifications") != []
+        or evidence.get("evidence_issues") != []
+        or base64.b64decode(evidence["raw_capture_base64"], validate=True) != ops_raw
+        or evidence.get("raw_bytes_received") != len(ops_raw)
+        or evidence.get("raw_sha256") != digest
+        or summary.get("raw_sha256") != digest
+        or summary.get("sample_count") != 4096
+        or b'"trigger_velocity_detected"' in ops_raw
+    ):
+        raise ValueError("OPS bytes or capture evidence differ")
+    edges = _rows(radar, "gpio.jsonl")
+    audit = analyze_recording(edges, [{**evidence, **summary, "dump_complete": True}])
+    associated = audit["captures"][0]
+    if (
+        audit["stream_issues"]
+        or audit["boot_id"] != typed.boot_id
+        or audit["edge_count"] != 2
+        or associated["status"] != "associated_unqualified"
+        or edges[0].get("line_offset") != 27
+    ):
+        raise ValueError("native OPS GPIO recording is incomplete or mismatched")
+    command = evidence["software_trigger_command"]
+    marks = [
+        arms[0]["mono_ns"],
+        notice["host_received_mono_ns"],
+        command["started_mono_ns"],
+        command["write_return_mono_ns"],
+        command["flush_return_mono_ns"],
+        evidence["dump_start_mono_ns"],
+        evidence["response_completed_mono_ns"],
+    ]
+    requested = requests[0]["mono_ns"]
+    finished = result["finished_mono_ns"]
+    writes = [
+        row
+        for row in _rows(radar, "ops-serial.jsonl")
+        if row.get("type") == "write"
+        and base64.b64decode(row["bytes_base64"], validate=True) == b"S!\r"
+    ]
+    if (
+        any(not isinstance(mark, int) or isinstance(mark, bool) or mark < 0 for mark in marks)
+        or marks != sorted(marks)
+        or command.get("bytes_written") != 3
+        or command.get("error") is not None
+        or len(writes) != 1
+        or writes[0].get("written_bytes") != 3
+        or not isinstance(requested, int)
+        or isinstance(requested, bool)
+        or not isinstance(finished, int)
+        or isinstance(finished, bool)
+        or not marks[1] <= requested <= finished
+        or marks[-1] > finished
+        or not marks[2] <= writes[0]["before_ns"] <= writes[0]["after_ns"] <= marks[3]
+        or typed.kernel_mono_interval_ns != (associated["pulse"]["rising_ns"],) * 2
+        or typed.received_mono_ns
+        != next(row["received_mono_ns"] for row in edges if row.get("edge") == "rising")
+        or not marks[2] <= associated["pulse"]["rising_ns"] <= marks[5]
+    ):
+        raise ValueError("one ordered actual S! write and own GPIO event required")
+    association = {
+        "status": "experimental_radar_candidate",
+        "reason": "camera unavailable; software ownership verified",
+        "event_id": typed.event_id,
+        "arm_id": typed.arm_id,
+        "host_boot": typed.boot_id,
+        "iwr_shot_id": held["record"]["shot_id"],
+        "iwr_generation": held["record"]["generation"],
+        "ops_capture_id": evidence["capture_id"],
+        "ops_raw_sha256": digest,
+        "iwr_raw_sha256": hashlib.sha256(raw).hexdigest(),
+        "gpio_recording_valid": True,
+        "camera_available": False,
+        "physical_timing_qualified": False,
+        "impact_mono_interval_ns": None,
+        "limitation": "Causal software ownership does not establish physical impact or sample overlap.",
+    }
+    return raw, typed, association, ops_raw
 
 
 def bind_attempt(folder, result):
@@ -361,6 +601,7 @@ class NativeFusionExtension(KioskExtension):
             return None
         try:
             camera_path, association = bind_attempt(folder, result)
+            radar_candidate = None
         except (ValueError, KeyError) as error:
             camera_path = None
             association = {
@@ -370,6 +611,13 @@ class NativeFusionExtension(KioskExtension):
                 "physical_timing_qualified": False,
                 "impact_mono_interval_ns": None,
             }
+            radar_candidate = None
+            if settings["policy"] == "iwr_led":
+                try:
+                    radar_candidate = bind_radar_attempt(folder, result)
+                    association = radar_candidate[2]
+                except (ValueError, KeyError, OSError, TypeError, AttributeError) as refusal:
+                    association["radar_ownership_refusal"] = str(refusal)
             (folder / "fusion-association.json").write_text(
                 json.dumps(association, indent=2) + "\n"
             )
@@ -379,7 +627,11 @@ class NativeFusionExtension(KioskExtension):
                 "next", message="Hybrid unconfirmed; evidence saved. Prepare another attempt."
             )
             return None
-        raw = (folder / "ops-camera/ops-response.raw").read_text()
+        raw = (
+            radar_candidate[3].decode("ascii")
+            if radar_candidate is not None
+            else (folder / "ops-camera/ops-response.raw").read_text()
+        )
         capture = processor.parse_capture(raw)
         if capture is None:
             raise ValueError("native OPS capture could not be decoded")
@@ -388,26 +640,36 @@ class NativeFusionExtension(KioskExtension):
         capture.capture_id = association.get("event_id")
         with self.attempt_lock:
             self.camera_path, self.association = camera_path, association
-        if camera_path is not None:
+        if camera_path is not None or radar_candidate is not None:
             timing = result["iwr_raw"]["transfer_timing"]
             duration = timing["cli_ready_ns"] - timing["request_written_ns"]
-            with (camera_path / "metadata.json").open() as stream:
-                metadata = json.load(stream)
-            request = metadata["trigger_clocks"]["capture_request"]
-            self.trigger_evidence = deepcopy(metadata.get("tester_setup"))
+            if camera_path is not None:
+                with (camera_path / "metadata.json").open() as stream:
+                    metadata = json.load(stream)
+                request_wall_s = metadata["trigger_clocks"]["capture_request"]["observer_wall_s"]
+                self.trigger_evidence = deepcopy(metadata.get("tester_setup"))
+                iwr_raw = (folder / "iwr-dump.bin").read_bytes()
+            else:
+                iwr_raw, request, _association, _ops_raw = radar_candidate
+                request_wall_s = request.observer_wall_s
             self.iwr_capture = IWR6843Capture(
                 sequence=self.sequence,
-                trigger_timestamp=request["observer_wall_s"],
+                trigger_timestamp=request_wall_s,
                 completed_timestamp=time.time(),
                 dump_duration_s=duration / 1e9,
                 dump_duration_ns=duration,
-                raw=(folder / "iwr-dump.bin").read_bytes(),
+                raw=iwr_raw,
                 path=folder / "iwr-dump.bin",
                 # the attempt's own transfer marks, as the kiosk capture path logs them
                 dump_transfer_timing=DumpTransferTiming(**timing),
             )
         self.files.publish(
-            "processing", message="Normal fusion is calculating this attempt's metrics."
+            "processing",
+            message=(
+                "Camera unavailable; calculating metrics from this attempt's radar evidence."
+                if radar_candidate is not None
+                else "Normal fusion is calculating this attempt's metrics."
+            ),
         )
         self.record_stage("processing_started")
         if started:
