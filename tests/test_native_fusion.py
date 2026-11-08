@@ -660,7 +660,8 @@ def _kiosk_parser():
 
 
 @pytest.mark.parametrize("plan", [None, "club51"])
-def test_the_kiosk_flag_hands_the_capture_plan_to_native_fusion(monkeypatch, tmp_path, plan):
+@pytest.mark.parametrize("box", [None, (100, 120, 150, 170)])
+def test_the_kiosk_flag_hands_the_capture_plan_to_native_fusion(monkeypatch, tmp_path, plan, box):
     from openflight import kiosk_extensions, tester_hooks
     from openflight.camera import native_fusion
 
@@ -672,7 +673,7 @@ def test_the_kiosk_flag_hands_the_capture_plan_to_native_fusion(monkeypatch, tmp
     monkeypatch.setattr(
         native_fusion,
         "NativeFusionExtension",
-        lambda *_args, **kwargs: built.append(kwargs["capture_plan"]) or object(),
+        lambda *_args, **kwargs: built.append(kwargs) or object(),
     )
     monkeypatch.setattr(kiosk_extensions, "register", lambda _extension: None)
     argv = [
@@ -695,10 +696,12 @@ def test_the_kiosk_flag_hands_the_capture_plan_to_native_fusion(monkeypatch, tmp
         "--iwr6843",
         "--camera-capture",
         *([] if plan is None else ["--tester-iwr-capture-plan", plan]),
+        *([] if box is None else ["--tester-native-sync-stationary-ball-box", *map(str, box)]),
     ]
     parser = _kiosk_parser()
     tester_hooks._configure(parser.parse_args(argv), parser)
-    assert built == [plan or "default"]
+    assert built[0]["capture_plan"] == (plan or "default")
+    assert built[0]["stationary_ball_box"] == box
 
 
 @pytest.mark.parametrize(
@@ -706,6 +709,7 @@ def test_the_kiosk_flag_hands_the_capture_plan_to_native_fusion(monkeypatch, tmp
     [
         ["--tester-iwr-capture-plan", "club51"],
         ["--tester-iwr-capture-plan", "club64"],
+        ["--tester-native-sync-stationary-ball-box", "100", "120", "150", "170"],
     ],
 )
 def test_the_kiosk_refuses_a_capture_plan_without_native_fusion_or_unknown(monkeypatch, argv):
@@ -715,3 +719,32 @@ def test_the_kiosk_refuses_a_capture_plan_without_native_fusion_or_unknown(monke
     parser = _kiosk_parser()
     with pytest.raises(SystemExit):
         tester_hooks._configure(parser.parse_args(argv), parser)
+
+
+@pytest.mark.parametrize("box", [None, (100, 120, 150, 170)])
+def test_native_owner_records_guard_for_existing_attempt(monkeypatch, tmp_path, box):
+    import sys
+
+    monkeypatch.syspath_prepend(str(ts.REPO_ROOT / "scripts/hardware-test"))
+    import run_joint_clock
+
+    monkeypatch.setattr(run_joint_clock, "load_package", lambda *_args, **_kwargs: None)
+    saved_path = list(sys.path)
+    owner = NativeFusionExtension(tmp_path, tmp_path / "control", stationary_ball_box=box)
+    sys.path[:] = saved_path
+    assert owner.files.state["stationary_ball_policy"]["enabled"] is (box is not None)
+    assert owner.files.state.get("stationary_ball_box") == (list(box) if box else None)
+
+
+def test_native_owner_refuses_invalid_guard_before_package_or_hardware(tmp_path):
+    with pytest.raises(ValueError, match="proper subrectangle"):
+        NativeFusionExtension(tmp_path, tmp_path / "unused", stationary_ball_box=(0, 0, 640, 400))
+    assert not (tmp_path / "unused").exists()
+
+
+def test_command_rejects_invalid_guard_without_changing_launch(tmp_path):
+    command = ["start-kiosk.sh", "--log-dir", str(tmp_path)]
+    original = command[:]
+    with pytest.raises(ValueError, match="proper subrectangle"):
+        configure_command(command, tmp_path, "r", stationary_ball_box=(5, 5, 4, 4))
+    assert command == original

@@ -3,11 +3,14 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.test_free_play import Jobs
 from tests.test_tester_server import eligible_app, setup_saw_ball
 
 
-def test_native_selection_reaches_the_normal_kiosk_and_its_run(tmp_path):
+@pytest.mark.parametrize("box", [None, (100, 120, 150, 170)])
+def test_native_selection_reaches_the_normal_kiosk_and_its_run(tmp_path, box):
     setup_saw_ball(tmp_path)
     package = tmp_path / "sealed-package"
     package.mkdir()
@@ -18,6 +21,7 @@ def test_native_selection_reaches_the_normal_kiosk_and_its_run(tmp_path):
         manager=jobs,
         internal_sync_clock_package=package,
         lens_settings_path=tmp_path / "lens-settings.json",
+        internal_sync_stationary_ball_box=box,
     ).test_client()
     response = client.post(
         "/api/tester/run",
@@ -38,6 +42,12 @@ def test_native_selection_reaches_the_normal_kiosk_and_its_run(tmp_path):
     assert "--tester-setup-required" in command and "--iwr6843-cal" in command
     assert "--tester-native-sync-package" in command
     assert command[command.index("--trigger") + 1] == "hardware"
+    flag = "--tester-native-sync-stationary-ball-box"
+    if box is None:
+        assert flag not in command
+    else:
+        offset = command.index(flag) + 1
+        assert command[offset : offset + 4] == [str(value) for value in box]
     run_id = response.json["free_play"]["run_id"]
     control = Path(command[command.index("--tester-native-sync-control") + 1])
     assert control.name == run_id and control.parent.name == "native-sync"

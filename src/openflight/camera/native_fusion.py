@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from openflight.camera import iwr_capture_plan, trigger_policy
+from openflight.camera.internal_sync_routes import validate_stationary_ball_box
 from openflight.kiosk_extensions import KioskExtension
 from openflight.ops_sync import analyze_recording
 from openflight.rolling_buffer.trigger import HardwareTriggeredCapture
@@ -187,8 +188,10 @@ class NativeFusionExtension(KioskExtension):
         policy="independent",
         ops_pre_trigger_segments=None,
         capture_plan=iwr_capture_plan.DEFAULT,
+        stationary_ball_box=None,
     ):
         iwr_capture_plan.phase_line(capture_plan)  # refused before any firmware is loaded
+        stationary_ball_box = validate_stationary_ball_box(stationary_ball_box)
         self.capture_plan = capture_plan
         self.policy = trigger_policy.snapshot(policy, ops_pre_trigger_segments)
         if policy == "sound":
@@ -206,6 +209,13 @@ class NativeFusionExtension(KioskExtension):
         self.package = package
         self.files = self.tools.SessionFiles(control)
         self.files.state["trigger_policy"] = deepcopy(self.policy)
+        self.files.state["stationary_ball_policy"] = {
+            "enabled": stationary_ball_box is not None,
+            "qualification": "image_plane_only",
+            "radar_camera_association": "unverified",
+        }
+        if stationary_ball_box is not None:
+            self.files.state["stationary_ball_box"] = list(stationary_ball_box)
         self.stack = ExitStack()
         self.collector = self.monitor = self.camera = None
         self.iwr_capture = self.camera_path = self.association = None

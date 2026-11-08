@@ -903,6 +903,7 @@ def _add_arguments(parser) -> None:
     parser.add_argument("--tester-trigger-policy", default=None)
     parser.add_argument("--tester-ops-pre-trigger-segments", type=int, default=None)
     parser.add_argument("--tester-iwr-capture-plan", default=None)
+    parser.add_argument("--tester-native-sync-stationary-ball-box", nargs=4, type=int, default=None)
     parser.add_argument("--tester-id")
     parser.add_argument("--tester-run-id")
     parser.add_argument("--tester-control-port", type=int, default=8765)
@@ -946,6 +947,18 @@ def _configure(args, parser) -> None:
             parser.error(str(error))
     if native_sync != (native_control is not None):
         parser.error("native fusion requires both package and control directory")
+    from openflight.camera.internal_sync_routes import validate_stationary_ball_box
+
+    try:
+        stationary_ball_box = validate_stationary_ball_box(
+            getattr(args, "tester_native_sync_stationary_ball_box", None)
+        )
+        if stationary_ball_box is not None and not native_sync:
+            raise ValueError(
+                "--tester-native-sync-stationary-ball-box applies only to native fusion"
+            )
+    except ValueError as error:
+        parser.error(str(error))
     capture_plan = getattr(args, "tester_iwr_capture_plan", None)
     if capture_plan is not None:
         from openflight.camera.iwr_capture_plan import phase_line
@@ -979,6 +992,7 @@ def _configure(args, parser) -> None:
                 policy=selected_policy or "independent",
                 ops_pre_trigger_segments=args.tester_ops_pre_trigger_segments,
                 capture_plan=capture_plan or "default",
+                stationary_ball_box=stationary_ball_box,
             )
         )
     global study_mode_enabled, tester_setup_required, tester_config_hash  # pylint: disable=global-statement

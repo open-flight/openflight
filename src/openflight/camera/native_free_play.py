@@ -6,7 +6,11 @@ from pathlib import Path
 from flask import jsonify, request
 
 from openflight.camera import iwr_capture_plan, trigger_policy
-from openflight.camera.internal_sync_routes import SESSION, InternalSyncController
+from openflight.camera.internal_sync_routes import (
+    SESSION,
+    InternalSyncController,
+    validate_stationary_ball_box,
+)
 
 
 def capture_mode(payload, action, package):
@@ -23,12 +27,14 @@ def configure_command(
     ops_split=None,
     *,
     capture_plan=iwr_capture_plan.DEFAULT,
+    stationary_ball_box=None,
 ):
     """Extend the actual kiosk command; preserve setup, optics, club and session paths."""
     run_dir = Path(command[command.index("--log-dir") + 1])
     control = run_dir / "native-sync" / run_id
     trigger_policy.validate(policy, package=package)
     iwr_capture_plan.phase_line(capture_plan)
+    stationary_ball_box = validate_stationary_ball_box(stationary_ball_box)
     split = trigger_policy.ops_split(policy, ops_split)
     command.extend(
         [
@@ -50,6 +56,8 @@ def configure_command(
     )
     if policy == "iwr_led":
         command.extend(["--tester-ops-pre-trigger-segments", str(split)])
+    if stationary_ball_box is not None:
+        command.extend(["--tester-native-sync-stationary-ball-box", *map(str, stationary_ball_box)])
     return control
 
 

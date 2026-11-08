@@ -12190,6 +12190,7 @@ def create_app(
                         policy,
                         ops_split,
                         capture_plan=iwr_capture_plan,
+                        stationary_ball_box=internal_sync_stationary_ball_box,
                     )
             busy = _range_resources_busy(live_yields=True)
             if busy:
@@ -13272,7 +13273,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=int,
         nargs=4,
         metavar=("X0", "Y0", "X1", "Y1"),
-        help="OPT-IN CAPTURE ONLY: declared ball-position subrectangle in the 640x400 image; radar association remains unverified",
+        help="OPT-IN NATIVE CAPTURE GUARD (standalone or free play): declared ball-position subrectangle in the 640x400 image; radar association remains unverified",
     )
     parser.add_argument(
         "--iwr-capture-plan",
