@@ -303,6 +303,18 @@ def _spin_rate(shot):
         if collision.get("contact_flagged"):
             # a mishit: the collision spin is unvalidated there (C15a)
             status = EXPERIMENTAL
+    if (
+        source in MODEL_LABELS
+        and chain.get("route") == "collision"
+        and model_spin is not None
+        and model_spin == _finite(shot.get("spin_rpm")) == _finite(chain.get("value"))
+        and chain.get("label") in LABELS
+        and chain["label"] != NOT_MEASURED
+    ):
+        status = weakest_label(status, chain["label"])
+        chain_note = chain.get("note")
+        if chain_note and chain_note not in (note or ""):
+            note = f"{note}; {chain_note}" if note else chain_note
     return _record(
         "spin_rate",
         shot.get("spin_rpm"),
