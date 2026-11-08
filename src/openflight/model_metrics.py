@@ -147,7 +147,7 @@ def _impact(metric_id: str):
 
 CLUB_STAGE_SHAFT_SOURCE = (
     "camera club stage: the lower shaft's inclination to the horizon at contact "
-    "(calibrated camera, both ends at the head's depth)"
+    "(camera projection, both ends assumed at the head's depth)"
 )
 
 
