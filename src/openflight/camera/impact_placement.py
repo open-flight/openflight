@@ -746,8 +746,6 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
         camera = shot.camera
         self.focal = float(camera.focal_px)
         self.centre = np.asarray(camera.principal_point_px, dtype=float)
-        self.exposure_ms = (shot.exposure_us or 0.0) / 1000.0
-        self.frame_ms = 1000.0 / shot.fps
         last_rest = shot.contact.last_rest_frame
         assert last_rest is not None
         self.last_rest = last_rest
@@ -760,7 +758,7 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
         )
         frames = shot.frames
         first = shot.window[0] if shot.window else max(0, last_rest - 1)
-        stop = min(first, last_rest + 1 - int(math.ceil(il.BACKGROUND_LEAD_S * shot.fps)))
+        stop = shot.background_stop(first)
         if stop < il.MIN_BACKGROUND_FRAMES:
             raise _Refused("no_background_frames_before_the_swing")
         stack = frames[:stop].astype(np.float32)
@@ -843,14 +841,11 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
 
     def _time(self, index: int) -> float:
         """Mid-exposure time of a frame, ms."""
-        return index * self.frame_ms + self.exposure_ms / 2.0
+        return self.shot.frame_time_ms(index)
 
     def contact_ms(self, fraction: float) -> float:
         """Measured fractions span exposure centres; legacy priors span exposure ends."""
-        exposure_offset = self.exposure_ms
-        if self.shot.contact_time_basis == "exposure_centres":
-            exposure_offset /= 2.0
-        return (self.last_rest + fraction) * self.frame_ms + exposure_offset
+        return self.shot.contact_ms(fraction)
 
     # -- geometry --
 
@@ -1037,12 +1032,15 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
         normals = np.repeat(normal[None, :], len(points), axis=0)
         return self._jacobian(axes, rotation, normals, points), residuals, observed["residual_px"]
 
-    def predicted_blur(self, inputs, axes, origin, rotation, part, in_plane_velocity) -> np.ndarray:
+    def predicted_blur(
+        self, inputs, axes, origin, rotation, part, in_plane_velocity, index
+    ) -> np.ndarray:
         """Each sample's image motion across its own edge during the exposure, px."""
-        if self.exposure_ms <= 0.0:
+        exposure_ms = self.shot.frame_exposure_ms(index)
+        if exposure_ms <= 0.0:
             return np.zeros(len(self.model.samples[part][0]))
         start, normals, points = self.silhouette(inputs, axes, origin, rotation, part)
-        moved = self.project(points + in_plane_velocity * self.exposure_ms, rotation)
+        moved = self.project(points + in_plane_velocity * exposure_ms, rotation)
         return np.abs(np.sum((moved - start) * normals, axis=1))
 
     # -- one frame --
@@ -1078,7 +1076,9 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
                     counts[part] = 0
                     edges[part] = {"samples": 0, "accepted": 0, "predicted_blur_px": 0.0}
                     continue
-                blur = self.predicted_blur(inputs, axes, origin, rotation, part, velocity3)
+                blur = self.predicted_blur(
+                    inputs, axes, origin, rotation, part, velocity3, record.index
+                )
                 box = np.maximum(EDGE_BOX_MIN_PX, 0.5 * blur + 1.0)
                 shift, peak, accepted = self.locate_edges(record, points, normals, box)
                 counts[part] = int(accepted.sum())
@@ -1555,6 +1555,8 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
         "contact_fraction": shot.contact_fraction,
         "contact_fraction_source": shot.contact_fraction_source,
         "contact_time_basis": shot.contact_time_basis,
+        "frame_clock_source": shot.frame_clock_source,
+        "frame_clock_error": shot.frame_clock_error,
         "gear_effect": dict(GEAR_NOT_APPLIED),
     }
     common: dict[str, Any] = {
@@ -1578,7 +1580,17 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
     frames = (contact.last_rest_frame, contact.last_rest_frame + 1)
     if frames[1] >= shot.frames.shape[0]:
         return ImpactPlacement("rejected", "no_frame_after_contact", **common)
-    span_s = (frames[1] - frames[0]) / shot.fps
+    span_s = (shot.frame_time_ms(frames[1]) - shot.frame_time_ms(frames[0])) / 1000.0
+    diagnostics["bracket_duration_ms"] = span_s * 1000.0
+    diagnostics["bracket_model_centres_ms"] = [shot.frame_time_ms(f) for f in frames]
+    diagnostics["bracket_exposure_us"] = [shot.frame_exposure_ms(f) * 1000.0 for f in frames]
+    diagnostics["exposure_source"] = (
+        "per_frame_capture" if shot.frame_exposure_us else "scalar_or_missing"
+    )
+    diagnostics["contact_fraction_sigma"] = il.contact_fraction_sigma(shot)
+    diagnostics["contact_sigma_ms"] = il.contact_fraction_sigma(shot) * (
+        shot.contact_ms(1.0) - shot.contact_ms(0.0)
+    )
     if span_s > il.MAX_BRACKET_S + 1e-9:
         return ImpactPlacement("rejected", f"bracket_spans_{span_s * 1000:.1f}_ms", **common)
     diagnostics["bracket_frames"] = list(frames)
@@ -1691,8 +1703,10 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
     )
     low_f = max(0.0, inputs.fraction - fraction_sigma)
     high_f = min(1.0, inputs.fraction + fraction_sigma)
-    timing_high, timing_low = refit(fraction=high_f), refit(fraction=low_f)
-    timing_scale = max((high_f - low_f) / fraction_sigma, 1e-9)
+    timing_high, timing_low = (
+        (strike, strike) if fraction_sigma == 0 else (refit(fraction=high_f), refit(fraction=low_f))
+    )
+    timing_scale = 1.0 if fraction_sigma == 0 else max((high_f - low_f) / fraction_sigma, 1e-9)
     terms = {
         "contact_timing_mm": (
             abs(timing_high[0] - timing_low[0]) / timing_scale,
@@ -1932,8 +1946,7 @@ def render_overlay(  # pylint: disable=too-many-branches
     ]
     background = None
     if shot.window:
-        last_rest = shot.contact.last_rest_frame or 0
-        stop = min(shot.window[0], last_rest + 1 - int(math.ceil(il.BACKGROUND_LEAD_S * shot.fps)))
+        stop = shot.background_stop(shot.window[0])
         if stop >= 1:
             background = np.median(shot.frames[:stop].astype(np.float32), axis=0)
     tiles = []

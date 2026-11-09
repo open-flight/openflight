@@ -135,6 +135,9 @@ def render(  # pylint: disable=too-many-locals,too-many-arguments
     subframes: int = 4,
     model_shaft: bool = False,
     sole_scale: float = 1.0,
+    frame_starts_ms=None,
+    frame_exposures_ms=None,
+    contact_time_ms=None,
 ):
     """Frames of one right-handed swing and the resting ball (saved orientation, unmirrored)."""
     rng = np.random.default_rng(11)
@@ -165,13 +168,20 @@ def render(  # pylint: disable=too-many-locals,too-many-arguments
     # the placement's model shaft (C14): from the hosel cut, in the toe/vertical plane
     vertical = math.cos(math.radians(loft)) * up + math.sin(math.radians(loft)) * normal
     model_dir = -math.cos(lie_static) * toe + math.sin(lie_static) * vertical
-    contact_ms = CONTACT_TIME * 1000.0 / FPS
+    contact_ms = CONTACT_TIME * 1000.0 / FPS if contact_time_ms is None else contact_time_ms
     clip = np.empty((frames, HEIGHT, WIDTH), dtype=np.uint8)
     offsets = np.linspace(0.0, EXPOSURE_MS, subframes) if subframes > 1 else [EXPOSURE_MS / 2]
     for index in range(frames):
+        if frame_exposures_ms is not None:
+            offsets = (
+                np.linspace(0.0, frame_exposures_ms[index], subframes)
+                if subframes > 1
+                else [frame_exposures_ms[index] / 2]
+            )
         stack = []
         for offset in offsets:
-            elapsed = index * 1000.0 / FPS + offset - contact_ms
+            start_ms = index * 1000.0 / FPS if frame_starts_ms is None else frame_starts_ms[index]
+            elapsed = start_ms + offset - contact_ms
             image = np.repeat(np.repeat(background, SUPERSAMPLE, axis=0), SUPERSAMPLE, axis=1)
             layers = []
             if ball_moves_after(elapsed):

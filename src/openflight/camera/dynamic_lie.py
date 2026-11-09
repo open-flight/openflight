@@ -204,18 +204,23 @@ def estimate_dynamic_lie(
         return unavailable("no club head for locating the lower shaft")
     last = shot.contact.last_rest_frame
     frames = [last - 1, last]
+    if not math.isfinite(shot.fps) or shot.fps <= 0:
+        return unavailable("needs two adjacent head/shaft frames immediately before impact")
+    interval_s = 1 / shot.fps
+    extrapolation_s = (shot.contact_time - last) / shot.fps
+    if shot.frame_timestamps_ns and last >= 1:
+        interval_s = (shot.frame_time_ms(last) - shot.frame_time_ms(last - 1)) / 1000.0
+        extrapolation_s = (shot.contact_ms() - shot.frame_time_ms(last)) / 1000.0
     if (
         last < 1
         or not math.isfinite(shot.fps)
         or shot.fps <= 0
-        or 1 / shot.fps > MAX_FRAME_GAP_S
-        or (shot.contact_time - last) / shot.fps > MAX_FRAME_GAP_S
+        or interval_s > MAX_FRAME_GAP_S
+        or extrapolation_s > MAX_FRAME_GAP_S
         or any(index not in shot.masks.masks for index in frames)
     ):
         return unavailable("needs two adjacent head/shaft frames immediately before impact")
-    stop = min(
-        min(shot.window, default=last), last + 1 - math.ceil(il.BACKGROUND_LEAD_S * shot.fps)
-    )
+    stop = shot.background_stop(min(shot.window, default=last))
     if stop < il.MIN_BACKGROUND_FRAMES:
         return unavailable("no background before the shaft moves")
     moving = il._moving_masks(shot.frames, slice(0, stop), frames)  # pylint: disable=protected-access
@@ -234,7 +239,10 @@ def estimate_dynamic_lie(
     except ValueError as error:
         return unavailable(str(error))
     change = angles[1] - angles[0]
-    value = angles[1] + change * (shot.contact_time - last)
+    extrapolation_ratio = (
+        extrapolation_s / interval_s if shot.frame_timestamps_ns else shot.contact_time - last
+    )
+    value = angles[1] + change * extrapolation_ratio
     if abs(change) > MAX_ANGLE_CHANGE_DEG or not 0 < value <= 90:
         return unavailable("shaft angle changes too much near impact")
     return {
@@ -253,6 +261,10 @@ def estimate_dynamic_lie(
             "fits": fits,
             "contact_frame": shot.contact_time,
             "contact_time_source": shot.contact_fraction_source,
+            "frame_interval_ms": interval_s * 1000.0,
+            "contact_extrapolation_ms": extrapolation_s * 1000.0,
+            "contact_extrapolation_ratio": extrapolation_ratio,
+            "frame_clock_source": shot.frame_clock_source,
             "camera_pitch_deg": pitch_deg,
             "camera_roll_deg_assumed": 0.0,
             "geometry_source": geometry_source,

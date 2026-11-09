@@ -852,6 +852,67 @@ class PreparedShot:  # pylint: disable=too-many-instance-attributes
     contact_fraction_sigma: float | None = None
     contact_fraction_note: str | None = None
     contact_time_basis: str | None = None
+    frame_timestamps_ns: tuple[int, ...] | None = None
+    frame_exposure_us: tuple[float, ...] | None = None
+    frame_clock_error: str | None = None
+
+    @property
+    def frame_clock_source(self) -> str:
+        """The model clock used for placement, without physical phase qualification."""
+        if self.frame_clock_error:
+            return "invalid_capture_frame_clock"
+        return (
+            "sensor_timestamp_model_centres" if self.frame_timestamps_ns else "legacy_uniform_fps"
+        )
+
+    def frame_exposure_ms(self, index: int) -> float:
+        """Recorded frame exposure, with the scalar legacy default."""
+        return (
+            self.frame_exposure_us[index] if self.frame_exposure_us else self.exposure_us or 0.0
+        ) / 1000.0
+
+    def frame_time_ms(self, index: float) -> float:
+        """Exposure model centre relative to the first exposure start."""
+        if index != int(index):
+            first = int(math.floor(index))
+            return self.frame_time_ms(first) + (index - first) * (
+                self.frame_time_ms(first + 1) - self.frame_time_ms(first)
+            )
+        index = int(index)
+        start = index * (1000.0 / self.fps)
+        if self.frame_timestamps_ns:
+            start = (int(self.frame_timestamps_ns[index]) - int(self.frame_timestamps_ns[0])) / 1e6
+        return start + self.frame_exposure_ms(index) / 2.0
+
+    def contact_ms(self, fraction: float | None = None) -> float:
+        """Interpolate the selected centre or legacy end-exposure contact basis."""
+        last = self.contact.last_rest_frame
+        assert last is not None
+        fraction = self.contact_fraction if fraction is None else fraction
+        offset = 0.0 if self.contact_time_basis == "exposure_centres" else 0.5
+        if not self.frame_timestamps_ns:
+            return (last + fraction) * (1000.0 / self.fps) + (
+                0.5 + offset
+            ) * self.frame_exposure_ms(last)
+        before = self.frame_time_ms(last) + offset * self.frame_exposure_ms(last)
+        after = self.frame_time_ms(last + 1) + offset * self.frame_exposure_ms(last + 1)
+        return before + fraction * (after - before)
+
+    def background_stop(self, first: int) -> int:
+        """Exclusive end of the quiet background before the swing window."""
+        last = self.contact.last_rest_frame
+        assert last is not None
+        if not self.frame_timestamps_ns:
+            return min(first, last + 1 - int(math.ceil(BACKGROUND_LEAD_S * self.fps)))
+        cutoff = self.frame_time_ms(last) - BACKGROUND_LEAD_S * 1000.0
+        return min(
+            first,
+            int(
+                np.searchsorted(
+                    [self.frame_time_ms(i) for i in range(last + 1)], cutoff, side="right"
+                )
+            ),
+        )
 
     @property
     def plate_mm_per_px(self) -> float:
@@ -875,6 +936,8 @@ class PreparedShot:  # pylint: disable=too-many-instance-attributes
         contact = last + (self.contact_fraction if fraction is None else fraction)
         speed_mps = self.club_speed_mps if speed is None else speed
         elapsed_ms = (frame - contact) * 1000.0 / self.fps
+        if self.frame_timestamps_ns:
+            elapsed_ms = self.frame_time_ms(frame) - self.contact_ms(fraction)
         if elapsed_ms > 0.0:
             speed_mps *= POST_IMPACT_SPEED_FRACTION
         depth = self.ball_range_mm + speed_mps * elapsed_ms  # m/s == mm/ms
@@ -1022,6 +1085,8 @@ def toe_speeds(shot: PreparedShot, report: MaskReport) -> dict[int, float]:
     gathered: dict[int, list[float]] = {}
     for first, second in zip(ordered, ordered[1:]):
         gap_ms = (second - first) * 1000.0 / shot.fps
+        if shot.frame_timestamps_ns:
+            gap_ms = shot.frame_time_ms(second) - shot.frame_time_ms(first)
         step_px = abs(edges[second] - edges[first])
         gathered.setdefault(first, []).append(step_px * shot.mm_per_px(first) / gap_ms)
         gathered.setdefault(second, []).append(step_px * shot.mm_per_px(second) / gap_ms)
@@ -1076,6 +1141,8 @@ def prepare_shot(  # pylint: disable=too-many-branches,too-many-locals
     name: str = "",
     club: str = "",
     contact_instant: dict | None = None,
+    frame_timestamps_ns: Sequence[int] | None = None,
+    frame_exposure_us: Sequence[float] | None = None,
 ) -> PreparedShot:
     """Orient, crop, find contact and segment one shot. Never raises on data.
 
@@ -1095,6 +1162,41 @@ def prepare_shot(  # pylint: disable=too-many-branches,too-many-locals
         raise ValueError(f"fps must be positive, got {fps}")
     if ball.diameter_px <= 0.0:
         raise ValueError("ball diameter must be positive")
+    clock_error = None
+    stamps = None if frame_timestamps_ns is None else np.asarray(frame_timestamps_ns)
+    exposures = None if frame_exposure_us is None else np.asarray(frame_exposure_us)
+    if stamps is not None and (
+        stamps.shape != (len(frames),)
+        or stamps.dtype.kind not in "iu"
+        or len(stamps) == 0
+        or int(stamps[0]) <= 0
+        or not np.all(np.diff(stamps.astype(object)) > 0)
+    ):
+        clock_error = "invalid_frame_timestamps_ns"
+    if exposures is not None and (
+        exposures.shape != (len(frames),)
+        or exposures.dtype.kind not in "iuf"
+        or not np.isfinite(exposures).all()
+        or not (exposures > 0).all()
+    ):
+        clock_error = "invalid_frame_exposure_us"
+    if clock_error is None and stamps is None and exposures is not None and np.ptp(exposures) > 0:
+        clock_error = "variable_frame_exposure_without_timestamps"
+    if (
+        stamps is not None
+        and exposures is None
+        and exposure_us is not None
+        and (not math.isfinite(exposure_us) or exposure_us <= 0)
+    ):
+        clock_error = "invalid_frame_exposure_us"
+    if clock_error is None and stamps is not None:
+        durations = np.full(len(frames), exposure_us or 0.0) if exposures is None else exposures
+        starts = np.asarray([int(t) - int(stamps[0]) for t in stamps], dtype=float) / 1e6
+        if (
+            not (np.diff(starts + durations / 2000.0) > 0).all()
+            or not (np.diff(starts + durations / 1000.0) > 0).all()
+        ):
+            clock_error = "nonmonotonic_frame_exposure_clock"
     height, width = int(frames.shape[1]), int(frames.shape[2])
     camera = camera or ImpactCamera.nominal(width, height)
     flip = analysis_flip(frames_mirrored=frames_mirrored, handedness=handedness)
@@ -1148,6 +1250,7 @@ def prepare_shot(  # pylint: disable=too-many-branches,too-many-locals
             fraction = float(ball_clock_frames) - contact.last_rest_frame
             fraction_source = "ball_clock"
     fraction_sigma, fraction_note, time_basis = None, None, None
+    accepted_instant = False
     if contact_instant is not None and contact_fraction is None:
         # the ball's measured contact instant (its departure fit): used inside its own bracket
         bracket = contact_instant.get("last_rest_frame")
@@ -1162,12 +1265,17 @@ def prepare_shot(  # pylint: disable=too-many-branches,too-many-locals
         elif not isinstance(value, (int, float)) or not 0.0 <= float(value) <= 1.0:
             fraction_note = "the measured instant has no fraction inside its bracket"
         else:
+            accepted_instant = True
             fraction = float(value)
             fraction_source = str(contact_instant.get("source") or "measured_instant")
             if contact_instant.get("time_basis") == "exposure_centres":
                 time_basis = "exposure_centres"
             sigma = contact_instant.get("fraction_sigma")
-            fraction_sigma = float(sigma) if isinstance(sigma, (int, float)) else None
+            fraction_sigma = (
+                float(sigma)
+                if isinstance(sigma, (int, float)) and math.isfinite(sigma) and sigma >= 0
+                else None
+            )
     shot = PreparedShot(
         frames=cropped,
         ball=local_ball,
@@ -1193,14 +1301,38 @@ def prepare_shot(  # pylint: disable=too-many-branches,too-many-locals
         contact_fraction_sigma=fraction_sigma,
         contact_time_basis=time_basis,
         contact_fraction_note=fraction_note,
+        frame_timestamps_ns=tuple(int(t) for t in stamps)
+        if stamps is not None and clock_error is None
+        else None,
+        frame_exposure_us=tuple(float(t) for t in exposures)
+        if exposures is not None and clock_error is None
+        else None,
+        frame_clock_error=clock_error,
     )
+    if clock_error:
+        return replace(shot, contact=replace(contact, status="rejected", reason=clock_error))
+    if accepted_instant and shot.frame_timestamps_ns:
+        sigma_ms = contact_instant.get("sigma_ms")
+        if isinstance(sigma_ms, (int, float)) and math.isfinite(sigma_ms) and sigma_ms >= 0:
+            gap = shot.contact_ms(1.0) - shot.contact_ms(0.0)
+            shot = replace(shot, contact_fraction_sigma=float(sigma_ms) / gap)
     if contact.status != "ok" or contact.last_rest_frame is None:
         return shot
     last_rest = contact.last_rest_frame
     before = max(1, int(round(WINDOW_BEFORE_S * fps)))
     first = max(0, last_rest - before)
+    if shot.frame_timestamps_ns:
+        target = shot.frame_time_ms(last_rest) - WINDOW_BEFORE_S * 1000.0
+        candidates = range(last_rest)
+        first = (
+            min(
+                candidates, key=lambda i: (abs(shot.frame_time_ms(i) - target), (last_rest - i) % 2)
+            )
+            if last_rest
+            else 0
+        )
     window = tuple(range(first, min(cropped.shape[0], last_rest + 2)))
-    stop = min(first, last_rest + 1 - int(math.ceil(BACKGROUND_LEAD_S * fps)))
+    stop = shot.background_stop(first)
     if stop < MIN_BACKGROUND_FRAMES:
         return replace(
             shot,
@@ -1951,6 +2083,10 @@ def _read(  # pylint: disable=too-many-locals
     assert last_rest is not None
     contact = last_rest + fraction
     weight = (contact - before.frame) / (after.frame - before.frame)
+    if shot.frame_timestamps_ns:
+        weight = (shot.contact_ms(fraction) - shot.frame_time_ms(before.frame)) / (
+            shot.frame_time_ms(after.frame) - shot.frame_time_ms(before.frame)
+        )
     ratio_before = shot.depth_ratio(before.frame, fraction=fraction, speed=speed)
     ratio_after = shot.depth_ratio(after.frame, fraction=fraction, speed=speed)
     points: dict[str, np.ndarray] = {}
@@ -2099,10 +2235,14 @@ def _edge_blur(
                 measured[name].append(value)
                 measured_mm[name].append(value * shot.mm_per_px(alignment.frame))
     gap_ms = (after.frame - before.frame) * 1000.0 / shot.fps
+    if shot.frame_timestamps_ns:
+        gap_ms = shot.frame_time_ms(after.frame) - shot.frame_time_ms(before.frame)
     kinematic_px: dict[str, float | None] = {"toe": None, "sole": None}
     kinematic_mm: dict[str, float | None] = {"toe": None, "sole": None}
-    if shot.exposure_us is not None and gap_ms > 0.0:
-        exposure_ms = shot.exposure_us / 1000.0
+    if (shot.exposure_us is not None or shot.frame_exposure_us) and gap_ms > 0.0:
+        exposure_ms = (
+            shot.frame_exposure_ms(before.frame) + shot.frame_exposure_ms(after.frame)
+        ) / 2.0
         mean_scale = 0.5 * (shot.mm_per_px(before.frame) + shot.mm_per_px(after.frame))
         toe_step = abs(float(reading["toe_after_px"][0] - reading["toe_before_px"][0]))
         kinematic_px["toe"] = toe_step * exposure_ms / gap_ms
@@ -2152,6 +2292,9 @@ def _face_rotation_mm(shot: PreparedShot, before_frame: int, after_frame: int) -
     assert last_rest is not None
     t_before = (last_rest + shot.contact_fraction - before_frame) / shot.fps
     t_after = (after_frame - last_rest - shot.contact_fraction) / shot.fps
+    if shot.frame_timestamps_ns:
+        t_before = (shot.contact_ms() - shot.frame_time_ms(before_frame)) / 1000.0
+        t_after = (shot.frame_time_ms(after_frame) - shot.contact_ms()) / 1000.0
     rate = math.radians(FACE_CLOSURE_RATE_DEG_S)
     return MAX_IRON_BLADE_MM * rate**2 * t_before * t_after / 2.0
 
@@ -2178,6 +2321,13 @@ def bracket_chord_terms_mm(
         / shot.fps
     )
     arc_radius = ARC_RADIUS_MM / math.cos(math.radians(SWING_PLANE_DEG))
+    if shot.frame_timestamps_ns:
+        travelled_before = speed * (shot.contact_ms() - shot.frame_time_ms(before_frame))
+        travelled_after = (
+            speed
+            * POST_IMPACT_SPEED_FRACTION
+            * (shot.frame_time_ms(after_frame) - shot.contact_ms())
+        )
     return {
         "arc_chord_mm": travelled_before * travelled_after / (2.0 * arc_radius),
         "face_rotation_mm": _face_rotation_mm(shot, before_frame, after_frame),
@@ -2190,8 +2340,11 @@ def _offset_budget(  # pylint: disable=too-many-arguments,too-many-locals
     fraction, speed = shot.contact_fraction, shot.club_speed_mps
     key = "impact_offset_mm"
     low, high = max(0.0, fraction - fraction_sigma), min(1.0, fraction + fraction_sigma)
-    timing = abs(reread(key, fraction=high) - reread(key, fraction=low)) / max(
-        (high - low) / fraction_sigma, 1e-9
+    timing = (
+        0.0
+        if fraction_sigma == 0
+        else abs(reread(key, fraction=high) - reread(key, fraction=low))
+        / max((high - low) / fraction_sigma, 1e-9)
     )
     weight = reading["weight"]
     alignment = (
@@ -2234,11 +2387,16 @@ def _height_budget(  # pylint: disable=too-many-arguments,too-many-locals
     key = "impact_height_mm"
     cos_loft = math.cos(math.radians(face.dynamic_loft.value))
     low, high = max(0.0, fraction - fraction_sigma), min(1.0, fraction + fraction_sigma)
-    measured_timing = abs(reread(key, fraction=high) - reread(key, fraction=low)) / max(
-        (high - low) / fraction_sigma, 1e-9
+    measured_timing = (
+        0.0
+        if fraction_sigma == 0
+        else abs(reread(key, fraction=high) - reread(key, fraction=low))
+        / max((high - low) / fraction_sigma, 1e-9)
     )
     attack = abs(face.attack_angle.value) + face.attack_angle.sigma
     timing_ms = fraction_sigma * 1000.0 / shot.fps
+    if shot.frame_timestamps_ns:
+        timing_ms = fraction_sigma * (shot.contact_ms(1.0) - shot.contact_ms(0.0))
     modelled_timing = speed * abs(math.sin(math.radians(attack))) * timing_ms / cos_loft
     weight = reading["weight"]
     sole_noise = (
@@ -2292,6 +2450,9 @@ def _diagnostics(shot: PreparedShot, face: FaceInputs) -> dict[str, Any]:
         "club_speed_source": shot.club_speed_source,
         "contact_fraction": shot.contact_fraction,
         "contact_fraction_source": shot.contact_fraction_source,
+        "contact_time_basis": shot.contact_time_basis,
+        "frame_clock_source": shot.frame_clock_source,
+        "frame_clock_error": shot.frame_clock_error,
         "window": list(shot.window),
         "inputs": face.as_dict(),
     }
@@ -2361,7 +2522,10 @@ def locate_impact(  # pylint: disable=too-many-return-statements,too-many-locals
             "rejected", f"no_accepted_frame_{side}_contact_{frame}_{why}", **result
         )
     span_s = (after.frame - before.frame) / shot.fps
+    if shot.frame_timestamps_ns:
+        span_s = (shot.frame_time_ms(after.frame) - shot.frame_time_ms(before.frame)) / 1000.0
     diagnostics["bracket_frames"] = [before.frame, after.frame]
+    diagnostics["bracket_duration_ms"] = span_s * 1000.0
     if span_s > MAX_BRACKET_S + 1e-9:
         return ImpactLocation(
             "rejected",

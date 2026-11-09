@@ -576,6 +576,10 @@ def _load_frames(clip: Clip) -> tuple[np.ndarray | None, dict[str, Any]]:
     if frames.ndim != 3:
         clip.error = "frames_npz_is_not_a_clip"
         return None, metadata
+    if stamps is not None:
+        clip.extra["capture_frame_timestamps_ns"] = stamps.tolist()
+    if exposures is not None:
+        clip.extra["capture_frame_exposure_us"] = exposures.tolist()
     if (
         stamps is not None
         and stamps.ndim == 1
@@ -595,8 +599,8 @@ def _load_frames(clip: Clip) -> tuple[np.ndarray | None, dict[str, Any]]:
     ):
         clip.extra["capture_frame_exposure_us"] = tuple(float(t) for t in exposures)
     fps = _number(metadata.get("delivered_fps")) or 0.0
-    if fps <= 0.0 and stamps is not None and stamps.size > 2:
-        interval = float(np.median(np.diff(stamps.astype(np.float64))))
+    if fps <= 0.0 and clip.extra.get("capture_sensor_interval_ns") and stamps.size > 2:
+        interval = float(np.median(np.diff(stamps.astype(object))))
         fps = 1e9 / interval if interval > 0 else 0.0
     clip.fps = fps if fps > 0 else None
     settings = metadata.get("settings") if isinstance(metadata.get("settings"), dict) else {}
@@ -659,6 +663,7 @@ def shot_contact_instant(shot: Mapping[str, Any], fps: float | None) -> dict | N
         "last_rest_frame": record.get("last_rest_frame"),
         "fraction": record.get("fraction"),
         "time_basis": "exposure_centres",
+        "sigma_ms": sigma_ms,
         "fraction_sigma": (
             float(sigma_ms) / frame_ms if isinstance(sigma_ms, (int, float)) and frame_ms else None
         ),
@@ -751,7 +756,12 @@ def prepare_clip(  # pylint: disable=too-many-locals
     if clip.shot_number is not None:
         clip.face_photo = run.photos.get(clip.shot_number)
     if clip.fps is None:
-        clip.error = "frame_rate_unknown"
+        clip.error = (
+            "invalid_frame_timestamps_ns"
+            if "capture_frame_timestamps_ns" in clip.extra
+            and "capture_sensor_interval_ns" not in clip.extra
+            else "frame_rate_unknown"
+        )
         return
     rig, rig_source = session_rig(run.start)
     height, width = frames.shape[1:]
@@ -806,6 +816,8 @@ def prepare_clip(  # pylint: disable=too-many-locals
         contact_fraction=options.contact_fraction,
         contact_instant=shot_contact_instant(shot, clip.fps),
         exposure_us=clip.exposure_us,
+        frame_timestamps_ns=clip.extra.get("capture_frame_timestamps_ns"),
+        frame_exposure_us=clip.extra.get("capture_frame_exposure_us"),
         name=clip.shot_id,
         club=clip.club,
     )
@@ -892,6 +904,15 @@ def result_row(
         row["contact_minus_trigger_ms"] = (
             (location.contact_time_frames - clip.trigger_index) * 1000.0 / clip.fps
         )
+        if clip.prepared is not None and clip.prepared.frame_timestamps_ns:
+            row["contact_minus_trigger_basis"] = "model_contact_minus_trigger_frame_centre"
+            row["contact_minus_trigger_ms"] = None
+            if 0 <= clip.trigger_index < len(clip.prepared.frames):
+                row["contact_minus_trigger_ms"] = (
+                    clip.prepared.contact_ms() - clip.prepared.frame_time_ms(clip.trigger_index)
+                )
+            else:
+                row["contact_minus_trigger_reason"] = "trigger_frame_index_out_of_bounds"
     return row
 
 
