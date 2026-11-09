@@ -156,12 +156,33 @@ class EffectiveCameraGeometryInputs:
                 raise ValueError("calibrated mode evidence is incomplete or incompatible")
 
     def calibrated_model(self):
-        """Restore the optional frozen calibrated projection and placement."""
+        """Derive the frozen model in the scalar ball's IWR/surface frame."""
         if self.calibrated_model_snapshot is None:
             return None
-        from .calibrated_projection import calibrated_camera_model_from_snapshot
+        from .calibrated_projection import (
+            build_calibrated_camera_model,
+            calibrated_camera_model_from_snapshot,
+        )
 
-        return calibrated_camera_model_from_snapshot(self.calibrated_model_snapshot)
+        model = calibrated_camera_model_from_snapshot(self.calibrated_model_snapshot)
+        # Keep the recorded snapshot authentic and translate both origins together;
+        # scalar ball coordinates start at the IWR horizontally and the surface vertically.
+        shift = -model.radar_origin_lfu.copy()
+        shift[2] += self.radar_height_m
+        if not shift.any():
+            return model
+        pose = model.snapshot["observed_pose_deg"]
+        return build_calibrated_camera_model(
+            model.snapshot["artifact"],
+            model.snapshot["placement"],
+            observed_pitch_deg=pose["pitch"],
+            observed_roll_deg=pose["roll"],
+            origins={
+                "camera_origin_lfu": (model.camera_origin_lfu + shift).tolist(),
+                "radar_origin_lfu": (model.radar_origin_lfu + shift).tolist(),
+                "basis": "iwr_horizontal_origin_hitting_surface",
+            },
+        )
 
     def with_calibrated_model(self, snapshot: Mapping[str, Any], mode_evidence: Mapping[str, Any]):
         """Return the same scalar contract with an opt-in frozen calibrated model."""
