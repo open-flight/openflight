@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import time
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 
 from openflight.horizontal_frame import frame_for, to_reported_deg
@@ -477,6 +478,7 @@ class IWR6843Runtime:
             payload["per_shot_inputs"]["range_prior_rejection"] = range_prior_rejection
         if ball_reference is not None:
             payload["per_shot_inputs"]["ball_reference"] = ball_reference
+        payload = deepcopy(payload)
         encoded = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), allow_nan=False
         ).encode("utf-8")

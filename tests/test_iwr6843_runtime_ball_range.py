@@ -6,6 +6,8 @@ labelled, is what LCMF, the impact anchor and the club gate use for that shot.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -163,6 +165,49 @@ def test_the_replay_snapshot_records_the_prior():
 
     assert snapshot["range_prior"] == PRIOR.to_dict()
     assert snapshot["per_shot_inputs"]["range_prior"] == PRIOR.to_dict()
+
+
+@pytest.mark.parametrize(
+    "source", ["calibration", "radar_config", "ball_at_address", "ball_reference"]
+)
+@pytest.mark.parametrize("mutate_snapshot", [False, True])
+def test_replay_snapshot_detaches_nested_producer_and_caller_inputs(source, mutate_snapshot):
+    runtime = _runtime()
+    calibration = {"effective": {"radar_height_m": 0.12, "antenna_layout": [0.01, 0.02]}}
+    radar_config = {"commands": {"values": ["profileCfg", "frameCfg"]}}
+    ball_at_address = {"ball_px": {"values": [320.0, 200.0]}}
+    ball_reference = {"candidate": {"values": ["own_clip", "accepted"]}}
+    runtime.calibration_provenance = calibration
+    runtime.radar_config_provenance = radar_config
+    snapshot = runtime.replay_config_snapshot(
+        ball_speed_mph=100.0,
+        range_prior=PRIOR,
+        ball_at_address=ball_at_address,
+        ball_reference=ball_reference,
+    )
+    frozen = json.dumps(snapshot, sort_keys=True)
+    payload = {key: value for key, value in snapshot.items() if key != "sha256"}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    assert snapshot["sha256"] == hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    originals = {
+        "calibration": calibration["effective"]["antenna_layout"],
+        "radar_config": radar_config["commands"]["values"],
+        "ball_at_address": ball_at_address["ball_px"]["values"],
+        "ball_reference": ball_reference["candidate"]["values"],
+    }
+    copies = {
+        "calibration": snapshot["calibration"]["effective"]["antenna_layout"],
+        "radar_config": snapshot["radar_config"]["commands"]["values"],
+        "ball_at_address": snapshot["per_shot_inputs"]["ball_at_address"]["ball_px"]["values"],
+        "ball_reference": snapshot["per_shot_inputs"]["ball_reference"]["candidate"]["values"],
+    }
+    if mutate_snapshot:
+        original = list(originals[source])
+        copies[source].append("changed after snapshot")
+        assert originals[source] == original
+    else:
+        originals[source].append("changed after snapshot")
+        assert json.dumps(snapshot, sort_keys=True) == frozen
 
 
 def test_a_rejected_reference_cannot_restore_the_session_prior(seen):
