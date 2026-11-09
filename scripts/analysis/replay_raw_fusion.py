@@ -783,7 +783,9 @@ def replay(args, *, frozen_session=None) -> dict:
         try:
             from openflight.timing_coverage import timing_coverage_report  # noqa: PLC0415
 
-            ledger = timing_coverage_report(events, report, camera_archive)
+            ledger = timing_coverage_report(
+                events, report, camera_archive, native_run_root=session_dir
+            )
             json.dumps(ledger, allow_nan=False)
             report["timing_coverage"] = ledger
         except Exception as error:  # Opt-in diagnostics never invalidate metric output.

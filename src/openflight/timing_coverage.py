@@ -150,6 +150,25 @@ def fresh_full_shot_coverage(shot, produced, archive):
     selection = _selection(produced.get("camera_fusion_processing"))
     camera = camera_coverage(archive)
     camera["selection"] = selection
+    ball = _mapping(_mapping(produced.get("camera_fusion_processing")).get("ball_estimate"))
+    camera["flight_support"] = {
+        "origin": "fresh_camera_fusion_processing.ball_estimate",
+        **{
+            key: deepcopy(ball.get(key))
+            for key in (
+                "status",
+                "n_points",
+                "first_frame",
+                "last_frame",
+                "timestamp_source",
+                "timing_anchor",
+                "contact_frame",
+                "range_evidence_status",
+                "range_query_diagnostics",
+            )
+        },
+        "meaning": "producer-selected flight frames only; no physical exposure phase inferred",
+    }
     camera["capture_npz_sha256"] = _mapping(archive).get("_capture_npz_sha256")
     source = camera.get("timestamp_source")
     if source is None or selection["clock"] is None:
@@ -199,7 +218,7 @@ def _one(events, kind, number):
     return rows[0] if len(rows) == 1 else {}
 
 
-def timing_coverage_report(events, report, camera_archive=None):
+def timing_coverage_report(events, report, camera_archive=None, *, native_run_root=None):
     """Join already selected own-shot evidence without filling missing clock witnesses."""
     number = report.get("shot_number")
     starts = [row for row in events if row.get("type") == "session_start"]
@@ -222,6 +241,11 @@ def timing_coverage_report(events, report, camera_archive=None):
         or fresh.get("shot_number") != number
     ):
         fresh = {"status": "refused", "reason": "identity_mismatch"}
+    native = _unavailable("native_snapshot_root_unavailable")
+    if native_run_root is not None:
+        from openflight.native_timing_coverage import selected_native_coverage  # noqa: PLC0415
+
+        native = selected_native_coverage(events, report, native_run_root)
     return {
         "schema": "openflight.timing_coverage.v1",
         "status": "reported",
@@ -309,7 +333,7 @@ def timing_coverage_report(events, report, camera_archive=None):
             "camera": camera_coverage(camera_archive),
         },
         "fresh_full_shot": fresh,
-        "native_journal_join": _unavailable("native_journal_folder_join_not_implemented"),
+        "native_journal_join": native,
         "limitations": [
             "no new mapping or physical sensor timing qualification",
             "replay performance is workstation processing, not acquired-host latency",
