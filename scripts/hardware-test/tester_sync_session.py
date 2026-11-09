@@ -359,11 +359,11 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
     }
 
     def trigger_observed(event):
-        with (folder / "iwr-trigger-observation.json").open("x", encoding="utf-8") as stream:
-            stream.write(json.dumps(event, indent=2) + "\n")
         result["iwr_trigger_observation"] = event
         if iwr_master:
             result["ops_capture_requested"] = rig.request_ops_capture(event)
+        with (folder / "iwr-trigger-observation.json").open("x", encoding="utf-8") as stream:
+            stream.write(json.dumps(event, indent=2) + "\n")
 
     rig = None
     external_camera = camera is not None
@@ -484,7 +484,14 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
         result["iwr_generation"] = held["record"]["generation"]
         if files.cooperative:
             files.cancelled()
-    except (AttemptStopped, CandidateUnavailable) as error:
+    except CandidateUnavailable as error:
+        result.update(
+            error=repr(error),
+            aborted=True,
+            candidate_unavailable=True,
+            pause_requested=files.cooperative,
+        )
+    except AttemptStopped as error:
         if not files.cooperative:
             raise
         result.update(
@@ -530,6 +537,15 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
 
                 try:
                     result["iwr_slot_clock"] = collect_slot_clock(collector, folder, manual=False)
+                    if not result["iwr_slot_clock"]["eligible"]:
+                        diagnostic = result["iwr_slot_clock"]
+                        result["slot_clock_diagnostic_refusal"] = {
+                            "eligible": False,
+                            "uart_framing_verified": diagnostic.get("uart_framing_verified", False),
+                            "reason": diagnostic.get("diagnostic_refusal")
+                            or diagnostic.get("reasons"),
+                            "physical_timing_qualified": False,
+                        }
                 except BaseException as error:
                     result["slot_clock_error"] = repr(error)
                     raise
@@ -580,6 +596,7 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
                     "iwr_shot_id": result.get("iwr_shot_id"),
                     "camera": result.get("camera"),
                     "aborted": result.get("aborted", False),
+                    "slot_clock_diagnostic_refusal": result.get("slot_clock_diagnostic_refusal"),
                     "planned_activity_index": files.state.get("planned_activity_index"),
                 }
             )

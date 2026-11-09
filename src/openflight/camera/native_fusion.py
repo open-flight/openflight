@@ -687,6 +687,7 @@ class NativeFusionExtension(KioskExtension):
             raise InterruptedError("session stopped")
         if self.publishing:
             deadline = time.monotonic() + 60
+            stalled = False
             while (
                 not self.finished.is_set()
                 or self.iwr_capture is not None
@@ -694,8 +695,29 @@ class NativeFusionExtension(KioskExtension):
             ):
                 if stop.is_set():
                     raise InterruptedError("stopped while fusion finished")
-                if time.monotonic() > deadline:
-                    raise TimeoutError("previous shot did not finish; do not reuse its captures")
+                observed = time.monotonic()
+                if observed > deadline and not stalled:
+                    folder = getattr(self, "current_attempt", None)
+                    if folder is not None:
+                        (folder / "publication-stall.json").write_text(
+                            json.dumps(
+                                {
+                                    "reason": "publication_not_complete_after_60s",
+                                    "observed_host_mono_s": observed,
+                                    "captures_reused": False,
+                                    "physical_timing_qualified": False,
+                                },
+                                indent=2,
+                            )
+                            + "\n"
+                        )
+                    self.files.publish(
+                        "processing",
+                        publication_stalled=True,
+                        manual_available=False,
+                        message="Processing is taking longer than expected. Captures remain owned; wait for completion or Stop safely.",
+                    )
+                    stalled = True
                 time.sleep(0.05)
             self.publishing = False
         while True:
@@ -713,6 +735,7 @@ class NativeFusionExtension(KioskExtension):
                     self.files.publish(
                         "next",
                         manual_available=True,
+                        publication_stalled=False,
                         command_pending=False,
                         message=(
                             "Previous shot not confirmed; capture saved. "
@@ -765,9 +788,15 @@ class NativeFusionExtension(KioskExtension):
         self.worker_alive = False
         settings = getattr(self, "policy", trigger_policy.snapshot("independent"))
         (folder / "trigger-policy.json").write_text(json.dumps(settings, indent=2) + "\n")
-        if not result.get("ops_capture_observed"):
+        if result.get("candidate_unavailable") or not result.get("ops_capture_observed"):
             self.save_policy_decision(folder, result, {"reason": "no_ops_capture"}, settings)
             self.require_safe_retry(folder, result)
+            if result.get("candidate_unavailable"):
+                self.files.publish(
+                    "next",
+                    publication_stalled=False,
+                    message="Ball candidate changed before arming; evidence saved. Prepare a fresh capture when ready.",
+                )
             return None
         try:
             camera_path, association = bind_attempt(folder, result)
@@ -788,6 +817,11 @@ class NativeFusionExtension(KioskExtension):
                     association = radar_candidate[2]
                 except (ValueError, KeyError, OSError, TypeError, AttributeError) as refusal:
                     association["radar_ownership_refusal"] = str(refusal)
+            (folder / "fusion-association.json").write_text(
+                json.dumps(association, indent=2) + "\n"
+            )
+        if result.get("slot_clock_diagnostic_refusal"):
+            association["slot_clock_diagnostic_refusal"] = result["slot_clock_diagnostic_refusal"]
             (folder / "fusion-association.json").write_text(
                 json.dumps(association, indent=2) + "\n"
             )
@@ -845,10 +879,16 @@ class NativeFusionExtension(KioskExtension):
             )
         self.files.publish(
             "processing",
+            slot_clock_diagnostic_refusal=result.get("slot_clock_diagnostic_refusal"),
             message=(
                 "Camera unavailable; calculating metrics from this attempt's radar evidence."
                 if radar_candidate is not None
                 else "Normal fusion is calculating this attempt's metrics."
+            )
+            + (
+                " Slot-clock diagnostic refused; timing remains unqualified."
+                if result.get("slot_clock_diagnostic_refusal")
+                else ""
             ),
         )
         self.record_stage("processing_started")
@@ -936,6 +976,8 @@ class NativeFusionExtension(KioskExtension):
             iwr="iwr_shot_id" in result,
             association=association,
         )
+        if result.get("candidate_unavailable"):
+            outcome.update(publication_allowed=False, reason="candidate_unavailable_before_iwr_arm")
         (folder / "policy-decision.json").write_text(json.dumps(outcome, indent=2) + "\n")
         return outcome
 

@@ -8,6 +8,7 @@ from dataclasses import asdict, replace
 
 from openflight.iwr6843.normal_clock import (
     HEADER,
+    HEADER_FIELDS,
     MAX_PACKET_BYTES,
     ExpectedCapture,
     parse_normal_slot_clock,
@@ -15,6 +16,23 @@ from openflight.iwr6843.normal_clock import (
 
 CAPABILITY = {"schema_version": 1, "magic": "OFS1", "command": "triggerLog slotClock"}
 PROMPT = b"l3dump:/>"
+INFORMATION = b"dsp detect latched to mss\n"
+
+
+def _prefix_information(prefix, command):
+    if len(prefix) > 512:
+        raise ValueError("slot-clock prefix exceeded byte budget")
+    lines, retained = [], bytearray()
+    for line in prefix.splitlines(keepends=True):
+        if line in (INFORMATION, PROMPT + INFORMATION):
+            if line.startswith(PROMPT):
+                retained.extend(PROMPT)
+            lines.append(INFORMATION.decode("ascii").strip())
+        else:
+            retained.extend(line)
+    if bytes(retained) not in (b"", PROMPT, command, PROMPT + command):
+        raise ValueError("unexpected slot-clock prefix")
+    return lines
 
 
 def package_capability(package, helper):
@@ -137,8 +155,7 @@ def _exchange(collector, command, received, emit):
             found = received.find(b"OFS1")
             if found >= 0:
                 prefix = bytes(received[:found]).replace(b"\r\n", b"\n")
-                if prefix not in (b"", PROMPT, data, PROMPT + data):
-                    raise ValueError("unexpected slot-clock prefix")
+                information = _prefix_information(prefix, data)
                 offset = found
         if offset is not None and size is None and len(received) >= offset + 12:
             size = struct.unpack_from("<I", received, offset + 8)[0]
@@ -147,7 +164,10 @@ def _exchange(collector, command, received, emit):
         if size is not None and len(received) >= offset + size:
             tail = bytes(received[offset + size :]).replace(b"\r\n", b"\n")
             if tail.lstrip(b"\n") == b"Done\n" + PROMPT:
-                return bytes(received[offset : offset + size])
+                pending = collector.port.in_waiting
+                if type(pending) is not int or pending != 0:
+                    raise ValueError("queued bytes after slot-clock completion")
+                return bytes(received[offset : offset + size]), information
             if PROMPT in tail:
                 raise ValueError("malformed slot-clock completion")
         elif (
@@ -161,12 +181,38 @@ def _exchange(collector, command, received, emit):
     raise TimeoutError("incomplete slot-clock reply")
 
 
+def _require_reply_identity(packet, expected):
+    magic, version, header_bytes, *words = HEADER.unpack_from(packet)
+    header = dict(zip(HEADER_FIELDS, words, strict=True))
+    observed = (
+        header["request_nonce_hi"],
+        header["request_nonce_lo"],
+        header["request_sequence"],
+        header["boot_hi"],
+        header["boot_lo"],
+    )
+    required = (
+        int(expected.nonce[:8], 16),
+        int(expected.nonce[8:], 16),
+        expected.request_sequence,
+        int(expected.boot[:8], 16),
+        int(expected.boot[8:], 16),
+    )
+    if (magic, version, header_bytes) != (b"OFS1", 1, HEADER.size) or observed != required:
+        raise ValueError("slot-clock reply request/runtime identity is uncertain")
+
+
 def collect_slot_clock(collector, folder, *, manual):
-    """Save packet and UART evidence before parsing; failures poison the existing owner."""
+    """Save diagnostics; only known complete UART framing permits semantic refusal."""
     if not getattr(collector, "normal_slot_binding", None):
         return None
     received = bytearray()
-    record = {"eligible": False, "physical_timing_qualified": False}
+    record = {
+        "eligible": False,
+        "physical_timing_qualified": False,
+        "uart_framing_verified": False,
+        "request_identity_verified": False,
+    }
     try:
         expected, raw = _expected(collector, folder, manual)
         record.update(
@@ -185,10 +231,16 @@ def collect_slot_clock(collector, folder, *, manual):
                 journal.write(json.dumps(row) + "\n")
                 journal.flush()
 
-            packet = _exchange(collector, command, received, emit)
+            packet, information = _exchange(collector, command, received, emit)
+        record.update(uart_framing_verified=True, informational_lines=information)
         (folder / "iwr-slot-clock.bin").write_bytes(packet)
+        _require_reply_identity(packet, expected)
+        record["request_identity_verified"] = True
         result = None if manual else (folder / "iwr-result.bin").read_bytes()
-        record.update(parse_normal_slot_clock(packet, raw, expected, result=result))
+        try:
+            record.update(parse_normal_slot_clock(packet, raw, expected, result=result))
+        except ValueError as error:
+            record.update(diagnostic_refusal=repr(error), eligible=False)
         return record
     except BaseException as error:
         collector.failed = True

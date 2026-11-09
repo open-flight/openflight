@@ -138,10 +138,13 @@ def test_configured_optical_guard_precedes_actual_iwr_arm(tmp_path, monkeypatch,
     files = SessionFiles(tmp_path / "control")
     files.state["stationary_ball_box"] = list(BOX)
     if condition == "fresh_iwr_loss":
-        from joint_shot_clock import CandidateUnavailable
-
-        with pytest.raises(CandidateUnavailable):
-            session.attempt(collector, files, tmp_path / "attempt-001", camera=camera)
+        result = session.attempt(collector, files, tmp_path / "attempt-001", camera=camera)
+        assert result["candidate_unavailable"] and result["aborted"]
+        assert "CandidateUnavailable" in result["error"] and "armed_mono_ns" not in result
+        assert not collector.failed
+        assert not any(
+            data.startswith(b"triggerCfg") and data.endswith(b" 1\n") for data in port.writes
+        )
         result = json.loads((tmp_path / "attempt-001/RESULT.json").read_text())
     else:
         result = session.attempt(collector, files, tmp_path / "attempt-001", camera=camera)
@@ -617,8 +620,9 @@ def test_boot_restore_requirement_is_persisted_before_uart_setup_or_reset(
 
 
 @pytest.mark.parametrize("selected,split", [("iwr_led", 12), ("ops_led", None)])
+@pytest.mark.parametrize("journal_failure", [False, True])
 def test_iwr_master_asks_the_ops_for_one_capture_on_the_iwr_notice(
-    tmp_path, monkeypatch, selected, split
+    tmp_path, monkeypatch, selected, split, journal_failure
 ):
     import threading
 
@@ -630,6 +634,7 @@ def test_iwr_master_asks_the_ops_for_one_capture_on_the_iwr_notice(
 
     collector, port = wire()
     built, requests = [], []
+    requested = threading.Event()
 
     class Rig:
         arm_id, boot_id, native_capture = "arm", "synthetic-boot", True
@@ -647,6 +652,7 @@ def test_iwr_master_asks_the_ops_for_one_capture_on_the_iwr_notice(
 
         def request_ops_capture(self, notice):
             requests.append(notice)
+            requested.set()
             return True
 
         def close(self):
@@ -657,7 +663,23 @@ def test_iwr_master_asks_the_ops_for_one_capture_on_the_iwr_notice(
     monkeypatch.setattr(collector, "read_raw_dump", lambda _radar: (b"raw", {"bytes": 3}))
     files = SessionFiles(tmp_path)
     files.state["trigger_policy"] = trigger_policy.snapshot(selected, split)
-    session.attempt(collector, files, tmp_path / "attempt-001")
+    from pathlib import Path
+
+    original_open = Path.open
+
+    def open_journal(path, *args, **kwargs):
+        if path.name == "iwr-trigger-observation.json":
+            assert requested.is_set() is (selected == "iwr_led")
+            if journal_failure:
+                raise OSError("injected observation journal failure")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_journal)
+    if journal_failure:
+        with pytest.raises(OSError, match="observation journal"):
+            session.attempt(collector, files, tmp_path / "attempt-001")
+    else:
+        session.attempt(collector, files, tmp_path / "attempt-001")
     result = json.loads((tmp_path / "attempt-001/RESULT.json").read_text())
     if selected == "iwr_led":
         assert built[0]["mode"] == "iwr_request"
@@ -669,6 +691,9 @@ def test_iwr_master_asks_the_ops_for_one_capture_on_the_iwr_notice(
         assert "mode" not in built[0]
         assert requests == []
         assert result["ops_trigger_source"] == "native_speed"
+    assert collector.state["stop_verified"]
+    if journal_failure:
+        assert result["error"] and result["iwr_trigger_observation"]
 
 
 @pytest.mark.parametrize("plan", ["default", "club51"])

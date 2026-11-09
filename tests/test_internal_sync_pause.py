@@ -278,6 +278,82 @@ def test_actual_manual_producer_and_retry_parser_repeat_before_native_prepare(
     assert port.writes.count(b"sensorStart\n") == 3
 
 
+def test_noncooperative_native_prearm_loss_retains_attempt_and_requires_explicit_next(
+    tools, parser, tmp_path, monkeypatch
+):
+    import joint_clock_rig
+
+    from openflight import tester_hooks
+    from openflight.camera.capture_runtime import CameraCaptureRuntime
+    from openflight.camera.native_fusion import NativeFusionExtension, NativeFusionTrigger
+    from openflight.camera.trigger_policy import snapshot
+
+    collector, port = parser
+
+    class Rig:
+        native_capture = False
+        trace_attempt_id = "prearm-refusal"
+
+        def __init__(self, **kwargs):
+            self.folder = kwargs["folder"]
+            self.stop = threading.Event()
+
+        def prepare(self):
+            self.folder.mkdir()
+            port.ball_locks += 1
+
+        def close(self):
+            (self.folder / "RESULT.json").write_text(json.dumps({"host_quiet": True}))
+
+    monkeypatch.setattr(joint_clock_rig, "RigControl", Rig)
+    monkeypatch.setattr(
+        tools, "camera_evidence", lambda *_a, **_kw: {"status": "missing_or_ambiguous", "clips": []}
+    )
+    monkeypatch.setattr(tester_hooks, "free_play_pause", {})
+    owner = object.__new__(NativeFusionExtension)
+    owner.tools, owner.collector = tools, collector
+    owner.camera = CameraCaptureRuntime(output_dir=tmp_path / "camera", use_gpio_trigger=False)
+    owner.files = tools.SessionFiles(tmp_path / "control")
+    commands = iter(["next"])
+    owner.files.command = lambda: next(commands, None)
+    owner.policy = snapshot("independent")
+    owner.publishing, owner.sequence = False, 0
+    owner.attempt_lock = threading.Lock()
+    owner.monitor = SimpleNamespace(_running=True, _stop_event=threading.Event())
+    processor = SimpleNamespace(
+        parse_capture=lambda *_a: pytest.fail("prearm loss entered metrics")
+    )
+    assert (
+        NativeFusionTrigger(owner).wait_for_trigger(
+            object(), processor, cancel_event=threading.Event()
+        )
+        is None
+    )
+    folder = owner.current_attempt
+    result = json.loads((folder / "RESULT.json").read_text())
+    assert result["candidate_unavailable"] and result["aborted"] and result["error"]
+    assert "armed_mono_ns" not in result and "iwr_raw" not in result
+    assert json.loads((folder / "retry-safety.json").read_text())["available"]
+    assert collector.state["stop_verified"] and not collector.failed
+    assert owner.monitor._running and not owner.monitor._stop_event.is_set()
+    assert port.writes.count(b"sensorStart\n") == port.writes.count(b"sensorStop\n") == 1
+    assert not any(
+        data.startswith(b"triggerCfg") and data.endswith(b" 1\n") for data in port.writes
+    )
+    owner.files.command = lambda: None
+
+    class Stop:
+        def is_set(self):
+            return False
+
+        def wait(self, _seconds):
+            assert port.writes.count(b"sensorStart\n") == 1
+            return True
+
+    with pytest.raises(InterruptedError):
+        owner.acquire(object(), processor, Stop(), None)
+
+
 @pytest.mark.parametrize("race", ["held", "freeze_without_result", "notice"])
 def test_stop_cannot_silently_discard_late_unconsumed_event(tools, parser, race):
     collector, port = parser

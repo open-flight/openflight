@@ -241,7 +241,9 @@ TIMING = DumpTransferTiming(
 )
 
 
-@pytest.mark.parametrize("fault", [None, "partial", "changed_raw", "notice_generation"])
+@pytest.mark.parametrize(
+    "fault", [None, "partial", "changed_raw", "notice_generation", "diagnostic_refusal"]
+)
 def test_native_capture_enters_existing_ops_parser_without_an_invented_epoch(tmp_path, fault):
     import threading
 
@@ -280,19 +282,31 @@ def test_native_capture_enters_existing_ops_parser_without_an_invented_epoch(tmp
             (folder / "iwr-dump.bin").write_bytes(b"wrong radar evidence")
         elif fault == "notice_generation":
             result["iwr_trigger_observation"]["expected_generation"] += 1
+        elif fault == "diagnostic_refusal":
+            result["slot_clock_diagnostic_refusal"] = {
+                "eligible": False,
+                "uart_framing_verified": True,
+                "reason": "invalid diagnostic CRC",
+                "physical_timing_qualified": False,
+            }
         return result
 
     owner.tools = SimpleNamespace(attempt=saved_attempt)
     capture = owner.acquire(None, RollingBufferProcessor(), threading.Event(), None)
     assert capture.num_samples == 4096 and capture.trigger_timestamp is None
     assert capture.trigger_type == "hardware"
-    assert (owner.iwr_capture is not None) == (fault is None)
-    if fault is None:
+    assert (owner.iwr_capture is not None) == (fault in {None, "diagnostic_refusal"})
+    if fault in {None, "diagnostic_refusal"}:
         assert owner.iwr_capture.raw == b"original IWR bytes"
         assert owner.iwr_capture.dump_duration_ns == 400
         # the same transfer marks the kiosk path logs; no GATE, so no GATE latency
         assert owner.iwr_capture.dump_transfer_timing == TIMING
         assert owner.iwr_capture.gate_to_request_ns is None
+        if fault == "diagnostic_refusal":
+            assert owner.association["slot_clock_diagnostic_refusal"]["eligible"] is False
+            assert json.loads((owner.current_attempt / "fusion-association.json").read_text())[
+                "slot_clock_diagnostic_refusal"
+            ]["reason"]
     else:
         assert owner.association["status"] == "unpaired_ops_only"
 
@@ -904,3 +918,114 @@ def test_native_nonshot_outcomes_save_evidence_and_require_quiet_retry(
     assert json.loads((folder / "retry-safety.json").read_text())["available"]
     assert not owner.camera._captures and owner.iwr_capture is None
     assert (folder / "decode-failure.json").exists() is outcome.startswith("decode_")
+
+
+@pytest.mark.parametrize("ops_observed", [False, True])
+def test_prearm_candidate_loss_cannot_enter_ops_fallback_or_publish(
+    tmp_path, monkeypatch, ops_observed
+):
+    import threading
+
+    from openflight import tester_hooks
+    from openflight.camera.trigger_policy import snapshot
+
+    owner = object.__new__(NativeFusionExtension)
+    owner.files = SimpleNamespace(
+        folder=tmp_path, state={}, command=lambda: "next", publish=lambda *_a, **_kw: None
+    )
+    owner.collector = owner.camera = object()
+    owner.attempt_lock = threading.Lock()
+    owner.publishing, owner.sequence = False, 0
+    owner.policy = snapshot("independent")
+    checked = []
+    owner.require_safe_retry = lambda folder, result: checked.append(
+        (folder.name, result["candidate_unavailable"])
+    )
+
+    def attempt(*_args, **_kwargs):
+        (tmp_path / "attempt-001").mkdir()
+        return {
+            "candidate_unavailable": True,
+            "aborted": True,
+            "error": "candidate changed",
+            "ops_capture_observed": ops_observed,
+        }
+
+    owner.tools = SimpleNamespace(attempt=attempt)
+    monkeypatch.setattr(tester_hooks, "free_play_pause", {})
+    monkeypatch.setattr(
+        "openflight.camera.native_fusion.bind_attempt",
+        lambda *_a: pytest.fail("prearm refusal entered binding"),
+    )
+    processor = SimpleNamespace(
+        parse_capture=lambda *_a: pytest.fail("prearm refusal entered metrics")
+    )
+    assert (
+        owner.acquire(
+            None, processor, threading.Event(), lambda: pytest.fail("shot processing started")
+        )
+        is None
+    )
+    assert checked == [("attempt-001", True)]
+    decision = json.loads((tmp_path / "attempt-001/policy-decision.json").read_text())
+    assert decision["publication_allowed"] is False
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_slow_publication_keeps_owned_data_and_monitor_until_real_completion_or_stop(
+    tmp_path, monkeypatch, complete
+):
+    import threading
+
+    from openflight.camera import native_fusion
+    from openflight.camera.native_fusion import NativeFusionTrigger
+
+    owner = object.__new__(NativeFusionExtension)
+    owner.publishing = True
+    owner.current_attempt = tmp_path
+    owner.attempt_lock = threading.Lock()
+    owner.finished = threading.Event()
+    owner.iwr_capture, owner.camera_path = object(), tmp_path / "retained-camera"
+    owner.monitor = SimpleNamespace(_running=True, _stop_event=threading.Event())
+    statuses = []
+    owner.files = SimpleNamespace(
+        state={},
+        command=lambda: None,
+        publish=lambda phase, **fields: statuses.append((phase, fields)),
+    )
+    clock = iter([0, 61, 62])
+    monkeypatch.setattr(native_fusion.time, "monotonic", lambda: next(clock))
+
+    class Stop:
+        stopped = False
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, _seconds):
+            assert complete and not owner.publishing
+            assert owner.iwr_capture is owner.camera_path is None
+            self.stopped = True
+            return True
+
+    stop = Stop()
+
+    def wake(_seconds):
+        if complete:
+            owner.finished.set()
+            owner.iwr_capture = owner.camera_path = None
+        else:
+            stop.stopped = True
+
+    monkeypatch.setattr(native_fusion.time, "sleep", wake)
+    assert NativeFusionTrigger(owner).wait_for_trigger(None, None, cancel_event=stop) is None
+    assert owner.monitor._running and not owner.monitor._stop_event.is_set()
+    if not complete:
+        assert owner.iwr_capture is not None and owner.camera_path == tmp_path / "retained-camera"
+    stalled = [fields for _phase, fields in statuses if fields.get("publication_stalled")]
+    assert len(stalled) == 1
+    assert (
+        json.loads((tmp_path / "publication-stall.json").read_text())["reason"]
+        == "publication_not_complete_after_60s"
+    )
+    assert all(phase in {"processing", "next"} for phase, _fields in statuses)

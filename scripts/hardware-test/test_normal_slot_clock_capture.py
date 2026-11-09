@@ -92,6 +92,48 @@ def test_actual_bounded_exchange_saves_original_packet_after_verified_stop(tmp_p
     assert replay["raw_sha256"] == saved["raw_sha256"] and replay["eligible"]
 
 
+@pytest.mark.parametrize("fault", ["crc", "raw_association", "row_order"])
+def test_complete_semantically_refused_diagnostic_keeps_owner_and_measurement_raw(tmp_path, fault):
+    collector, data, raw = owner(tmp_path)
+    words, rows, _raw, _result, _expected = wire_fixture()
+    if fault == "crc":
+        data = data[:-1] + bytes([data[-1] ^ 1])
+    elif fault == "raw_association":
+        words[14] ^= 1
+        data = packet(words, rows)
+    else:
+        rows[0][5], rows[1][5] = rows[1][5], rows[0][5]
+        rows[0][6], rows[1][6] = rows[1][6], rows[0][6]
+        data = packet(words, rows)
+    collector.port.reply = data + b"\nDone\nl3dump:/>"
+    record = collect_slot_clock(collector, tmp_path, manual=False)
+    assert not collector.failed and record["eligible"] is False
+    assert (
+        record["uart_framing_verified"] is True
+        and record["request_identity_verified"] is True
+        and record["diagnostic_refusal"]
+    )
+    assert (tmp_path / "iwr-slot-clock.bin").read_bytes() == data
+    assert (tmp_path / "iwr-dump.bin").read_bytes() == raw
+    assert len(collector.port.writes) == 1 and collector.port.in_waiting == 0
+    assert collector.normal_slot_pending is None
+
+
+@pytest.mark.parametrize(
+    "prefix", [b"dsp detect latched to mss\n", b"dsp detect latched to mss\r\n" * 2]
+)
+def test_complete_known_information_before_diagnostic_is_retained_without_trigger_claim(
+    tmp_path, prefix
+):
+    collector, data, _raw = owner(tmp_path, chunk=1)
+    collector.port.reply = prefix + data + b"\nDone\nl3dump:/>"
+    record = collect_slot_clock(collector, tmp_path, manual=False)
+    assert record["eligible"] and record["uart_framing_verified"]
+    assert record["informational_lines"] == ["dsp detect latched to mss"] * prefix.count(b"\n")
+    assert not collector.failed
+    assert (tmp_path / "iwr-slot-clock-uart.bin").read_bytes() == collector.port.reply
+
+
 @pytest.mark.parametrize(
     "fault", ["legacy", "failed", "stop", "generation", "partial_raw", "runtime"]
 )
@@ -116,27 +158,68 @@ def test_no_adjunct_write_on_unavailable_or_uncertain_context(tmp_path, fault):
     assert not collector.port.writes
 
 
-@pytest.mark.parametrize("fault", ["partial", "bad_crc", "completion", "wrong_nonce"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "partial",
+        "completion",
+        "wrong_nonce",
+        "wrong_sequence",
+        "wrong_boot",
+        "unknown_info",
+        "partial_info",
+        "reversed_echo_prompt",
+        "short_write",
+        "trailing_bytes",
+    ],
+)
 def test_refused_reply_keeps_raw_and_exact_uart_bytes_and_poisoned_owner(tmp_path, fault):
     collector, data, raw = owner(tmp_path)
     reply = data + b"\nDone\nl3dump:/>"
     if fault == "partial":
         reply = data[:100]
-    elif fault == "bad_crc":
-        reply = data[:-1] + bytes([data[-1] ^ 1]) + b"\nDone\nl3dump:/>"
     elif fault == "completion":
         reply = data + b"\nError -1\nl3dump:/>"
-    else:
+    elif fault in {"wrong_nonce", "wrong_sequence", "wrong_boot"}:
         forged = bytearray(data)
-        struct.pack_into("<I", forged, 12, 0)
+        struct.pack_into(
+            "<I", forged, {"wrong_nonce": 12, "wrong_sequence": 20, "wrong_boot": 24}[fault], 0
+        )
         struct.pack_into("<I", forged, len(forged) - 4, zlib.crc32(forged[:-4]))
         reply = bytes(forged) + b"\nDone\nl3dump:/>"
+    elif fault == "unknown_info":
+        reply = b"arbitrary information\n" + reply
+    elif fault == "partial_info":
+        reply = b"dsp detect latched to mss" + reply
+    elif fault == "reversed_echo_prompt":
+        reply = b"triggerLog slotClock 11223344 55667788 00000003\nl3dump:/>" + reply
+    elif fault == "short_write":
+        original = collector.port.write
+        collector.port.write = lambda data: original(data) - 1
+    elif fault == "trailing_bytes":
+        reply += b"unknown trailing bytes"
     collector.port.reply = reply
     with pytest.raises((ValueError, TimeoutError)):
         collect_slot_clock(collector, tmp_path, manual=False)
     assert collector.failed
     assert (tmp_path / "iwr-dump.bin").read_bytes() == raw
-    assert (tmp_path / "iwr-slot-clock-uart.bin").read_bytes() == reply
+    received = (tmp_path / "iwr-slot-clock-uart.bin").read_bytes()
+    assert reply.startswith(received)
+    journal = [
+        json.loads(row) for row in (tmp_path / "iwr-slot-clock-uart.jsonl").read_text().splitlines()
+    ]
+    import base64
+
+    assert (
+        b"".join(base64.b64decode(row["bytes_base64"]) for row in journal if row["type"] == "read")
+        == received
+    )
+    assert len(collector.port.writes) == 1
+    refused = tmp_path / "refused-next"
+    refused.mkdir()
+    with pytest.raises(ValueError):
+        collect_slot_clock(collector, refused, manual=False)
+    assert len(collector.port.writes) == 1
     saved = json.loads((tmp_path / "iwr-slot-clock.json").read_text())
     assert saved["eligible"] is False
     assert saved["expected_capture"]["nonce"] == "1122334455667788"
@@ -156,8 +239,9 @@ def test_optin_requires_exact_capability_from_already_verified_manifest(tmp_path
 
 
 @pytest.mark.parametrize("manual", [False, True])
+@pytest.mark.parametrize("diagnostic_refusal", [False, True])
 def test_real_collector_and_attempt_cleanup_save_bound_adjunct_only_after_stop(
-    tmp_path, monkeypatch, manual
+    tmp_path, monkeypatch, manual, diagnostic_refusal
 ):
     import joint_clock_rig
     import tester_sync_session as session
@@ -196,7 +280,10 @@ def test_real_collector_and_attempt_cleanup_save_bound_adjunct_only_after_stop(
             row[1] = index if index < 2 else 9
             row[3], row[4] = 32 + index * 30528, 30528
         port.writes.append(data)
-        port.pending = packet(words, rows) + b"\nDone\nl3dump:/>"
+        response = packet(words, rows)
+        if diagnostic_refusal:
+            response = response[:-1] + bytes([response[-1] ^ 1])
+        port.pending = response + b"\nDone\nl3dump:/>"
         return len(data)
 
     monkeypatch.setattr(port, "write", write)
@@ -234,9 +321,20 @@ def test_real_collector_and_attempt_cleanup_save_bound_adjunct_only_after_stop(
         camera = SimpleNamespace(output_dir=tmp_path / "camera-source/camera")
         result = session.attempt(collector, files, folder, camera=camera)
     assert observed == ["slot-clock-after-stop"]
-    assert result["iwr_slot_clock"]["eligible"] is True
+    assert result["iwr_slot_clock"]["eligible"] is (not diagnostic_refusal)
+    assert not collector.failed and collector.state["stop_verified"]
+    if diagnostic_refusal:
+        assert result["iwr_slot_clock"]["diagnostic_refusal"]
+        assert result["iwr_slot_clock"]["request_identity_verified"]
+        if not manual:
+            assert result["slot_clock_diagnostic_refusal"]["eligible"] is False
+            assert files.state["attempts"][-1]["slot_clock_diagnostic_refusal"]["reason"]
+        assert "slot_clock_error" not in result and "companion_error" not in result
     assert (folder / "iwr-dump.bin").read_bytes() == raw
-    assert json.loads((folder / "iwr-slot-clock.json").read_text())["capture_generation"] == 1
+    saved = json.loads((folder / "iwr-slot-clock.json").read_text())
+    assert saved["expected_capture"]["generation"] == 1
+    if not diagnostic_refusal:
+        assert saved["capture_generation"] == 1
 
 
 def test_unsupported_optin_refuses_before_ownership_or_uart_open(tmp_path, monkeypatch):
