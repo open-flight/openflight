@@ -17,7 +17,7 @@ from openflight.camera import iwr_capture_plan, sync_resume, trigger_policy
 
 SESSION = re.compile(r"[a-f0-9]{32}")
 COMMANDS = {"switches": "switches_set", "reset": "reset_pressed", "next": "next", "paused": "retry"}
-MODES = ("capture", "ball_lock_inspection")
+MODES = ("capture", "ball_lock_inspection", "preload")
 ARTIFACTS = (
     "RESULT.json",
     "iwr-exchanges.json",
@@ -277,6 +277,8 @@ class InternalSyncController:
         ]
         if resume:
             command.append("--resume-zero-attempt")
+        if mode == "preload":
+            command.append("--preload-only")
         if mode == "ball_lock_inspection":
             command.append("--inspect-ball-lock")
         else:
@@ -292,12 +294,16 @@ class InternalSyncController:
         latest = self.root / "latest-session.tmp"
         latest.write_text(session + "\n", encoding="utf-8")
         latest.replace(self.root / "latest-session.txt")
-        self.jobs.start("internal_sync", [command], folder / "session.log")
+        self.jobs.start(self.job_action, [command], folder / "session.log")
 
     def start(self, mode="capture"):
         """Launch the reviewed script through the same owner as all tester actions."""
         with self.lock:
-            if mode not in MODES or (mode != "capture" and self.job_action != "internal_sync"):
+            if (
+                mode not in MODES
+                or (mode == "preload" and self.job_action != "enclosure_preload")
+                or (mode == "ball_lock_inspection" and self.job_action != "internal_sync")
+            ):
                 raise ValueError("Unknown session mode")
             package = self.inspection_package if mode == "ball_lock_inspection" else self.package
             option = "diagnostic" if mode == "ball_lock_inspection" else "clock"

@@ -303,6 +303,7 @@ def mode_focal_px(arm: Arm, rig_geometry: Path, lens=None) -> float:
 
 ACTION_LABELS = {
     "internal_sync": "Internal-trigger sensor capture session",
+    "enclosure_preload": "Load firmware before reassembly",
     "free_play": "Free play: recording shots",
     "preflight": "Hardware and software preflight",
     "gain": "Find the gain for this arm",
@@ -312,7 +313,12 @@ ACTION_LABELS = {
     "tee_range": "Capture automatic tee-range evidence",
 }
 # Finite acquisition steps expire; operator-paced sessions have no lifetime deadline.
-ACTION_TIMEOUT_S = {"preflight": 120.0, "gain": 900.0, "tee_range": 120.0}
+ACTION_TIMEOUT_S = {
+    "preflight": 120.0,
+    "gain": 900.0,
+    "tee_range": 120.0,
+    "enclosure_preload": 1900.0,
+}
 TEE_RANGE_ORIENTATION_DRIFT_DEG = 0.5
 STATIC_CAPTURE_SPAWN_GRACE_S = 10.0
 STATIC_CAPTURE_RESTART_GRACE_S = 120.0
@@ -2822,7 +2828,7 @@ def action_commands(
     confirmed box in this arm's pixels: the gain screen measures its hitting zone
     there (P7-15).
     """
-    if action not in ACTION_LABELS or action == "internal_sync":
+    if action not in ACTION_LABELS or action in {"internal_sync", "enclosure_preload"}:
         raise ValueError("unknown tester action")
     if kiosk_window not in KIOSK_WINDOWS:
         raise ValueError(f"kiosk_window must be one of {', '.join(KIOSK_WINDOWS)}")
@@ -8998,22 +9004,36 @@ def create_app(
     from openflight.camera.internal_sync_routes import InternalSyncController, register
 
     def release_for_internal_sync():
+        enclosure_startup_state.require_no_rf()
+        release_enclosure_resources()
+
+    def release_for_enclosure():
+        require_standalone_restored()
+        release_enclosure_resources()
+
+    def require_standalone_restored():
+        reason = internal_sync_controller.start_reason(internal_sync_controller.status())
+        if reason:
+            raise RuntimeError(reason)
+
+    def release_enclosure_resources():
         stop_live()
         release_static_radar()
 
+    internal_sync_controller = InternalSyncController(
+        root=sessions_root / "internal-sync",
+        package=internal_sync_clock_package,
+        inspection_package=internal_sync_diagnostic_package,
+        jobs=jobs,
+        source=REPO_ROOT,
+        release=release_for_internal_sync,
+        capture_plan=iwr_capture_plan,
+        stationary_ball_box=internal_sync_stationary_ball_box,
+        trigger_policy_name=internal_sync_trigger_policy,
+    )
     register(
         app,
-        InternalSyncController(
-            root=sessions_root / "internal-sync",
-            package=internal_sync_clock_package,
-            inspection_package=internal_sync_diagnostic_package,
-            jobs=jobs,
-            source=REPO_ROOT,
-            release=release_for_internal_sync,
-            capture_plan=iwr_capture_plan,
-            stationary_ball_box=internal_sync_stationary_ball_box,
-            trigger_policy_name=internal_sync_trigger_policy,
-        ),
+        internal_sync_controller,
         REPO_ROOT / "ui/public/internal-sync.html",
     )
     from openflight.camera import native_free_play
@@ -9026,6 +9046,146 @@ def create_app(
         pause_reader=lambda: free_play.status().get("paused"),
     )
     native_controls.register(app)
+    from openflight.camera import enclosure_startup
+
+    enclosure_startup_state = enclosure_startup.EnclosureStartupController(
+        root=sessions_root / "enclosure-startup",
+        package=internal_sync_clock_package,
+        jobs=jobs,
+        source=REPO_ROOT,
+        release=release_for_enclosure,
+        invalidate=lambda tester, token: invalidate_enclosure_setup(tester, token),
+        ownership=lambda: enclosure_startup.runtime_tools(REPO_ROOT).resource_ownership(),
+        capture_plan=iwr_capture_plan,
+        native_controls=native_controls,
+        load_guard=require_standalone_restored,
+    )
+    app.extensions["enclosure_startup"] = enclosure_startup_state
+
+    def enclosure_serialized(function):
+        from functools import wraps
+
+        @wraps(function)
+        def serialized(*args, **kwargs):
+            with enclosure_startup_state.lock:
+                if function.__name__ == "run_action" and enclosure_startup_state.state["pending"]:
+                    with tee_range_lock:
+                        return function(*args, **kwargs)
+                return function(*args, **kwargs)
+
+        return serialized
+
+    for endpoint in ("sync_start", "sync_resume_session"):
+        app.view_functions[endpoint] = enclosure_serialized(app.view_functions[endpoint])
+
+    def invalidate_enclosure_setup(tester_id, token):
+        with tee_range_lock:
+            setup.invalidate(tester_id, reason="Enclosure reassembled; fresh setup required")
+            admitted_setup.pop(tester_id, None)
+            admitted_tee_range.pop(tester_id, None)
+            unit_checks.pop(tester_id, None)
+            iwr_preflight.pop(tester_id, None)
+            stop_guided_live(tester_id)
+            store = range_store(tester_id)
+            state = store.start(
+                "reassembly-" + token,
+                setup_admission={},
+                evidence={"enclosure_reassembly_token": token},
+            )
+            store.transition(
+                state,
+                phase="retryable_failure",
+                reason="enclosure_reassembled_start_over_required",
+                retry_phase=None,
+            )
+
+    def enclosure_setup_identity(tester_id, *, include_runtime_setup=False):
+        enclosure_startup_state.require_health(tester_id)
+        if not enclosure_startup_state.state.get("confirmation"):
+            raise RuntimeError("Confirm physical setup after the retained unit check")
+        reading = steady.reading()
+        eligibility = with_unit_checks(setup.evaluate(tester_id, reading))
+        if not eligibility["eligible"]:
+            raise RuntimeError("Fresh physical setup is not currently eligible")
+        store = range_store(tester_id)
+        flow = store.load()
+        lineage = enclosure_startup_state.lineage(tester_id)["enclosure_startup"]
+        if (
+            flow is None
+            or flow.phase not in TERMINAL_PHASES
+            or flow.setup_admission.get("enclosure_startup") != lineage
+        ):
+            raise RuntimeError("Complete a fresh post-assembly guided camera setup")
+        mismatch = _tee_range_setup_mismatch(flow.setup_admission, eligibility, reading)
+        if mismatch:
+            raise RuntimeError(mismatch)
+        reference = _finished_setup_identity(store, flow)
+        confirmation = eligibility["operator_confirmation"]
+        files = {
+            "setup_confirmation": str(
+                tester_root(sessions_root, tester_id) / "setup-confirmation.json"
+            ),
+            "guided_pointer": str(store.pointer_path),
+            "guided_state": str(store.epoch_dir(flow.epoch_id) / f"state-{flow.sequence:06d}.json"),
+            "rig_geometry": str(rig_geometry),
+        }
+        if include_runtime_setup:
+            files["tester_setup"] = str(tester_root(sessions_root, tester_id) / SETUP_FILE)
+        for name in ("arm5", "arm6"):
+            optical, placement = calibration_for(ARMS[name])
+            if optical is not None:
+                files[name + "_optical"] = str(optical)
+            if placement is not None:
+                files[name + "_placement"] = str(placement)
+        return {
+            "tester_id": tester_id,
+            "reassembly_token": lineage["reassembly_token"],
+            "confirmation_id": confirmation["confirmation_id"],
+            "config_hash": eligibility["config_hash"],
+            "guided_epoch_id": flow.epoch_id,
+            "guided_reference": reference.to_dict(),
+            "files": files,
+        }
+
+    @app.route("/api/tester/enclosure-startup", methods=["GET", "POST"])
+    def enclosure_startup_route():
+        payload = (
+            request.get_json(silent=True) if request.method == "POST" else request.args
+        ) or {}
+        tester_id = str(payload.get("tester_id", ""))
+        if not SAFE_SEGMENT.fullmatch(tester_id):
+            return jsonify({"error": "unknown tester"}), 400
+        try:
+            if request.method == "POST":
+                if set(payload) - {"tester_id", "action", "phase_token"}:
+                    raise ValueError("Only the current enclosure phase action is accepted")
+                return jsonify(
+                    enclosure_startup_state.action(
+                        tester_id, payload.get("action"), payload.get("phase_token")
+                    )
+                )
+            with enclosure_startup_state.lock, tee_range_lock:
+                state = enclosure_startup_state.status(tester_id)
+                if (
+                    state["pending"]
+                    and state.get("tester_id") == tester_id
+                    and state["phase"] in {"setup", "ready"}
+                ):
+                    try:
+                        enclosure_startup_state.mark_ready(
+                            tester_id, enclosure_setup_identity(tester_id)
+                        )
+                    except (OSError, ValueError, RuntimeError):
+                        if enclosure_startup_state.state["phase"] == "ready":
+                            enclosure_startup_state._save(
+                                phase="setup",
+                                message="Complete fresh post-assembly setup before starting.",
+                            )
+                return jsonify(enclosure_startup_state.status(tester_id))
+        except RuntimeError as error:
+            return jsonify({"error": str(error)}), 409
+        except (OSError, ValueError) as error:
+            return jsonify({"error": str(error)}), 400
 
     def stop_guided_live(
         tester_id: str, epoch_id: str | None = None, arm_id: str | None = None
@@ -9545,6 +9705,7 @@ def create_app(
         )
 
     @app.route("/api/tester/setup-eligibility", methods=["GET", "POST"])
+    @enclosure_serialized
     def setup_eligibility():
         payload = request.get_json(silent=True) if request.method == "POST" else request.args
         payload = payload or {}
@@ -9557,6 +9718,11 @@ def create_app(
         # over a few of the service's windows: never one snapshot of the unit being
         # set down (field 24 Oct)
         confirming = request.method == "POST" and payload.get("action") == "confirm"
+        if confirming:
+            try:
+                enclosure_startup_state.require_health(tester_id)
+            except RuntimeError as error:
+                return jsonify({"error": str(error)}), 409
         reading = median_reading(enclosure.reading) if confirming else steady.reading()
         try:
             if request.method == "POST":
@@ -9568,9 +9734,14 @@ def create_app(
                     payload.get("physical_rig_confirmed"),
                     reading,
                 )
+                enclosure_startup_state.record_confirmation(
+                    tester_id, tester_root(sessions_root, tester_id) / "setup-confirmation.json"
+                )
             else:
                 result = setup_status(tester_id)
             return jsonify(with_unit_checks(result))
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 409
         except ValueError as exc:
             return jsonify(
                 {
@@ -10070,6 +10241,7 @@ def create_app(
                 f"{request_id}-restart",
                 setup_admission={
                     **_tee_range_setup_binding(eligibility, enclosure.reading()),
+                    **enclosure_startup_state.lineage(tester_id),
                     "tester_id": tester_id,
                 },
                 placement_box=evidence,
@@ -10947,6 +11119,7 @@ def create_app(
         return None
 
     def _start_static_capture(tester_id: str, kind: str, request_id: str):
+        enclosure_startup_state.require_no_rf()
         store = range_store(tester_id)
         state = _range_state(tester_id)
         expected = "needs_empty" if kind == "empty" else "needs_ball"
@@ -11700,6 +11873,7 @@ def create_app(
             )
 
     @app.route("/api/tester/tee-range", methods=["GET", "POST"])
+    @enclosure_serialized
     def guided_tee_range():
         payload = request.get_json(silent=True) if request.method == "POST" else request.args
         payload = payload or {}
@@ -11776,6 +11950,7 @@ def create_app(
                         request_id,
                         setup_admission={
                             **_tee_range_setup_binding(eligibility, reading),
+                            **enclosure_startup_state.lineage(tester_id),
                             "tester_id": tester_id,
                         },
                         placement_box=placement_box_evidence(box),
@@ -12108,6 +12283,7 @@ def create_app(
             return jsonify({"error": str(exc)}), 400
 
     @app.post("/api/tester/run")
+    @enclosure_serialized
     def run_action():
         payload = request.get_json(silent=True)
         try:
@@ -12139,6 +12315,7 @@ def create_app(
             operator_reset = (payload or {}).get("operator_reset")
             if operator_reset is not None and not isinstance(operator_reset, bool):
                 raise ValueError("operator_reset must be true, false or absent")
+            enclosure_startup_state.require_action(params.tester_id, action, mode, operator_reset)
             refuse_while_analysing()
             eligibility = None
             if action in {"gain", "swings", "free_play"}:
@@ -12213,6 +12390,7 @@ def create_app(
                 kiosk_window=kiosk_window,
                 camera_calibration_dir=camera_calibration_dir,
             )
+            enclosure_health_request = None
             run_id = None
             native_control = None
             if action == "free_play":
@@ -12244,6 +12422,14 @@ def create_app(
             if busy:
                 raise RuntimeError(busy)
             release_static_radar()  # before anything is written: it can refuse
+            frozen_enclosure_setup = None
+            frozen_enclosure_hashes = None
+            if native_control is not None and enclosure_startup_state.state["pending"]:
+                frozen_enclosure_setup = enclosure_setup_identity(params.tester_id)
+                frozen_enclosure_hashes = {
+                    name: enclosure_startup.digest(Path(path))
+                    for name, path in frozen_enclosure_setup["files"].items()
+                }
             if action == "free_play":
                 startup = free_play_startup(params.arm, plan)
                 gain, exposure_us = startup["gain"], startup["exposure_us"]
@@ -12269,11 +12455,19 @@ def create_app(
 
                 def on_finish(_action, return_code):
                     record_unit_check(params.tester_id, return_code)
+                    if enclosure_health_request:
+                        enclosure_startup_state.finish_preflight(
+                            params.tester_id, enclosure_health_request, return_code
+                        )
             else:
                 on_finish = None
             stop_live()  # the camera does one thing at a time
             run_dir = None
             try:
+                if action == "preflight":
+                    enclosure_health_request = enclosure_startup_state.prepare_preflight(
+                        params.tester_id, commands[0]
+                    )
                 if action in {"swings", "free_play"}:
                     active_setup_tester["tester_id"] = params.tester_id
                     run_dir = Path(commands[0][commands[0].index("--log-dir") + 1])
@@ -12310,16 +12504,44 @@ def create_app(
                         kiosk_window=kiosk_window,
                     )
                 if native_control is not None:
-                    native_controls.prepare(native_control, run_id, policy)
+                    if enclosure_startup_state.state["pending"]:
+                        with tee_range_lock:
+                            fresh_setup = frozen_enclosure_setup
+                            if fresh_setup is None or any(
+                                enclosure_startup.digest(Path(path))
+                                != frozen_enclosure_hashes[name]
+                                for name, path in fresh_setup["files"].items()
+                            ):
+                                raise RuntimeError("Admitted enclosure setup changed before launch")
+                            fresh_setup["files"]["tester_setup"] = str(
+                                tester_root(sessions_root, params.tester_id) / SETUP_FILE
+                            )
+                            handoff = enclosure_startup_state.claim(
+                                params.tester_id,
+                                fresh_setup,
+                                native_control,
+                                run_id,
+                                prepare=lambda: native_controls.prepare(
+                                    native_control, run_id, policy
+                                ),
+                            )
+                            commands[0].extend(["--tester-native-sync-handoff", str(handoff)])
+                    else:
+                        native_controls.prepare(native_control, run_id, policy)
                 jobs.start(action, commands, log_path, on_finish=on_finish)
-            except Exception:
+            except Exception as error:
+                if enclosure_health_request:
+                    enclosure_startup_state.abort_preflight(enclosure_health_request, error)
                 if action == "free_play":
                     free_play.capture_finished(run_id, -1)
                 if action in {"swings", "free_play"}:
                     active_setup_tester["tester_id"] = None
                     active_runtime_dir["path"] = None
                     enclosure.start()
-                    if run_dir is not None:
+                    if (
+                        run_dir is not None
+                        and enclosure_startup_state.state.get("run_id") != run_id
+                    ):
                         _discard_unstarted_run(run_dir)
                 raise
             # the job is accepted: only now does the arm record change (T11)
