@@ -126,3 +126,21 @@ def camera_placement(**changes):
     }
     placement.update(changes)
     return placement
+
+
+def centred_calibrated_model(focal_px, width, height):
+    """Synthetic level camera with centred intrinsics and no Brown distortion."""
+    from openflight.camera.calibrated_projection import build_calibrated_camera_model
+
+    optical = calibration_artifact(
+        mode_profile(width=width, height=height),
+        matrix=[[focal_px, 0, width / 2], [0, focal_px, height / 2], [0, 0, 1]],
+        coefficients=dict.fromkeys(BROWN, 0.0),
+    )
+    placement = camera_placement(
+        enclosure_to_target_lfu=np.eye(3).tolist(),
+        reference_pose_deg={"pitch": 0.0, "roll": 0.0},
+    )
+    return build_calibrated_camera_model(
+        optical, placement, observed_pitch_deg=0.0, observed_roll_deg=0.0
+    )

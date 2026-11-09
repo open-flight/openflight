@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from camera_helpers import centred_calibrated_model
 
 from openflight import surface_height as sh
 from openflight.camera.calibrated_projection import build_calibrated_camera_model
@@ -68,6 +69,8 @@ def _solve(surface_m=0.068, **overrides):
         "roll_correction_deg": 0.0,
         "rig_lens_height_m": LENS_M,
         "radar_offset_lfu_m": RADAR_OFFSET,
+        "camera_model": centred_calibrated_model(FOCAL, *SIZE),
+        "angular_sigma_deg": 1.0,
     }
     values.update(overrides)
     return sh.solve_shot(**values)
@@ -105,7 +108,7 @@ def test_the_sigma_splits_into_a_per_shot_part_and_the_camera_s_shared_part():
     solved = _solve(0.068)
 
     distance = solved["ball_distance_m"]
-    # an uncalibrated principal point and pitch reference: shared by every shot
+    # the supplied shared pointing uncertainty does not average down
     assert solved["systematic_sigma_m"] == pytest.approx(
         distance * math.sin(math.radians(sh.UNCALIBRATED_ANGULAR_SIGMA_DEG)), rel=1e-6
     )
@@ -134,7 +137,7 @@ def test_a_calibrated_camera_states_a_smaller_shared_sigma():
         ({"ball_px": None}, "no_resting_ball"),
         ({"ball_diameter_px": None}, "no_resting_ball"),
         ({"pitch_deg": None}, "no_camera_pitch"),
-        ({"focal_px": None}, "no_focal_length"),
+        ({"focal_px": None, "camera_model": None}, "no_focal_length"),
         ({"range_m": 0.01}, "range_misses_the_ray"),
     ],
 )
@@ -169,7 +172,7 @@ def test_a_ball_inside_the_size_tolerance_is_accepted():
 
 
 def test_an_absurd_surface_height_is_refused_not_used():
-    solved = _solve(0.5)
+    solved = _solve(0.5, **_scene_at(0.5, 3.0))
 
     assert solved["status"] == "refused"
     assert solved["reason_code"] in {"surface_height_out_of_bounds", "lens_below_surface"}
@@ -246,34 +249,58 @@ def test_a_ball_through_the_calibrated_model_solves_its_height_within_a_millimet
     assert solved["inputs"]["pitch_basis"] == "lis3dh_through_the_placement"
 
 
-def test_the_nominal_solve_records_the_image_centre():
-    solved = _solve(0.068)
+def test_the_nominal_refusal_records_the_image_centre():
+    solved = _solve(0.068, camera_model=None)
 
     assert solved["inputs"]["principal_point"] == "image_centre"
     assert solved["inputs"]["camera_model_sha256"] is None
 
 
-def test_the_calibrated_camera_sees_another_height_than_the_image_centre_would():
-    """The same pixel on the nominal camera at the LIS3DH pitch: the error item 3 removes."""
+def test_the_calibrated_camera_solves_while_the_image_centre_is_refused():
     model = _calibrated_model()
     calibrated = _calibrated_solve(0.038, model)
     nominal = _calibrated_solve(0.038, model, camera_model=None, focal_px=1004.2)
 
     assert nominal["inputs"]["principal_point"] == "image_centre"
-    assert abs(nominal["surface_height_m"] - calibrated["surface_height_m"]) > 0.01
+    assert calibrated["surface_height_m"] == pytest.approx(0.038, abs=0.001)
+    assert nominal["reason_code"] == "uncalibrated_camera_geometry"
+
+
+@pytest.mark.parametrize("forward_m", [1.6, 1.8, 2.1])
+@pytest.mark.parametrize("surface_m", [0.0, 0.0254, 0.038])
+def test_uncalibrated_geometry_cannot_replace_the_surface_datum(forward_m, surface_m):
+    model = _calibrated_model()
+    calibrated = _calibrated_solve(surface_m, model, forward_m=forward_m)
+    nominal = _calibrated_solve(
+        surface_m, model, forward_m=forward_m, camera_model=None, focal_px=1004.2
+    )
+
+    assert calibrated["surface_height_m"] == pytest.approx(surface_m, abs=0.001)
+    assert sh.use_solved(calibrated["surface_height_m"], calibrated["sigma_m"])[0] is True
+    assert nominal["status"] == "refused"
+    assert nominal["reason_code"] == "uncalibrated_camera_geometry"
+    combined = sh.aggregate([nominal])
+    heights = sh.heights_in_force(
+        combined,
+        rig_lens_height_m=LENS_M,
+        rig_radar_height_m=RADAR_M,
+        ball_radius_m=RADIUS,
+    )
+    assert heights["source"] == sh.RIG_NOMINAL
+    assert heights["lens_height_m"] == LENS_M
+    assert heights["radar_height_m"] == RADAR_M
+    assert "uncalibrated_camera_geometry" in heights["reason"]
 
 
 def test_a_38_mm_mat_at_1_8_m_is_used_through_the_calibrated_model_and_not_the_nominal():
-    """The calibrated boresight's 0.3 deg puts the solve inside the 15 mm bound; the
-    nominal camera's 1 deg (31 mm at 1.8 m) leaves a 38 mm mat within 2 sigma of the base."""
     calibrated = _calibrated_solve(0.038, _calibrated_model(), forward_m=1.8)
-    nominal = _solve(0.038, **_scene_at(0.038, 1.8))
+    nominal = _solve(0.038, camera_model=None, **_scene_at(0.038, 1.8))
 
-    assert calibrated["status"] == nominal["status"] == "solved"
+    assert calibrated["status"] == "solved"
+    assert nominal["status"] == "refused"
     assert calibrated["surface_height_m"] == pytest.approx(0.038, abs=0.001)
-    assert nominal["surface_height_m"] == pytest.approx(0.038, abs=0.001)
     assert sh.use_solved(calibrated["surface_height_m"], calibrated["sigma_m"])[0] is True
-    assert sh.use_solved(nominal["surface_height_m"], nominal["sigma_m"])[0] is False
+    assert nominal["reason_code"] == "uncalibrated_camera_geometry"
     assert nominal["inputs"]["pitch_basis"] == "lis3dh_and_rig_boresight"
 
 

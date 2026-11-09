@@ -563,6 +563,7 @@ def replay_full_shot(
                     .get("sha256"),
                 },
                 "camera_fusion_context": produced.get("camera_fusion_context"),
+                "scene_heights": produced.get("scene_heights"),
                 "calibration": calibration_provenance,
                 "limitations": [
                     "own saved inputs with current producers; native acquisition/physical "

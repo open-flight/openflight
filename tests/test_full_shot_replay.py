@@ -1,11 +1,12 @@
 """Synthetic known-answer signals through the normal saved-shot analysis action."""
 
 import json
+from dataclasses import asdict
 
 import numpy as np
 import pytest
 
-from openflight import full_shot_replay, server, shot_metrics
+from openflight import full_shot_replay, rig_geometry, server, shot_metrics
 from openflight.camera.impact_live import LiveAnalyser
 from scripts.analysis import analyze_tester_session as runner, replay_raw_fusion
 from tests import session_fixtures as signals
@@ -84,6 +85,50 @@ def test_raw_benchmark_call_does_not_implicitly_run_full_pipeline(tmp_path):
     args = runner._replay_args(session, 1, root)
     args.full_shot = False
     assert "full_shot" not in replay_raw_fusion.replay(args)["stages"]
+
+
+def test_full_replay_exports_fresh_surface_refusal_and_heights_used(tmp_path, monkeypatch):
+    root, session = prepared_signals(tmp_path)
+    events = [json.loads(line) for line in session.read_text().splitlines()]
+    rig = rig_geometry.RigGeometry.from_json("config/enclosure_v3_rig_geometry.json")
+    parameters = asdict(rig)
+    events[0]["config"]["rig_geometry"] = {
+        "snapshot": {
+            "parameters": parameters,
+            "sha256": rig_geometry.geometry_fingerprint(parameters),
+        }
+    }
+    for event in events:
+        if event["type"] == "shot_detected":
+            event["scene_heights"] = {"status": "historical_sentinel"}
+    session.write_text("".join(json.dumps(event) + "\n" for event in events))
+    monkeypatch.setattr(server, "_lis3dh_camera_pitch", lambda _pose: 0.0)
+    monkeypatch.setattr(
+        server,
+        "_shot_resting_ball",
+        lambda _archive: {
+            "x_px": 160.0,
+            "y_px": 110.0,
+            "diameter_px": 6.0,
+        },
+    )
+
+    def own_range(shot):
+        shot.ball_range_m = 1.8
+        shot.ball_range_uncertainty_m = 0.01
+        shot.ball_range_source = "iwr_post_impact"
+        shot.ball_range_label = "measured"
+
+    monkeypatch.setattr(server, "_process_iwr6843_angle", own_range)
+    fresh = replay_raw_fusion.replay(runner._replay_args(session, 1, root))["stages"]["full_shot"]
+    heights = fresh["scene_heights"]
+    assert heights["status"] == "run"
+    assert heights["shot_solve"]["reason_code"] == "uncalibrated_camera_geometry"
+    assert heights["in_force"]["source"] == "rig_nominal"
+    assert heights["in_force"]["lens_height_m"] == pytest.approx(
+        rig.enclosure_setup().camera_mount_height_m
+    )
+    assert heights["iwr_lcmf_used"]["lens_height_m"] is not None
 
 
 def test_impact_and_final_metrics_use_production_publication_serialization(tmp_path, monkeypatch):

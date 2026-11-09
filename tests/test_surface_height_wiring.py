@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from camera_helpers import centred_calibrated_model
 
 from openflight import server, surface_height as sh
 from openflight.camera.capture_runtime import CameraCaptureSettings
@@ -139,7 +140,9 @@ def _shot_seen(surface_m, number=1, *, forward_m=1.7, label="measured", diameter
 
 def _precise(monkeypatch):
     """A calibrated camera pointing: the solve's sigma is inside the bound."""
-    monkeypatch.setattr(server, "_surface_angular_sigma_deg", lambda: 0.2)
+    model = centred_calibrated_model(_focal(), *SIZE)
+    monkeypatch.setattr(server, "_shot_calibrated_camera", lambda *_args: (model, None, None))
+    monkeypatch.setattr(server, "_calibrated_lis3dh_pitch", lambda _inclinometer: 0.0)
 
 
 def test_a_precise_shot_solve_moves_every_height(kiosk, monkeypatch):
@@ -223,7 +226,8 @@ def test_later_shots_use_the_session_aggregate_and_record_what_the_iwr_used(kios
     assert record["iwr_lcmf_used"]["radar_height_m"] == pytest.approx(RADAR - 0.066, abs=0.001)
 
 
-def test_an_estimated_range_solves_with_its_label_and_sigma(kiosk):
+def test_an_estimated_range_solves_with_its_label_and_sigma(kiosk, monkeypatch):
+    _precise(monkeypatch)
     shot, archive = _shot_seen(0.068, label="estimated")
     shot.ball_range_uncertainty_m = 0.12
 
@@ -260,15 +264,14 @@ def test_a_wrong_object_never_moves_the_heights(kiosk, monkeypatch):
     assert server.camera_capture_config["mount_height_m"] == pytest.approx(LENS)
 
 
-def test_an_uncalibrated_camera_s_loose_solve_near_the_base_keeps_the_rig(kiosk):
-    # 1 deg of pointing at 1.7 m is ~30 mm: a 20 mm surface is not told from the base
+def test_an_uncalibrated_camera_refuses_the_surface_and_keeps_the_rig(kiosk, monkeypatch):
+    monkeypatch.setattr(server, "camera_calibration_set", None)
     shot, archive = _shot_seen(0.020)
 
     server._solve_surface_height(shot, archive)
 
     record = shot.scene_heights
-    assert record["shot_solve"]["status"] == "solved"
-    assert record["shot_solve"]["sigma_m"] > sh.SURFACE_HEIGHT_MAX_SIGMA_M
+    assert record["shot_solve"]["reason_code"] == "uncalibrated_camera_geometry"
     assert record["in_force"]["source"] == sh.RIG_NOMINAL
     assert server.camera_capture_config["mount_height_m"] == pytest.approx(LENS)
 
@@ -308,6 +311,30 @@ def test_the_setup_s_solve_joins_the_session_and_a_new_setup_starts_it_again(kio
     assert server.surface_height_contributions == []
     assert server.setup_handoff_config["scene"]["lens_height_used_source"] == sh.RIG_NOMINAL
     assert kiosk.iwr.calibration.radar_height_m == pytest.approx(RADAR)
+
+
+def test_an_uncalibrated_shot_retains_the_accepted_setup_surface(kiosk, monkeypatch):
+    monkeypatch.setattr(server, "camera_calibration_set", None)
+    server.apply_setup_scene(
+        {
+            "state": "set",
+            "lens_height_m": LENS - 0.060,
+            "uncertainty_m": 0.01,
+            "source": "radar_solved",
+        }
+    )
+    shot, archive = _shot_seen(0.068)
+
+    server._solve_surface_height(shot, archive)
+
+    record = shot.scene_heights
+    assert record["shot_solve"]["reason_code"] == "uncalibrated_camera_geometry"
+    assert "no camera calibration" in record["shot_solve"]["inputs"]["nominal_reason"]
+    assert record["session"]["n"] == 1
+    assert record["session"]["reasons"][0]["reason_code"] == "uncalibrated_camera_geometry"
+    assert record["in_force"]["source"] == "radar_solved"
+    assert server.camera_capture_config["mount_height_m"] == pytest.approx(LENS - 0.060)
+    assert kiosk.iwr.calibration.radar_height_m == pytest.approx(RADAR - 0.060)
 
 
 def test_the_surface_is_solved_after_the_iwr_and_before_the_camera_stages(monkeypatch):
@@ -378,7 +405,7 @@ def test_without_a_calibration_the_kiosk_solve_says_image_centre(kiosk, monkeypa
 
     solve = server._shot_surface_solve(shot, archive)  # pylint: disable=protected-access
 
-    assert solve["status"] == "solved"
+    assert solve["status"] == "refused"
     assert solve["inputs"]["principal_point"] == "image_centre"
     assert solve["inputs"]["calibration_pair"] is None
     assert solve["inputs"]["angular_sigma_deg"] == sh.UNCALIBRATED_ANGULAR_SIGMA_DEG

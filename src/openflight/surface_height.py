@@ -1,4 +1,4 @@
-"""The hitting surface's height above the enclosure's base, solved on every shot.
+"""The hitting surface's height above the base, solved on calibrated-camera shots.
 
 Nothing is typed in: each shot's own range (the camera's located tee, its resting ball's
 angular size through the camera model, or its IWR launch point) and its resting ball's
@@ -16,7 +16,7 @@ how far that plane lies below the hitting surface).
 
 Sigma has two parts. The per-shot part (radar range, the LIS3DH reading, the ball's
 centroid) averages down over shots; the camera's shared part (where its optical axis
-points: an uncalibrated principal point and the camera-to-LIS3DH mount) does not.
+points through its calibrated placement) does not.
 """
 
 from __future__ import annotations
@@ -162,14 +162,13 @@ def solve_shot(  # pylint: disable=too-many-arguments,too-many-locals,too-many-r
     IWR's phase centre from the lens (lateral, forward, up).
 
     ``camera_model`` (a ``calibrated_projection.CalibratedCameraModel`` built at this
-    shot's LIS3DH pitch and roll through its placement) replaces the nominal camera's
+    shot's LIS3DH pitch and roll through its placement) is required for the camera's
     rays: its principal point, distortion, focal length and pose; ``pitch_deg`` is then
     the LIS3DH reading it was built at and ``focal_px``/``roll_correction_deg`` are not
     used. The lens and radar stay where the rig file puts them. Its pitch is the live
     LIS3DH composed through the placement's reference pose and camera-vs-LIS3DH mount,
     measured on checkerboards independently of any ball, so it is not the ball-pair
-    circularity above. ``angular_sigma_deg`` defaults to ``CALIBRATED_ANGULAR_SIGMA_DEG``
-    with the model, else ``UNCALIBRATED_ANGULAR_SIGMA_DEG``.
+    circularity above. ``angular_sigma_deg`` defaults to ``CALIBRATED_ANGULAR_SIGMA_DEG``.
 
     ``ball_diameter_support`` (``resting_ball_range.diameter_support``): a ball whose size has
     no rim support (the lit blob's own, sigma 14 px) solves no surface (C26e); the other
@@ -261,24 +260,16 @@ def solve_shot(  # pylint: disable=too-many-arguments,too-many-locals,too-many-r
         return _refused("no_camera_pitch", "no stable LIS3DH camera pitch for the shot", inputs)
     if not _finite(focal_px) or float(focal_px) <= 0.0:
         return _refused("no_focal_length", "no focal length for this camera mode", inputs)
+    if calibrated is None:
+        return _refused(
+            "uncalibrated_camera_geometry",
+            "the shot has no calibrated camera geometry for a surface-height solve",
+            inputs,
+        )
 
     lens = np.array([0.0, 0.0, float(rig_lens_height_m)])
     radar = lens + np.asarray(radar_offset_lfu_m, dtype=float)
-    if calibrated is not None:
-        camera = replace(calibrated, camera_origin_lfu=tuple(lens), radar_origin_lfu=tuple(radar))
-    else:
-        camera = BallPlaneCamera.nominal(
-            focal_px=float(focal_px),
-            image_width_px=int(image_size_px[0]),
-            image_height_px=int(image_size_px[1]),
-            pitch_deg=float(pitch_deg),
-            roll_correction_deg=float(roll_correction_deg),
-            mirror_horizontal=False,
-            camera_origin_lfu=lens,
-            radar_origin_lfu=radar,
-            angular_uncertainty_deg=float(angular_sigma_deg),
-            focal_relative_uncertainty=0.08,
-        )
+    camera = replace(calibrated, camera_origin_lfu=tuple(lens), radar_origin_lfu=tuple(radar))
     try:
         ray, distance = ray_meets_radar_range(camera, ball_px, float(range_m))
     except ValueError as error:
