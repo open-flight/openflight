@@ -129,6 +129,26 @@ TRACK_AMBIGUOUS_NOTE = (
 # The note an IWR launch point carries when two IWR tracks compete for it (the reason
 # iwr6843.launch_range.competition_note writes starts with the same words).
 IWR_COMPETING_NOTE = "two IWR tracks compete for the launch point (estimated)"
+IWR_MODEL_AGE_NOTE = (
+    "IWR fit used the geometry before this shot's surface update; "
+    "downstream geometry uses the updated surface"
+)
+
+
+def iwr_model_age_note(shot: Any, metric_id: str) -> Optional[str]:
+    """A recorded changed model matters only to an output actually fitted by IWR."""
+    scene = _field(shot, "scene_heights")
+    if not isinstance(scene, Mapping):
+        return None
+    age, fit = scene.get("iwr_model_age"), scene.get("iwr_fit")
+    if (
+        isinstance(age, Mapping)
+        and age.get("status") == "changed"
+        and isinstance(fit, Mapping)
+        and metric_id in (fit.get("outputs") or ())
+    ):
+        return IWR_MODEL_AGE_NOTE
+    return None
 
 
 def record_label(label: Optional[str]) -> Optional[str]:
@@ -475,6 +495,10 @@ def shot_launch_label(
     label = launch_label(source, status, camera_tier=tier, intrinsics=intrinsics)
     notes = [launch_label_note(source, status, camera_tier=tier, intrinsics=intrinsics)]
     if str(source or "").startswith("radar"):
+        sources = _field(shot, "input_sources")
+        producers = sources.get("launch_producers") if isinstance(sources, Mapping) else None
+        if isinstance(producers, Mapping) and producers.get(axis) == "iwr6843":
+            notes.append(iwr_model_age_note(shot, f"launch_{axis}"))
         # a partial dump's estimate carries the suffix on its status (iwr6843.runtime)
         launch_status = str(_field(shot, "iwr6843_launch_status") or "")
         partial_suffix = f"_{LABEL_IWR_PARTIAL}"

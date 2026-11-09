@@ -5250,6 +5250,12 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             if callable(snapshotter)
             else None
         )
+        fit_calibration = getattr(iwr6843_runtime, "calibration", None)
+        fit_geometry = {
+            "radar_height_m": (getattr(fit_calibration, "meta", None) or {}).get("radar_height_m"),
+            "ball_height_m": getattr(fit_calibration, "tee_ball_height_m", None),
+            "reflecting_plane_depth_m": getattr(fit_calibration, "reflecting_plane_depth_m", None),
+        }
         shot_result = iwr6843_runtime.process_shot(
             impact_timestamp=shot.impact_timestamp,
             ball_speed_mph=shot.ball_speed_mph,
@@ -5278,6 +5284,11 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             )
         measurement = shot_result.measurement
         club_path = getattr(shot_result, "club_path", None)
+        if measurement is not None or club_path is not None:
+            shot.scene_heights = {
+                **(shot.scene_heights or {}),
+                "iwr_fit": {"geometry": fit_geometry, "outputs": []},
+            }
         _attach_ball_range(shot, shot_result)
         if measurement is not None:
             shot.iwr6843_ball_range_evidence = getattr(measurement, "range_evidence", None)
@@ -5368,6 +5379,8 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                 # Device-level provenance is retained in iwr6843_capture. The
                 # public Shot contract uses "radar" for all measured radar angles.
                 shot.launch_angle_vertical_source = "radar"
+                _set_launch_producer(shot, "vertical", "iwr6843")
+                shot.scene_heights["iwr_fit"]["outputs"].append("launch_vertical")
                 shot.launch_angle_vertical_confidence = vertical_confidence(measurement)
                 shot.launch_angle_confidence = shot.launch_angle_vertical_confidence
             shot.angle_source = "radar"
@@ -5393,6 +5406,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                     "radar",
                     status=_iwr_azimuth_status(),
                     frame=horizontal_frame,
+                    producer="iwr6843",
                 )
             elif horizontal_deg is not None:
                 # Unqualified diagnostics retain their reason and never enter camera fusion.
@@ -5405,6 +5419,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                     else "radar_model_unqualified",
                     status=_iwr_azimuth_status(),
                     frame=horizontal_frame,
+                    producer="iwr6843",
                 )
                 logger.info(
                     "[SERVER] IWR6843 TX2 horizontal proxy: %.2f° (coherence %.0f%%, status=%s)",
@@ -5412,6 +5427,10 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                     (horizontal_confidence or 0.0) * 100,
                     horizontal_status,
                 )
+            if ((shot.input_sources or {}).get("launch_producers") or {}).get(
+                "horizontal"
+            ) == "iwr6843":
+                shot.scene_heights["iwr_fit"]["outputs"].append("launch_horizontal")
             logger.info(
                 "[SERVER] IWR6843 LCMF launch: %.2f° (%d snapshots/%d frames, component std %.2f°)",
                 measurement.angle_deg,
@@ -5464,11 +5483,13 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             )
             if candidate_path is not None:
                 shot.experimental_club_path_deg = round(candidate_path, 1)
+                shot.scene_heights["iwr_fit"]["outputs"].append("club_path")
                 shot.experimental_club_path_frame = (
                     getattr(club_path, "club_path_frame", None) or _horizontal_frame()
                 )
             if candidate_attack is not None:
                 shot.experimental_attack_angle_deg = round(candidate_attack, 1)
+                shot.scene_heights["iwr_fit"]["outputs"].append("attack_angle")
             if accepted_path is not None:
                 logger.info(
                     "[SERVER] Experimental IWR6843 club path: %.2f° (confidence %.2f, %d frames)",
@@ -5921,6 +5942,7 @@ def _apply_camera_horizontal_decision(
     source: str | None,
     *,
     frame: str | None = None,
+    producer: str | None = None,
 ) -> None:
     """Display a camera-fusion horizontal only when it outranks the current one (Q5,
     ``source_labels.prefers_horizontal``): never an experimental value over one that is
@@ -5945,7 +5967,17 @@ def _apply_camera_horizontal_decision(
         source,
         status=_iwr_azimuth_status() if source == "radar" else None,
         frame=frame or _horizontal_frame(),
+        producer=producer,
     )
+
+
+def _set_launch_producer(shot: Shot, axis: str, producer: str | None) -> None:
+    """Keep selected sensor ownership separate from the public radar source."""
+    sources = dict(shot.input_sources or {})
+    producers = dict(sources.get("launch_producers") or {})
+    producers[axis] = producer
+    sources["launch_producers"] = producers
+    shot.input_sources = sources
 
 
 def _put_launch_horizontal(  # pylint: disable=too-many-arguments
@@ -5956,6 +5988,7 @@ def _put_launch_horizontal(  # pylint: disable=too-many-arguments
     *,
     status: str | None,
     frame: str | None,
+    producer: str | None = None,
 ) -> None:
     """Show a horizontal launch on the shot, or withhold one no struck ball leaves at.
 
@@ -5974,6 +6007,7 @@ def _put_launch_horizontal(  # pylint: disable=too-many-arguments
     shot.launch_angle_horizontal_status = status
     shot.launch_angle_horizontal_frame = frame
     shot.launch_angle_horizontal_reason = None
+    _set_launch_producer(shot, "horizontal", producer)
 
 
 def _fuse_camera_ball_flight(
@@ -6070,6 +6104,7 @@ def _fuse_camera_ball_flight(
             decision.confidence,
             decision.source,
             frame=estimate.horizontal_frame,
+            producer="iwr6843" if decision.source == "radar" else None,
         )
         logger.info(
             "[SERVER] Camera-assisted horizontal: selected=%s camera=%s IWR=%s "
@@ -6270,6 +6305,27 @@ def _scene_heights_now() -> dict:
     }
 
 
+def _iwr_height_geometry(scene: dict) -> dict:
+    """The physical height inputs changed by a surface application."""
+    return {
+        key: scene.get(key)
+        for key in ("radar_height_m", "ball_height_m", "reflecting_plane_depth_m")
+    }
+
+
+def _iwr_model_age(shot: Shot, *, applied: bool) -> dict:
+    fit = (shot.scene_heights or {}).get("iwr_fit") or {}
+    before = _iwr_height_geometry(fit.get("geometry") or {})
+    after = _iwr_height_geometry(_scene_heights_now())
+    if not applied:
+        status = "not_applied"
+    elif not all(_finite(value) for geometry in (before, after) for value in geometry.values()):
+        status = "unknown"
+    else:
+        status = "changed" if before != after else "unchanged"
+    return {"status": status, "fit_geometry": before, "downstream_geometry": after}
+
+
 def _solve_surface_height(shot: Shot, camera_archive) -> None:
     """Solve the hitting surface from this shot, combine it with the setup's, apply it.
 
@@ -6283,9 +6339,11 @@ def _solve_surface_height(shot: Shot, camera_archive) -> None:
     enclosure = rig_geometry.enclosure_setup() if rig_geometry is not None else None
     if _rig_scene_heights(enclosure) is None or rig_geometry.lens_height_above_floor_mm is None:
         shot.scene_heights = {
+            **(shot.scene_heights or {}),
             "schema": surface_height.SCHEMA,
             "status": "not_run",
             "reason": "no rig file with the lens and radar heights",
+            "iwr_model_age": _iwr_model_age(shot, applied=False),
         }
         return
     used = _scene_heights_now()
@@ -6298,12 +6356,14 @@ def _solve_surface_height(shot: Shot, camera_archive) -> None:
     surface_height_contributions.append(solve)
     combined, in_force = _apply_surface_heights(enclosure, shot_number=number)
     shot.scene_heights = {
+        **(shot.scene_heights or {}),
         "schema": surface_height.SCHEMA,
         "status": "run",
         "shot_solve": solve,
         "session": combined,
         "in_force": in_force,
         "iwr_lcmf_used": used,
+        "iwr_model_age": _iwr_model_age(shot, applied=solve["status"] == "solved"),
     }
     logger.info(
         "[SERVER] Surface solve for shot %s: %s",
@@ -6557,6 +6617,7 @@ def _apply_camera_fallback_launch(shot: Shot, fallback: dict | None) -> None:
         if vertical.route == "camera_fallback":
             shot.launch_angle_vertical = float(vertical.value)
             shot.launch_angle_vertical_source = vertical.source
+            _set_launch_producer(shot, "vertical", "camera")
             shot.launch_angle_vertical_confidence = None
             shot.launch_angle_confidence = None
             shot.angle_source = vertical.source
@@ -6574,6 +6635,7 @@ def _apply_camera_fallback_launch(shot: Shot, fallback: dict | None) -> None:
                 logger.warning("[SERVER] Vertical launch withheld: %s", vertical.reason)
                 shot.launch_angle_vertical = None
                 shot.launch_angle_vertical_source = None
+                _set_launch_producer(shot, "vertical", None)
                 shot.launch_angle_vertical_confidence = None
                 shot.launch_angle_confidence = None
             shot.launch_angle_vertical_reason = vertical.reason
@@ -6834,6 +6896,7 @@ def _fuse_camera_measurements(
                 decision["confidence"],
                 decision["source"],
                 frame=estimate.get("horizontal_frame"),
+                producer="iwr6843" if decision["source"] == "radar" else None,
             )
             shot.experimental_fused_attack_angle_deg = fused["attack_angle_deg"]
             shot.experimental_fused_club_path_deg = fused["club_path_deg"]
@@ -7091,6 +7154,7 @@ def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
                         shot.launch_angle_confidence = accepted_conf
                         shot.launch_angle_vertical_confidence = accepted_conf
                         shot.launch_angle_vertical_source = "radar"
+                        _set_launch_producer(shot, "vertical", "kld7")
                         shot.angle_source = "radar"
                         logger.info(
                             "[SERVER] Vertical angle: %.1f° (conf=%.0f%%, %d frames, %s)",
@@ -7165,6 +7229,7 @@ def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
                         )
                         shot.launch_angle_horizontal_confidence = kld7_angle_h.confidence
                         shot.launch_angle_horizontal_source = "radar"
+                        _set_launch_producer(shot, "horizontal", "kld7")
                         shot.launch_angle_horizontal_status = None
                         shot.launch_angle_horizontal_frame = _horizontal_frame()
                         if shot.angle_source is None:

@@ -34,6 +34,7 @@ from .source_labels import (
     is_calculated_source,
     is_measured_source,
     is_model_geometry_source,
+    iwr_model_age_note,
     range_source_label,
     shot_launch_label,
 )
@@ -724,6 +725,10 @@ def with_input_labels(metrics: dict[str, dict[str, Any]], shot) -> dict[str, dic
                 title = spec.label.lower() if spec else name
                 changed |= _lower(entry, status, f"rests on the {status} {title}")
     _name_experimental_club_inputs(metrics)
+    for metric_id in ("club_path", "attack_angle"):
+        entry = metrics.get(metric_id)
+        if entry and entry.get("source") in (_PATH_SOURCES["iwr"], _PATH_SOURCES["iwr_candidate"]):
+            _add_note(entry, iwr_model_age_note(shot, metric_id))
     return metrics
 
 
