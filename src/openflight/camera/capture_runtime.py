@@ -925,6 +925,7 @@ class CameraCaptureRuntime:
             "awaiting_handoff": awaiting,
             "saving": self._saving_since is not None,
             "pending_saves": self._ready.qsize(),
+            "saved_captures": len(self._captures),
             "clip_started_at": self._clip_started_at,
             "typical_clip_s": self._last_clip_s,
             "buffered_frames": buffered,
@@ -1093,6 +1094,16 @@ class CameraCaptureRuntime:
         if capture is not None:
             self._queue_after_shot_metering(capture)
         return capture
+
+    def detach_control_capture(self, path: Path) -> bool:
+        """Remove a retained no-shot control from matching without shot metering."""
+        with self._condition:
+            for index, capture in enumerate(self._captures):
+                if capture.path.resolve() == path.resolve():
+                    self._captures.pop(index)
+                    self._resting_balls.pop(capture.sequence, None)
+                    return True
+        return False
 
     def _claim_capture(
         self, impact_timestamp: float | None, timeout_s: float

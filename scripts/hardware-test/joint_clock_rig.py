@@ -66,6 +66,7 @@ class RigControl:
         self.native_capture = False
         self.trace_attempt_id = None
         self.camera_started = self.ops_connected = False
+        self.idle_command_completed = False
 
     def emit(self, name, row):
         with self.lock:
@@ -358,6 +359,7 @@ class RigControl:
             if getattr(self.radar, "serial", None) is not None:
                 try:
                     response = self.radar._send_command("PI")  # pylint: disable=protected-access
+                    self.idle_command_completed = True
                     self.emit(
                         "ops-control.jsonl",
                         {
@@ -410,6 +412,13 @@ class RigControl:
                         and self.mode == "software_control",
                         "status": "failed" if self.errors else "complete",
                         "errors": self.errors,
+                        "host_quiet": self.idle_command_completed
+                        and not self.errors
+                        and all(
+                            worker is None or not worker.is_alive()
+                            for worker in (self.capture_thread, self.gpio_thread, self.frame_thread)
+                        ),
+                        "ops_idle_verified": False,
                         "physical_timing_qualified": False,
                         "frame_clock_observations": len(self.frame_rows),
                     },

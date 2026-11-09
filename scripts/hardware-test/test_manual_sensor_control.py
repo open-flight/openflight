@@ -5,6 +5,7 @@ import json
 from dataclasses import asdict
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from manual_sensor_control import manual_attempt
 from test_ops_camera_control import FakeRig
@@ -105,6 +106,59 @@ def test_manual_snapshot_uses_real_binary_reader_after_one_software_request(tmp_
     assert files.state["attempts"][0]["control_type"] == "manual_forced_snapshot"
     assert (folder / "iwr-dump.bin").read_bytes() == collector.port.raw
     assert json.loads((folder / "RESULT.json").read_text()) == result
+
+
+@pytest.mark.parametrize("invalid_clip", [False, True])
+def test_consecutive_manual_producers_detach_borrowed_runtime_clips(tmp_path, invalid_clip):
+    import shutil
+
+    from openflight.camera.capture_runtime import CameraCaptureRuntime, SavedCameraCapture
+
+    camera = CameraCaptureRuntime(output_dir=tmp_path / "owned/camera", use_gpio_trigger=False)
+    settings = camera.settings
+    collector = Collector([])
+    files = SessionFiles(tmp_path, cooperative=True)
+
+    class BorrowedRig(FakeRig):
+        keep_camera = keep_radar = True
+
+        def prepare(self):
+            super().prepare()
+            self.arm_id = self.folder.parent.name
+            for path in self.folder.rglob("*.json*"):
+                path.write_text(path.read_text().replace("arm-1", self.arm_id))
+            original = self.camera
+            self.camera = camera
+            camera.ready_snapshot = original.ready_snapshot
+            camera.settings = original.settings
+            source = self.folder / "camera/clip-1"
+            target = camera.output_dir / self.folder.parent.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), target)
+            with np.load(target / "frames.npz") as arrays:
+                values = dict(arrays)
+            values["exposure_us"] = np.array([250, 260, 270])
+            np.savez(target / "frames.npz", **values)
+            if invalid_clip:
+                (target / "frames.npz").write_bytes(b"invalid array")
+            camera._captures.append(SavedCameraCapture(1, 1, 2, target, {}))
+
+        def close(self):
+            self.actions.append("close")
+
+    for index in (1, 2):
+        folder = tmp_path / f"attempt-{index:03d}"
+        rig = BorrowedRig(folder / "ops-camera")
+        result = manual_attempt(collector, files, folder, rig=rig, sleep=lambda _: None)
+        assert result["captured_shot"] is False
+        assert not result.get("companion_error")
+        assert len(result["ops_camera_control"]["detached_camera_captures"]) == 1
+        assert not camera._captures
+        assert (folder / "ops-camera/camera" / folder.name / "frames.npz").exists()
+    camera.settings = settings
+    collector.begin()
+    assert collector.next_shot == 1 and collector.generation == 5
+    collector.finish()
 
 
 def test_real_collector_disables_detector_and_advances_generation_without_a_shot(tmp_path):

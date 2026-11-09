@@ -30,6 +30,7 @@ def owner(tmp_path, monkeypatch):
     item.attempt_lock = threading.Lock()
     item.iwr_capture = item.camera_path = item.association = None
     item.publishing, item.sequence = False, 0
+    item.worker_alive = False
     item.collector = item.camera = object()
 
     def attempt(*_args, **_kwargs):
@@ -162,12 +163,16 @@ def test_missing_native_owner_refuses_pause(monkeypatch):
         native_fusion.prepare_native_pause()
 
 
-@pytest.mark.parametrize("busy", ["phase", "unfinished", "iwr", "camera"])
+@pytest.mark.parametrize("busy", ["phase", "unfinished", "iwr", "camera", "worker", "queued"])
 def test_pause_rejects_native_work_without_rotating_token(owner, busy):
     if busy == "phase":
         owner.files.publish("processing")
     elif busy == "unfinished":
         owner.finished.clear()
+    elif busy == "worker":
+        owner.worker_alive = True
+    elif busy == "queued":
+        owner.files.state["command_pending"] = True
     else:
         setattr(owner, "iwr_capture" if busy == "iwr" else "camera_path", object())
     token = owner.files.state["phase_token"]
@@ -176,7 +181,10 @@ def test_pause_rejects_native_work_without_rotating_token(owner, busy):
     assert owner.files.state["phase_token"] == token
 
 
-def test_native_next_route_refuses_pause_and_accepts_same_token_after_resume(owner, monkeypatch):
+@pytest.mark.parametrize("command", ["next", "manual"])
+def test_native_next_route_refuses_pause_and_accepts_same_token_after_resume(
+    owner, monkeypatch, command
+):
     app = Flask(__name__)
     monkeypatch.setattr(server, "app", app)
     monkeypatch.setattr(native_fusion.atexit, "register", lambda *_args: None)
@@ -185,15 +193,15 @@ def test_native_next_route_refuses_pause_and_accepts_same_token_after_resume(own
     owner.on_startup(SimpleNamespace())
     token = owner.files.state["phase_token"]
     tester_hooks.free_play_pause["cause"] = "photo"
-    response = app.test_client().post("/api/native-sync/next", json={"phase_token": token})
+    route = f"/api/native-sync/{command}"
+    assert app.test_client().post(route, json=[1]).status_code == 400
+    response = app.test_client().post(route, json={"phase_token": token})
     assert response.status_code == 409
     assert not (owner.files.folder / "commands.jsonl").exists()
     tester_hooks.free_play_pause.clear()
-    assert (
-        app.test_client().post("/api/native-sync/next", json={"phase_token": token}).status_code
-        == 200
-    )
-    assert owner.files.command() == "next"
+    assert app.test_client().post(route, json={"phase_token": token}).status_code == 200
+    assert owner.files.command() == command
+    assert app.test_client().post(route, json={"phase_token": token}).status_code == 409
 
 
 def test_tester_native_next_refuses_pause_without_touching_command_token():

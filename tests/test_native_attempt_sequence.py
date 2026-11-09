@@ -36,6 +36,30 @@ def sequence(tmp_path, monkeypatch):
     camera = SimpleNamespace(output_dir=run / "arm5/camera")
     pending = []
     calls = []
+    camera.ready_snapshot = lambda: {
+        "collecting_tail": False,
+        "awaiting_handoff": False,
+        "saving": False,
+        "pending_saves": 0,
+        "saved_captures": len(pending),
+    }
+
+    def detach(path):
+        for capture in pending:
+            if capture.path == path:
+                pending.remove(capture)
+                return True
+        return False
+
+    camera.detach_control_capture = detach
+
+    def stopped_proof(collector, _result):
+        return {
+            "available": not collector.failed and collector.stopped,
+            "reason": "synthetic stopped-owner boundary",
+        }
+
+    monkeypatch.setattr(tools, "retry_safety", stopped_proof)
 
     class Collector:
         host_boot = "boot"
@@ -49,11 +73,13 @@ def sequence(tmp_path, monkeypatch):
 
         def __init__(self):
             self.rows, self.notice_rows, self.state = [], [], {}
+            self.stopped = True
 
         def begin(self):
             if self.failed:
                 raise RuntimeError("uncertain transfer; runtime recovery required")
             self.index += 1
+            self.stopped = False
             self.generation += 1
             calls.append((self.index, "begin"))
 
@@ -95,6 +121,7 @@ def sequence(tmp_path, monkeypatch):
 
         def finish(self):
             calls.append((self.index, "finish"))
+            self.stopped = not self.failed
 
     collector = Collector()
 
@@ -158,6 +185,7 @@ def sequence(tmp_path, monkeypatch):
 
         def close(self):
             calls.append((collector.index, "close"))
+            (self.folder / "RESULT.json").write_text(json.dumps({"host_quiet": True}))
 
     monkeypatch.setitem(sys.modules, "joint_clock_rig", SimpleNamespace(RigControl=Rig))
 
@@ -226,7 +254,12 @@ def test_consecutive_attempts_keep_owned_partials_in_normal_review_and_package(s
     assert owner.camera_for_shot(None) is None
     assert owner.evidence_for_shot(None) is None
     sequence.pending.insert(0, first_clip)
+    with pytest.raises(RuntimeError, match="Unclaimed camera"):
+        acquire(sequence)
+    assert sequence.collector.index == 2
+    sequence.pending.remove(first_clip)
     assert acquire(sequence).capture_id == "event-3"
+    sequence.pending.insert(0, first_clip)
     third_shot = shot(owner, 2)
     assert sequence.adapter.capture_for_shot(None).raw == b"IWR shot 3"
     assert owner.camera_for_shot(None).path.name == "capture-003"

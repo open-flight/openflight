@@ -4,6 +4,7 @@ import argparse
 import base64
 import json
 import math
+import shutil
 import subprocess
 import sys
 import time
@@ -104,7 +105,8 @@ def verify(folder, rig):
     ):
         raise ValueError("GPIO pulse must follow the observed software request write")
     routing = read_rows(folder, "routing.jsonl")
-    camera = camera_evidence(folder, rig)
+    camera_root = rig.camera.output_dir.parent if getattr(rig, "keep_camera", False) else folder
+    camera = camera_evidence(camera_root, rig)
     if len(routing) != 1 or camera["status"] != "captured":
         raise ValueError("one routed saved camera clip required")
     route = routing[0]
@@ -124,7 +126,7 @@ def verify(folder, rig):
         kernel_mono_interval_ns=tuple(request["kernel_mono_interval_ns"]),
     )
     clip = camera["clips"][0]
-    metadata = json.loads((folder / clip["metadata"]).read_text())
+    metadata = json.loads((camera_root / clip["metadata"]).read_text())
     saved_request = metadata.get("trigger_clocks", {}).get("capture_request", {})
     if (
         route.get("status") != "dispatched"
@@ -142,7 +144,7 @@ def verify(folder, rig):
     settings = rig.camera.settings
     count = clip["pre_frames"] + clip["post_frames"]
     with np.load(
-        folder / Path(clip["metadata"]).parent / "frames.npz", allow_pickle=False
+        camera_root / Path(clip["metadata"]).parent / "frames.npz", allow_pickle=False
     ) as arrays:
         if (
             np.shape(arrays["frames"]) != (count, settings.height, settings.width)
@@ -189,7 +191,7 @@ def verify(folder, rig):
             if np.shape(values) != (count,) or not np.all(np.isfinite(values) & (values > 0)):
                 raise ValueError("saved camera control arrays incomplete")
             controls[key] = {"min": float(np.min(values)), "max": float(np.max(values))}
-        if not all(
+        if not getattr(rig, "keep_camera", False) and not all(
             controls_match(settings.exposure_us, settings.gain, exposure, gain)
             for exposure, gain in zip(arrays["exposure_us"], arrays["analogue_gain"])
         ):
@@ -201,13 +203,35 @@ def verify(folder, rig):
         "post_tail_frames_by_sensor_timestamp": tail_count,
         "tail_after_sensor_ns": cut,
         "observed_controls": controls,
+        "controls_policy": "preserved_session_profile"
+        if getattr(rig, "keep_camera", False)
+        else "fixed_diagnostic_profile",
     }
     return {
         "ops_summary": summary,
         "gpio_audit": audit,
         "camera_evidence": camera,
+        "camera_root": str(camera_root),
         "capture_request": request,
     }
+
+
+def detach_borrowed_captures(rig):
+    """Retain and detach only this control's exact arm, even after verification fails."""
+    retained = []
+    for metadata in rig.camera.output_dir.rglob("metadata.json"):
+        event = (
+            json.loads(metadata.read_text()).get("trigger_clocks", {}).get("capture_request", {})
+        )
+        if event.get("arm_id") != rig.arm_id or event.get("boot_id") != rig.boot_id:
+            continue
+        target = rig.folder / "camera" / metadata.parent.name
+        target.parent.mkdir(exist_ok=True)
+        shutil.copytree(metadata.parent, target)
+        if not rig.camera.detach_control_capture(metadata.parent):
+            raise ValueError("manual camera capture was not detached from shot matching")
+        retained.append(str(target))
+    return retained
 
 
 def wait_camera(camera, *, warm, timeout_s=5, now=time.monotonic, sleep=time.sleep):
@@ -305,14 +329,28 @@ def run_control(
             result["errors"].append({"component": "cleanup", "error": repr(error)})
         try:
             worker = getattr(rig.camera, "_worker", None)
+            camera_state = rig.camera.ready_snapshot()
             result["cleanup"] = {
                 "camera_worker_alive": worker is not None and worker.is_alive(),
-                "camera_running": rig.camera.ready_snapshot().get("running"),
+                "camera_running": camera_state.get("running"),
                 "ops_serial_open": bool(
                     getattr(getattr(rig.radar, "serial", None), "is_open", False)
                 ),
             }
-            if any(result["cleanup"].values()):
+            result["cleanup"]["camera_pending"] = any(
+                camera_state.get(key)
+                for key in ("collecting_tail", "awaiting_handoff", "saving", "pending_saves")
+            )
+            owned_active = (
+                result["cleanup"]["camera_worker_alive"]
+                and not getattr(rig, "keep_camera", False)
+                or result["cleanup"]["camera_running"]
+                and not getattr(rig, "keep_camera", False)
+                or result["cleanup"]["ops_serial_open"]
+                and not getattr(rig, "keep_radar", False)
+                or result["cleanup"]["camera_pending"]
+            )
+            if owned_active:
                 raise RuntimeError("owned camera or OPS resource remains active after close")
         except Exception as error:
             result["errors"].append({"component": "cleanup-state", "error": repr(error)})
@@ -327,6 +365,17 @@ def run_control(
             result.update(verify(rig.folder, rig))
         except Exception as error:
             result["errors"].append({"component": "verification", "error": repr(error)})
+        if getattr(rig, "keep_camera", False):
+            try:
+                result["detached_camera_captures"] = detach_borrowed_captures(rig)
+                if "camera_evidence" in result:
+                    for clip in result["camera_evidence"]["clips"]:
+                        clip["metadata"] = str(
+                            Path("camera") / Path(clip["metadata"]).parent.name / "metadata.json"
+                        )
+                    result["camera_root"] = str(rig.folder)
+            except Exception as error:
+                result["errors"].append({"component": "cleanup-detach", "error": repr(error)})
         if not result["errors"] and not result["rig_errors"]:
             result["status"] = "complete"
         (folder / result_name).write_text(json.dumps(result, indent=2) + "\n")

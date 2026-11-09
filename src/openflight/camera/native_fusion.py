@@ -22,7 +22,10 @@ from types import SimpleNamespace
 import numpy as np
 
 from openflight.camera import iwr_capture_plan, trigger_policy
-from openflight.camera.internal_sync_routes import validate_stationary_ball_box
+from openflight.camera.internal_sync_routes import (
+    reserve_native_capture,
+    validate_stationary_ball_box,
+)
 from openflight.capture_trigger import CaptureRequest
 from openflight.kiosk_extensions import KioskExtension
 from openflight.ops_sync import analyze_recording
@@ -45,6 +48,8 @@ def prepare_native_pause(*, resuming: bool = False) -> None:
             with owner.attempt_lock:
                 if (
                     owner.files.state.get("phase") != "next"
+                    or owner.files.state.get("command_pending")
+                    or owner.worker_alive
                     or not owner.finished.is_set()
                     or owner.iwr_capture is not None
                     or owner.camera_path is not None
@@ -53,6 +58,7 @@ def prepare_native_pause(*, resuming: bool = False) -> None:
                 owner.files.state["phase_token"] = uuid.uuid4().hex
                 owner.files.publish(
                     "next",
+                    manual_available=resuming,
                     message="Prepare a new capture when ready."
                     if resuming
                     else "Resume free play, then prepare a new capture.",
@@ -540,6 +546,7 @@ class NativeFusionExtension(KioskExtension):
         self.attempt_lock = threading.Lock()
         self.sequence = 0
         self.current_attempt = None
+        self.previous_result = None
         self.original_camera_match = None
         self.terminating = False
 
@@ -552,6 +559,7 @@ class NativeFusionExtension(KioskExtension):
         args.iwr6843_config = str(self.open_collector())
         self.files.publish(
             "next",
+            manual_available=True,
             message="Remove the ball and leave the hitting area empty, then prepare an attempt.",
         )
         from flask import jsonify, request
@@ -560,25 +568,48 @@ class NativeFusionExtension(KioskExtension):
         def native_status():
             return jsonify({**self.files.state, "enabled": True})
 
-        @server.app.post("/api/native-sync/next")
-        def native_next():
+        def native_command(command):
             from openflight import tester_hooks  # noqa: PLC0415
 
             payload = request.get_json(silent=True) or {}
+            if not isinstance(payload, dict) or not isinstance(payload.get("phase_token"), str):
+                return jsonify({"error": "A capture action requires a phase identity"}), 400
             with tester_hooks._pause_lock:  # pylint: disable=protected-access
                 if tester_hooks.free_play_pause:
                     return jsonify({"error": "Resume free play before preparing a capture"}), 409
                 if (
                     self.files.state["phase"] != "next"
                     or payload.get("phase_token") != self.files.state["phase_token"]
+                    or self.files.state.get("command_pending")
+                    or (command == "manual" and not self.files.state.get("manual_available"))
                 ):
                     return jsonify({"error": "Native capture phase changed; refresh first"}), 409
+                try:
+                    reserve_native_capture(self.files.folder, command, payload["phase_token"])
+                except RuntimeError as error:
+                    return jsonify({"error": str(error)}), 409
                 with (self.files.folder / "commands.jsonl").open("a", encoding="utf-8") as stream:
                     stream.write(
-                        json.dumps({"command": "next", "phase_token": payload["phase_token"]})
+                        json.dumps({"command": command, "phase_token": payload["phase_token"]})
                         + "\n"
                     )
+                self.files.publish(
+                    "next",
+                    command_pending=True,
+                    manual_available=False,
+                    message="Manual no-swing control requested."
+                    if command == "manual"
+                    else "Preparing a fresh native capture.",
+                )
             return jsonify({"accepted": True})
+
+        @server.app.post("/api/native-sync/next")
+        def native_next():
+            return native_command("next")
+
+        @server.app.post("/api/native-sync/manual")
+        def native_manual():
+            return native_command("manual")
 
     def open_collector(self):
         """Open the shared runtime on the selected plan; the kiosk decodes the same profile."""
@@ -643,6 +674,8 @@ class NativeFusionExtension(KioskExtension):
         from openflight.iwr6843.driver import DumpTransferTiming
         from openflight.iwr6843.monitor import IWR6843Capture
 
+        if stop.is_set() and not self.publishing:
+            raise InterruptedError("session stopped")
         if self.publishing:
             deadline = time.monotonic() + 60
             while (
@@ -657,12 +690,16 @@ class NativeFusionExtension(KioskExtension):
                 time.sleep(0.05)
             self.publishing = False
         with self.attempt_lock:
+            if getattr(self, "previous_result", None) is not None:
+                self.require_safe_retry(self.current_attempt, self.previous_result)
             self.iwr_capture = self.camera_path = self.association = None
             self.trigger_evidence = None
             self.owned_iwr_sha256 = None
         with tester_hooks._pause_lock:  # pylint: disable=protected-access
             self.files.publish(
                 "next",
+                manual_available=True,
+                command_pending=False,
                 message=(
                     "Previous shot not confirmed; capture saved. "
                     if (getattr(self.files, "state", {}).get("strike_corroboration") or {}).get(
@@ -678,8 +715,14 @@ class NativeFusionExtension(KioskExtension):
                 if stop.is_set():
                     raise InterruptedError("session stopped")
                 command = self.files.command()
-                if command == "next" and not tester_hooks.free_play_pause:
-                    self.files.publish("preparing", message="Preparing a fresh native capture.")
+                if command in {"next", "manual"} and not tester_hooks.free_play_pause:
+                    self.files.publish(
+                        "manual_capture" if command == "manual" else "preparing",
+                        manual_available=False,
+                        message="Manual no-swing control; do not strike anything."
+                        if command == "manual"
+                        else "Preparing a fresh native capture.",
+                    )
                     break
             if stop.wait(0.05):
                 raise InterruptedError("session stopped")
@@ -694,13 +737,20 @@ class NativeFusionExtension(KioskExtension):
                 raise InterruptedError("session stopped")
             return self.files.cancelled()
 
+        if command == "manual":
+            self.manual_control(folder, radar)
+            return None
+
         result = self.tools.attempt(
             self.collector, self.files, folder, camera=self.camera, radar=radar, cancelled=cancelled
         )
+        self.previous_result = result
+        self.worker_alive = False
         settings = getattr(self, "policy", trigger_policy.snapshot("independent"))
         (folder / "trigger-policy.json").write_text(json.dumps(settings, indent=2) + "\n")
         if not result.get("ops_capture_observed"):
             self.save_policy_decision(folder, result, {"reason": "no_ops_capture"}, settings)
+            self.require_safe_retry(folder, result)
             return None
         try:
             camera_path, association = bind_attempt(folder, result)
@@ -726,6 +776,7 @@ class NativeFusionExtension(KioskExtension):
             )
         outcome = self.save_policy_decision(folder, result, association, settings)
         if not outcome["publication_allowed"]:
+            self.require_safe_retry(folder, result)
             self.files.publish(
                 "next", message="Hybrid unconfirmed; evidence saved. Prepare another attempt."
             )
@@ -735,9 +786,17 @@ class NativeFusionExtension(KioskExtension):
             if radar_candidate is not None
             else (folder / "ops-camera/ops-response.raw").read_text()
         )
-        capture = processor.parse_capture(raw)
+        try:
+            capture = processor.parse_capture(raw)
+            decode_error = None if capture is not None else "OPS decoder returned no capture"
+        except ValueError as error:
+            capture, decode_error = None, str(error)
         if capture is None:
-            raise ValueError("native OPS capture could not be decoded")
+            (folder / "decode-failure.json").write_text(json.dumps({"error": decode_error}) + "\n")
+            self.record_stage("decode_failed")
+            self.require_safe_retry(folder, result)
+            self.files.publish("next", message="Capture could not be decoded; evidence saved.")
+            return None
         capture.trigger_type, capture.trigger_timestamp = "hardware", None
         capture.trigger_timestamp_source = "unavailable_unqualified_native_sample_mapping"
         capture.capture_id = association.get("event_id")
@@ -779,6 +838,78 @@ class NativeFusionExtension(KioskExtension):
         if started:
             started()
         return capture
+
+    def manual_control(self, folder, radar):
+        """Borrow the session's sensors for raw evidence without entering shot processing."""
+        from joint_clock_rig import RigControl
+        from manual_sensor_control import manual_attempt
+        from record_ops_sync import record_gpio
+
+        rig = RigControl(
+            folder=folder / "ops-camera",
+            boot_id=self.collector.host_boot,
+            radar=radar,
+            camera=self.camera,
+            recorder=record_gpio,
+            keep_camera=True,
+            keep_radar=True,
+            mode="software_control",
+            pre_trigger_segments=self.policy["ops_pre_trigger_segments"],
+        )
+        try:
+            result = manual_attempt(self.collector, self.files, folder, rig=rig)
+            self.previous_result = result
+            if result.get("companion_error"):
+                raise RuntimeError("Manual companion cleanup uncertain; end session")
+            self.require_safe_retry(folder, result)
+            self.files.publish(
+                "next",
+                manual_available=True,
+                command_pending=False,
+                manual_control=result["status"],
+                message="Manual control saved; no shot accepted. Prepare a capture when ready."
+                if not result["errors"]
+                else "Manual control failed; evidence saved and safe retry verified. No shot accepted.",
+            )
+        finally:
+            self.worker_alive = False
+
+    def require_safe_retry(self, folder, result):
+        """Retain fresh stopped-runtime proof before permitting another attempt."""
+        if result.get("companion_error"):
+            raise RuntimeError("Companion cleanup uncertain; end session")
+        try:
+            proof = self.tools.retry_safety(self.collector, result)
+        except Exception as error:  # Evidence survives a strict identity/framing refusal.
+            proof = {"available": False, "reason": f"Stopped runtime proof failed: {error!r}"}
+        companion_path = folder / "ops-camera" / "RESULT.json"
+        companion = json.loads(companion_path.read_text()) if companion_path.exists() else {}
+        proof["companion_host_quiet"] = companion.get("host_quiet") is True or (
+            not (folder / "ops-camera").exists() and not result.get("ops_capture_observed")
+        )
+        proof["ops_idle_verified"] = False
+        if not proof["companion_host_quiet"]:
+            proof.update(
+                available=False, reason="Companion workers or idle command uncertain; end session."
+            )
+        camera = self.camera.ready_snapshot()
+        proof["camera_idle"] = not any(
+            camera[key]
+            for key in ("collecting_tail", "awaiting_handoff", "saving", "pending_saves")
+        )
+        if not proof["camera_idle"]:
+            proof.update(available=False, reason="Camera work is pending; end session.")
+        if proof["available"]:
+            for clip in (result.get("camera") or {}).get("clips", []):
+                path = Path(result["camera_root"]) / Path(clip["metadata"]).parent
+                self.camera.detach_control_capture(path)
+            if self.camera.ready_snapshot()["saved_captures"]:
+                proof.update(
+                    available=False, reason="Unclaimed camera captures remain; end session."
+                )
+        (folder / "retry-safety.json").write_text(json.dumps(proof, indent=2) + "\n")
+        if not proof["available"]:
+            raise RuntimeError(proof["reason"])
 
     def save_policy_decision(self, folder, result, association, settings):
         """Retained attempts include failures and no-shot outcomes under every policy."""

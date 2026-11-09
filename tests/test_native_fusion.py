@@ -748,3 +748,159 @@ def test_command_rejects_invalid_guard_without_changing_launch(tmp_path):
     with pytest.raises(ValueError, match="proper subrectangle"):
         configure_command(command, tmp_path, "r", stationary_ball_box=(5, 5, 4, 4))
     assert command == original
+
+
+@pytest.mark.parametrize("fault", [None, "worker", "camera", "framing", "unclaimed"])
+def test_retry_requires_both_same_owner_stop_and_quiet_companions(tmp_path, fault):
+    from openflight.camera.capture_runtime import CameraCaptureRuntime, SavedCameraCapture
+
+    folder = tmp_path / "attempt-001"
+    (folder / "ops-camera").mkdir(parents=True)
+    (folder / "ops-camera/RESULT.json").write_text(json.dumps({"host_quiet": fault != "worker"}))
+    owner = object.__new__(NativeFusionExtension)
+    owner.collector = object()
+    owner.tools = SimpleNamespace(
+        retry_safety=lambda *_a: {
+            "available": fault != "framing",
+            "reason": "unknown framing" if fault == "framing" else "safe",
+        }
+    )
+    owner.camera = CameraCaptureRuntime(output_dir=tmp_path / "camera", use_gpio_trigger=False)
+    clip = owner.camera.output_dir / "current"
+    owner.camera._captures.append(SavedCameraCapture(1, 1, 2, clip, {}))
+    if fault == "unclaimed":
+        owner.camera._captures.append(SavedCameraCapture(2, 1, 2, tmp_path / "foreign", {}))
+    if fault == "camera":
+        owner.camera._saving_since = 1
+    result = {
+        "camera_root": str(tmp_path),
+        "camera": {"clips": [{"metadata": "camera/current/metadata.json"}]},
+    }
+    if fault:
+        with pytest.raises(RuntimeError):
+            owner.require_safe_retry(folder, result)
+    else:
+        owner.require_safe_retry(folder, result)
+        owner.require_safe_retry(folder, result)
+        assert owner.camera._captures == []
+    proof = json.loads((folder / "retry-safety.json").read_text())
+    assert proof["available"] is (fault is None)
+    assert proof["ops_idle_verified"] is False
+
+
+def test_native_acquire_runs_actual_manual_producer_then_explicit_native_prepare(
+    tmp_path, monkeypatch
+):
+    import threading
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts/hardware-test"))
+    import joint_clock_rig
+    import manual_sensor_control
+    from test_manual_sensor_control import Collector
+    from test_ops_camera_control import FakeRig
+    from tester_sync_session import SessionFiles
+
+    from openflight import tester_hooks
+
+    owner = object.__new__(NativeFusionExtension)
+    owner.files = SessionFiles(tmp_path)
+    selections = iter(["manual", "next"])
+    owner.files.command = lambda: next(selections)
+    owner.files.cancelled = lambda: False
+    owner.attempt_lock = threading.Lock()
+    owner.finished = threading.Event()
+    owner.finished.set()
+    owner.publishing, owner.sequence = False, 0
+    owner.collector, owner.camera = Collector([]), object()
+    owner.policy = {"ops_pre_trigger_segments": 12}
+    checks, native = [], []
+    owner.require_safe_retry = lambda folder, result: checks.append(
+        (folder.name, result["captured_shot"])
+    )
+    monkeypatch.setattr(tester_hooks, "free_play_pause", False)
+
+    def borrowed(**kwargs):
+        assert kwargs["camera"] is owner.camera and kwargs["radar"] is radar
+        assert kwargs["keep_camera"] is kwargs["keep_radar"] is True
+        assert kwargs["pre_trigger_segments"] == 12
+        return FakeRig(kwargs["folder"])
+
+    monkeypatch.setattr(joint_clock_rig, "RigControl", borrowed)
+    real_manual = manual_sensor_control.manual_attempt
+    monkeypatch.setattr(
+        manual_sensor_control,
+        "manual_attempt",
+        lambda *args, **kw: real_manual(*args, **kw, sleep=lambda _: None),
+    )
+    radar = object()
+    assert owner.acquire(radar, None, threading.Event(), None) is None
+    assert owner.previous_result["status"] == "manual_control_complete_unqualified"
+    assert owner.files.state["phase"] == "next" and not owner.worker_alive
+    assert owner.collector.port.writes == [b"l3dump\n"]
+
+    def prepare(collector, _files, folder, **_kwargs):
+        native.append(folder.name)
+        assert collector is owner.collector and collector.state["stop_verified"]
+        raise InterruptedError("native preparation reached")
+
+    owner.tools = SimpleNamespace(attempt=prepare)
+    with pytest.raises(InterruptedError, match="native preparation reached"):
+        owner.acquire(radar, None, threading.Event(), None)
+    assert native == ["attempt-002"]
+    assert len(checks) == 2 and all(captured is False for _folder, captured in checks)
+
+
+@pytest.mark.parametrize(
+    "outcome", ["no_event_before_rig", "no_event", "decode_none", "decode_error", "policy_refusal"]
+)
+def test_native_nonshot_outcomes_save_evidence_and_require_quiet_retry(
+    tmp_path, monkeypatch, outcome
+):
+    import threading
+
+    from openflight import tester_hooks
+    from openflight.camera.capture_runtime import CameraCaptureRuntime, SavedCameraCapture
+    from openflight.camera.trigger_policy import snapshot
+
+    owner = object.__new__(NativeFusionExtension)
+    owner.files = SimpleNamespace(
+        folder=tmp_path, state={}, command=lambda: "next", publish=lambda *_a, **_kw: None
+    )
+    owner.collector, owner.attempt_lock = object(), threading.Lock()
+    owner.camera = CameraCaptureRuntime(output_dir=tmp_path / "run/camera", use_gpio_trigger=False)
+    owner.publishing, owner.sequence = False, 0
+    owner.policy = snapshot("hybrid" if outcome == "policy_refusal" else "independent")
+    monkeypatch.setattr(tester_hooks, "free_play_pause", False)
+
+    def attempt(*_a, **_kw):
+        if outcome == "no_event_before_rig":
+            (tmp_path / "attempt-001").mkdir()
+            return {"ops_capture_observed": False}
+        folder, result, camera = bundle(tmp_path)
+        (folder / "ops-camera/RESULT.json").write_text(json.dumps({"host_quiet": True}))
+        (folder / "ops-camera/ops-response.raw").write_text("retained undecodable bytes")
+        result["ops_capture_observed"] = outcome != "no_event"
+        if outcome == "policy_refusal":
+            result["status"] = "partial"
+        owner.camera._captures.append(SavedCameraCapture(1, 1, 2, camera, {}))
+        return result
+
+    owner.tools = SimpleNamespace(
+        attempt=attempt,
+        retry_safety=lambda *_a: {"available": True, "reason": "fixture stop verified"},
+    )
+
+    def decode(_raw):
+        if outcome == "decode_error":
+            raise ValueError("bad OPS JSON")
+        return None
+
+    assert (
+        owner.acquire(object(), SimpleNamespace(parse_capture=decode), threading.Event(), None)
+        is None
+    )
+    folder = tmp_path / "attempt-001"
+    assert (folder / "policy-decision.json").exists()
+    assert json.loads((folder / "retry-safety.json").read_text())["available"]
+    assert not owner.camera._captures and owner.iwr_capture is None
+    assert (folder / "decode-failure.json").exists() is outcome.startswith("decode_")

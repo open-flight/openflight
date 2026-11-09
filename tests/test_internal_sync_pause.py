@@ -251,6 +251,33 @@ def test_safe_stopped_retry_keeps_context_and_advances_generation_only_on_next_b
     assert port.writes.count(b"sensorStart\n") == 2
 
 
+def test_actual_manual_producer_and_retry_parser_repeat_before_native_prepare(
+    tools, parser, tmp_path
+):
+    from manual_sensor_control import manual_attempt
+    from test_ops_camera_control import FakeRig
+
+    collector, port = parser
+    context = collector.context.boot
+    files = tools.SessionFiles(tmp_path, cooperative=True)
+    for index in (1, 2):
+        folder = tmp_path / f"attempt-{index:03d}"
+        result = manual_attempt(
+            collector, files, folder, rig=FakeRig(folder / "ops-camera"), sleep=lambda _: None
+        )
+        assert result["status"] == "manual_control_complete_unqualified"
+        assert tools.retry_safety(collector, result)["available"]
+        assert collector.context.boot == context and collector.next_shot == 1
+        assert collector.generation == index * 2
+    assert port.writes.count(b"l3dump\n") == 2
+    collector.begin()
+    index, _ = collector.wait_ball(lambda *_: None, lambda: False)
+    collector.arm(index)
+    assert collector.generation == 5 and collector.next_shot == 1
+    collector.finish()
+    assert port.writes.count(b"sensorStart\n") == 3
+
+
 @pytest.mark.parametrize("race", ["held", "freeze_without_result", "notice"])
 def test_stop_cannot_silently_discard_late_unconsumed_event(tools, parser, race):
     collector, port = parser
