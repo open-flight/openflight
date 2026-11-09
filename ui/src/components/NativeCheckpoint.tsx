@@ -181,8 +181,10 @@ export function NativeCheckpoint({ testerId, runId }: { testerId: string; runId:
               {error || pollError || status?.error ? <p role="alert">{error || pollError || status?.error}</p> : null}
               {status?.snapshot_sealed ? (
                 <p>Immutable snapshot sealed. Replay uses the saved snapshot.</p>
-              ) : active ? (
+              ) : status?.phase === 'snapshotting' ? (
                 <p>Freezing writers and saving the snapshot; wait before other actions.</p>
+              ) : status?.phase === 'failed' ? (
+                <p>Snapshot could not be sealed. Saved captures remain in this session.</p>
               ) : null}
               {report && !boundReport ? (
                 <p role="alert">Report identity mismatch. Waiting for the matching checkpoint report.</p>

@@ -255,12 +255,10 @@ it('permits an explicit existing Stop after failed checkpoint while capture and 
 it('honors an explicit Stop refusal even if the other controls are reported unlocked', async () => {
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockResolvedValue({
-        ok: true,
-        json: async () => ({ ...identity, phase: 'snapshotting', controls_locked: false, stop_available: false }),
-      })
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...identity, phase: 'snapshotting', controls_locked: false, stop_available: false }),
+    })
   );
   await act(async () =>
     root.render(
@@ -274,4 +272,28 @@ it('honors an explicit Stop refusal even if the other controls are reported unlo
     [...container.querySelectorAll('button')].find((button) => button.textContent === 'Stop & package')!.disabled
   ).toBe(true);
   expect(beginSessionOperation('stop')).toBe(false);
+});
+
+it('reports an unsealed failed copy without showing ongoing freezing progress', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          ...identity,
+          phase: 'failed',
+          controls_locked: true,
+          stop_available: true,
+          resume_available: false,
+          snapshot_sealed: false,
+          error: 'Snapshot copy failed',
+        }),
+      })
+  );
+  await mount();
+  await act(async () => container.querySelector('button')!.click());
+  expect(container.textContent).toContain('Snapshot could not be sealed. Saved captures remain in this session.');
+  expect(container.textContent).not.toContain('Freezing writers');
 });
