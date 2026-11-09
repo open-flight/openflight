@@ -173,7 +173,15 @@ def test_timing_ledger_joins_exact_native_journal_instead_of_placeholder(tmp_pat
 
 @pytest.mark.parametrize(
     "fault",
-    [None, "foreign_camera", "corrupt_camera", "wrong_arm", "wrong_boot", "long_decimal_clock"],
+    [
+        None,
+        "foreign_camera",
+        "corrupt_camera",
+        "empty_camera",
+        "wrong_arm",
+        "wrong_boot",
+        "long_decimal_clock",
+    ],
 )
 def test_manual_producer_actual_camera_and_ops_witnesses_are_component_local(
     tmp_path, monkeypatch, fault
@@ -222,6 +230,10 @@ def test_manual_producer_actual_camera_and_ops_witnesses_are_component_local(
         write(path, metadata)
     elif fault == "corrupt_camera":
         (radar / "camera/clip-1/frames.npz").write_bytes(b"corrupt")
+    elif fault == "empty_camera":
+        import numpy as np
+
+        np.savez(radar / "camera/clip-1/frames.npz", frames=np.zeros((0, 2, 2), dtype=np.uint8))
     elif fault == "wrong_arm":
         (radar / "ops-control.jsonl").write_text(json.dumps({"arm_id": "neighbor"}) + "\n")
     relocated = tmp_path / "relocated"
@@ -235,7 +247,9 @@ def test_manual_producer_actual_camera_and_ops_witnesses_are_component_local(
     )
     camera = item["components"]["camera"]
     assert camera["status"] == (
-        "refused" if fault in {"foreign_camera", "corrupt_camera", "wrong_boot"} else "available"
+        "refused"
+        if fault in {"foreign_camera", "corrupt_camera", "empty_camera", "wrong_boot"}
+        else "available"
     )
     if fault in {None, "long_decimal_clock"}:
         assert camera["clocks_and_controls"]["sensor_timestamp_ns"] == [1, 2, 3]

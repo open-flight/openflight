@@ -287,6 +287,8 @@ def _camera(reader, result, association, manual):
         archive = dict(arrays)
     camera = camera_coverage(archive)
     count = len(archive["frames"])
+    if archive["frames"].ndim != 3 or not count:
+        raise ValueError("empty or malformed camera frame array")
     controls = {}
     for key in ("host_timestamp_ns", "sensor_timestamp_ns", "exposure_us", "analogue_gain"):
         values = np.asarray(archive[key])
