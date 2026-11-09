@@ -91,6 +91,10 @@ def test_shared_collector_journals_partial_attempts_without_new_acquisition(
                 "record": {"shot_id": 1, "generation": 2},
             }
 
+        def snapshot(self):
+            assert outcome == "complete" and calls[-1] == "rig_wait"
+            return {"capture": {"active": "0", "freeze_req": "1"}, "trigger": {"latched": "1"}}
+
         def read_raw_dump(self, _radar):
             return b"owned raw IWR", {"bytes": 13}
 

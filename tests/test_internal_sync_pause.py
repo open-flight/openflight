@@ -197,7 +197,7 @@ def parser(monkeypatch, tools):
         if data == b"stats\n":
             port.pending = port.pending.replace(
                 b"hwa_missed=0",
-                f"hwa_missed=0 hwa_rearm_err=0 freeze_req={port.freeze_requests} freeze_done=0 freeze_to=0".encode(),
+                b"hwa_missed=0 hwa_rearm_err=0 freeze_done=0 freeze_to=0",
             )
             port.pending = port.pending.replace(
                 b"ball state=",

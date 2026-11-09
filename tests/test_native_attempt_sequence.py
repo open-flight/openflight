@@ -96,6 +96,7 @@ def sequence(tmp_path, monkeypatch):
             if self.outcomes.get(self.index) == "timeout":
                 raise TimeoutError("no IWR result")
             self.shot_id += 1
+            self.held = True
             on_trigger({"expected_shot_id": self.shot_id, "expected_generation": self.generation})
             held = json.loads(self.source_held.read_text())
             held.update(
@@ -105,7 +106,12 @@ def sequence(tmp_path, monkeypatch):
             held["record"].update(shot_id=self.shot_id, generation=self.generation)
             return held
 
+        def snapshot(self):
+            assert self.held and self.shot_id > 0
+            return {"capture": {"active": "0", "freeze_req": "1"}, "trigger": {"latched": "1"}}
+
         def read_raw_dump(self, _radar):
+            self.held = False
             if self.outcomes.get(self.index) == "cancel":
                 self.failed = True
                 error = InterruptedError("cancel during dump")

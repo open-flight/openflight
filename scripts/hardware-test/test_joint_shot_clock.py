@@ -40,6 +40,7 @@ class ShotPort(WIRE.Port):
         self.active = self.enabled = False
         self.generation, self.shot = 0, 1
         self.completed_shots = 0
+        self.freeze_requests = 0
         struct.pack_into("<I", self.result, 4, self.shot)
         self.dump_payload = HEADER.pack(b"ILD1", 1, 1, 1, 1, 1, 1, 0, 0, 0, 3000) + b"\0" * 4
         self.dump_reply = self.dump_payload + b"Done\n" + WIRE.PROMPT
@@ -47,6 +48,7 @@ class ShotPort(WIRE.Port):
     def complete_shot(self):
         # l3_dump.c builds each result with ++gShotId; rearm never resets that ID.
         self.completed_shots += 1
+        self.freeze_requests += 1
         self.shot = self.completed_shots
         struct.pack_into("<I", self.result, 4, self.shot)
         self.active, self.held = False, True
@@ -78,14 +80,17 @@ class ShotPort(WIRE.Port):
             self.writes.append(data)
             if command == "sensorStart":
                 self.active, self.enabled, self.held = True, False, False
+                self.freeze_requests = 0
                 self.generation += 1
             elif command == "sensorStop":
                 self.active = False
             elif command.startswith("triggerCfg"):
                 self.enabled = command.endswith(" 1")
             if command == "stats":
+                if self.held and not self.freeze_requests:
+                    self.freeze_requests = 1
                 self.pending = (
-                    f"frames={101 if self.generation else 0} active={int(self.active)} rf_faults=0 hwa_missed=0\n"
+                    f"frames={101 if self.generation else 0} active={int(self.active)} rf_faults=0 hwa_missed=0 freeze_req={self.freeze_requests}\n"
                     f"trig phase=ARMED enabled={int(self.enabled)} latched={int(self.held)}\n"
                     f"ball state={self.ball_state} follow=1 bin={self.ball_bin} reason={self.ball_reason} "
                     f"locks={self.ball_locks} releases={self.ball_releases} window=20+53 ratio=0.00 confidence=0.00\nDone\nl3dump:/>"
