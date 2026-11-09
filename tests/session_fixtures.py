@@ -30,6 +30,7 @@ RADAR_CONFIG = REPO / "config" / "iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg"
 BALL_SPEED_MS = 45.0
 LAUNCH_DEG = 18.0
 WIDTH, HEIGHT, FRAMES, PRE_TRIGGER = 320, 200, 24, 18
+FRAME_EPOCH_NS = 1_000_000_000
 SETUP_HASH = "5e" * 32
 RIG_PARAMETERS = {
     "camera_mount_height_m": 0.095,
@@ -192,7 +193,7 @@ def _capture_metadata(capture_path: str) -> dict:
         "pre_trigger_frames": PRE_TRIGGER,
         "post_trigger_frames": FRAMES - PRE_TRIGGER,
         "trigger_timestamp": 1790301037.2129,
-        "trigger_host_timestamp_ns": 17 * 8_333_333,
+        "trigger_host_timestamp_ns": FRAME_EPOCH_NS + 17 * 8_333_333,
         "capture_path": capture_path,
         "settings": settings,
         "settings_scope": "capture_startup",
@@ -367,12 +368,12 @@ def capture_tree(root: Path, shots=(1, 2), *, tester_setup: bool = False) -> Pat
         np.savez(
             capture / "frames.npz",
             frames=frames,
-            sensor_timestamp_ns=np.arange(FRAMES, dtype=np.int64) * 8_333_333,
-            host_timestamp_ns=np.arange(FRAMES, dtype=np.int64) * 8_333_333,
+            sensor_timestamp_ns=FRAME_EPOCH_NS + np.arange(FRAMES, dtype=np.int64) * 8_333_333,
+            host_timestamp_ns=FRAME_EPOCH_NS + np.arange(FRAMES, dtype=np.int64) * 8_333_333,
             exposure_us=np.full(FRAMES, 300, np.int32),
             analogue_gain=np.full(FRAMES, 4.0, np.float32),
             pre_trigger_count=np.int32(PRE_TRIGGER),
-            trigger_host_timestamp_ns=np.int64(17 * 8_333_333),
+            trigger_host_timestamp_ns=np.int64(FRAME_EPOCH_NS + 17 * 8_333_333),
             trigger_epoch_timestamp=np.float64(1790301037.2129),
         )
         metadata = _capture_metadata(f"{PI_RUN}/arm5/camera/{name}")

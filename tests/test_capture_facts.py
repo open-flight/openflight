@@ -7,7 +7,7 @@ import json
 import numpy as np
 
 from openflight.capture_facts import capture_facts
-from tests.session_fixtures import TESTER, capture_tree
+from tests.session_fixtures import FRAME_EPOCH_NS, TESTER, capture_tree
 
 
 def _capture(tmp_path):
@@ -35,7 +35,14 @@ def test_facts_come_from_the_clip_and_the_session(tmp_path):
         facts["post_trigger_frames"],
         facts["trigger_frame_index"],
     ) == (18, 6, 17)
-    assert facts["sensor_timestamp_ns"]["trigger"] == str(17 * 8_333_333)
+    assert facts["sensor_timestamp_ns"]["trigger"] == str(FRAME_EPOCH_NS + 17 * 8_333_333)
+    metadata = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
+    with np.load(folder / "frames.npz", allow_pickle=False) as archive:
+        for clock in ("sensor_timestamp_ns", "host_timestamp_ns"):
+            stamps = archive[clock]
+            assert stamps[0] > 0 and np.all(np.diff(stamps) > 0)
+            assert stamps[17] == archive["trigger_host_timestamp_ns"]
+        assert archive["trigger_host_timestamp_ns"] == metadata["trigger_host_timestamp_ns"]
     assert (facts["applied_exposure_us_median"], facts["applied_gain_median"]) == (300.0, 4.0)
     assert facts["setup_config_hash"] == "5e" * 32
     assert facts["rig_geometry_sha256"] == session["config"]["rig_geometry"]["snapshot"]["sha256"]
