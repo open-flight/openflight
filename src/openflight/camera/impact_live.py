@@ -592,10 +592,14 @@ class Dispatcher:
     @contextmanager
     def checkpoint_guard(self):
         """Exclude admission and require every retained result callback to finish."""
-        with self._lock:
+        if not self._lock.acquire(blocking=False):
+            raise RuntimeError("Impact admission or publication is busy")
+        try:
             if self._open or self._active_id is not None or self._waiting or self._publishing:
                 raise RuntimeError("Impact analysis is still writing evidence")
             yield
+        finally:
+            self._lock.release()
 
     def _ensure_runner(self):
         if self._runner is None:

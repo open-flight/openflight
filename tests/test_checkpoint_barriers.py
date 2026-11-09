@@ -80,3 +80,39 @@ def test_impact_guard_refuses_callback_after_open_job_was_removed(fail):
     assert not thread.is_alive()
     with dispatcher.checkpoint_guard():
         assert dispatcher._publishing == 0
+
+
+@pytest.mark.parametrize("kind", ["session", "raw", "impact"])
+def test_busy_writer_lock_is_refused_without_waiting_or_leaking_locks(tmp_path, kind):
+    session = SessionLogger(tmp_path, provenance_collector=lambda *_a: {})
+    session.start_session()
+    dispatcher = Dispatcher(lambda *_a: None, lambda *_a: None, lambda *_a: None)
+    lock = (
+        dispatcher._lock
+        if kind == "impact"
+        else session._write_lock
+        if kind == "session"
+        else session._raw_logger.handlers[0].lock
+    )
+    entered, release = threading.Event(), threading.Event()
+
+    def hold():
+        with lock:
+            entered.set()
+            assert release.wait(2)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    assert entered.wait(1)
+    try:
+        start = time.monotonic()
+        with pytest.raises(RuntimeError, match="busy"):
+            with dispatcher.checkpoint_guard() if kind == "impact" else session.frozen_evidence():
+                pytest.fail("busy lock admitted")
+        assert time.monotonic() - start < 0.5
+    finally:
+        release.set()
+        thread.join(2)
+    with session.frozen_evidence(), dispatcher.checkpoint_guard():
+        pass
+    session.end_session()

@@ -320,18 +320,23 @@ class SessionLogger:
     def frozen_evidence(self):
         """Flush and exclude both JSONL and raw logging without closing the owner."""
         handlers = sorted(set(self._raw_logger.handlers + self._radar_logger.handlers), key=id)
-        with self._write_lock:
+        if not self._write_lock.acquire(blocking=False):
+            raise RuntimeError("Session evidence writer is busy")
+        acquired = []
+        try:
             for handler in handlers:
-                handler.acquire()
-            try:
-                if self._session_file:
-                    self._session_file.flush()
-                for handler in handlers:
-                    handler.flush()
-                yield
-            finally:
-                for handler in reversed(handlers):
-                    handler.release()
+                if handler.lock is None or not handler.lock.acquire(blocking=False):
+                    raise RuntimeError("Raw evidence writer is busy")
+                acquired.append(handler)
+            if self._session_file:
+                self._session_file.flush()
+            for handler in handlers:
+                handler.flush()
+            yield
+        finally:
+            for handler in reversed(acquired):
+                handler.release()
+            self._write_lock.release()
 
     def _write_entry(self, entry_type: str, data: Dict[str, Any]):
         """Write a log entry to the session file.
