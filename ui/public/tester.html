@@ -2025,6 +2025,7 @@
           <strong id="native-free-play-phase"></strong>
           <p id="native-free-play-message"></p>
           <button id="native-free-play-confirm" type="button" hidden>Confirm</button>
+          <button id="native-free-play-manual" type="button" hidden>No-swing diagnostic (self-trigger disabled)</button>
           <button id="native-free-play-restored" type="button" hidden>Normal switches restored; IWR USB reconnected</button>
           <p id="native-free-play-error" class="problem" role="alert"></p>
         </div>
@@ -6815,17 +6816,25 @@
       el('enclosure-reassembled').onclick = () => enclosureCommand('reassembled');
       el('enclosure-restored').onclick = () => enclosureCommand('restored');
 
-      let nativeFreePlay = {}, nativeBusy = false;
+      let nativeFreePlay = {}, nativeBusy = false, nativeRefreshing = false, nativeReceived = 0;
+      const nativeConsumed = new Set();
+      function nativeUnavailable() {
+        nativeReceived = 0;
+        for (const id of ['confirm', 'manual', 'restored']) el(`native-free-play-${id}`).disabled = true;
+      }
       const nativeConfirm = {
         switches: ['switches_set', 'Switches set; RESET not pressed'],
         reset: ['reset_pressed', 'RESET pressed; waited at least one second'],
         next: ['next', 'Hitting area empty; prepare next attempt'],
       };
       async function refreshNativeFreePlay() {
+        if (nativeRefreshing) return;
+        nativeRefreshing = true;
         try {
-          const response = await fetch('/api/tester/free-play/native-sync', { cache: 'no-store' });
-          if (!response.ok) return;
+          const response = await fetch('/api/tester/free-play/native-sync', { cache: 'no-store', signal: AbortSignal.timeout(2000) });
+          if (!response.ok) throw new Error('Native status unavailable');
           nativeFreePlay = await response.json();
+          nativeReceived = Date.now();
           if (nativeFreePlay.trigger_policies) {
             const select = el('native-free-play'), selected = select.value;
             const prompt = document.createElement('option');
@@ -6851,11 +6860,15 @@
             ? nativeFreePlay.restore_instructions : nativeFreePlay.message || '';
           const action = nativeConfirm[nativeFreePlay.phase];
           el('native-free-play-confirm').hidden = !action;
-          el('native-free-play-confirm').disabled = nativeBusy;
+          const disabled = nativeBusy || !nativeFreePlay.phase_token || nativeConsumed.has(nativeFreePlay.phase_token);
+          el('native-free-play-confirm').disabled = disabled || (nativeFreePlay.phase === 'next' && !!nativeFreePlay.paused);
+          el('native-free-play-manual').hidden = nativeFreePlay.phase !== 'next' || nativeFreePlay.manual_available !== true;
+          el('native-free-play-manual').disabled = disabled || !!nativeFreePlay.paused;
           el('native-free-play-confirm').textContent = action?.[1] || 'Confirm';
           el('native-free-play-restored').hidden = !restoreReady;
-          el('native-free-play-restored').disabled = nativeBusy || !nativeFreePlay.resources_released;
-        } catch (error) { el('native-free-play-error').textContent = String(error); }
+          el('native-free-play-restored').disabled = disabled || !nativeFreePlay.resources_released;
+        } catch (error) { nativeUnavailable(); el('native-free-play-error').textContent = String(error); }
+        finally { nativeRefreshing = false; }
       }
       function renderTriggerPolicy() {
         const policy = nativeFreePlay.trigger_policies?.find((p) => p.id === el('native-free-play').value);
@@ -6866,17 +6879,26 @@
       }
       el('native-free-play').onchange = renderTriggerPolicy;
       async function nativeFreePlayCommand(command) {
-        if (nativeBusy) return;
+        const token = nativeFreePlay.phase_token;
+        if (nativeBusy || !token || !nativeReceived || Date.now() - nativeReceived > 2500 || nativeConsumed.has(token)) return;
+        if (['next', 'manual'].includes(command) && (nativeFreePlay.phase !== 'next' || nativeFreePlay.paused)) return;
+        if (command === 'manual' && nativeFreePlay.manual_available !== true) return;
+        nativeConsumed.add(token);
         nativeBusy = true;
+        for (const id of ['confirm', 'manual', 'restored']) el(`native-free-play-${id}`).disabled = true;
         try {
-          await post('/api/tester/free-play/native-sync/command', { command, phase_token: nativeFreePlay.phase_token });
+          await post('/api/tester/free-play/native-sync/command', { command, phase_token: token });
           el('native-free-play-error').textContent = '';
         } catch (error) { el('native-free-play-error').textContent = error.message; }
         finally { nativeBusy = false; refreshNativeFreePlay(); }
       }
       el('native-free-play-confirm').onclick = () => nativeFreePlayCommand(nativeConfirm[nativeFreePlay.phase]?.[0]);
+      el('native-free-play-manual').onclick = () => nativeFreePlayCommand('manual');
       el('native-free-play-restored').onclick = () => nativeFreePlayCommand('restored');
-      refreshNativeFreePlay(); setInterval(refreshNativeFreePlay, 1000);
+      refreshNativeFreePlay(); setInterval(() => {
+        if (Date.now() - nativeReceived > 2500) nativeUnavailable();
+        refreshNativeFreePlay();
+      }, 1000);
       el('step-free-play').addEventListener('click', async () => {
         freePlayPending = true;
         el('step-free-play').disabled = true;

@@ -62,7 +62,7 @@ export function FreePlayStatus({
     >
       <div className="free-play__status" role="status" aria-live="polite">
         {!finished && state.native_sync_enabled ? (
-          <NativeSyncControls />
+          <NativeSyncControls paused={!!state.paused} />
         ) : (
           <>
             <strong className={ready ? 'free-play__ready' : undefined}>

@@ -167,3 +167,13 @@
     font-size: 0.95rem;
   }
 }
+.session-status:has(.native-sync button) > .ready-light {
+  display: none;
+}
+
+.native-sync .native-sync__fault {
+  color: var(--color-error);
+}
+.session-status:has(.native-sync button) > .free-play--native {
+  flex: 1 1 auto;
+}

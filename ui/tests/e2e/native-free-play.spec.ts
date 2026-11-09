@@ -252,3 +252,133 @@ for (const viewport of KIOSK_VIEWPORTS) {
     });
   });
 }
+
+for (const viewport of KIOSK_VIEWPORTS) {
+  test.describe(`manual diagnostic ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport, hasTouch: true });
+    test('normal shot screen sends a single diagnostic and revokes stale status authority', async ({ page }) => {
+      let token = 'manual-1';
+      let outage = false;
+      const requests: object[] = [];
+      await page.route('**/api/free-play', (route) =>
+        route.fulfill({ json: { enabled: true, phase: 'recording', native_sync_enabled: true } })
+      );
+      await page.route('**/api/native-sync', (route) =>
+        route.fulfill({
+          status: outage ? 503 : 200,
+          json: {
+            enabled: true,
+            phase: 'next',
+            phase_token: token,
+            manual_available: true,
+            trigger_policy: { label: 'Hybrid confirmation (OPS retention)' },
+            message: 'Remove the ball, leave the hitting area empty, then choose a capture.',
+          },
+        })
+      );
+      await page.route('**/api/native-sync/manual', async (route) => {
+        requests.push(route.request().postDataJSON());
+        await route.fulfill({ json: { accepted: true } });
+      });
+      await gotoApp(page, '/?from=tester');
+      await page.evaluate(async () => {
+        const path = '/src/stores/useSystemStore.ts';
+        const { useSystemStore } = await import(path);
+        useSystemStore
+          .getState()
+          .setReadyLight({ state: 'green', cause: 'Ready for a swing', word: 'SWING', swing: null, time_left_s: null });
+      });
+      const manual = page.getByRole('button', { name: 'No-swing diagnostic capture; self-trigger disabled' });
+      const prepare = page.getByRole('button', { name: 'Area empty; prepare next attempt' });
+      await expect(manual).toBeVisible();
+      await expect(page.locator('.ready-light')).toBeHidden();
+      expect(
+        await page
+          .locator('.native-sync > span')
+          .first()
+          .evaluate((node) => node.scrollHeight <= node.clientHeight + 1)
+      ).toBe(true);
+      for (const button of [manual, prepare]) {
+        const box = (await button.boundingBox())!;
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+        expect(await button.evaluate((node) => node.scrollHeight <= node.clientHeight + 1)).toBe(true);
+      }
+      await page.screenshot({ path: test.info().outputPath('manual-idle.png') });
+      await page.evaluate(async () => {
+        const path = '/src/stores/useSystemStore.ts';
+        const { useSystemStore } = await import(path);
+        useSystemStore.getState().setReadyLight({
+          state: 'red',
+          cause: 'Camera unavailable; inspect the unit',
+          word: 'NOT READY',
+          swing: null,
+          time_left_s: null,
+        });
+      });
+      await expect(page.locator('.native-sync [role=alert]')).toContainText(
+        'Not ready: Camera unavailable; inspect the unit'
+      );
+      expect(
+        await page.locator('.native-sync [role=alert]').evaluate((node) => node.scrollHeight <= node.clientHeight + 1)
+      ).toBe(true);
+      await page.screenshot({ path: test.info().outputPath('manual-fault.png') });
+      await page.evaluate(async () => {
+        const path = '/src/stores/useSystemStore.ts';
+        const { useSystemStore } = await import(path);
+        useSystemStore.getState().setReadyLight(null);
+      });
+      await manual.tap();
+      await expect(manual).toBeDisabled();
+      await expect(prepare).toBeDisabled();
+      await page.waitForTimeout(1200);
+      expect(requests).toEqual([{ phase_token: 'manual-1' }]);
+      token = 'manual-2';
+      await expect(manual).toBeEnabled();
+      outage = true;
+      await expect(manual).toBeDisabled();
+      await expect(page.getByText('Native status unavailable; waiting for fresh status.')).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath('manual-kiosk-outage.png') });
+    });
+    test('tester exposes phase-bound diagnostic and never retries a consumed token', async ({ page }) => {
+      await useTester(page);
+      await mockConfirmedPlacementBox(page);
+      let token = 'tester-1';
+      let paused = false;
+      const requests: object[] = [];
+      await page.route('**/api/tester/free-play/native-sync', (route) =>
+        route.fulfill({
+          json: {
+            enabled: true,
+            phase: 'next',
+            phase_token: token,
+            manual_available: true,
+            paused,
+            message: 'Idle; no swing required.',
+          },
+        })
+      );
+      await page.route('**/api/tester/free-play/native-sync/command', async (route) => {
+        requests.push(route.request().postDataJSON());
+        await route.fulfill({ json: { accepted: true } });
+      });
+      await page.goto('/tester.html');
+      const manual = page.locator('#native-free-play-manual');
+      await expect(manual).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath('manual-idle.png') });
+      await manual.tap();
+      await expect(manual).toBeDisabled();
+      await expect(page.locator('#native-free-play-confirm')).toBeDisabled();
+      await page.waitForTimeout(1100);
+      expect(requests).toEqual([{ command: 'manual', phase_token: 'tester-1' }]);
+      paused = true;
+      token = 'tester-2';
+      await expect(manual).toBeDisabled();
+      paused = false;
+      await expect(manual).toBeEnabled();
+      expect(requests).toHaveLength(1);
+      await page.screenshot({ path: test.info().outputPath('manual-tester-idle.png') });
+    });
+  });
+}
