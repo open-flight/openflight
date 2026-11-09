@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+import zipfile
 from datetime import datetime
 
 import pytest
@@ -101,6 +102,54 @@ def test_relocated_review_keeps_duplicate_bound_and_unlinked_photos_by_run(
             assert f"/{attempt['run']}/" in photo["path"]
             assert photo["session_uuid"] == attempt["session_uuid"]
             assert (extracted / photo["path"]).is_file()
+
+
+def test_real_photo_writer_export_zip_extract_review_keeps_run_and_raw_identity(
+    tmp_path, kiosk, monkeypatch
+):
+    from scripts.analysis import export_session
+
+    source = tmp_path / "original"
+    relocated = tmp_path / "relocated"
+    for run in ("run-01", "run-02"):
+        log = _logger(source, run, kiosk, monkeypatch)
+        monkeypatch.setattr(server, "_shot_sequence_number", 0)
+        _photo(kiosk)
+        _photo(kiosk, "skip")
+        monkeypatch.setattr(server, "_shot_sequence_number", 1)
+        _photo(kiosk)
+        _photo(kiosk)
+        monkeypatch.setattr(server, "_shot_sequence_number", 2)
+        _photo(kiosk)
+        _numbered_events(log)
+        log.end_session()
+        report = export_session.export_session(log.log_dir, tmp_path / f"export-{run}")
+        manifest = json.loads((report.out / "manifest.json").read_text())
+        portable = report.out / manifest["replay_inputs"]["dir"]
+        archive_path = shutil.make_archive(str(tmp_path / run), "zip", portable)
+        destination = relocated / TESTER / "arm6" / "paired" / run
+        with zipfile.ZipFile(archive_path) as archive:
+            assert archive.testzip() is None
+            archive.extractall(destination)
+        for item in manifest["replay_inputs"]["files"]:
+            assert (
+                hashlib.sha256((destination / item["path"]).read_bytes()).hexdigest()
+                == item["sha256"]
+            )
+        shutil.rmtree(report.out)
+    shutil.rmtree(source)
+    review = build_session_review(relocated, TESTER, analysis={})
+    assert len(review["attempts"]) == 4
+    assert len(review["unlinked_reference_photos"]) == 2
+    for attempt in review["attempts"]:
+        references = attempt["evidence"]["reference_photos"]
+        assert len(references) == (2 if attempt["shot_number"] == 1 else 1)
+        for reference in references:
+            assert reference["integrity"] == "verified"
+            assert reference["run_id"] == f"logical-{attempt['run']}"
+            assert reference["session_uuid"] == attempt["session_uuid"]
+            assert reference["shot_number"] == attempt["shot_number"]
+            assert (relocated / reference["path"]).is_file()
 
 
 @pytest.mark.parametrize(
