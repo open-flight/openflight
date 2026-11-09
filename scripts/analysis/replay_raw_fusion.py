@@ -767,6 +767,7 @@ def replay(args, *, frozen_session=None) -> dict:
                 club=club,
                 iwr_inputs=full_iwr_inputs,
                 include_camera=args.camera,
+                include_timing_coverage=getattr(args, "timing_coverage", False),
             )
         except Exception as error:
             detail = str(error).replace(str(session_dir), "<session>")
@@ -777,6 +778,19 @@ def replay(args, *, frozen_session=None) -> dict:
                 "session_uuid": session_start["session_uuid"],
                 "shot_number": args.shot,
                 "source_published": bool(shot_event),
+            }
+    if getattr(args, "timing_coverage", False):
+        try:
+            from openflight.timing_coverage import timing_coverage_report  # noqa: PLC0415
+
+            ledger = timing_coverage_report(events, report, camera_archive)
+            json.dumps(ledger, allow_nan=False)
+            report["timing_coverage"] = ledger
+        except Exception as error:  # Opt-in diagnostics never invalidate metric output.
+            report["timing_coverage"] = {
+                "status": "unavailable",
+                "reason": "diagnostic_error",
+                "error_type": type(error).__name__,
             }
     return report
 
@@ -840,6 +854,11 @@ def parser():
         help="Override the club recorded in the capture's processor config",
     )
     result.add_argument("--camera", action="store_true")
+    result.add_argument(
+        "--timing-coverage",
+        action="store_true",
+        help="Add a source-aware diagnostic ledger without qualifying physical timing",
+    )
     result.add_argument(
         "--full-shot",
         action="store_true",

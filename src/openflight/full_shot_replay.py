@@ -361,6 +361,7 @@ def replay_full_shot(
     club,
     iwr_inputs=None,
     include_camera=True,
+    include_timing_coverage=False,
 ):
     """Recompute one own-shot result; saved derived metrics never seed the Shot."""
     start = next(event for event in events if event.get("type") == "session_start")
@@ -503,8 +504,23 @@ def replay_full_shot(
                 impact, performance = {"status": "rejected", "reason": errors["impact"]}, {}
             shot.impact_location = impact
             produced = server.shot_to_dict(shot)
+            timing_coverage = {}
+            if include_timing_coverage:
+                try:
+                    from openflight.timing_coverage import fresh_full_shot_coverage  # noqa: PLC0415
+
+                    subset = fresh_full_shot_coverage(shot, produced, archive)
+                    json.dumps(subset, allow_nan=False)
+                except Exception as error:  # Diagnostics cannot invalidate producer results.
+                    subset = {
+                        "status": "unavailable",
+                        "reason": "diagnostic_error",
+                        "error_type": type(error).__name__,
+                    }
+                timing_coverage = {"timing_coverage": subset}
             return {
                 **identity,
+                **timing_coverage,
                 "status": "partial" if errors or shot.stage_errors else "replayed",
                 "metrics": produced["metrics"],
                 "impact": impact,
