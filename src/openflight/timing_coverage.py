@@ -105,6 +105,7 @@ def _selection(processing):
             "path_window_frames",
             "range_query_diagnostics",
             "attack_contact_selection",
+            "temporal_support",
             "attack_angle_read_before_contact_ms",
         )
     }

@@ -9,6 +9,31 @@ from scripts.analysis import analyze_tester_session as runner, replay_raw_fusion
 from tests.test_full_shot_replay import prepared_signals
 
 
+def test_selected_temporal_support_is_copied_without_mutating_producer():
+    from copy import deepcopy
+
+    from openflight.timing_coverage import _selection
+
+    support = {
+        "attack_angle_deg": {
+            "model": "quadratic_tangent",
+            "reasons": ["sensor cadence gap in contributing support"],
+            "reconstruction_windows": [[2, 5], [5, 6]],
+            "cadence": {"gaps": [{"after_frame": 3, "frames_missing": 2}]},
+        }
+    }
+    processing = {"club_delivery": {"status": "approach_mixed", "temporal_support": support}}
+    original = deepcopy(processing)
+    selected = _selection(processing)
+    assert selected["temporal_support"] == support
+    assert processing == original
+    selected["temporal_support"]["attack_angle_deg"]["cadence"]["gaps"][0]["frames_missing"] = 99
+    selected["temporal_support"]["attack_angle_deg"]["reasons"].append("consumer annotation")
+    assert processing == original
+    support["attack_angle_deg"]["reconstruction_windows"][0][0] = 0
+    assert selected["temporal_support"]["attack_angle_deg"]["reconstruction_windows"][0] == [2, 5]
+
+
 def test_requested_ledger_preserves_recorded_provenance_without_borrowing_it_for_fresh(
     tmp_path, monkeypatch
 ):
