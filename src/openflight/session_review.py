@@ -8,11 +8,12 @@ on the Pi and from an extracted or imported bundle.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Iterable, Mapping
 
 from openflight.camera import attempt_ledger
@@ -187,6 +188,7 @@ class _Run:
     ineligible: dict[str, dict]
     summary: dict[str, Any] = field(default_factory=dict)
     start: dict[str, Any] = field(default_factory=dict)
+    reference_photos: dict[int, list[dict]] = field(default_factory=dict)
 
     def relative(self, path: Path | None) -> str | None:
         """A bundle-relative path, or None."""
@@ -221,6 +223,99 @@ def _read_session(run: _Run) -> list[dict[str, Any]]:
     run.summary["session_uuid"] = start.get("session_uuid")
     run.start = start
     return events
+
+
+def _reference_photo_index(run: _Run, events: list[dict]) -> tuple[dict, list]:
+    bound: dict[int, list[dict]] = {}
+    unlinked = []
+    session = run.start.get("session_uuid")
+    free_play = mapping(mapping(run.start.get("config")).get("free_play"))
+    logical_run = free_play.get("run_id")
+    numbers = {
+        event["shot_number"]
+        for event in events
+        if event.get("type") not in {"face_photo", "face_photo_skipped"}
+        and type(event.get("shot_number")) is int
+    }
+    for event in events:
+        if event.get("type") != "face_photo":
+            continue
+        number = event.get("shot_number")
+        target = event.get("photo_target")
+        reasons = []
+        if number is None:
+            reasons.append("unlinked reference; no raw capture identity")
+        elif type(number) is not int or number <= 0:
+            reasons.append("invalid raw capture identity")
+        elif number not in numbers:
+            reasons.append("raw capture identity is not recorded")
+        if event.get("session_uuid") not in (None, session):
+            reasons.append("reference session identity mismatch")
+        if event.get("run_id") is not None and event["run_id"] != logical_run:
+            reasons.append("reference run identity mismatch")
+        if event.get("tester_id") is not None and event["tester_id"] != run.tester_dir.name:
+            reasons.append("reference tester identity mismatch")
+        if target is not None and (
+            not isinstance(target, Mapping)
+            or target.get("session_uuid") != session
+            or target.get("run_id") != logical_run
+            or target.get("tester_id") != run.tester_dir.name
+            or target.get("shot_number") != number
+            or (number is not None and type(target.get("shot_number")) is not int)
+        ):
+            reasons.append("pinned reference identity mismatch")
+        if target is None and not (
+            logical_run is not None
+            and event.get("run_id") == logical_run
+            and event.get("session_uuid") == session
+            and event.get("tester_id") == run.tester_dir.name
+        ):
+            reasons.append("legacy reference lacks recorded run/session/tester identity")
+        if logical_run is None:
+            reasons.append("session has no recorded free-play run identity")
+        photo = {
+            "path": None,
+            "recorded_path": event.get("path"),
+            "session_uuid": session,
+            "run": run.path.name,
+            "run_id": logical_run,
+            "shot_number": number,
+            "photo_target": target,
+            "recorded_sha256": event.get("sha256"),
+            "integrity": "unavailable",
+            "reason": None,
+        }
+        recorded = event.get("path")
+        try:
+            if not isinstance(recorded, str) or not recorded:
+                raise ValueError("reference path is absent")
+            relative = Path(recorded.replace("\\", "/"))
+            if relative.is_absolute() or PureWindowsPath(recorded).drive or ".." in relative.parts:
+                raise ValueError("unsafe reference path")
+            path = run.path / relative
+            path.resolve().relative_to(run.path.resolve())
+            if any((run.path / part).is_symlink() for part in (relative, *relative.parents)):
+                raise ValueError("unsafe reference symlink")
+            if not path.is_file():
+                raise ValueError("reference file is missing")
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            photo.update(path=run.relative(path), sha256=digest)
+            expected = event.get("sha256")
+            if expected is None:
+                photo["integrity"] = "unverified_legacy"
+            elif not isinstance(expected, str) or expected.lower() != digest:
+                photo["integrity"] = "hash_mismatch"
+                reasons.append("reference file hash mismatch")
+            else:
+                photo["integrity"] = "verified"
+        except (OSError, ValueError) as error:
+            reasons.append(str(error))
+        if reasons:
+            photo["reason"] = "; ".join(reasons)
+            unlinked.append(photo)
+        else:
+            bound.setdefault(number, []).append(photo)
+    return bound, unlinked
 
 
 _TRIGGER_REJECTION_CATEGORIES = {
@@ -353,6 +448,7 @@ def _shot_attempt(
             "preview_frames": _previews(capture_dir, run.root),
             "iwr_dump": run.relative(iwr_file) if iwr_file and iwr_file.is_file() else None,
             "impact_photo": run.photo(capture_name),
+            "reference_photos": list(run.reference_photos.get(number, [])),
             "track_annotation": run.annotation(capture_name),
             "replay_report": run.relative(report_path) if report is not None else None,
         },
@@ -453,6 +549,9 @@ def _review_run(run: _Run) -> list[dict[str, Any]]:
         attempt_ledger=None,
     )
     events = _read_session(run)
+    run.reference_photos, run.summary["unlinked_reference_photos"] = _reference_photo_index(
+        run, events
+    )
     shots = {
         e["shot_number"]: e
         for e in events
@@ -463,7 +562,10 @@ def _review_run(run: _Run) -> list[dict[str, Any]]:
     outcomes = _diagnostic_outcomes(events)
     by_number: dict[int, list[dict[str, Any]]] = {}
     for event in events:
-        if isinstance(event.get("shot_number"), int):
+        if isinstance(event.get("shot_number"), int) and event.get("type") not in {
+            "face_photo",
+            "face_photo_skipped",
+        }:
             by_number.setdefault(event["shot_number"], []).append(event)
     attempts = []
     for number in sorted(by_number):
@@ -522,6 +624,9 @@ def build_session_review(
         "runs": runs,
         "attempts": attempts,
         "unattached_impact_photos": unattached,
+        "unlinked_reference_photos": [
+            photo for run in runs for photo in run.get("unlinked_reference_photos", [])
+        ],
         "metric_status_counts": {key: dict(counter) for key, counter in sorted(counts.items())},
         "kiosk_metric_label_counts": {key: dict(counter) for key, counter in labels.items()},
     }
@@ -733,6 +838,8 @@ def report_markdown(review: Mapping[str, Any]) -> str:
                 lines.append(f"Camera: {outcome['label']}{detail}")
             if attempt["evidence"].get("impact_photo"):
                 lines.append(f"Impact photo: {attempt['evidence']['impact_photo']}")
+            for photo in attempt["evidence"].get("reference_photos", []):
+                lines.append(f"Photographed face reference: {photo['path']} ({photo['integrity']})")
             moving = mapping(attempt.get("moving_range_diagnostics"))
             moving_iwr = mapping(moving.get("iwr_range"))
             moving_anchor = mapping(moving.get("camera_iwr_anchor"))

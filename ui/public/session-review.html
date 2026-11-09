@@ -338,6 +338,56 @@
     <script>
       const el = (id) => document.getElementById(id);
       const TESTER_ID_STORAGE_KEY = 'openflight-tester-id';
+      // Reuse the portable tester's unit-screen mouse/finger page drag contract.
+      const onUnitScreen = (() => {
+        const marked = new URLSearchParams(location.search).get('screen') === 'unit';
+        try {
+          if (marked) sessionStorage.setItem('openflight-tester-unit-screen', '1');
+          return marked || sessionStorage.getItem('openflight-tester-unit-screen') === '1';
+        } catch {
+          return marked;
+        }
+      })();
+      function installDragScroll() {
+        let drag = null;
+        let swallowClick = false;
+        document.body.style.userSelect = 'none';
+        const ownsItsDrag = (node) => {
+          for (let at = node; at && at !== document.body; at = at.parentElement) {
+            if (at.matches('input, select, textarea') || getComputedStyle(at).touchAction === 'none') return true;
+          }
+          return false;
+        };
+        window.addEventListener('pointerdown', (event) => {
+          if (event.pointerType !== 'mouse' || event.button !== 0 || ownsItsDrag(event.target)) return;
+          drag = { id: event.pointerId, y: event.clientY, top: window.scrollY, moving: false };
+        }, true);
+        window.addEventListener('pointermove', (event) => {
+          if (!drag || event.pointerId !== drag.id) return;
+          const dy = event.clientY - drag.y;
+          if (!drag.moving && Math.abs(dy) < 16) return;
+          drag.moving = true;
+          event.preventDefault();
+          window.scrollTo(0, drag.top - dy);
+        }, true);
+        const end = (event) => {
+          if (!drag || event.pointerId !== drag.id) return;
+          if (drag.moving) {
+            swallowClick = true;
+            setTimeout(() => (swallowClick = false), 0);
+          }
+          drag = null;
+        };
+        window.addEventListener('pointerup', end, true);
+        window.addEventListener('pointercancel', end, true);
+        window.addEventListener('click', (event) => {
+          if (!swallowClick) return;
+          swallowClick = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }, true);
+      }
+      if (onUnitScreen) installDragScroll();
       const REQUEST_TIMEOUT_MS = 8000;
       const POLL_MS = 2000;
       const PREVIEW_MAX_WIDTH = 640;
@@ -796,6 +846,19 @@
         return `<figure><canvas data-path="${esc(path)}"${data} role="img" aria-label="${esc(caption)}"></canvas><figcaption>${esc(caption)}</figcaption></figure>`;
       }
 
+      function referencePhoto(photo) {
+        const integrity = photo.integrity === 'verified'
+          ? 'SHA-256 verified'
+          : photo.integrity === 'unverified_legacy'
+            ? 'legacy file: capture-time hash not recorded'
+            : photo.integrity || 'unavailable';
+        const identity = photo.shot_number == null ? 'Unlinked reference' : `Raw capture ${photo.shot_number}`;
+        const path = photo.integrity === 'hash_mismatch' ? null : photo.path;
+        return `<div data-reference-photo><p>${esc(identity)} · run ${esc(photo.run_id || photo.run || 'unknown')} · session ${esc(photo.session_uuid || 'unknown')}</p>
+          ${figure(path, `Photographed face reference · ${integrity}`, null)}
+          ${photo.reason ? `<p class="error">${esc(photo.reason)}</p>` : ''}</div>`;
+      }
+
       function metricsTable(metrics) {
         if (!metrics.length) return '';
         const rows = metrics
@@ -945,6 +1008,7 @@
           .map((label) => figure(previews[label], `${label} frame`, a.overlay))
           .join('');
         const photo = a.evidence.impact_photo ? figure(a.evidence.impact_photo, 'impact photo (club face)', null) : '';
+        const references = (a.evidence.reference_photos || []).map(referencePhoto).join('');
         const rejection = a.rejection
           ? `<p class="error">${esc(a.rejection.label || 'Not a shot')}: ${esc(a.rejection.detail || a.rejection.reason)}</p>`
           : '';
@@ -974,6 +1038,7 @@
           ${rejection}${missingEvidence}${cameraError}${pictureReasons}
           ${orientationLine(a)}
           <div class="frames">${frames}${photo}</div>
+          ${references ? `<section><h4>Photographed face references (separate from computed impact)</h4><div class="frames">${references}</div></section>` : ''}
           <p class="muted">Dashed box: where the camera estimator accepts a resting ball (diameter ${esc(
             (a.overlay?.expected_region?.diameter_px || []).join('–')
           )} px). Circles: the candidates its detectors found.</p>
@@ -1084,6 +1149,11 @@
             `<details><summary>${photos.length} impact photo(s) not matched to a capture</summary><div class="frames">${photos
               .map((path) => figure(path, path, null))
               .join('')}</div></details>`;
+        }
+        const references = review.unlinked_reference_photos || [];
+        if (references.length) {
+          el('runs').innerHTML += `<details data-unlinked-reference-photos><summary>${references.length} unlinked or unusable face reference(s)</summary>
+            <div class="frames">${references.map(referencePhoto).join('')}</div></details>`;
         }
         el('summary-panel').hidden = false;
         el('attempts-panel').hidden = false;

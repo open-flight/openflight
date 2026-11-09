@@ -19,6 +19,7 @@ adds the tester's routes and flags:
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import logging
 import platform
@@ -1359,12 +1360,18 @@ def take_face_photo(expected_target) -> dict:
         write_pgm(path, frame.image)
         record = {
             **target,
+            "photo_target": dict(target),
+            "binding_status": "bound_raw_capture" if shot is not None else "unlinked",
             "path": path.relative_to(run_dir).as_posix(),
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "exposure_us": frame.exposure_us,
             "gain": frame.analogue_gain,
             "taken_at": time.time(),
         }
-        _log_event("face_photo", record)
+        event = dict(record)
+        if shot is None:
+            event.pop("shot_number")
+        _log_event("face_photo", event)
     resume_free_play()
     return record
 
@@ -1456,7 +1463,17 @@ def free_play_photo_route():
         if body.get("action") == "skip":
             if free_play_pause.get("cause") != "photo":
                 raise RuntimeError("tap Photograph the face first")
-            _log_event("face_photo_skipped", {"shot_number": _latest_shot_number()})
+            target = free_play_pause.get("photo_target")
+            event = {"photo_target": deepcopy(target), "binding_status": "unlinked"}
+            if (
+                isinstance(target, Mapping)
+                and target == _photo_target()
+                and target.get("shot_number") is not None
+            ):
+                event.update(shot_number=target["shot_number"], binding_status="bound_raw_capture")
+            elif target != _photo_target():
+                event["reason"] = "photo target changed before Skip"
+            _log_event("face_photo_skipped", event)
             resume_free_play()
             return {"photo": None}
         if body.get("action") != "capture":

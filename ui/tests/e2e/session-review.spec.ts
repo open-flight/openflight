@@ -192,7 +192,9 @@ const review = {
 };
 
 // Every kiosk metric (openflight.shot_metrics), cycling through the five labels.
-const CATALOG = JSON.parse(readFileSync(new URL('../../src/data/metricCatalog.shotModels.json', import.meta.url), 'utf8')) as {
+const CATALOG = JSON.parse(
+  readFileSync(new URL('../../src/data/metricCatalog.shotModels.json', import.meta.url), 'utf8')
+) as {
   labels: string[];
   metrics: Array<{ id: string; label: string; group: string; unit: string }>;
 };
@@ -267,6 +269,26 @@ async function mockLive(page: Page, { preset = true } = {}) {
   );
   return state;
 }
+
+test('unit review mouse drag scrolls without activating the touched disclosure', async ({ page }) => {
+  const state = await mockLive(page);
+  state.phase = 'done';
+  await page.setViewportSize({ width: 800, height: 400 });
+  await page.goto('/session-review.html?screen=unit');
+  const summary = page.locator('#attempts details summary').first();
+  await summary.scrollIntoViewIfNeeded();
+  const box = await summary.boundingBox();
+  if (!box) throw new Error('Disclosure is not reachable');
+  const before = await page.evaluate(() => window.scrollY);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 180, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before + 100);
+  await expect(summary.locator('..')).not.toHaveAttribute('open');
+  await summary.click();
+  await expect(summary.locator('..')).toHaveAttribute('open', '');
+});
 
 test('live review starts the analysis, survives a reload and shows every status', async ({ page }) => {
   const state = await mockLive(page);
@@ -351,6 +373,63 @@ test('every kiosk metric shows with its label, and the summary counts labels', a
 });
 
 for (const viewport of KIOSK_VIEWPORTS) {
+  test(`bound and unlinked face references remain distinct at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    const state = await mockLive(page);
+    state.phase = 'done';
+    const data = structuredClone(review);
+    Object.assign(data.attempts[0].evidence, {
+      reference_photos: [
+        {
+          path: `${testerId}/arm5/paired/run-01/face-photos/shot-0001.pgm`,
+          integrity: 'verified',
+          session_uuid: 'session-one',
+          run_id: 'logical-run-01',
+          shot_number: 1,
+        },
+        {
+          path: `${testerId}/arm5/paired/run-01/face-photos/shot-0001-2.pgm`,
+          integrity: 'unverified_legacy',
+          session_uuid: 'session-one',
+          run_id: 'logical-run-01',
+          shot_number: 1,
+        },
+      ],
+    });
+    Object.assign(data, {
+      unlinked_reference_photos: [
+        {
+          path: `${testerId}/arm5/paired/run-01/face-photos/before-first-shot.pgm`,
+          integrity: 'verified',
+          session_uuid: 'session-one',
+          run_id: 'logical-run-01',
+          shot_number: null,
+          reason: 'unlinked reference; no raw capture identity',
+        },
+        { path: null, integrity: 'unavailable', reason: 'unsafe reference path' },
+      ],
+    });
+    await page.route('**/api/tester/session-review?**', (route) => json(route, data));
+    await page.setViewportSize(viewport);
+    await page.goto('/session-review.html');
+    const card = page.locator('[data-attempt="session-one:1"]');
+    const references = card.locator('[data-reference-photo]');
+    await expect(references).toHaveCount(2);
+    await expect(references.first()).toContainText('SHA-256 verified');
+    await expect(references.last()).toContainText('capture-time hash not recorded');
+    await expect(references.first()).toContainText('Raw capture 1');
+    await expect(references.first()).toContainText('session-one');
+    await expect(references.first()).toContainText('logical-run-01');
+    const unlinked = page.locator('[data-unlinked-reference-photos]');
+    await unlinked.locator('summary').scrollIntoViewIfNeeded();
+    await unlinked.locator('summary').tap();
+    await expect(unlinked).toContainText('no raw capture identity');
+    await expect(unlinked).toContainText('unsafe reference path');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`face-references-${viewport.width}x${viewport.height}.png`) });
+  });
+
   test(`review cards fit a ${viewport.width}x${viewport.height} kiosk without sideways page scroll`, async ({
     page,
   }) => {
@@ -414,11 +493,15 @@ test.describe('bundle import', () => {
 
   test.beforeAll(() => {
     const folder = mkdtempSync(join(tmpdir(), 'openflight-review-'));
-    const output = execFileSync('uv', ['run', 'python', 'ui/tests/e2e/fixtures/make_session_bundle.py', folder], {
-      cwd: REPO,
-      encoding: 'utf-8',
-      timeout: 120000,
-    });
+    const output = execFileSync(
+      'uv',
+      ['run', '--offline', '--no-sync', 'python', '-B', 'ui/tests/e2e/fixtures/make_session_bundle.py', folder],
+      {
+        cwd: REPO,
+        encoding: 'utf-8',
+        timeout: 120000,
+      }
+    );
     const made = JSON.parse(output.trim().split('\n').pop() as string);
     bundlePath = made.bundle;
     duplicatePath = made.duplicate;
