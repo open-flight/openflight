@@ -29,7 +29,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Mapping
 
-from flask import Response, jsonify, request
+from flask import Response, jsonify, request, send_file
 
 from openflight import (
     free_play,
@@ -62,7 +62,11 @@ tester_config_hash: str | None = None
 # A paused free play: {"cause", "since", "controls"}, empty while recording.
 free_play_pause: dict = {}
 _pause_lock = threading.RLock()
-PAUSE_CAUSES = {"photo": "taking a face photo", "aim": "moving the aim"}
+PAUSE_CAUSES = {
+    "photo": "taking a face photo",
+    "aim": "moving the aim",
+    "checkpoint": "reviewing a saved checkpoint",
+}
 # The red cause the tester page holds the ready light at (the ladder's phase), or None.
 ready_hold: str | None = None
 FACE_PHOTO_DIR = "face-photos"
@@ -1286,7 +1290,7 @@ def _view_controls(runtime) -> tuple[int, float]:
 
 def pause_free_play(cause: str) -> dict:
     """Stop counting shots and show the face or the target at still-photo controls."""
-    if cause not in PAUSE_CAUSES:
+    if cause not in {"photo", "aim"}:
         raise ValueError("free play pauses for a face photo or a new aim")
     with _pause_lock:
         if free_play_config.get("phase") != "recording":
@@ -1315,6 +1319,8 @@ def pause_free_play(cause: str) -> dict:
 def resume_free_play() -> None:
     """Put the swing controls back and count shots again."""
     with _pause_lock:
+        if free_play_pause.get("cause") == "checkpoint":
+            raise RuntimeError("Resume through the owner-bound checkpoint controls")
         if not free_play_pause:
             return
         runtime = server.camera_capture_runtime
@@ -1417,11 +1423,85 @@ def _answer(action):
     if refusal is not None:
         return refusal
     try:
+        if free_play_pause.get("cause") == "checkpoint":
+            raise RuntimeError("Use the checkpoint controls until this pause is resumed")
         return jsonify({**action(payload), "paused": _pause_state()})
     except ValueError as error:
         return jsonify({"error": str(error), "paused": _pause_state()}), 400
     except (OSError, RuntimeError) as error:
         return jsonify({"error": str(error), "paused": _pause_state()}), 409
+
+
+def checkpoint_controller():
+    """Discover this live native owner; an on-disk checkpoint never grants authority."""
+    from openflight.camera.native_fusion import NativeFusionExtension
+    from openflight.session_checkpoint import NativeCheckpoint
+
+    if (
+        not free_play_config.get("native_sync_enabled")
+        or free_play_config.get("phase") != "recording"
+    ):
+        raise RuntimeError("Checkpoints require a recording native free-play owner")
+    owners = [
+        owner
+        for owner in kiosk_extensions.registered()
+        if isinstance(owner, NativeFusionExtension) and not owner.closed
+    ]
+    if len(owners) != 1 or server.get_session_logger() is None:
+        raise RuntimeError("The native capture owner or session logger is unavailable")
+    owner = owners[0]
+    if not hasattr(owner, "checkpoint"):
+        with _pause_lock:
+            if not hasattr(owner, "checkpoint"):
+                owner.checkpoint = NativeCheckpoint(
+                    owner, free_play_config, server.get_session_logger()
+                )
+    return owner.checkpoint
+
+
+@server.app.route("/api/free-play/checkpoint", methods=["GET", "POST"])
+def free_play_checkpoint_route():
+    """Create an explicit immutable checkpoint or inspect the current owner's result."""
+    try:
+        controller = checkpoint_controller()
+        if request.method == "POST":
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict) or body.get("action", "create") != "create":
+                raise ValueError("A checkpoint create request object is required")
+            return jsonify(controller.create(body)), 202
+        state = controller.status()
+        for key in ("tester_id", "run_id", "owner_id"):
+            if request.args.get(key, state[key]) != state[key]:
+                raise RuntimeError("Checkpoint belongs to another run or owner")
+        return jsonify(state)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    except (RuntimeError, OSError) as error:
+        return jsonify(error=str(error)), 409
+
+
+@server.app.post("/api/free-play/checkpoint/resume")
+def free_play_checkpoint_resume_route():
+    """Keep the owner open and require a fresh explicit capture preparation."""
+    try:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            raise ValueError("A checkpoint resume request object is required")
+        return jsonify(checkpoint_controller().resume(body))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    except (RuntimeError, OSError) as error:
+        return jsonify(error=str(error)), 409
+
+
+@server.app.get("/api/free-play/checkpoint/artifact/<name>")
+def free_play_checkpoint_artifact_route(name):
+    """Stream a sealed snapshot or report only for this current native owner."""
+    try:
+        path = checkpoint_controller().artifact(name, request.args)
+        return send_file(path, as_attachment=True, download_name=path.name)
+    except (RuntimeError, OSError) as error:
+        return jsonify(error=str(error)), 409
 
 
 @server.app.post("/api/free-play/pause")

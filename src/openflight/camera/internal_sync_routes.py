@@ -391,9 +391,20 @@ class InternalSyncController:
             return self.status()
 
     def command(self, command, token):
+        """Native command selection and append share the checkpoint copy barrier."""
+        if self.job_action != "internal_sync" and self.session:
+            from openflight.session_checkpoint import native_write_lock
+
+            with native_write_lock(self.root / self.session):
+                return self._command(command, token)
+        return self._command(command, token)
+
+    def _command(self, command, token):
         """Only phase-specific confirmations and Stop can reach the worker."""
         with self.lock:
             state = self.status()
+            if self.job_action != "internal_sync" and state.get("phase") == "checkpoint":
+                raise RuntimeError("Resume the paused checkpoint before changing native capture")
             if state.get("mode_error") and command not in {"stop", "end"}:
                 raise RuntimeError("Retained session mode is invalid")
             if (

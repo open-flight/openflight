@@ -7,6 +7,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import nullcontext
 from pathlib import Path
 
 from flask import Response, jsonify, request
@@ -126,7 +127,12 @@ class FreePlayController:
         except ValueError:
             answer = {"error": f"the kiosk answered {status}"}
         if isinstance(answer, dict) and "paused" in answer:
-            self.set_paused(identity["run_id"], answer["paused"])
+            paused = answer["paused"]
+            if path.startswith("/checkpoint") and isinstance(paused, bool):
+                paused = answer.get("pause_state") or (
+                    {"cause": "checkpoint", "controls": None} if paused else None
+                )
+            self.set_paused(identity["run_id"], paused)
         return status, answer
 
     def set_paused(self, run_id, paused):
@@ -275,13 +281,95 @@ class FreePlayController:
                 return jsonify(error=f"the kiosk did not answer: {error}"), 503
             if answered is None:
                 return jsonify(error="free play is not recording for this tester"), 409
-            return jsonify(answered[1]), answered[0]
+            answer = answered[1]
+            if path.startswith("/checkpoint") and isinstance(answer, dict):
+                answer["artifacts"] = {
+                    key: value.replace(
+                        "/api/free-play/checkpoint/", "/api/tester/free-play/checkpoint/", 1
+                    )
+                    for key, value in answer.get("artifacts", {}).items()
+                }
+            return jsonify(answer), answered[0]
 
         @app.post("/api/tester/free-play/pause")
         def free_play_pause():
             payload = request.get_json(silent=True) or {}
             return relay(
                 "/pause", {"tester_id": payload.get("tester_id"), "cause": payload.get("cause")}
+            )
+
+        @app.route("/api/tester/free-play/checkpoint", methods=["GET", "POST"])
+        def checkpoint():
+            payload = (
+                request.get_json(silent=True)
+                if request.method == "POST"
+                else request.args.to_dict()
+            )
+            if (
+                not isinstance(payload, dict)
+                or not payload.get("tester_id")
+                or not payload.get("run_id")
+            ):
+                return jsonify(error="A checkpoint request object is required"), 400
+            try:
+                self.status(payload.get("tester_id"), payload.get("run_id"))
+                if request.method == "POST":
+                    return relay("/checkpoint", payload)
+                query = "?" + urllib.parse.urlencode(payload)
+                status, raw = self._kiosk("/checkpoint" + query)
+                answer = json.loads(raw)
+                answer["artifacts"] = {
+                    key: value.replace(
+                        "/api/free-play/checkpoint/", "/api/tester/free-play/checkpoint/", 1
+                    )
+                    for key, value in answer.get("artifacts", {}).items()
+                }
+                return jsonify(answer), status
+            except (OSError, ValueError) as error:
+                return jsonify(error=str(error)), 409
+
+        @app.post("/api/tester/free-play/checkpoint/resume")
+        def checkpoint_resume():
+            payload = request.get_json(silent=True)
+            if (
+                not isinstance(payload, dict)
+                or not payload.get("tester_id")
+                or not payload.get("run_id")
+            ):
+                return jsonify(error="Checkpoint tester and run identities are required"), 400
+            try:
+                self.status(payload["tester_id"], payload["run_id"])
+                return relay("/checkpoint/resume", payload)
+            except ValueError as error:
+                return jsonify(error=str(error)), 409
+
+        @app.get("/api/tester/free-play/checkpoint/artifact/<name>")
+        def checkpoint_artifact(name):
+            if name not in {"snapshot.zip", "report.json"}:
+                return jsonify(error="Checkpoint artifact is unavailable"), 404
+            try:
+                if not request.args.get("tester_id") or not request.args.get("run_id"):
+                    raise ValueError("Checkpoint tester and run identities are required")
+                self.status(request.args["tester_id"], request.args["run_id"])
+                query = urllib.parse.urlencode(request.args.to_dict())
+                upstream = urllib.request.urlopen(
+                    f"http://127.0.0.1:{self.kiosk_port}/api/free-play/checkpoint/artifact/{name}?{query}",
+                    timeout=10,
+                )
+            except (OSError, ValueError) as error:
+                return jsonify(error=str(error)), 409
+
+            def chunks():
+                try:
+                    while block := upstream.read(1024 * 1024):
+                        yield block
+                finally:
+                    upstream.close()
+
+            return Response(
+                chunks(),
+                mimetype=upstream.headers.get("Content-Type", "application/octet-stream"),
+                headers={"Content-Disposition": f'attachment; filename="{name}"'},
             )
 
         @app.post("/api/tester/free-play/resume")
@@ -450,7 +538,26 @@ def register_kiosk_routes(app, config, finish_capture, progress=None, extra=None
                     return jsonify(error=str(error)), 503
             if payload.get("action") != "stop":
                 return jsonify(error="unknown free-play action"), 400
-            with lock:
+            native = config.get("native_sync_enabled") and config.get("phase") == "recording"
+            pause_lock = nullcontext()
+            if native:
+                from openflight import tester_hooks
+
+                pause_lock = tester_hooks._pause_lock
+                if (
+                    tester_hooks.free_play_pause.get("cause") == "checkpoint"
+                    and not tester_hooks.checkpoint_controller().status()["stop_available"]
+                ):
+                    return jsonify(
+                        error="Wait for checkpoint snapshot writing before stopping capture"
+                    ), 409
+            with lock, pause_lock:
+                if native:
+                    if tester_hooks.free_play_pause.get("cause") == "checkpoint":
+                        if not tester_hooks.checkpoint_controller().status()["stop_available"]:
+                            return jsonify(
+                                error="Wait for checkpoint snapshot writing before stopping capture"
+                            ), 409
                 if config.get("phase") not in {"stopping", "packaging", "ready"}:
                     config.update(phase="stopping", error=None)
                     threading.Thread(target=finish, daemon=True, name="free-play-finish").start()

@@ -547,6 +547,7 @@ class NativeFusionExtension(KioskExtension):
         self.sequence = 0
         self.current_attempt = None
         self.previous_result = None
+        self.checkpoint_owner_id = uuid.uuid4().hex
         self.original_camera_match = None
         self.terminating = False
 
@@ -574,7 +575,9 @@ class NativeFusionExtension(KioskExtension):
             payload = request.get_json(silent=True) or {}
             if not isinstance(payload, dict) or not isinstance(payload.get("phase_token"), str):
                 return jsonify({"error": "A capture action requires a phase identity"}), 400
-            with tester_hooks._pause_lock:  # pylint: disable=protected-access
+            from openflight.session_checkpoint import native_write_lock  # noqa: PLC0415
+
+            with tester_hooks._pause_lock, native_write_lock(self.files.folder):  # pylint: disable=protected-access
                 if tester_hooks.free_play_pause:
                     return jsonify({"error": "Resume free play before preparing a capture"}), 409
                 if (
@@ -605,11 +608,17 @@ class NativeFusionExtension(KioskExtension):
 
         @server.app.post("/api/native-sync/next")
         def native_next():
-            return native_command("next")
+            try:
+                return native_command("next")
+            except RuntimeError as error:
+                return jsonify({"error": str(error)}), 409
 
         @server.app.post("/api/native-sync/manual")
         def native_manual():
-            return native_command("manual")
+            try:
+                return native_command("manual")
+            except RuntimeError as error:
+                return jsonify({"error": str(error)}), 409
 
     def open_collector(self):
         """Open the shared runtime on the selected plan; the kiosk decodes the same profile."""
@@ -689,27 +698,35 @@ class NativeFusionExtension(KioskExtension):
                     raise TimeoutError("previous shot did not finish; do not reuse its captures")
                 time.sleep(0.05)
             self.publishing = False
-        with self.attempt_lock:
-            if getattr(self, "previous_result", None) is not None:
-                self.require_safe_retry(self.current_attempt, self.previous_result)
-            self.iwr_capture = self.camera_path = self.association = None
-            self.trigger_evidence = None
-            self.owned_iwr_sha256 = None
-        with tester_hooks._pause_lock:  # pylint: disable=protected-access
-            self.files.publish(
-                "next",
-                manual_available=True,
-                command_pending=False,
-                message=(
-                    "Previous shot not confirmed; capture saved. "
-                    if (getattr(self.files, "state", {}).get("strike_corroboration") or {}).get(
-                        "status"
+        while True:
+            with tester_hooks._pause_lock:  # pylint: disable=protected-access
+                if (
+                    not tester_hooks.free_play_pause
+                    or tester_hooks.free_play_pause.get("cause") != "checkpoint"
+                ):
+                    with self.attempt_lock:
+                        if getattr(self, "previous_result", None) is not None:
+                            self.require_safe_retry(self.current_attempt, self.previous_result)
+                        self.iwr_capture = self.camera_path = self.association = None
+                        self.trigger_evidence = None
+                        self.owned_iwr_sha256 = None
+                    self.files.publish(
+                        "next",
+                        manual_available=True,
+                        command_pending=False,
+                        message=(
+                            "Previous shot not confirmed; capture saved. "
+                            if (
+                                getattr(self.files, "state", {}).get("strike_corroboration") or {}
+                            ).get("status")
+                            == "unconfirmed"
+                            else ""
+                        )
+                        + "Remove the ball, leave the hitting area empty, then prepare the next attempt.",
                     )
-                    == "unconfirmed"
-                    else ""
-                )
-                + "Remove the ball, leave the hitting area empty, then prepare the next attempt.",
-            )
+                    break
+            if stop.wait(0.05):
+                raise InterruptedError("session stopped during checkpoint pause")
         while True:
             with tester_hooks._pause_lock:  # pylint: disable=protected-access
                 if stop.is_set():
