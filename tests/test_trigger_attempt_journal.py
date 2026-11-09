@@ -48,6 +48,7 @@ def test_shared_collector_journals_partial_attempts_without_new_acquisition(
     )
 
     class Collector:
+        notice_rows = []
         rows = []
         failed = False
         state = {}
