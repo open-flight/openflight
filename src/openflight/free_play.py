@@ -294,7 +294,16 @@ class FreePlayController:
         def free_play_photo():
             payload = request.get_json(silent=True) or {}
             return relay(
-                "/photo", {"tester_id": payload.get("tester_id"), "action": payload.get("action")}
+                "/photo",
+                {
+                    "tester_id": payload.get("tester_id"),
+                    "action": payload.get("action"),
+                    **(
+                        {"photo_target": payload["photo_target"]}
+                        if "photo_target" in payload
+                        else {}
+                    ),
+                },
             )
 
         @app.post("/api/tester/free-play/paused")

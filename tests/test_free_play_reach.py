@@ -12,6 +12,7 @@ from flask import Flask
 from openflight import free_play, server, tester_hooks
 from openflight.camera import tester_server as ts
 from tests.test_free_play import Jobs
+from tests.test_native_pause import AttemptStarted, _queue_next, owner as _native_owner_fixture
 from tests.test_tester_server import (
     FREE_PLAY_ROUTE,
     eligible_app,
@@ -157,6 +158,7 @@ def kiosk(tmp_path, monkeypatch):
         "tester_id": TESTER,
         "run_id": "run-1",
         "control_port": 8765,
+        "native_sync_enabled": False,
     }
     # the kiosk's /api/free-play route holds this very dict: change it in place
     for key, value in config.items():
@@ -179,10 +181,165 @@ def kiosk(tmp_path, monkeypatch):
 
 
 def _run(**body):
+    if body.get("action") == "capture":
+        body.setdefault("photo_target", _photo_target())
     return {"tester_id": TESTER, "run_id": "run-1", **body}
 
 
+def _photo_target(**changes):
+    return {
+        "tester_id": TESTER,
+        "run_id": "run-1",
+        "session_uuid": "session",
+        "shot_number": 7,
+        **changes,
+    }
+
+
 class TestKioskPause:
+    def test_real_native_owner_photo_resume_requires_fresh_preparation(
+        self, kiosk, native_owner, monkeypatch
+    ):
+        monkeypatch.setitem(tester_hooks.free_play_config, "native_sync_enabled", True)
+        original_token = native_owner.files.state["phase_token"]
+        _queue_next(native_owner)
+        paused = kiosk.client.post("/api/free-play/pause", json=_run(cause="photo"))
+        assert paused.status_code == 200, paused.get_json()
+        target = paused.get_json()["paused"]["photo_target"]
+        assert target == _photo_target()
+        pause_token = native_owner.files.state["phase_token"]
+        assert pause_token != original_token
+        _queue_next(native_owner)
+        captured = kiosk.client.post(
+            "/api/free-play/photo", json=_run(action="capture", photo_target=target)
+        )
+        assert captured.status_code == 200, captured.get_json()
+        assert captured.get_json()["photo"]["shot_number"] == 7
+        assert captured.get_json()["paused"] is None
+        assert native_owner.files.state["phase_token"] != pause_token
+        assert native_owner.sequence == 0
+
+        class Stop:
+            def is_set(self):
+                return False
+
+            def wait(self, _seconds):
+                assert native_owner.sequence == 0
+                assert native_owner.files.state["phase"] == "next"
+                _queue_next(native_owner)
+                return False
+
+        with pytest.raises(AttemptStarted):
+            native_owner.acquire(None, None, Stop(), None)
+        assert native_owner.sequence == 1
+
+    def test_native_pause_and_resume_guards_run_before_pause_state_changes(
+        self, kiosk, monkeypatch
+    ):
+        from openflight.camera import native_fusion
+
+        events = []
+        monkeypatch.setitem(tester_hooks.free_play_config, "native_sync_enabled", True)
+
+        def prepare():
+            assert not tester_hooks.free_play_pause
+            assert not kiosk.runtime.calls
+            events.append("prepare")
+
+        def resume():
+            assert tester_hooks.free_play_pause["cause"] == "photo"
+            assert kiosk.runtime.calls[-1] == ("release",)
+            events.append("resume")
+
+        monkeypatch.setattr(native_fusion, "prepare_native_pause", prepare, raising=False)
+        monkeypatch.setattr(native_fusion, "resume_native_pause", resume, raising=False)
+        assert (
+            kiosk.client.post("/api/free-play/pause", json=_run(cause="photo")).status_code == 200
+        )
+        assert kiosk.client.post("/api/free-play/resume", json=_run()).status_code == 200
+        assert events == ["prepare", "resume"]
+        assert not tester_hooks.free_play_pause
+
+    def test_native_busy_refusal_does_not_change_camera_controls(self, kiosk, monkeypatch):
+        from openflight.camera import native_fusion
+
+        def busy():
+            raise RuntimeError("finish the native attempt before pausing")
+
+        monkeypatch.setitem(tester_hooks.free_play_config, "native_sync_enabled", True)
+        monkeypatch.setattr(native_fusion, "prepare_native_pause", busy, raising=False)
+        response = kiosk.client.post("/api/free-play/pause", json=_run(cause="photo"))
+        assert response.status_code == 409
+        assert not tester_hooks.free_play_pause
+        assert not kiosk.runtime.calls
+
+    def test_photo_pause_exposes_pinned_raw_capture_identity(self, kiosk, monkeypatch):
+        first = kiosk.client.post("/api/free-play/pause", json=_run(cause="photo"))
+        assert first.get_json()["paused"]["photo_target"] == _photo_target()
+        monkeypatch.setattr(server, "_shot_sequence_number", 8)
+        repeated = kiosk.client.post("/api/free-play/pause", json=_run(cause="photo"))
+        assert repeated.get_json()["paused"]["photo_target"] == _photo_target()
+
+    @pytest.mark.parametrize("change", ["shot", "session", "run", "pane", "missing"])
+    def test_changed_photo_identity_is_refused_without_file(self, kiosk, monkeypatch, change):
+        kiosk.client.post("/api/free-play/pause", json=_run(cause="photo"))
+        expected = _photo_target()
+        if change == "shot":
+            monkeypatch.setattr(server, "_shot_sequence_number", 8)
+        elif change == "session":
+            kiosk.log.active_session_uuid = "replacement-session"
+        elif change == "run":
+            monkeypatch.setitem(tester_hooks.free_play_config, "run_id", "run-2")
+        elif change == "pane":
+            expected["shot_number"] = 6
+        else:
+            expected = None
+        response = kiosk.client.post(
+            "/api/free-play/photo", json={"action": "capture", "photo_target": expected}
+        )
+        assert response.status_code == 409, response.get_json()
+        assert not (kiosk.run / "face-photos").exists()
+        assert tester_hooks.free_play_pause["photo_target"] == _photo_target()
+
+    def test_identity_change_while_waiting_for_frame_is_refused(self, kiosk, monkeypatch):
+        kiosk.client.post("/api/free-play/pause", json=_run(cause="photo"))
+        recent = kiosk.runtime.recent_frames
+
+        def changed(*args, **kwargs):
+            frame = recent(*args, **kwargs)
+            monkeypatch.setattr(server, "_shot_sequence_number", 8)
+            return frame
+
+        monkeypatch.setattr(kiosk.runtime, "recent_frames", changed)
+        response = kiosk.client.post("/api/free-play/photo", json=_run(action="capture"))
+        assert response.status_code == 409
+        assert not (kiosk.run / "face-photos").exists()
+        assert tester_hooks.free_play_pause["cause"] == "photo"
+
+    def test_before_first_capture_photo_is_explicitly_unlinked(self, kiosk, monkeypatch):
+        monkeypatch.setattr(server, "_shot_sequence_number", 0)
+        target = _photo_target(shot_number=None)
+        paused = kiosk.client.post("/api/free-play/pause", json=_run(cause="photo"))
+        assert paused.get_json()["paused"]["photo_target"] == target
+        saved = kiosk.client.post(
+            "/api/free-play/photo", json=_run(action="capture", photo_target=target)
+        )
+        assert saved.status_code == 200
+        assert saved.get_json()["photo"]["shot_number"] is None
+        assert saved.get_json()["photo"]["path"] == "face-photos/before-first-shot.pgm"
+
+    def test_missing_session_never_reuses_a_raw_capture_number(self, kiosk):
+        kiosk.log.active_session_uuid = None
+        target = _photo_target(session_uuid=None, shot_number=None)
+        paused = kiosk.client.post("/api/free-play/pause", json=_run(cause="photo"))
+        assert paused.get_json()["paused"]["photo_target"] == target
+        response = kiosk.client.post(
+            "/api/free-play/photo", json=_run(action="capture", photo_target=target)
+        )
+        assert response.status_code == 200
+        assert response.get_json()["photo"]["shot_number"] is None
+        assert response.get_json()["photo"]["path"] == "face-photos/unlinked-photo.pgm"
+
     def test_a_photo_pause_holds_still_controls_and_the_light_says_wait(self, kiosk):
         response = kiosk.client.post("/api/free-play/pause", json=_run(cause="photo"))
         assert response.status_code == 200, response.get_json()
@@ -222,6 +379,8 @@ class TestKioskPause:
         assert kinds == ["free_play_paused", "face_photo", "free_play_resumed"]
         photo = kiosk.log.events[1][1]
         assert photo["shot_number"] == 7
+        assert photo["session_uuid"] == "session"
+        assert photo["run_id"] == "run-1"
         assert photo["path"] == "face-photos/shot-0007.pgm"
         assert photo["exposure_us"] == kiosk.runtime.calls[0][1]
 
@@ -334,6 +493,22 @@ def tester_side(tmp_path, monkeypatch):
 
 
 class TestTesterSidePause:
+    def test_expected_photo_identity_reaches_kiosk_without_extra_fields(self, tester_side):
+        target = _photo_target()
+        response = tester_side.client.post(
+            "/api/tester/free-play/photo",
+            json={
+                "tester_id": TESTER,
+                "action": "capture",
+                "photo_target": target,
+                "extra": "ignored",
+            },
+        )
+        assert response.status_code == 200
+        assert tester_side.kiosk.requests == [
+            ("/photo", _run(action="capture", photo_target=target))
+        ]
+
     def test_the_page_pauses_this_run_for_a_photo(self, tester_side):
         tester_side.kiosk.replies["/pause"] = (200, {"paused": {"cause": "photo"}})
         response = tester_side.client.post(
@@ -400,6 +575,7 @@ class TestTesterSidePause:
 
 
 inputs = _inputs_fixture
+native_owner = _native_owner_fixture
 
 
 @pytest.fixture

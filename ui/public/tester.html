@@ -2029,6 +2029,7 @@
             <div class="free-play-photo__box" id="free-play-photo-box" aria-hidden="true"></div>
           </div>
           <p>Free play is paused. Hold the face about 0.5 m from the lens, inside the dashed box.</p>
+          <p id="free-play-photo-target" role="status"></p>
           <p class="problem" id="free-play-photo-error" role="alert" hidden></p>
           <div class="photo-actions">
             <button type="button" class="primary" id="free-play-photo-take">Photograph face</button>
@@ -5983,10 +5984,19 @@
         const paused = recording ? freePlayState.paused?.cause || null : null;
         el('free-play-photo-start').hidden = !recording || Boolean(paused);
         el('free-play-photo').hidden = paused !== 'photo';
+        const target = freePlayState?.paused?.photo_target;
+        el('free-play-photo-target').textContent = !target
+          ? 'Photo target unavailable. Skip and pause again.'
+          : !target.session_uuid
+            ? 'Unlinked photo: no active session identity.'
+            : target.shot_number == null
+              ? `Unlinked photo: before the first raw capture. Run ${target.run_id}; session ${target.session_uuid}.`
+              : `Raw capture ${target.shot_number}. Run ${target.run_id}; session ${target.session_uuid}. This is not the accepted shot count. If this swing made no new capture, Skip and keep a separate trial photo.`;
         el('free-play-resume').hidden = paused !== 'aim';
         for (const id of ['free-play-photo-start', 'free-play-photo-take', 'free-play-photo-skip', 'free-play-resume']) {
           el(id).disabled = freePlayPhotoPending;
         }
+        el('free-play-photo-take').disabled = freePlayPhotoPending || !target;
         if (paused === 'photo' && !freePlayPhotoTimer) {
           refreshFreePlayView();
           freePlayPhotoTimer = setInterval(refreshFreePlayView, 700);
@@ -6029,15 +6039,18 @@
         await freePlayAct('/api/tester/free-play/pause', { cause: 'photo' });
       });
       async function finishFreePlayPhoto(action) {
-        const result = await freePlayAct('/api/tester/free-play/photo', { action });
+        const result = await freePlayAct('/api/tester/free-play/photo', {
+          action,
+          ...(action === 'capture' ? { photo_target: freePlayState?.paused?.photo_target } : {}),
+        });
         if (!result) return;
         const shot = result.photo?.shot_number;
         freePlayPhotoNote(
           action === 'skip'
             ? 'No photo this time.'
             : shot
-              ? `Photo saved for shot ${shot}.`
-              : 'Photo saved (before the first shot).'
+              ? `Photo saved for raw capture ${shot}.`
+              : 'Unlinked photo saved.'
         );
         // opened from the scoreboard on the unit's own screen: go back to it
         if (location.hash === '#free-play-photo' && !window.opener && kioskViewUrl()) {

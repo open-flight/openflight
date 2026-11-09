@@ -1219,6 +1219,17 @@ def _latest_shot_number() -> int | None:
         return server._shot_sequence_number or None
 
 
+def _photo_target() -> dict:
+    session = server.get_session_logger()
+    session_uuid = session.active_session_uuid if session is not None else None
+    return {
+        "tester_id": free_play_config.get("tester_id"),
+        "run_id": free_play_config.get("run_id"),
+        "session_uuid": session_uuid,
+        "shot_number": _latest_shot_number() if session_uuid else None,
+    }
+
+
 def _pause_state() -> dict | None:
     return dict(free_play_pause) if free_play_pause else None
 
@@ -1263,9 +1274,15 @@ def pause_free_play(cause: str) -> dict:
             if free_play_pause["cause"] == cause:
                 return _pause_state()
             raise RuntimeError(f"free play is paused: {PAUSE_CAUSES[free_play_pause['cause']]}")
+        if free_play_config.get("native_sync_enabled"):
+            from openflight.camera.native_fusion import prepare_native_pause  # noqa: PLC0415
+
+            prepare_native_pause()
         runtime = server.camera_capture_runtime
         controls = runtime.hold_still_controls(*_view_controls(runtime)) if runtime else None
         free_play_pause.update(cause=cause, since=time.time(), controls=controls)
+        if cause == "photo":
+            free_play_pause["photo_target"] = _photo_target()
         _log_event(
             "free_play_paused",
             {"cause": cause, "controls": controls, "after_shot": _latest_shot_number()},
@@ -1281,6 +1298,10 @@ def resume_free_play() -> None:
             return
         runtime = server.camera_capture_runtime
         restored = runtime.release_still_controls() if runtime is not None else None
+        if free_play_config.get("native_sync_enabled"):
+            from openflight.camera.native_fusion import resume_native_pause  # noqa: PLC0415
+
+            resume_native_pause()
         cause = free_play_pause["cause"]
         free_play_pause.clear()
         _log_event("free_play_resumed", {"cause": cause, "controls": restored})
@@ -1305,8 +1326,8 @@ def _paused_frame(runtime):
     raise RuntimeError("the camera did not deliver a picture")
 
 
-def take_face_photo() -> dict:
-    """Save the face against the latest shot, then resume free play."""
+def take_face_photo(expected_target) -> dict:
+    """Save the face against the pinned capture, then resume free play."""
     from openflight.camera.study_ladder import write_pgm  # noqa: PLC0415
 
     with _pause_lock:
@@ -1315,18 +1336,29 @@ def take_face_photo() -> dict:
         runtime, session = server.camera_capture_runtime, server.get_session_logger()
         if runtime is None or session is None:
             raise RuntimeError("the camera or the session log is not running")
+        target = free_play_pause.get("photo_target")
+        if target is None or expected_target != target or _photo_target() != target:
+            raise RuntimeError("photo target changed; skip this photo and pause again")
         frame = _paused_frame(runtime)
-        shot = _latest_shot_number()
+        if _photo_target() != target:
+            raise RuntimeError("photo target changed; skip this photo and pause again")
+        shot = target["shot_number"]
         run_dir = Path(session.log_dir).expanduser()
         folder = run_dir / FACE_PHOTO_DIR
         folder.mkdir(parents=True, exist_ok=True)
-        stem = f"shot-{shot:04d}" if shot else "before-first-shot"
+        stem = (
+            f"shot-{shot:04d}"
+            if shot
+            else "before-first-shot"
+            if target["session_uuid"]
+            else "unlinked-photo"
+        )
         path, copy = folder / f"{stem}.pgm", 2
         while path.exists():
             path, copy = folder / f"{stem}-{copy}.pgm", copy + 1
         write_pgm(path, frame.image)
         record = {
-            "shot_number": shot,
+            **target,
             "path": path.relative_to(run_dir).as_posix(),
             "exposure_us": frame.exposure_us,
             "gain": frame.analogue_gain,
@@ -1429,7 +1461,7 @@ def free_play_photo_route():
             return {"photo": None}
         if body.get("action") != "capture":
             raise ValueError("photo action must be capture or skip")
-        return {"photo": take_face_photo()}
+        return {"photo": take_face_photo(body.get("photo_target"))}
 
     return _answer(act)
 

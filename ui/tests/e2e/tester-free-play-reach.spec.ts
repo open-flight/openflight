@@ -85,6 +85,72 @@ async function mockFreePlayCamera(page: Page) {
   return views;
 }
 
+for (const viewport of [
+  { width: 1024, height: 600 },
+  { width: 800, height: 480 },
+  { width: 800, height: 400 },
+]) {
+  test(`pinned photo identity remains visible after refusal at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await useTester(page);
+    const target = {
+      tester_id: DEFAULT_TESTER,
+      run_id: 'run-20261109-123456',
+      session_uuid: '12345678-1234-1234-1234-123456789012',
+      shot_number: 7,
+    };
+    const paused = { cause: 'photo', photo_target: target };
+    const world: { freePlay: object } = { freePlay: { ...RECORDING, paused } };
+    await mockSetupDone(page, world);
+    await mockFreePlayCamera(page);
+    let submitted: unknown;
+    await page.route('**/api/tester/free-play/photo', async (route) => {
+      if (route.request().postDataJSON().action === 'skip') {
+        world.freePlay = RECORDING;
+        await fulfillJson(route, { photo: null, paused: null });
+        return;
+      }
+      submitted = route.request().postDataJSON().photo_target;
+      await fulfillJson(route, { error: 'photo target changed; skip this photo and pause again', paused }, 409);
+    });
+    await page.goto('/tester.html');
+    const identity = page.locator('#free-play-photo-target');
+    await expect(identity).toContainText('Raw capture 7');
+    await expect(identity).toContainText(`Run ${target.run_id}; session ${target.session_uuid}`);
+    await expect(identity).toContainText('not the accepted shot count');
+    const take = page.locator('#free-play-photo-take');
+    await take.scrollIntoViewIfNeeded();
+    await expect(identity).toBeInViewport({ ratio: 1 });
+    await expect(take).toBeInViewport({ ratio: 1 });
+    await take.tap();
+    await expect(page.locator('#free-play-photo-error')).toContainText('photo target changed');
+    await expect(identity).toHaveText(/Raw capture 7/);
+    await expect(page.locator('#free-play-photo')).toBeVisible();
+    expect(submitted).toEqual(target);
+    expect(await identity.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`photo-target-${viewport.width}x${viewport.height}.png`) });
+    const skip = page.locator('#free-play-photo-skip');
+    await skip.scrollIntoViewIfNeeded();
+    await skip.tap();
+    await expect(page.locator('#free-play-photo')).toBeHidden();
+  });
+}
+
+test('before-first and unknown session photo targets explicitly stay unlinked', async ({ page }) => {
+  await useTester(page);
+  const target = { tester_id: DEFAULT_TESTER, run_id: 'run-1', session_uuid: 'raw-session', shot_number: null };
+  const world = { freePlay: { ...RECORDING, paused: { cause: 'photo', photo_target: target } } };
+  await mockSetupDone(page, world);
+  await mockFreePlayCamera(page);
+  await page.goto('/tester.html');
+  await expect(page.locator('#free-play-photo-target')).toContainText('Unlinked photo: before the first raw capture.');
+  world.freePlay.paused.photo_target.session_uuid = '';
+  await page.reload();
+  await expect(page.locator('#free-play-photo-target')).toHaveText('Unlinked photo: no active session identity.');
+});
+
 test.describe('free play on the tester page', () => {
   test.use({ viewport: { width: 1024, height: 600 }, hasTouch: true });
 
@@ -96,10 +162,12 @@ test.describe('free play on the tester page', () => {
     await mockSetupDone(page, world);
     const views = await mockFreePlayCamera(page);
     const posts: [string, object][] = [];
+    const photoTarget = { tester_id: DEFAULT_TESTER, run_id: 'run-1', session_uuid: 'raw-session', shot_number: 7 };
     await page.route('**/api/tester/free-play/pause', async (route) => {
       posts.push(['pause', route.request().postDataJSON()]);
-      world.freePlay = { ...RECORDING, paused: { cause: 'photo' } };
-      await fulfillJson(route, { pause: { cause: 'photo' }, paused: { cause: 'photo' } });
+      const paused = { cause: 'photo', photo_target: photoTarget };
+      world.freePlay = { ...RECORDING, paused };
+      await fulfillJson(route, { pause: paused, paused });
     });
     await page.route('**/api/tester/free-play/photo', async (route) => {
       posts.push(['photo', route.request().postDataJSON()]);
@@ -116,6 +184,8 @@ test.describe('free play on the tester page', () => {
     const panel = page.locator('#free-play-photo');
     await expect(panel).toBeVisible();
     await expect(page.locator('#free-play-photo-box')).toBeVisible();
+    await expect(page.locator('#free-play-photo-target')).toContainText('Raw capture 7');
+    await expect(page.locator('#free-play-photo-target')).toContainText('raw-session');
     await expect(page.locator('#free-play-status')).toHaveText(
       'Free play is paused: taking a face photo. Shots are not counted.'
     );
@@ -125,12 +195,12 @@ test.describe('free play on the tester page', () => {
     await page.screenshot({ path: test.info().outputPath('free-play-face-photo.png') });
 
     await page.locator('#free-play-photo-take').tap();
-    await expect(page.locator('#free-play-photo-note')).toHaveText('Photo saved for shot 7.');
+    await expect(page.locator('#free-play-photo-note')).toHaveText('Photo saved for raw capture 7.');
     await expect(panel).toBeHidden();
     await expect(start).toBeVisible();
     expect(posts).toEqual([
       ['pause', { tester_id: DEFAULT_TESTER, cause: 'photo' }],
-      ['photo', { tester_id: DEFAULT_TESTER, action: 'capture' }],
+      ['photo', { tester_id: DEFAULT_TESTER, action: 'capture', photo_target: photoTarget }],
     ]);
   });
 
