@@ -49,6 +49,7 @@ import tempfile
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -586,6 +587,15 @@ class Dispatcher:
         self._active_id = None
         self._spool = None
         self._stopped = False
+        self._publishing = 0
+
+    @contextmanager
+    def checkpoint_guard(self):
+        """Exclude admission and require every retained result callback to finish."""
+        with self._lock:
+            if self._open or self._active_id is not None or self._waiting or self._publishing:
+                raise RuntimeError("Impact analysis is still writing evidence")
+            yield
 
     def _ensure_runner(self):
         if self._runner is None:
@@ -690,8 +700,19 @@ class Dispatcher:
             job = self._open.pop(job_id, None)
             if self._active_id == job_id:
                 self._active_id = None
+            if job is not None:
+                self._publishing += 1
         if job is None:
             return
+        try:
+            self._publish_finished(job, reading)
+        finally:
+            with self._lock:
+                self._publishing -= 1
+        if dispatch:
+            self._dispatch_next()
+
+    def _publish_finished(self, job, reading):
         if job.body_path is not None:
             try:
                 job.body_path.unlink(missing_ok=True)
@@ -710,8 +731,6 @@ class Dispatcher:
             self._log(job.session_uuid, {"shot_number": job.shot.shot_number, **reading})
         except Exception as error:  # pylint: disable=broad-exception-caught
             logger.warning("[IMPACT] shot #%s reading not shown: %s", job.shot.shot_number, error)
-        if dispatch:
-            self._dispatch_next()
 
     def stop(self) -> None:
         """Stop the worker (kiosk shutdown)."""

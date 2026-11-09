@@ -9,6 +9,7 @@ import json
 import logging
 import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -314,6 +315,23 @@ class SessionLogger:
 
         print(f"[SESSION] Ended. Total shots: {self._stats['shots_detected']}")
         print(f"[SESSION] Logs saved to: {self._session_path}")
+
+    @contextmanager
+    def frozen_evidence(self):
+        """Flush and exclude both JSONL and raw logging without closing the owner."""
+        handlers = sorted(set(self._raw_logger.handlers + self._radar_logger.handlers), key=id)
+        with self._write_lock:
+            for handler in handlers:
+                handler.acquire()
+            try:
+                if self._session_file:
+                    self._session_file.flush()
+                for handler in handlers:
+                    handler.flush()
+                yield
+            finally:
+                for handler in reversed(handlers):
+                    handler.release()
 
     def _write_entry(self, entry_type: str, data: Dict[str, Any]):
         """Write a log entry to the session file.
