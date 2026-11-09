@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { DEFAULT_TESTER, fulfillJson, mockSetupDone, useTester } from './testerHelpers';
+import { DEFAULT_TESTER, fulfillJson, mockSetupDone, useTester as selectTester } from './testerHelpers';
+
+test.use({ hasTouch: true });
 
 type State = Record<string, unknown>;
 
@@ -18,7 +20,7 @@ const idle = (): State => ({
 });
 
 async function prepare(page: Page, state: { current: State }, posts: State[], refuse = false) {
-  await useTester(page);
+  await selectTester(page);
   await mockSetupDone(page, { freePlay: { enabled: false } });
   await page.route('**/api/tester/enclosure-startup**', async (route) => {
     if (route.request().method() === 'GET') return fulfillJson(route, state.current);
