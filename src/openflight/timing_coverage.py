@@ -104,6 +104,7 @@ def _selection(processing):
             "contact_sigma_ms",
             "path_window_frames",
             "range_query_diagnostics",
+            "attack_contact_selection",
             "attack_angle_read_before_contact_ms",
         )
     }

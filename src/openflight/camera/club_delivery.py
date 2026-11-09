@@ -294,6 +294,7 @@ class ChainedDelivery:
     # "bound_deg": [lo, hi], "note"} when its value lies outside the physical bound
     plausibility: dict = field(default_factory=dict)
     range_query_diagnostics: dict = field(default_factory=dict)
+    attack_contact_selection: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -1408,8 +1409,17 @@ def _estimate_chained_delivery(
             common["head_positions"],
             contact_t_s=contact_camera_s,
             last_rest_t_s=float(camera_s[impact_idx]),
+            contact_sigma_ms=contact.sigma_ms,
+            next_frame_t_s=float(camera_s[impact_idx + 1])
+            if impact_idx + 1 < len(camera_s)
+            else None,
             surface_up_m=float(geometry.ball_position_lfu[2]) - GOLF_BALL_DIAMETER_M / 2.0,
         )
+        common["attack_contact_selection"] = {
+            **tangent.selection,
+            "clock": timestamp_source,
+            "contact_source": common["contact_source"],
+        }
         if tangent.datum_note is not None:
             notes.append(tangent.datum_note)
         # This tangent describes the tracked point; it does not establish sole contact.
@@ -1439,6 +1449,23 @@ def _estimate_chained_delivery(
         timing_plausible=timing_plausible,
         speed_ratio_tests_depth=not depth_assumed(range_evidence_status),
     )
+    selection = common.get("attack_contact_selection")
+    if (
+        result.attack_angle_deg is not None
+        and selection is not None
+        and selection["status"] != "conditional_stable"
+    ):
+        notes.append(selection["reason"])
+        result = replace(
+            result,
+            attack_confidence_tier="low"
+            if result.attack_confidence_tier in ("high", "medium")
+            else result.attack_confidence_tier,
+            confidence_tier="experimental"
+            if result.confidence_tier == "high"
+            else result.confidence_tier,
+            status="approach_mixed" if result.status == "approach_high" else result.status,
+        )
     common["notes"] = (*notes, *result.notes)
     preferred = _preferred_path_offsets(pair_estimates)
     if preferred is not None and result.club_path_deg is not None:
@@ -1517,6 +1544,7 @@ class ContactTangent:
     sigma_deg: float | None = None
     read_t_s: float | None = None
     contact_t_s: float | None = None
+    selection: dict | None = None
 
     @property
     def read_before_contact_ms(self) -> float | None:
@@ -1550,6 +1578,97 @@ def slope_with_sigma(
     return _velocity_angles(velocity)[1], math.degrees(sigma)
 
 
+def _contact_selection(
+    pre, *, contact_t_s, last_rest_t_s, next_frame_t_s, contact_sigma_ms, tangent_used
+):
+    """Evaluate existing predicates over a declared model interval with a fixed upper frame."""
+
+    def selected(contact):
+        return [float(p.t_s) for p in pre if p.t_s >= contact - CONTACT_TANGENT_WINDOW_S - 1e-9]
+
+    nominal = selected(contact_t_s)
+    result = {
+        "status": "unknown",
+        "reason": "contact selection uncertainty is unknown; no usable declared contact sigma",
+        "meaning": "membership sensitivity within supplied model contact +/-1 sigma; not a physical timing bound or accuracy qualification",
+        "window_s": CONTACT_TANGENT_WINDOW_S,
+        "comparison_tolerance_s": 1e-9,
+        "nominal_selected_timestamps_s": nominal,
+        "nominal_attack_route": "tangent" if tangent_used else "chord",
+        "contact_sigma_ms": None,
+        "contact_interval_s": None,
+        "endpoint_selected_timestamps_s": None,
+        "lower_window_membership_changed": None,
+        "tangent_chord_support_switch": None,
+        "support_switch_meaning": "count crosses existing 3-distinct-time eligibility; alternate fits are not recomputed or claimed finite",
+        "physical_timing_qualified": False,
+        "frame_bracket": {"status": "unavailable"},
+        "positional_sigma_excludes_contact_selection_uncertainty": True,
+    }
+    sigma = contact_sigma_ms
+    if (
+        isinstance(sigma, (bool, np.bool_))
+        or not isinstance(sigma, (int, float, np.number))
+        or not math.isfinite(float(sigma))
+        or sigma < 0
+    ):
+        return result
+    if not all(
+        value is not None and math.isfinite(float(value)) for value in (contact_t_s, last_rest_t_s)
+    ):
+        result["reason"] = (
+            "contact selection uncertainty is unknown; contact/frame time is unavailable"
+        )
+        return result
+    lo, hi = float(contact_t_s) - float(sigma) / 1000, float(contact_t_s) + float(sigma) / 1000
+    lower, upper = selected(lo), selected(hi)
+    counts = [len(set(times)) for times in (lower, nominal, upper)]
+    changed = lower != upper
+    switch = min(counts) < CONTACT_TANGENT_MIN_FRAMES <= max(counts)
+    result.update(
+        contact_sigma_ms=float(sigma),
+        contact_interval_s=[lo, hi],
+        endpoint_selected_timestamps_s={"lower_contact": lower, "upper_contact": upper},
+        distinct_timestamp_counts={
+            "lower_contact": counts[0],
+            "nominal": counts[1],
+            "upper_contact": counts[2],
+        },
+        lower_window_membership_changed=changed,
+        tangent_chord_support_switch=switch,
+        lower_window_breakpoints_s=[float(p.t_s) + CONTACT_TANGENT_WINDOW_S + 1e-9 for p in pre],
+        breakpoint_meaning="point remains selected while point_t >= contact_t - window_s - comparison_tolerance_s; endpoint predicate evaluations are authoritative",
+    )
+    if (
+        next_frame_t_s is None
+        or not math.isfinite(float(next_frame_t_s))
+        or next_frame_t_s <= last_rest_t_s
+    ):
+        result["reason"] = (
+            "contact selection uncertainty is unknown; contact frame bracket is unavailable"
+        )
+        return result
+    outside = lo < last_rest_t_s or hi > next_frame_t_s
+    result["frame_bracket"] = {
+        "status": "available",
+        "last_rest_t_s": float(last_rest_t_s),
+        "next_frame_t_s": float(next_frame_t_s),
+        "last_rest_boundary_reached": lo <= last_rest_t_s <= hi,
+        "next_frame_boundary_reached": lo <= next_frame_t_s <= hi,
+        "interval_outside_fixed_bracket": outside,
+        "upper_selection_cutoff_shifted": False,
+        "meaning": "fixed supplied contact-frame bracket; next frame is not necessarily an observed moving-ball witness",
+    }
+    affects = outside or (changed and (tangent_used or max(counts) >= CONTACT_TANGENT_MIN_FRAMES))
+    result["status"] = "sensitive" if affects else "conditional_stable"
+    result["reason"] = (
+        "contact selection uncertainty: the supplied model +/-1 sigma interval changes attack support or reaches beyond its fixed frame bracket; positional ranges exclude this selection uncertainty"
+        if affects
+        else None
+    )
+    return result
+
+
 def contact_tangent(
     head_positions,
     *,
@@ -1557,6 +1676,8 @@ def contact_tangent(
     last_rest_t_s: float,
     surface_up_m: float | None = None,
     position_sigma_m: float = HEAD_POSITION_SIGMA_M,
+    contact_sigma_ms: float | None = None,
+    next_frame_t_s: float | None = None,
 ) -> ContactTangent:
     """Fit the last pre-contact tracked positions and read their tangent within support.
 
@@ -1571,19 +1692,36 @@ def contact_tangent(
         datum_note = SOLE_DATUM_REASON + "; the surface does not select tracked positions"
     window = [p for p in free if p.t_s >= end_t - CONTACT_TANGENT_WINDOW_S - 1e-9]
     count = len({p.t_s for p in window})
+
+    def selection(tangent_used):
+        return _contact_selection(
+            pre,
+            contact_t_s=contact_t_s,
+            last_rest_t_s=last_rest_t_s,
+            next_frame_t_s=next_frame_t_s,
+            contact_sigma_ms=contact_sigma_ms,
+            tangent_used=tangent_used,
+        )
+
     if count < CONTACT_TANGENT_MIN_FRAMES:
         reason = (
             f"fewer than {CONTACT_TANGENT_MIN_FRAMES} pre-contact tracked frames in the last "
             f"{CONTACT_TANGENT_WINDOW_S * 1e3:.0f} ms before contact ({count})"
         )
-        return ContactTangent(None, count, reason, datum_note=datum_note)
+        return ContactTangent(
+            None, count, reason, datum_note=datum_note, selection=selection(False)
+        )
     times = np.asarray([p.t_s for p in window], dtype=float)
     xyz = np.asarray([[p.lateral_m, p.up_m, p.forward_m] for p in window], dtype=float)
     read_t = float(times.max())
     read = slope_with_sigma(times, xyz, at_s=read_t, degree=2, position_sigma_m=position_sigma_m)
     if read is None:
         return ContactTangent(
-            None, count, "the tracked-position fit is not finite", datum_note=datum_note
+            None,
+            count,
+            "the tracked-position fit is not finite",
+            datum_note=datum_note,
+            selection=selection(False),
         )
     return ContactTangent(
         read[0],
@@ -1592,6 +1730,7 @@ def contact_tangent(
         sigma_deg=read[1],
         read_t_s=read_t,
         contact_t_s=float(contact_t_s),
+        selection=selection(True),
     )
 
 

@@ -1351,6 +1351,24 @@ def club_delivery_payload(delivery: Any, *, club: Any, handedness: Optional[str]
                 + (f" ({flag})" if flag else "")
             )
 
+    selection = chained.get("attack_contact_selection")
+    if isinstance(selection, dict) and selection.get("status") != "conditional_stable":
+        reason = selection.get("reason") or "contact selection uncertainty is unknown"
+        for name, sources in (
+            ("attack_angle_deg", (CHAINED_IWR_SOURCE, CHAINED_OPS_SOURCE)),
+            ("low_point_distance_mm", (LOW_POINT_ATTACK_SOURCE,)),
+        ):
+            entry = metrics[name]
+            if entry["value"] is not None and entry.get("source") in sources:
+                metrics[name] = {
+                    **entry,
+                    "status": EXPERIMENTAL
+                    if LABEL_RANK[entry["status"]] > LABEL_RANK[EXPERIMENTAL]
+                    else entry["status"],
+                    "reason": "; ".join(text for text in (entry.get("reason"), reason) if text),
+                    "contact_selection": selection,
+                }
+
     if "attack_angle_deg" in plausibility:
         # the low point is read from that attack angle and that track: it inherits the flag
         for name in ("low_point_distance_mm", "low_point_height_mm"):

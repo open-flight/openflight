@@ -123,7 +123,10 @@ def test_oct27_shot1_reports_a_labelled_low_point_distance_and_a_height_status()
     ]
     distance, height = metrics["low_point_distance_mm"], metrics["low_point_height_mm"]
     assert distance["value"] is not None
-    assert distance["status"] == "estimated"
+    assert distance["status"] == "experimental"
+    assert distance["source"] == club_arc.LOW_POINT_ATTACK_SOURCE
+    assert "contact selection uncertainty is unknown" in distance["reason"]
+    assert distance["contact_selection"]["status"] == "unknown"
     assert "arc radius assumed 1.0-1.6 m" in distance["note"]
     assert distance["range"][0] < distance["value"] < distance["range"][1]
     assert height["status"] in ("measured", "estimated", "not_measured")
