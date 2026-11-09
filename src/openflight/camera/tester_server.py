@@ -2800,6 +2800,7 @@ def action_commands(
     handed: str = "RH",
     tester_control_port: int | None = None,
     kiosk_window: str = "own",
+    camera_calibration_dir: Path | None = None,
 ) -> tuple[list[list[str]], Path]:
     """Build an allowlisted command sequence and its log path.
 
@@ -3012,6 +3013,9 @@ def action_commands(
                     str(camera_placement),
                 ]
             )
+        elif camera_calibration_dir is not None:
+            _calibration_paths(params.arm, rig_geometry, None, None, camera_calibration_dir)
+            commands[0].extend(["--camera-calibration-dir", str(camera_calibration_dir)])
     return commands, root / "logs" / f"{action}.log"
 
 
@@ -3670,6 +3674,31 @@ UNCALIBRATED_ANGULAR_UNCERTAINTY_DEG = camera_tilt.UNCALIBRATED_ANGULAR_UNCERTAI
 CALIBRATED_ANGULAR_UNCERTAINTY_DEG = camera_tilt.CALIBRATED_ANGULAR_UNCERTAINTY_DEG
 
 
+def _calibration_paths(
+    arm: Arm,
+    rig_geometry: Path,
+    optical: Path | None,
+    placement: Path | None,
+    directory: Path | None = None,
+) -> tuple[Path | None, Path | None]:
+    """Select a checked mode pair; a configured set never falls back to nominal."""
+    if (optical is None) != (placement is None):
+        raise ValueError("calibrated camera fusion requires both calibration and placement")
+    if optical is not None or directory is None:
+        return optical, placement
+    from openflight.camera.calibrated_projection import load_calibration_dir  # noqa: PLC0415
+    from openflight.rig_geometry import RigGeometry  # noqa: PLC0415
+
+    rig = RigGeometry.from_json(rig_geometry)
+    calibrations = load_calibration_dir(
+        directory, rig_params_sha256=rig.snapshot()["sha256"], iwr_offset_mm=rig.iwr_offset_mm
+    )
+    pair = calibrations.pair_for(arm.width, arm.height)
+    if pair is None:
+        raise ValueError(calibrations.fallback_reason(arm.width, arm.height))
+    return Path(pair.optical_path), Path(pair.placement_path)
+
+
 def _reference_ball_camera(
     arm: Arm,
     rig_geometry: Path,
@@ -3678,6 +3707,7 @@ def _reference_ball_camera(
     camera_placement: Path | None,
     camera_tilt_calibration: Mapping | None = None,
     lens=None,
+    calibration_dir: Path | None = None,
 ) -> BallPlaneCamera:
     """Build the active saved-image camera model without claiming qualification.
 
@@ -3696,6 +3726,9 @@ def _reference_ball_camera(
         # a movable strip whose offset the models do not apply (wiring audit C12)
         raise ValueError("320x200 is refused for measurement: its strip offset is not modelled")
 
+    optical_calibration, camera_placement = _calibration_paths(
+        arm, rig_geometry, optical_calibration, camera_placement, calibration_dir
+    )
     if optical_calibration is not None and camera_placement is not None:
         from openflight.camera.calibrated_projection import (  # noqa: PLC0415
             build_calibrated_camera_model,
@@ -8757,6 +8790,7 @@ def create_app(
     camera_tilt_path: Path | None = None,
     lens_settings_path: Path | None = None,
     optical_calibration_dir: Path | None = None,
+    camera_calibration_dir: Path | None = None,
     lens_catalogue_path: Path | None = None,
     placement_box_config: Path | None = None,
     sensor_limits_path: Path | None = None,
@@ -8840,6 +8874,7 @@ def create_app(
 
     lens_catalogue = lens_profiles.load_catalogue(lens_catalogue_path)
     lens_store = lens_settings.LensSettingsStore(lens_settings_path, lens_catalogue)
+    calibration_sources = [optical_calibration or camera_calibration_dir or optical_calibration_dir]
     box_config = placement_box.load_config(placement_box_config)
 
     def current_lens() -> lens_profiles.ActiveLens | None:
@@ -8854,7 +8889,7 @@ def create_app(
             rig,
             lens_catalogue,
             lens_store.selected(),
-            [optical_calibration_dir, optical_calibration],
+            calibration_sources,
         )
 
     def tilt_path() -> Path | None:
@@ -8868,14 +8903,20 @@ def create_app(
         lens_id = lens_store.selected()
         return {"lens_id": lens_id, "box_id": placement_box.box_id(box_config, lens_id)}
 
+    def calibration_for(arm: Arm):
+        return _calibration_paths(
+            arm, rig_geometry, optical_calibration, camera_placement, camera_calibration_dir
+        )
+
     def camera_for(arm: Arm, reading: Mapping) -> BallPlaneCamera:
         """The camera model every setup step uses: this tilt, the unit's tilt, the lens."""
+        optical, placement = calibration_for(arm)
         return _reference_ball_camera(
             arm,
             rig_geometry,
             reading,
-            optical_calibration,
-            camera_placement,
+            optical,
+            placement,
             unit_camera_tilt(),
             current_lens(),
         )
@@ -11021,12 +11062,13 @@ def create_app(
         black_floor = read_arm_state(sessions_root, tester_id, arm_id).get("black_floor_dn")
         tilt_snapshot = steady_baseline()
         model = camera_for(params.arm, tilt_snapshot)
+        optical, placement = calibration_for(params.arm)
         camera_input_identity = _guided_camera_input_identity(
             params.arm,
             model,
             rig_geometry=rig_geometry,
-            optical_calibration=optical_calibration,
-            camera_placement=camera_placement,
+            optical_calibration=optical,
+            camera_placement=placement,
             orientation=tilt_snapshot,
         )
         search_path = store.epoch_dir(state.epoch_id) / f"camera-{capture_id}-exposure-search.json"
@@ -11356,13 +11398,14 @@ def create_app(
                     retry_phase=f"needs_camera_{arm_id}",
                 )
             model = analyzer.camera
+            optical, placement = calibration_for(ARMS[arm_id])
             candidate = _guided_camera_candidate(
                 result,
                 epoch_id=state.epoch_id,
                 arm=ARMS[arm_id],
                 rig_geometry=rig_geometry,
-                optical_calibration=optical_calibration,
-                camera_placement=camera_placement,
+                optical_calibration=optical,
+                camera_placement=placement,
                 camera_model=model,
                 capture_controls={
                     "capture_id": capture_id,
@@ -11829,7 +11872,7 @@ def create_app(
             "tester_id": tester_id,
             "lens_id": lens_store.selected(),
             "lenses": lens_settings.lens_listing(
-                rig, lens_catalogue, lens_store, [optical_calibration_dir, optical_calibration]
+                rig, lens_catalogue, lens_store, calibration_sources
             ),
             "allowed_ladder_us": {
                 arm_id: list(values) for arm_id, values in lens_catalogue.allowed_ladder_us.items()
@@ -12168,6 +12211,7 @@ def create_app(
                 handed=read_handedness(tester_root(sessions_root, params.tester_id))["handed"],
                 tester_control_port=tester_control_port,
                 kiosk_window=kiosk_window,
+                camera_calibration_dir=camera_calibration_dir,
             )
             run_id = None
             native_control = None
@@ -12436,11 +12480,12 @@ def create_app(
                     "focal_size_px": camera.focal_size_px,
                 },
             }
+            optical, placement = calibration_for(arm)
             identity = {
                 "epoch_id": flow.epoch_id if flow else None,
                 "rig_geometry": _json_identity(rig_geometry),
-                "optical_calibration": _json_identity(optical_calibration),
-                "camera_placement": _json_identity(camera_placement),
+                "optical_calibration": _json_identity(optical),
+                "camera_placement": _json_identity(placement),
                 "mode": mode,
                 "mode_sha256": hashlib.sha256(
                     json.dumps(mode, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -12723,6 +12768,7 @@ def create_app(
                 handed_to_swings=handed,
                 iwr_calibration=iwr_calibration,
                 tester_control_port=tester_control_port,
+                camera_calibration_dir=camera_calibration_dir,
             )
             run = Path(commands[0][commands[0].index("--log-dir") + 1])
             with session_bundle.snapshot_lock(
@@ -13186,6 +13232,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--rig-geometry", type=Path, default=DEFAULT_RIG_GEOMETRY)
     parser.add_argument("--camera-optical-calibration", type=Path, default=None)
     parser.add_argument("--camera-placement", type=Path, default=None)
+    parser.add_argument(
+        "--camera-calibration-dir",
+        type=Path,
+        default=None,
+        help="Matched per-mode optical/placement pairs; explicit camera pair overrides this set",
+    )
     parser.add_argument("--iwr-static-config", type=Path, default=DEFAULT_IWR_STATIC_CONFIG)
     parser.add_argument(
         "--camera-tilt-calibration",
@@ -13369,6 +13421,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             lens_settings_path=args.lens_settings,
             sensor_limits_path=swing_exposure.DEFAULT_SENSOR_LIMITS_PATH,
             optical_calibration_dir=args.optical_calibration_dir,
+            camera_calibration_dir=args.camera_calibration_dir,
             iwr_firmware=args.iwr_firmware,
             iwr_calibration=args.iwr_calibration,
             iwr_static_port=args.iwr_static_port,
