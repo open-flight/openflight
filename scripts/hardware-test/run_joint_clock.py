@@ -10,19 +10,23 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-BUILD = "c2dd981eb48225a75e431a7930f3ded38068e8720cc0007ef4dd163fe4514ce1"
-IMAGE_SHA = "12b15e27b138ad4ba62e17dfbf5cd75deb2151809274fe51f2c47d2b3da6e192"
-MANIFEST_SHA = "1814a600bec8cc6a8e65957ff498c0cc6689412e954840bcbe770c905b7faeb8"
+from openflight.camera.clock_package_identity import (
+    LEGACY_IDLE_MANIFEST,
+    PACKAGE_IDENTITIES,
+    reviewed_package_identity,
+)
+
+MANIFEST_SHA = LEGACY_IDLE_MANIFEST
+BUILD = reviewed_package_identity(MANIFEST_SHA).build
+IMAGE_SHA = reviewed_package_identity(MANIFEST_SHA).ram_sha256
 REVIEWED_PACKAGES = {
-    MANIFEST_SHA: (BUILD, IMAGE_SHA),
-    "21f9d6c4d14b44b9d5ea0dbd23a8ba885dd1f49e52bcae04f92b4aab715d2573": (
-        "9378430e391e8da317ce7552c6173159c8416490a5090f659b1da04fc37d0879",
-        "e3b90b8b88a331ae10192660a9e1cc8092db8d0f17959f79c8d394e41163a0ea",
-    ),
+    digest: (identity.build, identity.ram_sha256) for digest, identity in PACKAGE_IDENTITIES.items()
 }
 # The older image's l3dump refuses a ring the self-trigger has already frozen, and the
-# host dumps only after capture stops, so only the freeze-safe image can retain shot dumps.
-SHOT_DUMP_PACKAGES = frozenset({"21f9d6c4d14b44b9d5ea0dbd23a8ba885dd1f49e52bcae04f92b4aab715d2573"})
+# host dumps only after capture stops, so only freeze-safe images can retain shot dumps.
+SHOT_DUMP_PACKAGES = frozenset(
+    digest for digest, identity in PACKAGE_IDENTITIES.items() if identity.shot_dumps
+)
 # Explicit diagnostic selection only; never part of either normal allowlist.
 DIAGNOSTIC_PACKAGES = {
     "78bb8c3fcad35fe2156a9daa3c274370bd4cfacf0c8b6c2f10a8cc05565aa1b5": (
