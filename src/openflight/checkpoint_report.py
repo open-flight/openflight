@@ -27,6 +27,35 @@ def _fresh_detail(result):
     camera = result.get("timing_coverage", {}).get("fresh_full_shot", {}).get("camera", {})
     selected = camera.get("selection", {})
     flight = camera.get("flight_support", {})
+    support = camera.get("pilot_support", {})
+
+    def milliseconds(key):
+        value = support.get(key)
+        return f"{value / 1e6:.3f} ms" if isinstance(value, (int, float)) else "unavailable"
+
+    bracket = (
+        f"bracket {support.get('bracket_frames')}: {milliseconds('bracket_interval_ns')} "
+        f"vs local median {milliseconds('local_interval_median_ns')} "
+        f"over frames {support.get('local_median_frames')}"
+    )
+    comparison = result.get("timing_coverage", {}).get("contact_model_comparison", {})
+    disagreement = comparison.get("full_minus_standalone_ms")
+    models = (
+        f"Own full-shot minus standalone camera contact: {disagreement:.3f} ms; no winner chosen."
+        if isinstance(disagreement, (int, float))
+        else "Two own same-clock contact models: unavailable."
+    )
+    corroboration = result.get("stages", {}).get("full_shot", {}).get("strike_corroboration") or {}
+    search = support.get("search_frame_window") or {}
+    membership = support.get("search_membership") or {}
+    cadence = (
+        ", ".join(
+            f"{name}: {item.get('cadence', {}).get('status', 'unknown')}"
+            for name, item in (selected.get("temporal_support") or {}).items()
+            if isinstance(item, dict)
+        )
+        or "unavailable"
+    )
     contact = selected.get("contact_t_s")
     text = (
         f"Contact {contact:.6f} s" if isinstance(contact, (int, float)) else "Contact unavailable"
@@ -39,6 +68,13 @@ def _fresh_detail(result):
         f"path frames {selected.get('path_window_frames')}. "
         f"Flight support {flight.get('first_frame')}..{flight.get('last_frame')} "
         f"({flight.get('n_points')} points, status {flight.get('status') or 'unavailable'}). "
+        f"{bracket}; model contact from clip start {support.get('contact_from_clip_start_ms')} ms, "
+        f"clip end after model contact {support.get('clip_end_after_contact_ms')} ms. "
+        f"Search last-rest frames {search.get('first_last_rest_frame')}..{search.get('last_last_rest_frame_inclusive')}, "
+        f"selected frame in search {membership.get('selected_last_rest_in_search')}; cadence {cadence}. "
+        f"pre-contact head history {support.get('head_history_before_model_contact_ms')} ms "
+        f"({support.get('precontact_head_positions')} points). "
+        f"Corroboration: {corroboration.get('status', 'unavailable')}. {models} "
         "These are fresh producer coordinates; physical contact/exposure phase remains unqualified."
     )
 
@@ -105,7 +141,7 @@ def generate_checkpoint_report(snapshot_run_root, output_dir):
                     )
                     sections.append(
                         {
-                            "label": f"Shot {number}: fresh support",
+                            "label": f"{result.get('timing_coverage', {}).get('native_journal_join', {}).get('attempt', 'Shot ' + str(number))}: fresh support",
                             "status": status,
                             "detail": _fresh_detail(result),
                         }

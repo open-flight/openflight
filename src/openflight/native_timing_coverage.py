@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from openflight.iwr6843.normal_clock import ExpectedCapture, parse_normal_slot_clock
+from openflight.native_timing_chain import attempt_chain, chain_detail, iwr_chain
 from openflight.ops_sync import analyze_recording
 from openflight.raw_radar_replay import locate_recorded_capture, read_recorded_iwr
 
@@ -116,16 +117,20 @@ def _iwr(reader, result, manual, association):
         if base64.b64decode(held["result_b64"], validate=True) != original:
             raise ValueError("result differs from held bytes")
         decision = _decision_clock(clock, original, record, expected)
+        timing_chain = iwr_chain(decoded, decision["record"], held, result)
     else:
         decision = _state("unavailable", "manual_control_has_no_native_decision")
+        timing_chain = {}
     return _state(
         "available" if decoded["eligible"] else "partial",
         "validated_software_counter_coordinates_only",
         slot_clock=decoded,
         decision_clock=decision,
+        timing_chain=timing_chain,
         transfer_timing=result["iwr_raw"].get("transfer_timing"),
         adc_aperture=None,
         host_time_mapping=None,
+        host_time_mapping_meaning="no physical acquisition mapping; conditional ISR intervals, when witnessed, are in timing_chain",
         physical_timing_qualified=False,
     )
 
@@ -243,6 +248,37 @@ def _ops(reader, association, manual):
     coverage = (
         reader.json("ops-coverage.json") if (reader.folder / "ops-coverage.json").exists() else None
     )
+    serial = (
+        reader.rows("ops-camera/ops-serial.jsonl")
+        if (reader.folder / "ops-camera/ops-serial.jsonl").exists()
+        else []
+    )
+    software_writes = [
+        row
+        for row in serial
+        if row.get("type") == "write"
+        and base64.b64decode(row["bytes_base64"], validate=True) == b"S!\r"
+    ]
+    command = witness.get("software_trigger_command") or {}
+    write_join = _state("unavailable", "own serial write and command-contained timing unavailable")
+    if len(software_writes) == 1 and software_writes[0].get("written_bytes") == 3:
+        serial_write = software_writes[0]
+        marks = [
+            command.get("started_mono_ns"),
+            serial_write.get("before_ns"),
+            serial_write.get("after_ns"),
+            command.get("write_return_mono_ns"),
+            command.get("flush_return_mono_ns"),
+        ]
+        if all(type(value) is int and value >= 0 for value in marks):
+            write_join = _state(
+                "available"
+                if marks == sorted(marks)
+                and command.get("bytes_written") == 3
+                and command.get("error") is None
+                else "refused",
+                "serial write enclosed by own command start/write-return/flush marks",
+            )
     return _state(
         "available" if rate else "partial",
         "sample_relative_support_not_physical_sample_phase",
@@ -251,6 +287,9 @@ def _ops(reader, association, manual):
         gpio=gpio,
         gpio_audit=audit,
         commands=controls,
+        software_trigger_command=witness.get("software_trigger_command"),
+        software_write_verified=write_join["status"] == "available",
+        software_write_timing_join=write_join,
         sample_summary=summary[0],
         selected_sample_support=coverage,
         sample_to_gpio_phase=None,
@@ -346,6 +385,7 @@ def native_attempt_coverage(attempt_folder, *, run_root):
         "status": "reported",
         "acquisition_kind": "manual_forced_snapshot" if manual else "native_detection",
         "identity": association,
+        "timing_chain": attempt_chain(result, components),
         "components": components,
         "input_sha256": reader.digests,
         "useful_precontact_coverage": _state(
@@ -370,6 +410,14 @@ def native_run_coverage(run_root):
         if attempt["status"] == "refused":
             sections.append(
                 {"label": attempt["attempt"], "status": "refused", "detail": attempt["reason"]}
+            )
+        if "timing_chain" in attempt:
+            sections.append(
+                {
+                    "label": f"{attempt['attempt']}: timing chain",
+                    "status": "partial",
+                    "detail": chain_detail(attempt["timing_chain"]),
+                }
             )
         for name, component in attempt.get("components", {}).items():
             sections.append(
@@ -403,7 +451,7 @@ def _component_detail(name, component):
             f"{len(clock['rows'])} retained IWR rows ({clock['pre_count']} pre, "
             f"{clock['post_count']} post); device software counters at {clock['tick_hz']} Hz. "
             f"Slot evidence eligible: {clock['eligible']}; decision clock: "
-            f"{component['decision_clock']['status']}. ADC aperture and host mapping unknown."
+            f"{component['decision_clock']['status']}. ADC aperture unknown; see conditional timing-chain host intervals."
         )
     if name == "ops":
         summary = component["sample_summary"]

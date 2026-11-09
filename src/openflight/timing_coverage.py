@@ -145,6 +145,91 @@ def _range_support(evidence):
     }
 
 
+def _pilot_camera_support(camera):
+    selected = camera["selection"]
+    retained = camera["retained"]
+    if retained["status"] != "available" or selected.get("clock") != camera.get("timestamp_source"):
+        return _unavailable("own_contact_and_frame_clock_unavailable_or_different")
+    stamps = retained["timestamps_ns"]
+    frame, contact = selected.get("impact_frame"), selected.get("contact_t_s")
+    if (
+        type(frame) is not int
+        or not 0 <= frame < len(stamps) - 1
+        or type(contact) not in (int, float)
+        or not isfinite(contact)
+    ):
+        return _unavailable("own_selected_contact_or_bracketing_frames_unavailable")
+    low, high = max(0, frame - 5), min(len(stamps) - 1, frame + 5)
+    intervals = np.diff(np.asarray(stamps[low : high + 1], dtype=np.int64))
+    median = float(np.median(intervals))
+    width = stamps[frame + 1] - stamps[frame]
+    heads = selected["head_position_times"]["values"]
+    pre = [value for value in heads if value < contact]
+    flight = camera["flight_support"]
+    return {
+        "status": "same_declared_frame_clock",
+        "clock": selected["clock"],
+        "selected_last_rest_frame": frame,
+        "retained_frame_count": len(stamps),
+        "bracket_frames": [frame, frame + 1],
+        "bracket_interval_ns": width,
+        "local_interval_median_ns": median,
+        "local_median_frames": [low, high],
+        "bracket_to_local_median_ratio": width / median,
+        "contact_from_clip_start_ms": (contact - stamps[0] / 1e9) * 1000,
+        "clip_end_after_contact_ms": (stamps[-1] / 1e9 - contact) * 1000,
+        "contact_in_fixed_bracket": stamps[frame] / 1e9 <= contact <= stamps[frame + 1] / 1e9,
+        "search_membership": camera.get("selection_support"),
+        "search_frame_window": camera.get("search"),
+        "precontact_head_positions": len(pre),
+        "head_history_before_model_contact_ms": (contact - min(pre)) * 1000 if pre else None,
+        "departure_support": {
+            key: flight.get(key)
+            for key in (
+                "status",
+                "n_points",
+                "first_frame",
+                "last_frame",
+                "timestamp_source",
+                "timing_anchor",
+            )
+        },
+        "frame_cadence": _mapping(selected.get("temporal_support")),
+        "model_contact_only": True,
+        "physical_timing_qualified": False,
+    }
+
+
+def _contact_comparison(fresh, camera_stage):
+    own = _mapping(_mapping(fresh).get("camera"))
+    other = _mapping(_mapping(camera_stage).get("recorded_context"))
+    first, second = _mapping(own.get("selection")), _selection(_mapping(other.get("replay")))
+    if not own.get("capture_npz_sha256") or own["capture_npz_sha256"] != other.get(
+        "capture_npz_sha256"
+    ):
+        return _unavailable("two_own_contact_models_on_same_verified_clip_unavailable")
+    values = [first.get("contact_t_s"), second.get("contact_t_s")]
+    if (
+        not first.get("clock")
+        or first["clock"] != second.get("clock")
+        or any(type(value) not in (int, float) or not isfinite(value) for value in values)
+    ):
+        return _unavailable("two_own_finite_contact_models_on_same_declared_clock_unavailable")
+    return {
+        "status": "reported",
+        "clock": first["clock"],
+        "full_shot_contact_t_s": values[0],
+        "standalone_camera_contact_t_s": values[1],
+        "full_minus_standalone_ms": (values[0] - values[1]) * 1000,
+        "origins": [
+            "fresh_full_shot.camera.selection",
+            "standalone_camera_current_producer_recorded_context",
+        ],
+        "winner": None,
+        "physical_timing_qualified": False,
+    }
+
+
 def fresh_full_shot_coverage(shot, produced, archive):
     """Only actual objects from this full-shot producer invocation enter this subset."""
     selection = _selection(produced.get("camera_fusion_processing"))
@@ -193,6 +278,7 @@ def fresh_full_shot_coverage(shot, produced, archive):
             "physical_timing_qualified": False,
             "meaning": "window membership only; measured_contact may bypass detector",
         }
+    camera["pilot_support"] = _pilot_camera_support(camera)
     return {
         "origin": "fresh_full_shot_producers",
         "status": "available",
@@ -246,6 +332,29 @@ def timing_coverage_report(events, report, camera_archive=None, *, native_run_ro
         from openflight.native_timing_coverage import selected_native_coverage  # noqa: PLC0415
 
         native = selected_native_coverage(events, report, native_run_root)
+        if native.get("status") == "reported" and "timing_chain" in native:
+            camera = _mapping(_mapping(fresh).get("camera"))
+            own_camera = _mapping(_mapping(native.get("components")).get("camera"))
+            fresh_hash, own_hash = (
+                camera.get("capture_npz_sha256"),
+                own_camera.get("archive_sha256"),
+            )
+            if fresh_hash and own_hash:
+                native["timing_chain"]["camera_support"] = (
+                    {
+                        "status": "reported",
+                        "capture_npz_sha256": own_hash,
+                        "pilot_support": deepcopy(camera.get("pilot_support")),
+                        "selection": deepcopy(camera.get("selection")),
+                        "strike_corroboration": deepcopy(full.get("strike_corroboration")),
+                        "physical_timing_qualified": False,
+                    }
+                    if fresh_hash == own_hash
+                    else {
+                        "status": "refused",
+                        "reason": "fresh_camera_digest_differs_from_native_attempt",
+                    }
+                )
     return {
         "schema": "openflight.timing_coverage.v1",
         "status": "reported",
@@ -333,9 +442,10 @@ def timing_coverage_report(events, report, camera_archive=None, *, native_run_ro
             "camera": camera_coverage(camera_archive),
         },
         "fresh_full_shot": fresh,
+        "contact_model_comparison": _contact_comparison(fresh, _mapping(stages.get("camera"))),
         "native_journal_join": native,
         "limitations": [
-            "no new mapping or physical sensor timing qualification",
+            "software counter mappings are conditional; physical sensor phases remain unqualified",
             "replay performance is workstation processing, not acquired-host latency",
             "identity/digests have only the existing loaders' verification scope",
         ],

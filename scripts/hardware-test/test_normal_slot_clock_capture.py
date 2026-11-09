@@ -335,6 +335,22 @@ def test_real_collector_and_attempt_cleanup_save_bound_adjunct_only_after_stop(
     assert saved["expected_capture"]["generation"] == 1
     if not diagnostic_refusal:
         assert saved["capture_generation"] == 1
+    from openflight.native_timing_coverage import native_attempt_coverage
+
+    pilot = native_attempt_coverage(folder, run_root=tmp_path)
+    for key in (
+        "D",
+        "N",
+        "H",
+        "software_request_to_gpio",
+        "history_before_ball_ms",
+        "iwr_impact_slot",
+    ):
+        field = pilot["timing_chain"][key]
+        assert "status" in field
+        if field["status"] in {"unavailable", "refused"}:
+            assert field["reason"]
+    assert pilot["physical_timing_qualified"] is False
 
 
 def test_unsupported_optin_refuses_before_ownership_or_uart_open(tmp_path, monkeypatch):
