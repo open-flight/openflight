@@ -1809,72 +1809,65 @@ class OPS243Radar:
                             discarded_bytes += len(idle_bytes) - max_marker
                             del idle_bytes[:-max_marker]
                         last_discard_time = time.time()
-                        if (
-                            software_trigger_event is not None
-                            and not software_trigger_event.is_set()
-                        ):
-                            software_trigger_event.wait(0.01)
-                        else:
-                            time.sleep(0.01)
-                        continue
-                    capture_start = min(marker_offsets)
-                    marker_offset = discarded_bytes + capture_start
-                    evidence.marker(marker_offset)
-                    discarded_bytes += capture_start
-                    chunk = bytes(idle_bytes[capture_start:])
-                    idle_bytes.clear()
-                    capture_started = True
-                    self._set_trigger_phase("dumping")
-                    if recovery_required:
-                        self._hardware_trigger_recovery_required = False
-                        logger.info("[OPS] Re-arm recovery: fresh capture boundary found")
-                    if marker_offset < pending_at_start:
-                        # its first byte arrived before this wait, so the time below is late
-                        logger.info(
-                            "[OPS] Hardware trigger: dump was already arriving when the wait "
-                            "began (%d bytes); an edge raced the re-arm",
-                            pending_at_start,
+                    else:
+                        capture_start = min(marker_offsets)
+                        marker_offset = discarded_bytes + capture_start
+                        evidence.marker(marker_offset)
+                        discarded_bytes += capture_start
+                        chunk = bytes(idle_bytes[capture_start:])
+                        idle_bytes.clear()
+                        capture_started = True
+                        self._set_trigger_phase("dumping")
+                        if recovery_required:
+                            self._hardware_trigger_recovery_required = False
+                            logger.info("[OPS] Re-arm recovery: fresh capture boundary found")
+                        if marker_offset < pending_at_start:
+                            # its first byte arrived before this wait, so the time below is late
+                            logger.info(
+                                "[OPS] Hardware trigger: dump was already arriving when the wait "
+                                "began (%d bytes); an edge raced the re-arm",
+                                pending_at_start,
+                            )
+                            self.last_hardware_trigger_dump_pending_at_start = {
+                                "pending_bytes": pending_at_start,
+                                "marker_offset": marker_offset,
+                            }
+                        first_byte_timestamp = time.time()
+                if capture_started:
+                    evidence.dump_chunk(chunk)
+                    response_lines.append(chunk.decode("ascii", errors="ignore"))
+                    bytes_received += len(chunk)
+                    if first_byte_timestamp is not None:
+                        last_data_time = first_byte_timestamp
+                        self.last_hardware_trigger_first_byte_timestamp = last_data_time
+                        if on_first_byte is not None:
+                            try:
+                                on_first_byte()
+                            except Exception:
+                                logger.warning("[OPS] First-byte callback failed", exc_info=True)
+                        # The trigger fired — the dump is now in flight. Extend
+                        # the deadline so a late trigger gets its full dump.
+                        deadline = max(deadline, last_data_time + dump_grace)
+                        logger.debug(
+                            "[OPS] Hardware trigger: first byte after %.1fs",
+                            last_data_time - start_time,
                         )
-                        self.last_hardware_trigger_dump_pending_at_start = {
-                            "pending_bytes": pending_at_start,
-                            "marker_offset": marker_offset,
-                        }
-                    first_byte_timestamp = time.time()
+                    else:
+                        last_data_time = time.time()
 
-                evidence.dump_chunk(chunk)
-                response_lines.append(chunk.decode("ascii", errors="ignore"))
-                bytes_received += len(chunk)
-                if first_byte_timestamp is not None:
-                    last_data_time = first_byte_timestamp
-                    self.last_hardware_trigger_first_byte_timestamp = last_data_time
-                    if on_first_byte is not None:
-                        try:
-                            on_first_byte()
-                        except Exception:
-                            logger.warning("[OPS] First-byte callback failed", exc_info=True)
-                    # The trigger fired — the dump is now in flight. Extend
-                    # the deadline so a late trigger gets its full dump.
-                    deadline = max(deadline, last_data_time + dump_grace)
-                    logger.debug(
-                        "[OPS] Hardware trigger: first byte after %.1fs",
-                        last_data_time - start_time,
-                    )
-                else:
-                    last_data_time = time.time()
+                    # Check if we have complete I/Q data
+                    full_response = "".join(response_lines)
+                    if '"Q"' in full_response:
+                        q_idx = full_response.rfind('"Q"')
+                        remaining = full_response[q_idx:]
+                        if "]}" in remaining or (
+                            remaining.rstrip().endswith("]")
+                            and remaining.count("[") == remaining.count("]")
+                        ):
+                            break
 
-                # Check if we have complete I/Q data
-                full_response = "".join(response_lines)
-                if '"Q"' in full_response:
-                    q_idx = full_response.rfind('"Q"')
-                    remaining = full_response[q_idx:]
-                    if "]}" in remaining or (
-                        remaining.rstrip().endswith("]")
-                        and remaining.count("[") == remaining.count("]")
-                    ):
-                        break
-
-                time.sleep(0.01)
-            else:
+                    time.sleep(0.01)
+            if not waiting or not capture_started:
                 if (
                     cancel_event is not None
                     and cancel_event.is_set()
@@ -1917,6 +1910,7 @@ class OPS243Radar:
                     if (
                         software_trigger_event is not None
                         and software_trigger_event.is_set()
+                        and now < deadline
                         and evidence.software_trigger_command is None
                         and not (partial_marker or saw_orphan_marker or saw_velocity_notice)
                         and not recovery_required
@@ -1943,10 +1937,11 @@ class OPS243Radar:
                             command["error"] = type(exc).__name__
                             raise
                         deadline = max(deadline, time.time() + dump_grace)
+                idle_wait = 0.01 if waiting else 0.02
                 if software_trigger_event is not None and not software_trigger_event.is_set():
-                    software_trigger_event.wait(0.02)
+                    software_trigger_event.wait(idle_wait)
                 else:
-                    time.sleep(0.02)
+                    time.sleep(idle_wait)
 
         full_response = "".join(response_lines) if capture_started else ""
         if not capture_started:

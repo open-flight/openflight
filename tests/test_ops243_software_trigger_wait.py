@@ -304,3 +304,82 @@ def test_discard_without_unset_request_keeps_sleep_backoff_and_timeout(monkeypat
     assert clock.sleeps[0] == 0.01
     assert clock.waits == []
     assert radar.last_hardware_capture_evidence["outcome"] == "timeout"
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_pending_request_does_not_wait_for_benign_prefix_to_become_quiet(monkeypatch, streaming):
+    prefix = b'{"speed":0.0}\r\n'
+    radar, port, event, clock, writes_at = scheduled_reader(monkeypatch, prefix)
+    event.set()
+    reads_before_command = []
+    original_read = port.read
+
+    def read(size):
+        if streaming and not port.writes:
+            reads_before_command.append(clock.now)
+            port.chunks.append(prefix)
+        return original_read(size)
+
+    port.read = read
+    assert (
+        radar.wait_for_hardware_trigger(timeout=0.05, software_trigger_event=event) == RAW.decode()
+    )
+    assert writes_at == [100.0]
+    assert len(reads_before_command) == (1 if streaming else 0)
+    assert port.writes == [(b"S!\r", threading.get_ident())]
+    assert port.reader_threads == {threading.get_ident()}
+    row = radar.last_hardware_capture_evidence
+    assert base64.b64decode(row["preamble_base64"]) == prefix * (2 if streaming else 1)
+    assert base64.b64decode(row["raw_capture_base64"]) == RAW
+    assert row["physical_timing_qualified"] is False
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_buffered_capture_after_benign_prefix_wins_pending_request(monkeypatch, split):
+    prefix = b'{"speed":0.0}\r\n'
+    radar, port, event, _, _ = scheduled_reader(monkeypatch, prefix)
+    event.set()
+    port.chunks = [prefix + RAW[:5], RAW[5:]] if split else [prefix + RAW]
+    assert (
+        radar.wait_for_hardware_trigger(timeout=0.1, software_trigger_event=event) == RAW.decode()
+    )
+    assert port.writes == []
+    row = radar.last_hardware_capture_evidence
+    assert row["software_trigger_command"] is None
+    assert base64.b64decode(row["preamble_base64"]) == prefix
+    assert base64.b64decode(row["raw_capture_base64"]) == RAW
+    assert radar.last_hardware_trigger_dump_pending_at_start is not None
+
+
+@pytest.mark.parametrize("guard", ["cancel", "deadline", "missed_edge"])
+def test_prefix_read_cannot_bypass_request_cancel_deadline_or_edge_guard(monkeypatch, guard):
+    cancel = threading.Event()
+    radar, port, event, clock, _ = scheduled_reader(monkeypatch, b'{"speed":0.0}\r\n')
+    event.set()
+    original_read = port.read
+
+    def read(size):
+        chunk = original_read(size)
+        if guard == "cancel":
+            cancel.set()
+        elif guard == "deadline":
+            clock.advance(2.0)
+        else:
+            clock.advance(radar.GATE_EDGE_DUMP_TIMEOUT_S + 0.01)
+        return chunk
+
+    port.read = read
+    assert (
+        radar.wait_for_hardware_trigger(
+            timeout=2.0,
+            software_trigger_event=event,
+            cancel_event=cancel,
+            gate_edge_time=(lambda: 100.0) if guard == "missed_edge" else None,
+        )
+        == ""
+    )
+    assert port.writes == []
+    assert (
+        radar.last_hardware_capture_evidence["outcome"]
+        == {"cancel": "cancelled", "deadline": "timeout", "missed_edge": "missed_edge"}[guard]
+    )
