@@ -901,6 +901,7 @@ def _add_arguments(parser) -> None:
     parser.add_argument("--tester-free-play", action="store_true")
     parser.add_argument("--tester-native-sync-package", type=Path, default=None)
     parser.add_argument("--tester-native-sync-control", type=Path, default=None)
+    parser.add_argument("--tester-native-sync-handoff", type=Path, default=None)
     parser.add_argument("--tester-trigger-policy", default=None)
     parser.add_argument("--tester-ops-pre-trigger-segments", type=int, default=None)
     parser.add_argument("--tester-iwr-capture-plan", default=None)
@@ -935,6 +936,9 @@ def _configure(args, parser) -> None:
     native_package = getattr(args, "tester_native_sync_package", None)
     native_control = getattr(args, "tester_native_sync_control", None)
     native_sync = native_package is not None
+    native_handoff = getattr(args, "tester_native_sync_handoff", None)
+    if native_handoff is not None and not native_sync:
+        parser.error("--tester-native-sync-handoff requires native fusion")
     selected_policy = getattr(args, "tester_trigger_policy", None)
     if selected_policy is not None:
         from openflight.camera.trigger_policy import ops_split, validate
@@ -983,6 +987,21 @@ def _configure(args, parser) -> None:
             parser.error(
                 "native fusion requires real admitted free play, hardware trigger, IWR and camera"
             )
+        if native_handoff is not None:
+            from openflight.camera.enclosure_handoff import inspect_bundle
+
+            try:
+                handoff_proof = inspect_bundle(native_handoff)
+                selected = handoff_proof["fresh_setup"]
+                if (
+                    native_handoff.resolve() != (native_control / "handoff.json").resolve()
+                    or handoff_proof["reservation"]["run_id"] != args.tester_run_id
+                    or selected["tester_id"] != args.tester_id
+                    or selected["config_hash"] != args.tester_config_hash
+                ):
+                    raise ValueError("Native handoff does not match this admitted tester/run/setup")
+            except (ValueError, KeyError, OSError) as error:
+                parser.error(str(error))
         from openflight.camera.native_fusion import NativeFusionExtension
         from openflight.kiosk_extensions import register
 
@@ -994,6 +1013,7 @@ def _configure(args, parser) -> None:
                 ops_pre_trigger_segments=args.tester_ops_pre_trigger_segments,
                 capture_plan=capture_plan or "default",
                 stationary_ball_box=stationary_ball_box,
+                handoff=native_handoff.resolve() if native_handoff is not None else None,
             )
         )
     global study_mode_enabled, tester_setup_required, tester_config_hash  # pylint: disable=global-statement

@@ -636,8 +636,12 @@ def open_runtime(
     diagnostic=False,
     normal_slot_clocks=False,
     preload_only=False,
+    handoff=None,
 ):
     """One RAM boot and UART lease shared by standalone and normal fusion sessions."""
+    if handoff is not None and (resume or diagnostic or preload_only):
+        raise ValueError("Enclosure handoff requires an exclusive normal attachment")
+    attaching = resume or handoff is not None
     if diagnostic and resume:
         raise ValueError("Diagnostic inspection requires a fresh runtime; resume is unsupported")
     if preload_only and (resume or diagnostic):
@@ -655,15 +659,19 @@ def open_runtime(
     output = files.folder
     collector = None
     handle = None
-    boot_restore_needed = resume
+    boot_restore_needed = attaching
     kernel = {"before": None, "attachment": None, "after": None, "new_errors": None}
     try:
         proof = resume_proof(package, files, capture_plan) if resume else None
+        if handoff is not None:
+            from openflight.camera.enclosure_handoff import inspect_bundle
+
+            inspect_bundle(handoff)
         helper.require_unowned()
         if not resource_ownership()["resources_released"]:
             raise ValueError("IWR, OPS and camera must be unowned before this session")
         boot_restore_needed = True
-        if resume:
+        if attaching:
             kernel["before"] = helper.kernel_errors()
             files.publish(
                 "resuming",
@@ -683,9 +691,23 @@ def open_runtime(
             files.wait("switches_set")
         port = helper.enhanced_port()
         with helper.IWR6843DeviceLock(port):
-            opener = open_existing_serial if resume else helper.open_serial
+            if handoff is not None:
+                from openflight.camera import enclosure_startup
+                from openflight.camera.enclosure_handoff import consume_handoff
+
+                context = enclosure_startup.runtime_context(
+                    package,
+                    Path(__file__).resolve().parents[2],
+                    capture_plan,
+                    helper.boot_identity(),
+                    port,
+                )
+                proof = consume_handoff(
+                    handoff, context, enclosure_startup.read_kernel_history(), output
+                )
+            opener = open_existing_serial if attaching else helper.open_serial
             with opener(port) as handle:
-                if not resume:
+                if not attaching:
                     files.publish(
                         "reset",
                         message="Enhanced UART is open. Press IWR RESET once, wait at least one second, then confirm.",
@@ -717,10 +739,10 @@ def open_runtime(
                     }
                 # the session header names the plan and every profile line it sends
                 files.publish(
-                    "resuming" if resume else "loading",
+                    "resuming" if attaching else "loading",
                     iwr_capture_plan=deepcopy(collector.capture_plan),
                 )
-                if resume:
+                if attaching:
                     attachment = collector.attach_zero_attempt_runtime(proof["runtime"])
                     attachment.update(
                         prior=proof,
@@ -731,9 +753,10 @@ def open_runtime(
                         next_shot=collector.next_shot,
                         generation_basis="Original fresh never-RF journal and controlled exclusive workflow; not inferred from frame count alone.",
                     )
-                    (output / "resume-attachment.json").write_text(
-                        json.dumps(attachment, indent=2) + "\n"
-                    )
+                    (
+                        output
+                        / ("handoff-attachment.json" if handoff else "resume-attachment.json")
+                    ).write_text(json.dumps(attachment, indent=2) + "\n")
                     (output / "iwr-exchanges.json").write_text(
                         json.dumps(collector.rows, indent=2) + "\n"
                     )
@@ -745,6 +768,16 @@ def open_runtime(
                     (output / "resume-kernel.json").write_text(json.dumps(kernel, indent=2) + "\n")
                     if kernel["attachment_new_errors"]:
                         raise RuntimeError("Resume attachment kernel reliability check failed")
+                    if handoff is not None:
+                        current_kernel = enclosure_startup.read_kernel_history()
+                        enclosure_startup.validate_kernel_continuity(
+                            (output / "handoff-kernel-before.bin").read_bytes(),
+                            current_kernel,
+                            context["usb_identity"],
+                        )
+                        enclosure_startup.keep_bytes(
+                            output / "handoff-kernel-attachment.bin", current_kernel
+                        )
                 else:
                     collector.establish_fresh_runtime()
                 if clock_binding is not None:
@@ -765,7 +798,7 @@ def open_runtime(
             files.state["uart_close_verified"] = (
                 handle is not None and getattr(handle, "is_open", None) is False
             )
-        if resume:
+        if attaching:
             try:
                 kernel["after"] = helper.kernel_errors()
                 if kernel["before"] is not None:
@@ -794,7 +827,7 @@ def open_runtime(
             normal_boot_restore_needed=boot_restore_needed,
             restore_instructions=RESTORE_INSTRUCTIONS if boot_restore_needed else None,
         )
-        if resume and (
+        if attaching and (
             kernel["new_errors"] or kernel["after"] is None or kernel["attachment"] is None
         ):
             files.publish(

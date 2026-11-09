@@ -28,6 +28,7 @@ def configure_command(
     *,
     capture_plan=iwr_capture_plan.DEFAULT,
     stationary_ball_box=None,
+    handoff=None,
 ):
     """Extend the actual kiosk command; preserve setup, optics, club and session paths."""
     run_dir = Path(command[command.index("--log-dir") + 1])
@@ -58,6 +59,8 @@ def configure_command(
         command.extend(["--tester-ops-pre-trigger-segments", str(split)])
     if stationary_ball_box is not None:
         command.extend(["--tester-native-sync-stationary-ball-box", *map(str, stationary_ball_box)])
+    if handoff is not None:
+        command.extend(["--tester-native-sync-handoff", str(Path(handoff).resolve())])
     return control
 
 

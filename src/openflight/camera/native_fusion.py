@@ -478,6 +478,7 @@ class NativeFusionExtension(KioskExtension):
         ops_pre_trigger_segments=None,
         capture_plan=iwr_capture_plan.DEFAULT,
         stationary_ball_box=None,
+        handoff=None,
     ):
         iwr_capture_plan.phase_line(capture_plan)  # refused before any firmware is loaded
         stationary_ball_box = validate_stationary_ball_box(stationary_ball_box)
@@ -496,7 +497,31 @@ class NativeFusionExtension(KioskExtension):
             raise ValueError("native acquisition helpers belong to another checkout")
         clock.load_package(package, shot_dumps=True)
         self.package = package
+        self.handoff = Path(handoff) if handoff is not None else None
+        self.normal_slot_clocks = False
+        if self.handoff is not None:
+            from openflight.camera.clock_package_identity import reviewed_package_identity
+            from openflight.camera.enclosure_handoff import inspect_bundle
+
+            receipt = inspect_bundle(self.handoff)
+            if self.handoff.resolve() != (Path(control) / "handoff.json").resolve():
+                raise ValueError("Native handoff belongs to another control directory")
+            if (Path(control) / "handoff-consumed.json").exists() or (
+                Path(receipt["preload_original"]).parent / "handoff-consumed.json"
+            ).exists():
+                raise ValueError("Native handoff already consumed; original run retained")
+            identity = reviewed_package_identity(receipt["context"]["manifest_sha256"])
+            self.normal_slot_clocks = identity.normal_slot_clocks
         self.files = self.tools.SessionFiles(control)
+        self.files.state["normal_slot_clocks"] = self.normal_slot_clocks
+        if self.handoff is not None:
+            self.files.state["enclosure_handoff"] = {
+                "path": str(self.handoff.resolve()),
+                "run_id": receipt["reservation"]["run_id"],
+                "manifest_sha256": receipt["context"]["manifest_sha256"],
+                "normal_slot_clocks": self.normal_slot_clocks,
+                "physical_timing_qualified": False,
+            }
         self.files.state["trigger_policy"] = deepcopy(self.policy)
         self.files.state["stationary_ball_policy"] = {
             "enabled": stationary_ball_box is not None,
@@ -557,8 +582,13 @@ class NativeFusionExtension(KioskExtension):
 
     def open_collector(self):
         """Open the shared runtime on the selected plan; the kiosk decodes the same profile."""
+        options = {}
+        if getattr(self, "handoff", None) is not None:
+            options = {"handoff": self.handoff, "normal_slot_clocks": self.normal_slot_clocks}
         self.collector = self.stack.enter_context(
-            self.tools.open_runtime(self.package, self.files, capture_plan=self.capture_plan)
+            self.tools.open_runtime(
+                self.package, self.files, capture_plan=self.capture_plan, **options
+            )
         )
         config = self.files.folder / "native-profile.cfg"
         config.write_text("\n".join(self.collector.profile) + "\n")
