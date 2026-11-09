@@ -232,6 +232,70 @@ def test_incomplete_crlf_notice_times_out_with_original_bytes():
     assert row["after_ns"] >= row["notice_ns"] + 50_000_000
 
 
+@pytest.mark.parametrize("chunk", [1, 3, 65536])
+@pytest.mark.parametrize("suffix", [b"", b"Triggered\n"])
+def test_exact_dsp_information_is_retained_without_becoming_a_trigger(chunk, suffix):
+    collector, port = wire(chunk)
+    info = b"dsp detect latched to mss\r\n"
+    port.pending = info + info + suffix
+    received = collector.wait_notice(0.05)
+    row = collector.notice_rows[-1]
+    assert (received is not None) == bool(suffix)
+    if suffix:
+        assert received == next(
+            read["received_ns"] for read in row["reads"] if read["bytes_total"] > len(info) * 2
+        )
+    assert row["informational_lines"] == ["dsp detect latched to mss"] * 2
+    assert base64.b64decode(row["received_b64"]) == info + info + suffix
+    assert not collector.failed and collector.trigger_observation is None
+    assert row["after_ns"] <= row["before_ns"] + 100_000_000
+
+
+@pytest.mark.parametrize("notice", [b"dsp detect latched to mss", b"dsp detect latched to mss\r"])
+def test_partial_dsp_information_refuses_with_raw_evidence(notice):
+    collector, port = wire()
+    port.pending = notice
+    with pytest.raises(ExchangeError, match="incomplete unsolicited"):
+        collector.wait_notice(0.05)
+    row = collector.notice_rows[-1]
+    assert collector.failed and row["error"] == "TimeoutError"
+    assert base64.b64decode(row["received_b64"]) == notice
+
+
+@pytest.mark.parametrize("chunk", [26, 65536])
+def test_dsp_information_flood_cannot_extend_original_notice_budget(chunk):
+    collector, port = wire(chunk)
+    info = b"dsp detect latched to mss\r\n"
+    port.pending = info * 10000
+    with pytest.raises(ExchangeError, match="exceeded notice budget"):
+        collector.wait_notice(0.001)
+    row = collector.notice_rows[-1]
+    assert collector.failed and collector.trigger_observation is None
+    assert row["after_ns"] <= row["before_ns"] + 2_000_000
+    assert row["informational_lines"]
+    assert (
+        base64.b64decode(row["received_b64"]) == (info * 10000)[: row["reads"][-1]["bytes_total"]]
+    )
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        b"dsp detect latched to mss extra\n",
+        b"DSP detect latched to mss\n",
+        b"dsp detect latched to mss\nunknown\n",
+        b"dsp detect latched to mss\nTriggered\nTriggered\n",
+    ],
+)
+def test_dsp_information_does_not_allow_unknown_or_duplicate_trigger_output(notice):
+    collector, port = wire()
+    port.pending = notice
+    with pytest.raises(ExchangeError, match="unexpected unsolicited"):
+        collector.wait_notice(0.05)
+    assert collector.failed
+    assert base64.b64decode(collector.notice_rows[-1]["received_b64"]) == notice
+
+
 @pytest.mark.parametrize("error_type", [KeyboardInterrupt, SystemExit])
 @pytest.mark.parametrize("prefix", [b"", b"T", b"Triggered\r"])
 def test_notice_control_exception_poisoning_retains_raw_and_refuses_cleanup(error_type, prefix):

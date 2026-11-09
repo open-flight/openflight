@@ -20,6 +20,8 @@ from openflight.camera.sync_resume import pristine_stats
 # The reviewed image queues this line the moment it latches (l3_dump.c "Triggered").
 NOTICE = b"Triggered\n"
 NOTICE_CRLF = b"Triggered\r\n"
+INFORMATION = b"dsp detect latched to mss\n"
+INFORMATION_CRLF = b"dsp detect latched to mss\r\n"
 NOTICE_COMPLETION_NS = 50_000_000
 
 PROFILE = tuple(
@@ -310,33 +312,68 @@ class ShotCollector(ActiveCollector):
         return state
 
     def wait_notice(self, budget_s):
-        """Between exchanges, read only the image's unsolicited Triggered line.
+        """Between exchanges, distinguish the image's trigger and exact DSP information.
 
         Returns the host receipt of its first byte, or None if nothing arrived in
         the budget. Any other byte leaves the connection uncertain: no more writes.
         """
         if self.failed:
             raise ExchangeError("uncertain connection; no recovery writes permitted")
-        row = {"before_ns": self.now(), "reads": [], "notice_ns": None, "error": None}
+        row = {
+            "before_ns": self.now(),
+            "reads": [],
+            "notice_ns": None,
+            "error": None,
+            "informational_lines": [],
+        }
         self.notice_rows.append(row)
         raw = bytearray()
         deadline = row["before_ns"] + round(budget_s * 1e9)
+        offset = 0
+        first_byte_ns = None
         try:
             while True:
-                line = bytes(raw)
+                line = bytes(raw[offset:])
+                if offset and self.now() >= deadline:
+                    if line or self.port.in_waiting:
+                        raise TimeoutError("unsolicited IWR information exceeded notice budget")
+                    return None
+                for information in (INFORMATION, INFORMATION_CRLF):
+                    if line.startswith(information):
+                        row["informational_lines"].append("dsp detect latched to mss")
+                        offset += len(information)
+                        line = bytes(raw[offset:])
+                        row["notice_ns"] = next(
+                            (
+                                read["received_ns"]
+                                for read in row["reads"]
+                                if read["bytes_total"] > offset
+                            ),
+                            None,
+                        )
+                        break
+                else:
+                    information = None
+                if information is not None:
+                    continue
                 if line in (NOTICE, NOTICE_CRLF):
                     return row["notice_ns"]
-                if not (NOTICE.startswith(line) or NOTICE_CRLF.startswith(line)):
+                if not any(
+                    expected.startswith(line)
+                    for expected in (NOTICE, NOTICE_CRLF, INFORMATION, INFORMATION_CRLF)
+                ):
                     raise ValueError("unexpected unsolicited IWR output")
                 now = self.now()
-                if not raw and now >= deadline:
+                if not line and (now >= deadline or (raw and not self.port.in_waiting)):
                     return None
-                if raw and now >= row["notice_ns"] + NOTICE_COMPLETION_NS:
+                if raw and now >= first_byte_ns + NOTICE_COMPLETION_NS:
                     raise TimeoutError("incomplete unsolicited IWR line")
                 chunk = self.port.read(max(1, self.port.in_waiting))
                 if chunk:
                     stamp = self.now()
-                    if not raw:
+                    if first_byte_ns is None:
+                        first_byte_ns = stamp
+                    if row["notice_ns"] is None:
                         row["notice_ns"] = stamp
                     raw.extend(chunk)
                     row["reads"].append({"received_ns": stamp, "bytes_total": len(raw)})
