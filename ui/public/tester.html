@@ -1747,6 +1747,21 @@
 
       <section class="step" id="step-2" data-step="2">
         <h2><span class="step-n">2</span> Check the unit</h2>
+        <div class="setup-warning" id="enclosure-startup" hidden aria-live="polite" style="overflow-wrap: anywhere">
+          <h3 class="sub">Firmware and setup</h3>
+          <p>Load while the radar switches are accessible. Reassemble and position the unit before checking its setup.</p>
+          <strong id="enclosure-startup-phase"></strong>
+          <p id="enclosure-startup-message"></p>
+          <p id="enclosure-startup-restore" hidden></p>
+          <div class="steps">
+            <button type="button" class="primary" id="enclosure-load" disabled hidden>Load firmware</button>
+            <button type="button" class="primary" id="enclosure-confirm" hidden>Confirm</button>
+            <button type="button" class="primary" id="enclosure-reassembled" hidden>Reassembled and positioned</button>
+            <button type="button" id="enclosure-restored" hidden>Normal switches restored; IWR USB reconnected</button>
+          </div>
+          <p class="note" id="enclosure-startup-setup" hidden>Continue with Check the unit below. A fresh setup in the final position is required.</p>
+          <p class="problem" id="enclosure-startup-error" role="alert" hidden></p>
+        </div>
         <div class="setup-gate" id="setup-gate" data-ready="false">
           <p class="guide">
             This test needs all four sensors working: the speed radar, the ranging radar, the camera and the tilt
@@ -2305,6 +2320,8 @@
       let setupRequestRunning = false;
       let setupRequestController = null;
       let setupActionPending = false;
+      let enclosureStartup = null, enclosureTester = null, enclosureBusy = false, enclosurePolling = false;
+      let enclosureError = '', enclosureStatusError = '', enclosureVersion = 0;
       const TESTER_ID_STORAGE_KEY = 'openflight-tester-id';
       const ATTEMPT_SELECTION_STORAGE_KEY = 'openflight-tester-attempt-scope';
       const CAPTURE_RATE_OPEN_STORAGE_KEY = 'openflight-tester-capture-rate-open';
@@ -6718,6 +6735,86 @@
           ladderRequestRunning = false;
         }
       }
+      const enclosureConfirm = {
+        switches: ['switches_set', 'Switches set; RESET not pressed'],
+        reset: ['reset_pressed', 'RESET pressed; waited at least one second'],
+      };
+      const enclosurePhases = {
+        idle: 'Firmware not loaded', switches: 'Set RAM-boot switches', reset: 'Press RESET',
+        loading: 'Loading firmware', reassemble: 'Reassemble and position the unit', setup: 'Fresh setup required',
+        ready: 'Firmware loaded; setup confirmed', claimed: 'Firmware handed to free play', failed: 'Load stopped',
+        unavailable: 'Firmware status unavailable',
+      };
+      function renderEnclosureStartup() {
+        const state = enclosureStartup || {};
+        el('enclosure-startup').hidden = !state.configured || enclosureTester !== currentTester();
+        const disabled = enclosureBusy || !currentTester() || !state.phase_token;
+        el('enclosure-startup-phase').textContent = enclosurePhases[state.phase] || state.phase || '';
+        el('enclosure-startup-message').textContent = state.message || '';
+        el('enclosure-load').hidden = state.can_load !== true;
+        el('enclosure-load').disabled = disabled;
+        const confirmation = enclosureConfirm[state.phase];
+        el('enclosure-confirm').hidden = !confirmation;
+        el('enclosure-confirm').disabled = disabled;
+        el('enclosure-confirm').textContent = confirmation?.[1] || 'Confirm';
+        el('enclosure-reassembled').hidden = state.phase !== 'reassemble' || state.can_reassemble !== true;
+        el('enclosure-reassembled').disabled = disabled;
+        const restore = state.normal_boot_restore_needed && state.can_restore === true;
+        el('enclosure-restored').hidden = !restore;
+        el('enclosure-restored').disabled = disabled || state.resources_released !== true || state.active === true;
+        el('enclosure-startup-restore').hidden = !restore;
+        el('enclosure-startup-restore').textContent = state.restore_instructions || '';
+        el('enclosure-startup-setup').hidden = state.phase !== 'setup' || state.setup_required !== true;
+        el('enclosure-startup-error').textContent = enclosureError || enclosureStatusError || state.error || '';
+        el('enclosure-startup-error').hidden = !el('enclosure-startup-error').textContent;
+      }
+      async function refreshEnclosureStartup() {
+        if (enclosureBusy || enclosurePolling) return;
+        const tester = currentTester(), version = ++enclosureVersion;
+        if (!tester) { enclosureStartup = null; renderEnclosureStartup(); return; }
+        enclosurePolling = true;
+        try {
+          const response = await fetchWithTimeout('/api/tester/enclosure-startup?' + new URLSearchParams({ tester_id: tester }), { cache: 'no-store' });
+          const state = await readJson(response);
+          if (!response.ok) throw new Error(state.error || `request failed (${response.status})`);
+          if (tester !== currentTester() || version !== enclosureVersion || enclosureBusy) return;
+          enclosureStartup = state;
+          enclosureTester = tester;
+          enclosureStatusError = '';
+        } catch (error) {
+          if (tester !== currentTester() || version !== enclosureVersion) return;
+          if (enclosureStartup?.configured) {
+            enclosureStartup = { ...enclosureStartup, phase: 'unavailable', phase_token: null,
+              can_load: false, can_reassemble: false, can_restore: false, resources_released: false };
+            enclosureStatusError = error.message;
+          }
+        } finally { enclosurePolling = false; renderEnclosureStartup(); }
+      }
+      async function enclosureCommand(action) {
+        const state = enclosureStartup || {}, tester = currentTester();
+        if (enclosureBusy || !tester || tester !== enclosureTester || !state.phase_token) return;
+        const allowed = action === 'load' ? state.can_load === true
+          : action === 'reassembled' ? state.phase === 'reassemble' && state.can_reassemble === true
+          : action === 'restored' ? state.normal_boot_restore_needed && state.can_restore === true && state.resources_released === true && state.active !== true
+          : enclosureConfirm[state.phase]?.[0] === action;
+        if (!allowed) return;
+        enclosureBusy = true;
+        enclosureVersion += 1;
+        renderEnclosureStartup();
+        try {
+          const next = await post('/api/tester/enclosure-startup', { tester_id: tester, action, phase_token: state.phase_token });
+          if (tester !== currentTester()) return;
+          enclosureStartup = next;
+          enclosureError = '';
+          if (action === 'reassembled') refreshSetupEligibility();
+        } catch (error) { if (tester === currentTester()) enclosureError = error.message; }
+        finally { enclosureBusy = false; renderEnclosureStartup(); refreshEnclosureStartup(); }
+      }
+      el('enclosure-load').onclick = () => enclosureCommand('load');
+      el('enclosure-confirm').onclick = () => enclosureCommand(enclosureConfirm[enclosureStartup?.phase]?.[0]);
+      el('enclosure-reassembled').onclick = () => enclosureCommand('reassembled');
+      el('enclosure-restored').onclick = () => enclosureCommand('restored');
+
       let nativeFreePlay = {}, nativeBusy = false;
       const nativeConfirm = {
         switches: ['switches_set', 'Switches set; RESET not pressed'],
@@ -7042,6 +7139,12 @@
         lensChoice = null;
         lensNotice = null;
         lensError = null;
+        enclosureStartup = null;
+        enclosureTester = null;
+        enclosureError = '';
+        enclosureStatusError = '';
+        enclosureVersion += 1;
+        renderEnclosureStartup();
         renderTeeRange();
         invalidateSetupEligibility('Tester ID changed. Server setup eligibility must be rechecked.');
         photoActionPending = false;
@@ -7068,6 +7171,7 @@
           refreshTeeRange();
           refreshLens();
           refreshHanded();
+          refreshEnclosureStartup();
           refresh();
         }, 300);
       }
@@ -7696,6 +7800,7 @@
       renderSteps();
       refreshLens();
       refreshHanded();
+      refreshEnclosureStartup();
       refresh();
       refreshSetupEligibility();
       refreshPlacement();
@@ -7717,6 +7822,7 @@
       setInterval(refreshAim, 2000);
       setInterval(aimTick, 350);
       setInterval(refreshLens, 5000);
+      setInterval(refreshEnclosureStartup, 1000);
     </script>
     <script id="ready-light-script">
       // The ready light (P7-14): polls the tester server, which relays the kiosk's
