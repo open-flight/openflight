@@ -1809,7 +1809,13 @@ class OPS243Radar:
                             discarded_bytes += len(idle_bytes) - max_marker
                             del idle_bytes[:-max_marker]
                         last_discard_time = time.time()
-                        time.sleep(0.01)
+                        if (
+                            software_trigger_event is not None
+                            and not software_trigger_event.is_set()
+                        ):
+                            software_trigger_event.wait(0.01)
+                        else:
+                            time.sleep(0.01)
                         continue
                     capture_start = min(marker_offsets)
                     marker_offset = discarded_bytes + capture_start

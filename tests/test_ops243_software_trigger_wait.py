@@ -203,3 +203,104 @@ def test_cancellation_after_command_keeps_arriving_dump():
         == RAW.decode()
     )
     assert radar.last_hardware_capture_evidence["outcome"] == "capture"
+
+
+class ScheduledRequestClock:
+    """A request arrives one simulated millisecond into the reader's idle wait."""
+
+    def __init__(self, event, cancel=None):
+        self.now = 100.0
+        self.request_at = self.now + 0.001
+        self.event = event
+        self.cancel = cancel
+        self.sleeps = []
+        self.waits = []
+
+    def time(self):
+        return self.now
+
+    def advance(self, duration):
+        end = self.now + duration
+        if self.now < self.request_at <= end:
+            self.event.set()
+            if self.cancel is not None:
+                self.cancel.set()
+        self.now = end
+
+    def sleep(self, duration):
+        self.sleeps.append(duration)
+        self.advance(duration)
+
+    def wait(self, timeout):
+        self.waits.append(timeout)
+        if not self.event.is_set():
+            self.advance(min(timeout, max(0, self.request_at - self.now)))
+        return self.event.is_set()
+
+
+def scheduled_reader(monkeypatch, prefix, *, cancel=None):
+    import time
+    from types import SimpleNamespace
+
+    from openflight import ops243
+
+    event = threading.Event()
+    clock = ScheduledRequestClock(event, cancel)
+    monkeypatch.setattr(event, "wait", clock.wait)
+    monkeypatch.setattr(
+        ops243,
+        "time",
+        SimpleNamespace(time=clock.time, sleep=clock.sleep, monotonic_ns=time.monotonic_ns),
+    )
+    port = RequestedCapturePort([prefix])
+    writes_at = []
+    original_write = port.write
+
+    def write(command):
+        writes_at.append(clock.now)
+        return original_write(command)
+
+    port.write = write
+    return make_radar(port), port, event, clock, writes_at
+
+
+def test_request_during_discard_wait_wakes_without_consuming_remaining_idle_budget(monkeypatch):
+    prefix = b'{"PowerReduction":"3"}\r\n'
+    radar, port, event, clock, writes_at = scheduled_reader(monkeypatch, prefix)
+    assert (
+        radar.wait_for_hardware_trigger(timeout=0.2, software_trigger_event=event) == RAW.decode()
+    )
+    assert writes_at == [clock.request_at]
+    assert clock.waits[0] == 0.01
+    assert port.writes == [(b"S!\r", threading.get_ident())]
+    assert base64.b64decode(radar.last_hardware_capture_evidence["preamble_base64"]) == prefix
+
+
+def test_cancel_during_discard_wait_still_precedes_requested_command(monkeypatch):
+    cancel = threading.Event()
+    radar, port, event, _, _ = scheduled_reader(monkeypatch, b"CLI ready\r\n", cancel=cancel)
+    assert (
+        radar.wait_for_hardware_trigger(
+            timeout=0.2, cancel_event=cancel, software_trigger_event=event
+        )
+        == ""
+    )
+    assert port.writes == []
+    assert radar.last_hardware_capture_evidence["outcome"] == "cancelled"
+
+
+@pytest.mark.parametrize("with_request", [False, True])
+def test_discard_without_unset_request_keeps_sleep_backoff_and_timeout(monkeypatch, with_request):
+    radar, port, event, clock, _ = scheduled_reader(monkeypatch, b'{"sample')
+    if with_request:
+        event.set()
+    assert (
+        radar.wait_for_hardware_trigger(
+            timeout=0.025, software_trigger_event=event if with_request else None
+        )
+        == ""
+    )
+    assert port.writes == []
+    assert clock.sleeps[0] == 0.01
+    assert clock.waits == []
+    assert radar.last_hardware_capture_evidence["outcome"] == "timeout"
