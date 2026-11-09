@@ -47,6 +47,20 @@ def consumers(pipeline, monkeypatch, tmp_path):
         "_extensions",
         [*kiosk_extensions.registered(), native, impact, Notifications()],
     )
+    from tests.test_native_strike_lifecycle import good_capture, native_capture
+
+    def capture(number):
+        assert number == 1
+        shot, _, _ = native_capture(
+            pipeline,
+            monkeypatch,
+            good_capture(),
+            with_camera=number in pipeline.cameras,
+            _owner=native,
+        )
+        return shot
+
+    pipeline.capture = capture
     yield jobs, notified, native, impact
     impact.on_shutdown()
 
@@ -71,15 +85,28 @@ def test_impact_and_native_release_receive_only_complete_fusion_snapshot(
         if deadline:
             saved.expire_enrichment(1)
             packets = pipeline.received()
-            assert packets and packets[-1]["shot"]["ball_speed_mph"] > 90
-            assert packets[-1]["shot"]["camera_fusion_processing"] is None
-            assert pipeline.forwarded == [1]
+            assert packets == [] and pipeline.forwarded == []
+            assert shot.strike_corroboration["status"] == "unconfirmed"
         assert not jobs, "provisional speed publication dispatched incomplete impact input"
         assert not native.finished.is_set(), "provisional speed publication released acquisition"
         assert notified == []
         assert len(impact._clips) == 1
         release.set()
         saved.wait_pipeline()
+        if deadline:
+            assert jobs == [] and notified == [] and pipeline.forwarded == []
+            assert native.finished.is_set() and not impact._clips
+            assert (
+                pipeline.received() == [] and shot.strike_corroboration["status"] == "unconfirmed"
+            )
+            events = [
+                json.loads(line)
+                for line in next(pipeline.run.glob("session_*.jsonl")).read_text().splitlines()
+            ]
+            late = next(row for row in events if row.get("late_evidence_retained"))
+            assert len(late["candidate"]["metrics"]) == 37
+            assert (pipeline.cameras[1].path / "frames.npz").exists()
+            return
         assert len(jobs) == 1
         body = jobs[0]["shot"]
         assert body["camera_fusion_processing"]["ball_estimate"]["status"] == "accepted"
@@ -107,19 +134,19 @@ def test_impact_and_native_release_receive_only_complete_fusion_snapshot(
             json.loads(line)["stage"]
             for line in (native.current_attempt / "publication.jsonl").read_text().splitlines()
         ]
-        assert stages.count("published") == 1
+        assert stages.count("capture_completed") == 1
     finally:
         release.set()
         saved.wait_pipeline()
 
 
-def test_terminal_ops_only_publication_still_notifies_final_consumers(pipeline, consumers):
+def test_terminal_native_ops_only_capture_completes_without_publishing_a_shot(pipeline, consumers):
     jobs, notified, native, _impact = consumers
     pipeline.cameras.pop(1)
     pipeline.radars[1] = replace(pipeline.radars[1], raw=None, error="known-answer missing IWR")
     shot = pipeline.capture(1)
     saved.wait_pipeline()
-    assert notified == [(1, "first")] and native.finished.is_set()
-    assert not jobs and pipeline.forwarded == [1]
+    assert notified == [] and native.finished.is_set()
+    assert not jobs and pipeline.forwarded == []
     assert shot.ball_speed_mph > 90 and shot.launch_angle_vertical is None
-    assert pipeline.received()[-1]["shot"]["ball_speed_mph"] > 90
+    assert pipeline.received() == [] and shot.strike_corroboration["status"] == "unconfirmed"

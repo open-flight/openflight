@@ -143,6 +143,9 @@ class KioskExtension:  # pylint: disable=unused-argument
         """
         return None
 
+    def on_capture_completed(self, shot, *, background_work_complete: bool) -> None:
+        """A native candidate reached a terminal outcome; pending worker ownership is explicit."""
+
     def after_shot_published(self, shot, *, update_kind: str) -> None:
         """A finalized shot went out ("first" or "late_update"); must not block the kiosk."""
 

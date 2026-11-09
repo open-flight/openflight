@@ -6,6 +6,7 @@ import atexit
 import base64
 import hashlib
 import importlib
+import io
 import json
 import signal
 import sys
@@ -319,7 +320,8 @@ def bind_attempt(folder, result):
     ]
     if [row["edge"] for row in edges] != ["rising", "falling"]:
         raise ValueError("one complete native OPS pulse required")
-    with np.load(metadata_path.parent / "frames.npz", allow_pickle=False) as arrays:
+    frozen_camera = (metadata_path.parent / "frames.npz").read_bytes()
+    with np.load(io.BytesIO(frozen_camera), allow_pickle=False) as arrays:
         stamps = np.asarray(arrays["sensor_timestamp_ns"])
         offset = metadata["trigger_clocks"]["boottime_minus_monotonic_bounds_ns"]
         coverage = [int(stamps[0]) - offset[1], int(stamps[-1]) - offset[0]]
@@ -338,6 +340,7 @@ def bind_attempt(folder, result):
         "gpio_recording_valid": True,
         "iwr_frame_conditional_mono_interval_ns": interval,
         "camera_coverage_mono_interval_ns": coverage,
+        "camera_capture_sha256": hashlib.sha256(frozen_camera).hexdigest(),
         "physical_timing_qualified": False,
         "impact_mono_interval_ns": None,
         "limitation": "Clock coverage is a candidate association, not independent physical event validation.",
@@ -401,7 +404,17 @@ class NativeFusionTrigger(HardwareTriggeredCapture):
     ):
         owner = self.owner
         try:
-            return owner.acquire(radar, processor, cancel_event, capture_started_callback)
+            capture = owner.acquire(radar, processor, cancel_event, capture_started_callback)
+            if capture is not None:
+                capture._native_strike_identity = {
+                    **deepcopy(owner.association or {}),
+                    "capture_id": capture.capture_id,
+                    "expected_iwr_sha256": getattr(owner, "owned_iwr_sha256", None),
+                    "expected_camera_sha256": (owner.association or {}).get(
+                        "camera_capture_sha256"
+                    ),
+                }
+            return capture
         except InterruptedError:
             return None
         except Exception as error:
@@ -573,9 +586,18 @@ class NativeFusionExtension(KioskExtension):
         with self.attempt_lock:
             self.iwr_capture = self.camera_path = self.association = None
             self.trigger_evidence = None
+            self.owned_iwr_sha256 = None
         self.files.publish(
             "next",
-            message="Remove the ball, leave the hitting area empty, then prepare the next attempt.",
+            message=(
+                "Previous shot not confirmed; capture saved. "
+                if (getattr(self.files, "state", {}).get("strike_corroboration") or {}).get(
+                    "status"
+                )
+                == "unconfirmed"
+                else ""
+            )
+            + "Remove the ball, leave the hitting area empty, then prepare the next attempt.",
         )
         while self.files.command() != "next":
             if stop.wait(0.05):
@@ -641,6 +663,7 @@ class NativeFusionExtension(KioskExtension):
         with self.attempt_lock:
             self.camera_path, self.association = camera_path, association
         if camera_path is not None or radar_candidate is not None:
+            self.owned_iwr_sha256 = result["iwr_raw"]["sha256"]
             timing = result["iwr_raw"]["transfer_timing"]
             duration = timing["cli_ready_ns"] - timing["request_written_ns"]
             if camera_path is not None:
@@ -691,7 +714,10 @@ class NativeFusionExtension(KioskExtension):
         """Freeze this attempt's identity before asynchronous normal enrichment."""
         shot.extras["native_sensor_timing"] = dict(self.association)
         self.save_buffer_coverage(shot)
-        self.record_stage("ball_strike_detected", shot)
+        self.record_stage("capture_candidate", shot)
+        if getattr(shot, "native_strike_required", False):
+            self.finished.clear()
+            self.publishing = True
 
     def save_buffer_coverage(self, shot):
         """Each attempt's OPS history before the ball and after it, against its split."""
@@ -740,10 +766,44 @@ class NativeFusionExtension(KioskExtension):
 
     def after_shot_published(self, shot, *, update_kind):
         """Release acquisition only after this shot's final normal pipeline output."""
+        if getattr(shot, "native_strike_required", False):
+            return
         with self.attempt_lock:
             if self.association and shot.extras.get("native_sensor_timing") == self.association:
                 self.record_stage("published", shot)
                 self.finished.set()
+
+    def on_capture_completed(self, shot, *, background_work_complete):
+        """Retain ownership until this candidate's worker has stopped using its sensors."""
+        with self.attempt_lock:
+            if shot.extras.get("native_sensor_timing") != self.association:
+                return
+            record = shot.strike_corroboration or {}
+            try:
+                (self.current_attempt / "strike-corroboration.json").write_text(
+                    json.dumps(record, indent=2, allow_nan=False) + "\n"
+                )
+                if background_work_complete:
+                    self.record_stage("capture_completed", shot)
+            finally:
+                if background_work_complete:
+                    self.iwr_capture = self.camera_path = None
+                    self.finished.set()
+                    self.files.publish(
+                        "next",
+                        strike_corroboration=record,
+                        message=(
+                            "Strike corroborated; prepare the next attempt."
+                            if record.get("status") == "corroborated"
+                            else "Shot not confirmed; capture saved. Prepare the next attempt."
+                        ),
+                    )
+                else:
+                    self.files.publish(
+                        "processing",
+                        strike_corroboration=record,
+                        message="Shot not confirmed; capture saved. Waiting for processing to stop before Next.",
+                    )
 
     def ready_light_states(self, states):
         """Keep native setup and processing instructions on the normal readiness light."""

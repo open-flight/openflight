@@ -98,6 +98,12 @@ from .sim import (
 from .source_labels import LABEL_EXPERIMENTAL, MODEL_LABELS, implausible_vertical_reason
 from .speed_correction import evaluate_experimental_total_speed
 from .startup_status import StartupStatusReporter, configured_startup_components
+from .strike_corroboration import (
+    accepted as strike_accepted,
+    decide as decide_strike,
+    iwr_evidence as iwr_strike_evidence,
+    required as strike_required,
+)
 from .swing_speed import SwingSpeedEvent
 from .timing import clone_stage_timing, measured_stage, set_legacy_provenance
 
@@ -814,6 +820,15 @@ def _shot_finalization_worker_loop() -> None:
                     reason="finalization_error",
                 )
             finally:
+                if strike_required(pending.shot):
+                    if (
+                        pending.shot.strike_corroboration is None
+                        or pending.shot.strike_corroboration.get("status") == "pending"
+                    ):
+                        pending.shot.strike_corroboration = decide_strike({}, [])
+                    _complete_native_capture(
+                        pending.shot, background_work_complete=not awaits_late_result
+                    )
                 with _shot_finalization_condition:
                     _shot_finalization_current = None
                     _shot_finalization_running = False
@@ -849,8 +864,17 @@ def _ops_only_reason(pending: _PendingShotFinalization | None, *, deadline_expir
 
 
 def _copy_shot_fields(target: Shot, source: Shot) -> None:
+    frozen = (
+        deepcopy(target.strike_corroboration)
+        if strike_required(target)
+        and isinstance(target.strike_corroboration, dict)
+        and target.strike_corroboration.get("status") == "unconfirmed"
+        else None
+    )
     for shot_field in fields(Shot):
         setattr(target, shot_field.name, getattr(source, shot_field.name))
+    if frozen is not None:
+        target.strike_corroboration = frozen
 
 
 def _await_late_enrichment_locked(
@@ -4672,6 +4696,8 @@ def _forward_shot_to_simulators(shot: Shot) -> None:
     raises into it. A shot number is only allocated when at least one connector
     is connected, so the sequence doesn't drift while sims are offline.
     """
+    if not strike_accepted(shot):
+        return
     targets = [c.name for c in sim_connectors if c.is_connected()]
     if not targets:
         return
@@ -5234,6 +5260,22 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             **prior_inputs,
         )
         capture = shot_result.capture
+        if strike_required(shot):
+            identity = _strike_identity(shot)
+            evidence = _isolated_stage(
+                shot,
+                "strike_evidence",
+                iwr_strike_evidence,
+                capture.raw if capture is not None else None,
+                identity,
+                shot.ball_speed_mph,
+                club,
+            )
+            shot.strike_evidence = (
+                [evidence]
+                if evidence is not _STAGE_FAILED
+                else [{"status": "unavailable", "reason": "strike_evidence_stage_failed"}]
+            )
         measurement = shot_result.measurement
         club_path = getattr(shot_result, "club_path", None)
         _attach_ball_range(shot, shot_result)
@@ -6575,6 +6617,17 @@ def _fuse_camera_measurements(
     camera_archive=_CAMERA_ARCHIVE_UNSET,
 ) -> None:
     """Decode one camera clip and share it across all live estimators."""
+    if strike_required(shot):
+        if camera_archive is _CAMERA_ARCHIVE_UNSET:
+            camera_archive = _load_camera_capture_archive(camera_capture)
+        evidence = _isolated_stage(
+            shot, "strike_camera_evidence", _camera_strike_evidence, shot, camera_archive
+        )
+        shot.strike_evidence.append(
+            evidence
+            if evidence is not _STAGE_FAILED
+            else {"status": "unavailable", "reason": "camera_strike_evidence_stage_failed"}
+        )
     # every camera value's label follows the lens (source_labels.camera_club_label)
     shot.camera_lens_intrinsics = _camera_lens_intrinsics()
     captured_auto_exposure = (
@@ -7452,6 +7505,48 @@ def _commit_carry(shot: Shot) -> str | None:
     return outcome.source
 
 
+def _strike_identity(shot):
+    record = shot.strike_corroboration
+    return record.get("identity", {}) if isinstance(record, dict) else {}
+
+
+def _camera_strike_evidence(shot, archive):
+    from .strike_corroboration import camera_evidence
+
+    return camera_evidence(archive, _strike_identity(shot), _shot_resting_ball(archive))
+
+
+def _complete_native_capture(shot, *, background_work_complete):
+    if not strike_required(shot) or shot.extras.get("native_capture_completed"):
+        return
+    try:
+        kiosk_extensions.call_all(
+            "on_capture_completed", shot, background_work_complete=background_work_complete
+        )
+    except Exception as error:
+        logger.warning("Native capture completion diagnostic failed: %s", error, exc_info=True)
+    else:
+        if background_work_complete:
+            shot.extras["native_capture_completed"] = True
+
+
+def _retain_native_candidate(shot, session_log, session_uuid, *, late=False):
+    record = {
+        "shot_number": shot.shot_number,
+        "strike_corroboration": shot.strike_corroboration,
+        "candidate": shot_to_dict(shot),
+        "candidate_evidence": deepcopy(shot.strike_evidence),
+        "late_evidence_retained": late,
+    }
+    if not late and shot.server_callback_started_monotonic_ns is not None:
+        on_shot_processing("failed")
+    if session_log is not None:
+        if session_uuid is not None:
+            session_log.log_pinned("capture_candidate", session_uuid, record)
+        else:
+            session_log.log_event("capture_candidate", record)
+
+
 def _finalize_shot_detected(
     shot: Shot,
     *,
@@ -7508,6 +7603,13 @@ def _finalize_shot_detected(
             "%.0f" % (shot.spin_peak_freq_hz * 60) if shot.spin_peak_freq_hz is not None else "N/A",
         )
 
+    if strike_required(shot):
+        record = shot.strike_corroboration if isinstance(shot.strike_corroboration, dict) else {}
+        if record.get("status") != "unconfirmed":
+            shot.strike_corroboration = decide_strike(
+                record.get("identity", {}), shot.strike_evidence
+            )
+
     # before the session-log write: a failing diagnostic must not lose the log entry
     _isolated_stage(
         shot,
@@ -7522,6 +7624,19 @@ def _finalize_shot_detected(
         outcome=enrichment.diagnostic_outcome,
         reason=enrichment.diagnostic_reason,
     )
+
+    if strike_required(shot):
+        if not strike_accepted(shot):
+            try:
+                _retain_native_candidate(
+                    shot, diagnostic_logger or get_session_logger(), diagnostic_session_uuid
+                )
+            finally:
+                _complete_native_capture(shot, background_work_complete=not awaits_late_result)
+            return
+        if shot.server_callback_started_monotonic_ns is not None:
+            ready_light.swing_result("shot", ball_speed_mph=shot.ball_speed_mph)
+            kiosk_extensions.call_all("on_shot_accepted", shot)
 
     # Log shot with all data (radar + spin + camera) in one entry
     try:
@@ -7677,6 +7792,9 @@ def _finalize_shot_detected(
         # simulators would play a re-send as a second shot; the debug log counts shots
         return
 
+    if strike_required(shot):
+        _complete_native_capture(shot, background_work_complete=not awaits_late_result)
+
     # Forward to simulator connectors (optional)
     _forward_shot_to_simulators(shot)
 
@@ -7830,6 +7948,19 @@ def _queue_ordered_shot_finalization(
         _publish_late_enrichment(awaiting, pending)
         return
 
+    if strike_required(source_shot) and not strike_accepted(source_shot):
+        source_shot.strike_corroboration = decide_strike(_strike_identity(source_shot), [])
+        source_shot.strike_corroboration["reason"] = "late_result_unmatched"
+        frozen = replace(
+            pending.shot, strike_corroboration=deepcopy(source_shot.strike_corroboration)
+        )
+        try:
+            _retain_native_candidate(
+                frozen, get_session_logger(), source_shot.camera_fusion_session_uuid, late=True
+            )
+        finally:
+            _complete_native_capture(source_shot, background_work_complete=True)
+
     # a duplicate result, or one from a session that has since been reset
     logger.warning(
         "[SERVER] Enrichment result for shot #%d matches no shot awaiting one; not applied",
@@ -7860,6 +7991,8 @@ def publish_shot_update(shot: Shot, *, update: dict, session_uuid: str | None) -
 
     Simulators and phones are not sent it again; returns False once its session has ended.
     """
+    if not strike_accepted(shot):
+        return False
     session_log = get_session_logger()
     active = getattr(session_log, "active_session_uuid", None) if session_log else None
     if session_uuid is not None and active != session_uuid:
@@ -7888,6 +8021,15 @@ def _publish_late_enrichment(
     """Apply a late enrichment to the shot already published OPS-only, as an update."""
     registered = awaiting.registered
     shot = registered.shot
+    if strike_required(shot) and not strike_accepted(shot):
+        try:
+            frozen = replace(pending.shot, strike_corroboration=deepcopy(shot.strike_corroboration))
+            _retain_native_candidate(
+                frozen, registered.diagnostic_logger, registered.diagnostic_session_uuid, late=True
+            )
+        finally:
+            _complete_native_capture(shot, background_work_complete=True)
+        return
     late_by_ms = round((time.monotonic() - awaiting.first_result_monotonic) * 1000.0, 1)
     logger.info(
         "[SERVER] Shot #%d enrichment completed %.0f ms after its OPS-only result (%s); "
@@ -8268,7 +8410,21 @@ def _defer_shot_enrichment(
 def on_shot_detected(shot: Shot) -> None:
     """Serialize detection order before publishing or queueing a shot."""
     with _shot_callback_lock:
-        _handle_shot_detected(shot)
+        try:
+            _handle_shot_detected(shot)
+        except Exception:
+            if strike_required(shot):
+                shot.strike_corroboration = decide_strike(_strike_identity(shot), [])
+                with _shot_finalization_condition:
+                    registered = _shot_finalization_registered.get(shot.shot_number)
+                    work_pending = registered is not None and registered.shot is shot
+                try:
+                    _retain_native_candidate(
+                        shot, get_session_logger(), shot.camera_fusion_session_uuid
+                    )
+                finally:
+                    _complete_native_capture(shot, background_work_complete=not work_pending)
+            raise
 
 
 def _handle_shot_detected(shot: Shot) -> None:
@@ -8277,14 +8433,20 @@ def _handle_shot_detected(shot: Shot) -> None:
     shot.stage_timing = clone_stage_timing(shot.stage_timing)
     kiosk_extensions.call_all("on_shot_detected", shot)
     if not kiosk_extensions.all_admit(shot):
+        if strike_required(shot):
+            shot.strike_corroboration = decide_strike(_strike_identity(shot), [])
+            _retain_native_candidate(shot, get_session_logger(), None)
+            _complete_native_capture(shot, background_work_complete=True)
         return
-    ready_light.swing_result("shot", ball_speed_mph=shot.ball_speed_mph)
+    if not strike_required(shot):
+        ready_light.swing_result("shot", ball_speed_mph=shot.ball_speed_mph)
     _open_carry_status(shot)
     _open_smash_factor_status(shot)
     _assign_shot_number(shot)
     shot.target_line = target_line_in_force()
     shot.setup_revision = setup_revision_in_force()
-    kiosk_extensions.call_all("on_shot_accepted", shot)
+    if not strike_required(shot):
+        kiosk_extensions.call_all("on_shot_accepted", shot)
     active_profile = get_profile_store().get_active()
     shot.profile_id = active_profile.id
     shot.profile_name = active_profile.name
@@ -8301,7 +8463,7 @@ def _handle_shot_detected(shot: Shot) -> None:
         _finish_shot_detected(shot, emit_event="shot")
         return
 
-    emitted = _emit_initial_ops_shot(shot)
+    emitted = False if strike_required(shot) else _emit_initial_ops_shot(shot)
     initial_ui_ms = None
     if emitted and shot.impact_timestamp is not None:
         initial_ui_ms = max(0.0, (time.time() - shot.impact_timestamp) * 1000.0)

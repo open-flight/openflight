@@ -415,6 +415,9 @@ class Shot:
         repr=False,
         compare=False,
     )
+    native_strike_required: bool = False
+    strike_corroboration: Optional[dict] = None
+    strike_evidence: list = field(default_factory=list, repr=False, compare=False)
     # Values a kiosk extension keeps on this shot; never serialized.
     extras: dict = field(default_factory=dict, repr=False, compare=False)
 
@@ -680,6 +683,9 @@ class Shot:
             "setup_revision": self.setup_revision,
             "impact_location": deepcopy(self.impact_location),
         }
+        if self.native_strike_required or self.strike_corroboration is not None:
+            data["native_strike_required"] = self.native_strike_required
+            data["strike_corroboration"] = deepcopy(self.strike_corroboration)
         data["metrics"] = shot_metrics.from_record(data)
         kiosk_extensions.call_all("extend_shot_record", self, data)
         return data

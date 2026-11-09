@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import threading
@@ -465,6 +466,21 @@ def replay_full_shot(
             if look is not None and seed_source.startswith("authenticated"):
                 seed["seed"] = server._reference_ball_from_look(look)
             shot = _fresh_ops(entry, start, number, sample_rate, club)
+            if (config.get("native_sensor_timing") or {}).get("enabled") is True:
+                from openflight.strike_corroboration import pending
+
+                shot.native_strike_required = True
+                shot.strike_corroboration = pending(
+                    {
+                        "session_uuid": start["session_uuid"],
+                        "shot_number": number,
+                        "ops_capture_sha256": ops_stage["canonical_capture_payload_sha256"],
+                        "expected_camera_sha256": context.get("capture_npz_sha256"),
+                        "expected_iwr_sha256": hashlib.sha256(iwr_inputs["raw"]).hexdigest()
+                        if iwr_inputs is not None
+                        else None,
+                    }
+                )
             server._open_carry_status(shot)
             server._open_smash_factor_status(shot)
             timestamp = record.get("timestamp") or record.get("ts") or start.get("start_time")
@@ -521,6 +537,14 @@ def replay_full_shot(
             return {
                 **identity,
                 **timing_coverage,
+                **(
+                    {
+                        "native_strike_required": True,
+                        "strike_corroboration": produced["strike_corroboration"],
+                    }
+                    if shot.native_strike_required
+                    else {}
+                ),
                 "status": "partial" if errors or shot.stage_errors else "replayed",
                 "metrics": produced["metrics"],
                 "impact": impact,

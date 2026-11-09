@@ -784,8 +784,16 @@ class RollingBufferMonitor:
 
                     self._record_trigger_event(
                         trigger_diagnostic,
-                        accepted=True,
-                        reason="accepted",
+                        accepted=not shot.native_strike_required,
+                        reason="strike_pending" if shot.native_strike_required else "accepted",
+                        **(
+                            {
+                                "capture_eligible": True,
+                                "strike_corroboration": shot.strike_corroboration,
+                            }
+                            if shot.native_strike_required
+                            else {}
+                        ),
                         # Correlation key used when the slower IWR6843 result
                         # enriches this same UI history row.
                         timestamp=shot.timestamp.isoformat(),
@@ -992,6 +1000,12 @@ class RollingBufferMonitor:
                 processed.motion, len(processed.capture.i_samples), self.processor.SAMPLE_RATE
             )
 
+        identity = getattr(processed.capture, "_native_strike_identity", None)
+        if identity is not None:
+            from ..strike_corroboration import pending
+
+            shot.native_strike_required = True
+            shot.strike_corroboration = pending(identity)
         return shot
 
     @staticmethod
@@ -1081,11 +1095,13 @@ class RollingBufferMonitor:
 
     def get_session_stats(self) -> dict:
         """Get statistics for the current session."""
-        return summarize_shots(self._shots, mode="rolling-buffer")
+        return summarize_shots(self.get_shots(), mode="rolling-buffer")
 
     def get_shots(self) -> List[Shot]:
         """Get all detected shots."""
-        return self._shots.copy()
+        from ..strike_corroboration import accepted
+
+        return [shot for shot in self._shots if accepted(shot)]
 
     def clear_session(self):
         """Clear all recorded shots."""

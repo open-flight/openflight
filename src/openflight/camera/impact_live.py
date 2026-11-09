@@ -791,6 +791,13 @@ class ImpactLiveExtension(kiosk_extensions.KioskExtension):
         while len(self._clips) > RECENT_CLIPS:
             self._clips.pop(next(iter(self._clips)))
 
+    def on_capture_completed(self, shot, *, background_work_complete: bool) -> None:
+        """Release an unconfirmed candidate's cached path once its worker has finished."""
+        from openflight.strike_corroboration import accepted, required
+
+        if background_work_complete and required(shot) and not accepted(shot):
+            self._clips.pop((shot.camera_fusion_session_uuid, shot.shot_number), None)
+
     def after_shot_published(self, shot, *, update_kind: str) -> None:
         if not self.enabled:
             return

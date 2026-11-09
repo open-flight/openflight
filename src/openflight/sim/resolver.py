@@ -92,6 +92,10 @@ def resolve_shot(shot: Shot, player_state: PlayerState) -> ResolvedShot:
     Experimental values never pass either opt-in switch. Estimated and model-geometry
     records retain their labels when explicitly enabled. No missing field is filled in.
     """
+    from openflight.strike_corroboration import accepted
+
+    if not accepted(shot):
+        raise IncompleteShotError("native strike is unconfirmed")
     if not _finite(shot.ball_speed_mph) or shot.ball_speed_mph <= 0:
         raise IncompleteShotError("ball_speed_mph is required")
     metrics = shot.to_dict()["metrics"]
