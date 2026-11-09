@@ -176,7 +176,7 @@ export function NativeCheckpoint({ testerId, runId }: { testerId: string; runId:
                   ? 'Waiting for fresh checkpoint status.'
                   : status?.phase === 'idle' || status?.paused === false
                     ? 'Session resumed. Prepare a fresh capture when ready.'
-                    : `Checkpoint: ${status?.phase}. The live owner stays open.`}
+                    : `Checkpoint: ${status?.phase}. The sensors stay connected.`}
               </p>
               {error || pollError || status?.error ? <p role="alert">{error || pollError || status?.error}</p> : null}
               {status?.snapshot_sealed ? (
@@ -243,7 +243,7 @@ export function NativeCheckpoint({ testerId, runId }: { testerId: string; runId:
                   Save new checkpoint
                 </button>
               ) : null}
-              <span>Resume keeps this owner. It does not arm a capture.</span>
+              <span>Resume keeps this session open. Prepare a capture afterward.</span>
               <button type="button" disabled={disabled || !status?.resume_available} onClick={() => void action(true)}>
                 Resume session
               </button>
