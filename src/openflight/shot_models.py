@@ -133,6 +133,21 @@ def camera_fused_label(shot: Shot, metric: str, source: str | None) -> tuple[str
     depth = stage.get("range_evidence_status") if isinstance(stage, dict) else None
     label = camera_club_label(tier, intrinsics, source, depth_status=depth)
     note = camera_club_note(tier, intrinsics, source, depth_status=depth)
+    selection = stage.get("attack_contact_selection") if isinstance(stage, dict) else None
+    if (
+        metric == "attack_angle"
+        and isinstance(stage, dict)
+        and source in _FUSED_SOURCES
+        and source == _fused_source(shot)
+        and stage.get("status") == shot.experimental_fused_status
+        and _finite(stage.get("attack_angle_deg"))
+        and stage["attack_angle_deg"] == shot.experimental_fused_attack_angle_deg
+        and isinstance(selection, dict)
+        and selection.get("status") in ("sensitive", "unknown")
+        and isinstance(selection.get("reason"), str)
+        and selection["reason"]
+    ):
+        note = "; ".join(text for text in (note, selection["reason"]) if text)
     # G2 follow-up: a value outside its physical bound is experimental, and says so
     flags = stage.get("plausibility") if isinstance(stage, dict) else None
     flag = (flags or {}).get(f"{metric}_deg") if isinstance(flags, dict) else None

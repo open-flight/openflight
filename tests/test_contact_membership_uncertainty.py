@@ -227,3 +227,103 @@ def test_serialized_delivery_keeps_the_contact_selection_reason():
         json.loads(json.dumps(data)), club=ClubType.IRON_7, handedness="RH"
     )
     assert restored == first
+
+
+PRIMARY_SELECTION_REASON = (
+    "contact selection uncertainty: supplied model interval changes tangent support"
+)
+
+
+def _primary_camera_shot(*, include_reason=True):
+    from openflight import shot_models
+    from tests.every_metric import full_ball_speed
+    from tests.test_attack_angle_chain import _shot
+
+    data = {
+        **_consumer_data(),
+        "status": "approach_mixed",
+        "attack_confidence_tier": "low",
+        "club_path_deg": -2.0,
+        "path_confidence_tier": "high",
+        "club_path_frame": "target_line",
+        "clock": "sensor_timestamp_ns",
+        "contact_source": "ball_departure_extrapolation",
+    }
+    if include_reason:
+        data["attack_contact_selection"] = {
+            "status": "sensitive",
+            "reason": PRIMARY_SELECTION_REASON,
+        }
+    shot = _shot(
+        club_path_deg=None,
+        handed="RH",
+        camera_lens_intrinsics="calibrated",
+        experimental_fused_status=data["status"],
+        experimental_fused_attack_angle_deg=data["attack_angle_deg"],
+        experimental_fused_attack_angle_confidence=data["attack_confidence_tier"],
+        experimental_fused_club_path_deg=data["club_path_deg"],
+        experimental_fused_club_path_confidence=data["path_confidence_tier"],
+        experimental_fused_club_path_frame="target_line",
+        camera_fusion_processing={"club_delivery": data},
+    )
+    shot.ball_speed_full = full_ball_speed()
+    shot.club_delivery = club_arc.club_delivery_payload(data, club=ClubType.IRON_7, handedness="RH")
+    shot_models._attach_collision_model(shot)
+    return shot
+
+
+def test_full_shaped_primary_camera_attack_exports_its_selection_cause():
+    shot = _primary_camera_shot()
+    assert shot.input_sources["attack_angle"]["route"] == "camera_fused"
+    assert shot.collision_model["inputs"]["attack_angle"]["source"] == "camera_fused_chained"
+    assert PRIMARY_SELECTION_REASON in shot.club_delivery["metrics"]["attack_angle_deg"]["reason"]
+    metrics = shot.to_dict()["metrics"]
+    assert PRIMARY_SELECTION_REASON in metrics["attack_angle"]["note"], (
+        "primary camera route drops the fresh producer's selection cause"
+    )
+    assert PRIMARY_SELECTION_REASON in shot.input_sources["attack_angle"]["note"]
+    for name in ("dynamic_loft", "spin_loft"):
+        assert metrics[name]["value"] is not None
+        assert PRIMARY_SELECTION_REASON in metrics[name]["note"]
+    assert PRIMARY_SELECTION_REASON not in (metrics["club_path"]["note"] or "")
+    baseline = _primary_camera_shot(include_reason=False).to_dict()["metrics"]
+    for name in ("attack_angle", "dynamic_loft", "spin_loft", "club_path"):
+        for key in ("value", "status", "source", "range", "frame"):
+            assert metrics[name][key] == baseline[name][key]
+
+
+@pytest.mark.parametrize(
+    "case", ["canonical", "arc", "stale_value", "stale_status", "stable", "malformed_stage"]
+)
+def test_primary_contact_note_is_not_attached_to_another_selected_producer(case):
+    from openflight import shot_models
+
+    shot = _primary_camera_shot()
+    stage = shot.camera_fusion_processing["club_delivery"]
+    if case == "canonical":
+        shot.club_angle_deg = -3.0
+    elif case == "arc":
+        shot.experimental_fused_attack_angle_deg = None
+        shot.club_delivery["metrics"]["attack_angle_deg"] = {
+            "value": -4.3,
+            "status": "calculated",
+            "source": club_arc.ARC_FIT_SOURCE,
+            "range": [-5, -3],
+            "reason": None,
+        }
+    elif case == "stale_value":
+        stage["attack_angle_deg"] -= 1.0
+    elif case == "stale_status":
+        stage["status"] = "camera_ops_fallback"
+    elif case == "malformed_stage":
+        shot.camera_fusion_processing["club_delivery"] = ["malformed prior stage"]
+    else:
+        stage["attack_contact_selection"] = {"status": "conditional_stable", "reason": None}
+    shot_models._attach_collision_model(shot)
+    metrics = shot.to_dict()["metrics"]
+    assert PRIMARY_SELECTION_REASON not in (metrics["attack_angle"]["note"] or "")
+    assert PRIMARY_SELECTION_REASON not in (metrics["club_path"]["note"] or "")
+    if case == "canonical":
+        assert shot.input_sources["attack_angle"]["route"] == "canonical"
+    elif case == "arc":
+        assert shot.input_sources["attack_angle"]["route"] == "club_arc"
