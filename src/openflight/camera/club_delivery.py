@@ -46,6 +46,7 @@ from openflight.camera.head_track import (
     observe_shaft_axis,
 )
 from openflight.camera.range_query import CameraRangeQuery
+from openflight.camera.triggered_buffer import sensor_cadence_gaps
 from openflight.constants import BALL_DIAMETER_M as GOLF_BALL_DIAMETER_M
 from openflight.horizontal_frame import frame_for, to_reported_deg
 from openflight.iwr6843.tracking import accepted_range_evidence
@@ -295,6 +296,7 @@ class ChainedDelivery:
     plausibility: dict = field(default_factory=dict)
     range_query_diagnostics: dict = field(default_factory=dict)
     attack_contact_selection: dict | None = None
+    temporal_support: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -310,6 +312,7 @@ class ApproachPairEstimate:
     positions_m: tuple[tuple[float, float, float], ...] | None = None
     # the attack angle's 1-sigma from the position noise (C2); None when not propagated
     attack_angle_sigma_deg: float | None = None
+    attack_model: str = "unspecified"
 
 
 @dataclass(frozen=True)
@@ -329,6 +332,13 @@ class CameraOpsReference:
 def _ratio_within(ratio: float | None, bounds: tuple[float, float]) -> bool:
     """Whether an OPS speed ratio was measured and lies within bounds."""
     return ratio is not None and bounds[0] <= ratio <= bounds[1]
+
+
+def _qualified_path(estimate: ApproachPairEstimate, speed_ratio_tests_depth: bool) -> bool:
+    return (
+        not speed_ratio_tests_depth
+        or _ratio_within(estimate.speed_ratio_ops, CHAINED_SPEED_RATIO_RANGE)
+    ) and CHAINED_PATH_RANGE_DEG[0] <= estimate.path_deg <= CHAINED_PATH_RANGE_DEG[1]
 
 
 def _window_facts(estimate: ApproachPairEstimate) -> str:
@@ -448,33 +458,30 @@ def combine_approach_estimates(
     ``speed_ratio_tests_depth``: False when the depth is assumed from the OPS speed itself
     (the located tee), so the ratio gates nothing (C4)."""
     notes: list[str] = []
-
-    def ratio_ok(estimate: ApproachPairEstimate) -> bool:
-        return not speed_ratio_tests_depth or _ratio_within(
-            estimate.speed_ratio_ops, CHAINED_SPEED_RATIO_RANGE
-        )
+    support = {name: {"reasons": []} for name in ("club_path_deg", "attack_angle_deg")}
 
     path_candidates = [
         estimate
         for estimate in path_estimates
-        if ratio_ok(estimate)
-        and CHAINED_PATH_RANGE_DEG[0] <= estimate.path_deg <= CHAINED_PATH_RANGE_DEG[1]
+        if _qualified_path(estimate, speed_ratio_tests_depth)
     ]
     path_deg = None
     path_mad = None
     path_confidence = "withheld"
     if preferred_path_estimate is not None:
+        support["club_path_deg"]["selection"] = "preferred"
         path_deg = preferred_path_estimate.path_deg
         values = np.asarray([estimate.path_deg for estimate in path_candidates])
         path_mad = float(np.median(np.abs(values - path_deg))) if len(values) else None
-        preferred_quality = (
-            ratio_ok(preferred_path_estimate)
-            and CHAINED_PATH_RANGE_DEG[0]
-            <= preferred_path_estimate.path_deg
-            <= CHAINED_PATH_RANGE_DEG[1]
-        )
+        preferred_quality = _qualified_path(preferred_path_estimate, speed_ratio_tests_depth)
         if preferred_quality and timing_plausible:
             path_confidence = "high" if path_mad is not None and path_mad <= 2.0 else "medium"
+            if len(path_candidates) < APPROACH_MIN_PATH_WINDOWS:
+                path_confidence = "medium"
+                support["club_path_deg"]["reasons"].append(
+                    f"path corroboration: {len(path_candidates)} qualified window(s), fewer than "
+                    f"{APPROACH_MIN_PATH_WINDOWS}; overlapping windows are not independent evidence"
+                )
         else:
             path_confidence = "low"
         if not preferred_quality:
@@ -486,9 +493,11 @@ def combine_approach_estimates(
         median = float(np.median(values))
         path_mad = float(np.median(np.abs(values - median)))
         if path_mad <= APPROACH_PATH_WINDOW_MAD_MAX_DEG:
+            support["club_path_deg"]["selection"] = "qualified_median"
             path_deg = median
             path_confidence = "high" if timing_plausible and path_mad <= 2.0 else "medium"
     if path_deg is None and path_estimates:
+        support["club_path_deg"]["selection"] = "all_window_median"
         values = np.asarray([estimate.path_deg for estimate in path_estimates])
         path_deg = float(np.median(values))
         path_mad = float(np.median(np.abs(values - path_deg)))
@@ -518,6 +527,15 @@ def combine_approach_estimates(
             "attack angle outside plausible bounds (" + _window_facts(attack_estimate) + ")"
         )
 
+    if attack_estimate is not None:
+        support["attack_angle_deg"]["model"] = attack_estimate.attack_model
+        if attack_estimate.attack_model == "interval_chord":
+            attack_confidence = "low"
+            support["attack_angle_deg"]["reasons"].append(
+                "attack interval chord at its midpoint; positional sigma excludes curvature "
+                "and does not qualify a contact-local tangent"
+            )
+
     common = {
         "attack_angle_deg": (round(attack_angle_deg, 2) if attack_angle_deg is not None else None),
         "club_path_deg": round(path_deg, 2) if path_deg is not None else None,
@@ -537,6 +555,7 @@ def combine_approach_estimates(
         ),
         "n_features": attack_estimate.n_features if attack_estimate else 0,
         "notes": tuple(notes),
+        "temporal_support": support,
     }
     if path_deg is not None and attack_angle_deg is not None:
         high = path_confidence == "high" and attack_confidence == "high"
@@ -1108,6 +1127,113 @@ def _head_positions(
     return tuple(positions)
 
 
+def _support_cadence(sensor_timestamp_ns, spans) -> dict:
+    """Inspect consecutive archive intervals in consumed spans, never tracked-point strides."""
+    intervals = sorted({i for first, last in spans for i in range(first, last)})
+    result = {
+        "status": "unknown",
+        "clock": "sensor_timestamp_ns",
+        "interval_after_frames": intervals,
+        "gaps": [],
+        "heuristic": "interval >1.5 times archive median sensor interval; missing count inferred",
+        "physical_timing_qualified": False,
+    }
+    if sensor_timestamp_ns is None:
+        return result
+    sensor = np.asarray(sensor_timestamp_ns)
+    if (
+        sensor.ndim != 1
+        or sensor.dtype.kind not in "iu"
+        or len(sensor) < 2
+        or not intervals
+        or not np.all(np.isfinite(sensor))
+        or np.any(np.diff(sensor) <= 0)
+        or intervals[-1] + 1 >= len(sensor)
+    ):
+        return result
+    gaps = [gap for gap in sensor_cadence_gaps(sensor) if gap["after_frame"] in intervals]
+    result.update(status="gap_in_support" if gaps else "no_anomaly_detected", gaps=gaps)
+    return result
+
+
+def _temporal_support(result, pairs, impact_idx, camera_s, sensor, attack_frames, depth_status):
+    """Bind each selected metric to its actual fit and reconstruction dependencies."""
+    support = {
+        name: {**item, "reasons": list(item["reasons"])}
+        for name, item in result.temporal_support.items()
+    }
+    if sensor is not None and np.asarray(sensor).shape != camera_s.shape:
+        sensor = None
+    qualified = [
+        offsets
+        for offsets, estimate in pairs.items()
+        if _qualified_path(estimate, not depth_assumed(depth_status))
+    ]
+    preferred = _preferred_path_offsets(pairs)
+    if preferred is not None:
+        path_pairs = list(dict.fromkeys([preferred, *qualified]))
+        path_frames = [impact_idx + offset for offset in preferred]
+    else:
+        path_pairs = (
+            qualified
+            if support["club_path_deg"].get("selection") == "qualified_median"
+            else list(pairs)
+        )
+        path_frames = sorted({impact_idx + offset for pair in path_pairs for offset in pair})
+    attack_pairs = [
+        offsets
+        for offsets, estimate in pairs.items()
+        if any(
+            impact_idx + offset in attack_frames
+            for offset, _position in zip(offsets, estimate.positions_m or ())
+        )
+    ]
+    if support["attack_angle_deg"].get("model") == "interval_chord":
+        attack_pairs = [(-1, 0)] if (-1, 0) in pairs else []
+    changes = {}
+    for name, fit_frames, consumed in (
+        ("club_path_deg", path_frames, path_pairs),
+        ("attack_angle_deg", attack_frames, attack_pairs),
+    ):
+        if getattr(result, name) is None:
+            continue
+        item = support[name]
+        spans = [(impact_idx + first, impact_idx + last) for first, last in consumed]
+        item.update(
+            fit_frame_indices=fit_frames,
+            fit_timestamps_s=[float(camera_s[i]) for i in fit_frames],
+            reconstruction_windows=[list(span) for span in spans],
+            reconstruction_window_timestamps_s=[
+                [float(camera_s[first]), float(camera_s[last])] for first, last in spans
+            ],
+            cadence=_support_cadence(sensor, spans),
+        )
+        if name == "club_path_deg":
+            item.update(
+                model="preferred_interval" if preferred else "window_median",
+                qualified_corroborating_windows=[
+                    [impact_idx + first, impact_idx + last] for first, last in qualified
+                ],
+                windows_independent=False,
+            )
+        cadence = item["cadence"]["status"]
+        if cadence != "no_anomaly_detected":
+            item["reasons"].append(
+                f"{name.removesuffix('_deg')} sensor cadence "
+                + (
+                    "gap in contributing support (missing frames inferred)"
+                    if cadence == "gap_in_support"
+                    else "unknown; no usable sensor cadence evidence"
+                )
+            )
+            tier = "path_confidence_tier" if name == "club_path_deg" else "attack_confidence_tier"
+            if getattr(result, tier) in ("high", "medium"):
+                changes[tier] = "low"
+    if changes and result.status == "approach_high":
+        changes.update(status="approach_mixed", confidence_tier="experimental")
+    return replace(result, temporal_support=support, **changes)
+
+
 def flag_implausible(delivery: ChainedDelivery) -> ChainedDelivery:
     """``delivery`` with an attack angle or path outside its physical bound
     (``PLAUSIBLE_ATTACK_RANGE_DEG`` / ``PLAUSIBLE_PATH_RANGE_DEG``) flagged in
@@ -1404,6 +1530,9 @@ def _estimate_chained_delivery(
         return fallback(ChainedDelivery(status="rejected_no_stable_clubhead", **common), ball)
     attack_estimate = pair_estimates.get((-1, 0))
     if attack_estimate is not None:
+        attack_estimate = replace(attack_estimate, attack_model="interval_chord")
+    attack_frames = [impact_idx - 1, impact_idx] if attack_estimate is not None else []
+    if attack_estimate is not None:
         # heights are above the hitting surface: the ball's centre sits its radius over it
         tangent = contact_tangent(
             common["head_positions"],
@@ -1434,7 +1563,10 @@ def _estimate_chained_delivery(
                 attack_estimate,
                 attack_angle_deg=tangent.attack_angle_deg,
                 attack_angle_sigma_deg=tangent.sigma_deg,
+                attack_model="quadratic_tangent",
             )
+            selected_times = tangent.selection["nominal_selected_timestamps_s"]
+            attack_frames = [i for i, t_s in enumerate(camera_s) if float(t_s) in selected_times]
             common["attack_angle_read_before_contact_ms"] = round(tangent.read_before_contact_ms, 3)
         else:
             attack_estimate = _chord_with_sigma(attack_estimate, impact_idx, camera_s)
@@ -1448,6 +1580,15 @@ def _estimate_chained_delivery(
         preferred_path_estimate=_preferred_path_estimate(pair_estimates),
         timing_plausible=timing_plausible,
         speed_ratio_tests_depth=not depth_assumed(range_evidence_status),
+    )
+    result = _temporal_support(
+        result,
+        pair_estimates,
+        impact_idx,
+        camera_s,
+        sensor_timestamp_ns if timestamp_source == "sensor_timestamp_ns" else None,
+        attack_frames,
+        range_evidence_status,
     )
     selection = common.get("attack_contact_selection")
     if (

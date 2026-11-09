@@ -1351,6 +1351,32 @@ def club_delivery_payload(delivery: Any, *, club: Any, handedness: Optional[str]
                 + (f" ({flag})" if flag else "")
             )
 
+    support = chained.get("temporal_support")
+    if isinstance(support, dict):
+        for name, sources in (
+            ("club_path_deg", (CHAINED_IWR_SOURCE, CHAINED_OPS_SOURCE)),
+            ("attack_angle_deg", (CHAINED_IWR_SOURCE, CHAINED_OPS_SOURCE)),
+            ("low_point_distance_mm", (LOW_POINT_ATTACK_SOURCE,)),
+        ):
+            entry = metrics[name]
+            item = support.get("attack_angle_deg" if name == "low_point_distance_mm" else name)
+            reasons = item.get("reasons") if isinstance(item, dict) else None
+            if entry["value"] is not None and entry.get("source") in sources and reasons:
+                metrics[name] = {
+                    **entry,
+                    "reason": "; ".join(text for text in (entry.get("reason"), *reasons) if text),
+                    "note": "; ".join(text for text in (entry.get("note"), *reasons) if text),
+                    "temporal_support": item,
+                }
+                tier = chained.get(
+                    "path_confidence_tier" if name == "club_path_deg" else "attack_confidence_tier"
+                )
+                if (
+                    tier in ("low", "medium")
+                    and LABEL_RANK[entry["status"]] > LABEL_RANK[EXPERIMENTAL]
+                ):
+                    metrics[name]["status"] = EXPERIMENTAL
+
     selection = chained.get("attack_contact_selection")
     if isinstance(selection, dict) and selection.get("status") != "conditional_stable":
         reason = selection.get("reason") or "contact selection uncertainty is unknown"

@@ -16,7 +16,7 @@ import openflight.camera.club_delivery as club_delivery_module
 from openflight import club_arc
 from openflight.camera.club_delivery import CameraDeliveryGeometry, estimate_chained_delivery
 from openflight.camera.club_motion import ReferenceBall
-from openflight.club_arc import MEASURED, MODEL_GEOMETRY, club_delivery_payload
+from openflight.club_arc import MODEL_GEOMETRY, club_delivery_payload
 from openflight.clubs import ClubType
 from openflight.iwr6843.club import ClubRangeEvidence
 from openflight.iwr6843.tracking import BallTrack, Geometry
@@ -151,7 +151,12 @@ def test_the_arc_reads_the_shot_s_own_positions_and_keeps_the_chained_value(monk
     assert arc["attack_angle_deg"] == pytest.approx(truth_attack, abs=0.5)
     # 5 pre-impact frames at the 5 mm noise floor do not fix the plane alone
     assert payload["metrics"]["swing_plane_deg"]["status"] == MODEL_GEOMETRY
-    assert payload["metrics"]["club_path_deg"]["status"] == MEASURED
+    selected_path = payload["metrics"]["club_path_deg"]
+    assert selected_path["status"] == "experimental"
+    assert selected_path["value"] == result.club_path_deg
+    assert selected_path["source"] == club_arc.CHAINED_IWR_SOURCE
+    assert "sensor cadence unknown" in selected_path["reason"]
+    assert result.temporal_support["club_path_deg"]["cadence"]["status"] == "unknown"
     assert payload["metrics"]["club_path_deg"]["value"] == result.club_path_deg
     assert payload["arc"]["n_positions"] == 5  # the post-impact frame is left out
     assert payload["arc"]["low_point_from_ball_mm"] is not None

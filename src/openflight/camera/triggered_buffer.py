@@ -284,6 +284,22 @@ DELIVERY_LAG_CLOCKS = (
 )
 
 
+def sensor_cadence_gaps(sensor_timestamp_ns: np.ndarray) -> list[dict]:
+    """Infer missing frames with the archive median-period delivery heuristic."""
+    intervals_ms = np.diff(sensor_timestamp_ns) / 1e6
+    period_ms = float(np.median(intervals_ms))
+    if not np.isfinite(period_ms) or period_ms <= 0:
+        return []
+    return [
+        {
+            "after_frame": int(index),
+            "frames_missing": max(1, int(round(intervals_ms[index] / period_ms)) - 1),
+            "interval_ms": float(intervals_ms[index]),
+        }
+        for index in np.nonzero(intervals_ms > 1.5 * period_ms)[0]
+    ]
+
+
 def delivery_summary(frames: Sequence[CameraFrame], pre_trigger_count: int) -> dict:
     """How the frames reached the callback: dropped frames, and the longest stall.
 
@@ -305,19 +321,10 @@ def delivery_summary(frames: Sequence[CameraFrame], pre_trigger_count: int) -> d
         }
     sensor = np.asarray([frame.sensor_timestamp_ns for frame in frames], dtype=np.int64)
     host = np.asarray([frame.host_timestamp_ns for frame in frames], dtype=np.int64)
-    intervals_ms = np.diff(sensor) / 1e6
-    period_ms = float(np.median(intervals_ms))
-    drops = []
-    for index in np.nonzero(intervals_ms > 1.5 * period_ms)[0]:
-        missing = max(1, int(round(intervals_ms[index] / period_ms)) - 1)
-        drops.append(
-            {
-                "after_frame": int(index),
-                "frames_missing": missing,
-                "interval_ms": float(intervals_ms[index]),
-                "frames_from_trigger_frame": int(index) - trigger_frame,
-            }
-        )
+    drops = [
+        {**gap, "frames_from_trigger_frame": gap["after_frame"] - trigger_frame}
+        for gap in sensor_cadence_gaps(sensor)
+    ]
     arrivals_ms = np.diff(host) / 1e6
     longest = int(np.argmax(arrivals_ms))
     lag_ms = (host - sensor) / 1e6
@@ -355,5 +362,5 @@ def timing_summary(frames: Sequence[CameraFrame]) -> dict[str, float | int]:
         "median_interval_ms": median_ms,
         "p95_interval_ms": float(np.percentile(intervals_ms, 95)),
         "max_interval_ms": float(intervals_ms.max()),
-        "gap_count": int(np.sum(intervals_ms > median_ms * 1.5)),
+        "gap_count": len(sensor_cadence_gaps(timestamps)),
     }

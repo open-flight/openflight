@@ -133,6 +133,24 @@ def camera_fused_label(shot: Shot, metric: str, source: str | None) -> tuple[str
     depth = stage.get("range_evidence_status") if isinstance(stage, dict) else None
     label = camera_club_label(tier, intrinsics, source, depth_status=depth)
     note = camera_club_note(tier, intrinsics, source, depth_status=depth)
+    value = (
+        shot.experimental_fused_club_path_deg
+        if metric == "club_path"
+        else shot.experimental_fused_attack_angle_deg
+    )
+    if (
+        isinstance(stage, dict)
+        and source in _FUSED_SOURCES
+        and source == _fused_source(shot)
+        and stage.get("status") == shot.experimental_fused_status
+        and _finite(stage.get(f"{metric}_deg"))
+        and stage[f"{metric}_deg"] == value
+    ):
+        support = stage.get("temporal_support")
+        item = support.get(f"{metric}_deg") if isinstance(support, dict) else None
+        reasons = item.get("reasons") if isinstance(item, dict) else None
+        if isinstance(reasons, (list, tuple)):
+            note = "; ".join(text for text in (note, *reasons) if isinstance(text, str) and text)
     selection = stage.get("attack_contact_selection") if isinstance(stage, dict) else None
     if (
         metric == "attack_angle"
