@@ -125,6 +125,59 @@ def check_iwr(
     return _result("iwr6843", code == 0, last or ("ready" if code == 0 else f"exit {code}"))
 
 
+def check_retained_iwr(preload, package, output, plan, run=None) -> dict[str, Any]:
+    """Use the bounded read-only worker; a successful exit also needs sealed health."""
+    from openflight.camera import (
+        enclosure_startup as proof,  # pylint: disable=import-outside-toplevel
+    )
+    from openflight.camera.iwr_capture_plan import (
+        phase_line,  # pylint: disable=import-outside-toplevel
+    )
+
+    remedy = "Keep the retained runtime unchanged. Review the failed check and restore normal boot before another load."
+    try:
+        phase_line(plan)
+        command = [
+            sys.executable,
+            "-B",
+            str(REPO_ROOT / "scripts/hardware-test/enclosure_preflight.py"),
+            "--preload-receipt",
+            str(preload),
+            "--clock-package",
+            str(package),
+            "--output",
+            str(output),
+            "--source-root",
+            str(REPO_ROOT),
+            "--capture-plan",
+            plan,
+        ]
+        code, detail = (run or _run)(command)
+        print(detail.strip(), flush=True)
+        if code:
+            raise ValueError(f"Retained health worker failed ({code}): {detail.strip()}")
+        context = json.loads(proof.read_regular(Path(preload)))["context"]
+        if (
+            context.get("manifest_sha256") != proof.digest(Path(package) / "MANIFEST.json")
+            or context.get("capture_plan") != plan
+        ):
+            raise ValueError("Retained health package or capture plan differs")
+        health = Path(output) / "health.json"
+        receipt = proof.inspect_health(health, Path(preload), context)
+        result = _result(
+            "iwr6843", True, "Original pristine runtime answered the retained health check"
+        )
+        result.update(
+            health_receipt=str(health),
+            health_sha256=receipt["sha256"],
+            retained_runtime=True,
+            physical_timing_qualified=False,
+        )
+        return result
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return {**_result("iwr6843", False, str(error)), "remedy": remedy, "retained_runtime": True}
+
+
 def run_checks(
     *,
     ops_port: str | None,
@@ -168,9 +221,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--iwr-port", default=None, help="IWR6843 CLI port (auto when omitted)")
     parser.add_argument("--operator-reset", choices=("pressed", "not-pressed"), default=None)
     parser.add_argument("--out", type=Path, required=True, help="Where to write the result")
+    parser.add_argument("--retained-iwr-receipt", type=Path)
+    parser.add_argument("--clock-package", type=Path)
+    parser.add_argument("--retained-iwr-output", type=Path)
+    parser.add_argument("--retained-iwr-plan")
     args = parser.parse_args(argv)
+    retained = (
+        args.retained_iwr_receipt,
+        args.clock_package,
+        args.retained_iwr_output,
+        args.retained_iwr_plan,
+    )
+    if any(value is not None for value in retained) and not all(
+        value is not None for value in retained
+    ):
+        parser.error("Retained IWR check requires receipt, package, output and plan together")
+    retained_options = {}
+    if args.retained_iwr_receipt is not None:
+        if args.operator_reset == "pressed":
+            parser.error("RESET invalidates the retained runtime; do not run retained check")
+        from openflight.camera.iwr_capture_plan import (
+            phase_line,  # pylint: disable=import-outside-toplevel
+        )
+
+        try:
+            phase_line(args.retained_iwr_plan)
+        except ValueError as error:
+            parser.error(str(error))
+        retained_options["iwr"] = lambda _port, _reset: check_retained_iwr(*retained)
     result = run_checks(
-        ops_port=args.ops_port, iwr_port=args.iwr_port, operator_reset=args.operator_reset
+        ops_port=args.ops_port,
+        iwr_port=args.iwr_port,
+        operator_reset=args.operator_reset,
+        **retained_options,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.out.with_name(f".{args.out.name}.tmp")
