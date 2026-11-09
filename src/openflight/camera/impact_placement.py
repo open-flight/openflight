@@ -846,8 +846,11 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
         return index * self.frame_ms + self.exposure_ms / 2.0
 
     def contact_ms(self, fraction: float) -> float:
-        """Contact: after the last rest frame's exposure ends, ``fraction`` into the gap."""
-        return (self.last_rest + fraction) * self.frame_ms + self.exposure_ms
+        """Measured fractions span exposure centres; legacy priors span exposure ends."""
+        exposure_offset = self.exposure_ms
+        if self.shot.contact_time_basis == "exposure_centres":
+            exposure_offset /= 2.0
+        return (self.last_rest + fraction) * self.frame_ms + exposure_offset
 
     # -- geometry --
 
@@ -1551,6 +1554,7 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
         "club_speed_source": shot.club_speed_source,
         "contact_fraction": shot.contact_fraction,
         "contact_fraction_source": shot.contact_fraction_source,
+        "contact_time_basis": shot.contact_time_basis,
         "gear_effect": dict(GEAR_NOT_APPLIED),
     }
     common: dict[str, Any] = {

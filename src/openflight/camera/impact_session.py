@@ -650,11 +650,15 @@ def shot_contact_instant(shot: Mapping[str, Any], fps: float | None) -> dict | N
     record = (launch or {}).get("contact") if isinstance(launch, Mapping) else None
     if not isinstance(record, Mapping) or record.get("status") != "measured":
         return None
+    # This producer's legacy fractions already refer to exposure centres.
+    if record.get("time_basis", "exposure_centres") != "exposure_centres":
+        return None
     sigma_ms = record.get("sigma_ms")
     frame_ms = 1000.0 / fps if fps else None
     return {
         "last_rest_frame": record.get("last_rest_frame"),
         "fraction": record.get("fraction"),
+        "time_basis": "exposure_centres",
         "fraction_sigma": (
             float(sigma_ms) / frame_ms if isinstance(sigma_ms, (int, float)) and frame_ms else None
         ),

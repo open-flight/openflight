@@ -851,6 +851,7 @@ class PreparedShot:  # pylint: disable=too-many-instance-attributes
     # a measured contact instant's own sigma (in frames), and why one was not used (C13b)
     contact_fraction_sigma: float | None = None
     contact_fraction_note: str | None = None
+    contact_time_basis: str | None = None
 
     @property
     def plate_mm_per_px(self) -> float:
@@ -1146,7 +1147,7 @@ def prepare_shot(  # pylint: disable=too-many-branches,too-many-locals
             contact = clocked
             fraction = float(ball_clock_frames) - contact.last_rest_frame
             fraction_source = "ball_clock"
-    fraction_sigma, fraction_note = None, None
+    fraction_sigma, fraction_note, time_basis = None, None, None
     if contact_instant is not None and contact_fraction is None:
         # the ball's measured contact instant (its departure fit): used inside its own bracket
         bracket = contact_instant.get("last_rest_frame")
@@ -1163,6 +1164,8 @@ def prepare_shot(  # pylint: disable=too-many-branches,too-many-locals
         else:
             fraction = float(value)
             fraction_source = str(contact_instant.get("source") or "measured_instant")
+            if contact_instant.get("time_basis") == "exposure_centres":
+                time_basis = "exposure_centres"
             sigma = contact_instant.get("fraction_sigma")
             fraction_sigma = float(sigma) if isinstance(sigma, (int, float)) else None
     shot = PreparedShot(
@@ -1188,6 +1191,7 @@ def prepare_shot(  # pylint: disable=too-many-branches,too-many-locals
         name=name,
         club=club,
         contact_fraction_sigma=fraction_sigma,
+        contact_time_basis=time_basis,
         contact_fraction_note=fraction_note,
     )
     if contact.status != "ok" or contact.last_rest_frame is None:

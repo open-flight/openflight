@@ -22,6 +22,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -29,6 +30,7 @@ import pytest
 cv2 = pytest.importorskip("cv2")
 
 from openflight.camera import (  # noqa: E402
+    ball_launch_fallback,
     impact_location as il,
     impact_placement as ip,
     impact_session as session,
@@ -424,6 +426,93 @@ def test_a_measured_contact_instant_is_placed_with_its_own_sigma():
     other = prepare(frames, ball, contact_instant={**instant, "last_rest_frame": rest + 2})
     assert other.contact_fraction_source == "uniform_midpoint"
     assert "bracket" in other.contact_fraction_note
+
+
+def test_measured_contact_centre_fraction_survives_the_producer_adapter():
+    frames, ball = render(strike_u=8.0, strike_v=-11.0)
+    times = np.arange(len(frames)) / FPS + EXPOSURE_MS / 2000.0
+    contact_s = CONTACT_TIME / FPS
+    stamps = 1_000_000_000 + np.round(np.arange(len(frames)) * 1e9 / FPS).astype(np.int64)
+    record = ball_launch_fallback._contact_record(
+        SimpleNamespace(contact_sd_s=0.0001, contact_s=contact_s),
+        times,
+        stamps,
+        EXPOSURE_MS * 1000.0,
+    )
+    assert record["time_basis"] == "exposure_centres"
+    instant = session.shot_contact_instant({"camera_fallback_launch": {"contact": record}}, FPS)
+    shot = prepare(frames, ball, contact_instant=instant)
+    placer = ip._Placer(shot, ip.ClubModel.for_club(shot.club))
+    assert placer.contact_ms(shot.contact_fraction) == pytest.approx(contact_s * 1000.0)
+    assert shot.contact_time_basis == "exposure_centres"
+    result = place(shot)
+    assert result.status == "ok", result.reason
+    assert result.impact_offset_mm == pytest.approx(8.0, abs=0.5)
+    assert result.impact_height_mm == pytest.approx(-11.0, abs=0.5)
+    assert result.diagnostics["contact_time_basis"] == "exposure_centres"
+
+
+@pytest.mark.parametrize("basis", [None, "unknown", "exposure_centres"])
+@pytest.mark.parametrize("accepted", [False, True])
+def test_contact_basis_only_changes_explicit_accepted_measured_instants(basis, accepted):
+    frames, ball = render(strike_u=8.0, strike_v=-11.0)
+    instant = {
+        "last_rest_frame": 14 if accepted else 12,
+        "fraction": 0.25,
+        "source": "custom_source",
+        "time_basis": basis,
+    }
+    shot = prepare(frames, ball, contact_instant=instant)
+    placer = ip._Placer(shot, ip.ClubModel.for_club(shot.club))
+    is_centre = accepted and basis == "exposure_centres"
+    expected_offset = EXPOSURE_MS / 2.0 if is_centre else EXPOSURE_MS
+    expected = (14 + shot.contact_fraction) * 1000.0 / FPS + expected_offset
+    assert placer.contact_ms(shot.contact_fraction) == pytest.approx(expected)
+    assert shot.contact_time_basis == ("exposure_centres" if is_centre else None)
+    if accepted and basis == "exposure_centres":
+        given = prepare(frames, ball, contact_instant=instant, contact_fraction=0.3)
+        assert given.contact_time_basis is None
+        assert given.contact_fraction_source == "given"
+
+
+@pytest.mark.parametrize("basis", [None, "exposure_centres", "exposure_ends"])
+def test_known_contact_adapter_normalizes_legacy_centres_and_refuses_conflicts(basis):
+    record = {
+        "status": "measured",
+        "fraction": 0.25,
+        "last_rest_frame": 14,
+        "source": "custom_source",
+    }
+    if basis is not None:
+        record["time_basis"] = basis
+    instant = session.shot_contact_instant({"camera_fallback_launch": {"contact": record}}, FPS)
+    if basis == "exposure_ends":
+        assert instant is None
+    else:
+        assert instant["time_basis"] == "exposure_centres"
+
+
+def test_refused_contact_and_ball_clock_do_not_adopt_a_measured_basis(monkeypatch):
+    frames, ball = render(strike_u=8.0, strike_v=-11.0)
+    instant = {"last_rest_frame": 14, "fraction": 1.1, "time_basis": "exposure_centres"}
+    invalid = prepare(frames, ball, contact_instant=instant)
+    assert invalid.contact_time_basis is None
+    assert invalid.contact_fraction_source == "uniform_midpoint"
+    monkeypatch.setattr(
+        il,
+        "find_contact",
+        lambda *_: il.ContactEstimate("rejected", "synthetic_no_departure", reference_frames=8),
+    )
+    refused = prepare(frames, ball, contact_instant={**instant, "fraction": 0.25})
+    assert refused.contact.status == "rejected"
+    assert refused.contact_time_basis is None
+    clocked = prepare(frames, ball, ball_clock_frames=14.25)
+    assert clocked.contact_fraction_source == "ball_clock"
+    assert clocked.contact_time_basis is None
+    placer = ip._Placer(clocked, ip.ClubModel.for_club(clocked.club))
+    assert placer.contact_ms(clocked.contact_fraction) == pytest.approx(
+        14.25 * 1000.0 / FPS + EXPOSURE_MS
+    )
 
 
 def test_the_shaft_line_is_a_third_fitted_constraint_with_its_own_budget_term():

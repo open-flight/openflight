@@ -783,6 +783,7 @@ def _contact_record(
         "last_rest_frame": rest,
         "first_moved_frame": after,
         "fraction": (fit.contact_s - float(times_s[rest])) / gap if gap > 0 else None,
+        "time_basis": "exposure_centres",
         "exposure_centre_offset_ns": exposure * 500.0,
         "lit_cap_offset_diameters": list(offset) if offset is not None else None,
         "note": (
