@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { beginSessionOperation, endSessionOperation, useCheckpointBlocked } from '../stores/useCheckpointStore';
 import { useSystemStore } from '../stores/useSystemStore';
 
 interface NativeState {
@@ -12,6 +13,7 @@ interface NativeState {
 }
 
 export function NativeSyncControls({ paused = false }: { paused?: boolean }) {
+  const checkpointBlocked = useCheckpointBlocked();
   const light = useSystemStore((store) => store.readyLight);
   const fault = light?.state === 'red' ? light.cause : null;
   const [state, setState] = useState<NativeState>({});
@@ -56,7 +58,7 @@ export function NativeSyncControls({ paused = false }: { paused?: boolean }) {
   }, []);
   if (!state.enabled) return null;
   const token = state.phase_token;
-  const disabled = busy || !fresh || paused || !!state.paused || !token || consumed.has(token);
+  const disabled = checkpointBlocked || busy || !fresh || paused || !!state.paused || !token || consumed.has(token);
   async function capture(action: 'next' | 'manual') {
     if (
       disabled ||
@@ -66,6 +68,7 @@ export function NativeSyncControls({ paused = false }: { paused?: boolean }) {
       authority.current.consumed.has(token)
     )
       return;
+    if (!beginSessionOperation('native-capture')) return;
     authority.current.busy = true;
     authority.current.consumed.add(token);
     setConsumed(new Set(authority.current.consumed));
@@ -82,6 +85,7 @@ export function NativeSyncControls({ paused = false }: { paused?: boolean }) {
     } catch (failure) {
       setError(String(failure));
     } finally {
+      endSessionOperation('native-capture');
       authority.current.busy = false;
       setBusy(false);
     }

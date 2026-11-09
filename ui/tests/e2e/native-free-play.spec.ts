@@ -49,12 +49,14 @@ for (const viewport of KIOSK_VIEWPORTS) {
       });
       const prepare = page.getByRole('button', { name: 'Area empty; prepare next attempt' });
       await expect(prepare).toBeVisible();
-      expect(
-        await page
-          .locator('.native-sync > span')
-          .first()
-          .evaluate((node) => node.scrollHeight <= node.clientHeight + 1)
-      ).toBe(true);
+      await expect
+        .poll(() =>
+          page
+            .locator('.native-sync > span')
+            .first()
+            .evaluate((node) => node.scrollHeight <= node.clientHeight + 1)
+        )
+        .toBe(true);
       expect((await page.locator('.session-status').boundingBox())!.height).toBeLessThanOrEqual(
         viewport.height > 520 ? 96.5 : 60.5
       );
@@ -292,12 +294,14 @@ for (const viewport of KIOSK_VIEWPORTS) {
       const prepare = page.getByRole('button', { name: 'Area empty; prepare next attempt' });
       await expect(manual).toBeVisible();
       await expect(page.locator('.ready-light')).toBeHidden();
-      expect(
-        await page
-          .locator('.native-sync > span')
-          .first()
-          .evaluate((node) => node.scrollHeight <= node.clientHeight + 1)
-      ).toBe(true);
+      await expect
+        .poll(() =>
+          page
+            .locator('.native-sync > span')
+            .first()
+            .evaluate((node) => node.scrollHeight <= node.clientHeight + 1)
+        )
+        .toBe(true);
       for (const button of [manual, prepare]) {
         const box = (await button.boundingBox())!;
         expect(box.height).toBeGreaterThanOrEqual(44);

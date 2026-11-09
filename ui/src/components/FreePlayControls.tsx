@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { PanelAction } from './panel/PanelAction';
+import { NativeCheckpoint } from './NativeCheckpoint';
+import {
+  beginSessionOperation,
+  endSessionOperation,
+  useCheckpointBlocked,
+  useCheckpointStopBlocked,
+} from '../stores/useCheckpointStore';
 import { NativeSyncControls } from './NativeSyncControls';
 import { openTesterPage, returnToTesterPage } from '../utils/testerPage';
 import './FreePlayControls.css';
@@ -43,9 +50,14 @@ export function FreePlayStatus({
   busy?: boolean;
   onAction: (action: 'stop' | 'close') => void;
 }) {
+  const checkpointBlocked = useCheckpointStopBlocked();
   if (!state?.enabled) return null;
   const ready = state.phase === 'ready';
-  const waiting = busy || state.phase === 'stopping' || state.phase === 'packaging';
+  const waiting =
+    (state.native_sync_enabled && checkpointBlocked) ||
+    busy ||
+    state.phase === 'stopping' ||
+    state.phase === 'packaging';
   // once acquisition stops the ready light no longer describes anything: the
   // controls take its band, so "Package ready" and the file name read in full
   const finished = ['stopping', 'packaging', 'ready'].includes(state.phase ?? '');
@@ -115,9 +127,14 @@ export function FreePlayActionsView({
   onResume: () => void;
   onNextExposure?: () => void;
 }) {
+  const checkpointBlocked = useCheckpointBlocked();
   if (!state?.enabled || state.phase !== 'recording') return null;
   return state.paused ? (
-    <PanelAction variant="secondary" disabled={busy} onClick={onResume}>
+    <PanelAction
+      variant="secondary"
+      disabled={busy || (state.native_sync_enabled && checkpointBlocked)}
+      onClick={onResume}
+    >
       Resume
     </PanelAction>
   ) : (
@@ -126,7 +143,7 @@ export function FreePlayActionsView({
         <PanelAction
           className="free-play__next"
           variant="secondary"
-          disabled={busy || state.exposure_study.changing}
+          disabled={busy || (state.native_sync_enabled && checkpointBlocked) || state.exposure_study.changing}
           onClick={onNextExposure}
         >
           Next exposure
@@ -134,7 +151,7 @@ export function FreePlayActionsView({
       ) : null}
       <PanelAction
         variant="secondary"
-        disabled={busy || state.exposure_study?.changing}
+        disabled={busy || (state.native_sync_enabled && checkpointBlocked) || state.exposure_study?.changing}
         aria-label="Photograph the face"
         onClick={onPhoto}
       >
@@ -161,7 +178,7 @@ export function FreePlayActions() {
   const [busy, setBusy] = useState(false);
   async function nextExposure() {
     const rungId = state?.exposure_study?.rung?.rung_id;
-    if (busy || !rungId) return;
+    if (busy || !rungId || !beginSessionOperation('exposure')) return;
     setBusy(true);
     try {
       const answer = await postFreePlay(
@@ -175,11 +192,12 @@ export function FreePlayActions() {
     } catch (error) {
       setFreePlay((previous) => (previous ? { ...previous, error: String(error) } : previous));
     } finally {
+      endSessionOperation('exposure');
       setBusy(false);
     }
   }
   async function pause(action: 'pause' | 'resume') {
-    if (busy) return;
+    if (busy || !beginSessionOperation(action)) return;
     setBusy(true);
     try {
       const answer = await postFreePlay(
@@ -192,17 +210,23 @@ export function FreePlayActions() {
     } catch (error) {
       setFreePlay((previous) => (previous ? { ...previous, error: String(error) } : previous));
     } finally {
+      endSessionOperation(action);
       setBusy(false);
     }
   }
   return (
-    <FreePlayActionsView
-      state={state}
-      busy={busy}
-      onPhoto={() => void pause('pause')}
-      onResume={() => void pause('resume')}
-      onNextExposure={() => void nextExposure()}
-    />
+    <>
+      {state?.enabled && state.phase === 'recording' && state.native_sync_enabled && state.run_id && state.tester_id ? (
+        <NativeCheckpoint key={`${state.tester_id}:${state.run_id}`} testerId={state.tester_id} runId={state.run_id} />
+      ) : null}
+      <FreePlayActionsView
+        state={state}
+        busy={busy}
+        onPhoto={() => void pause('pause')}
+        onResume={() => void pause('resume')}
+        onNextExposure={() => void nextExposure()}
+      />
+    </>
   );
 }
 
@@ -238,7 +262,7 @@ export function FreePlayControls() {
     };
   }, []);
   async function action(action: 'stop' | 'close') {
-    if (busy) return;
+    if (busy || !beginSessionOperation(action)) return;
     setBusy(true);
     try {
       const body = await postFreePlay('/api/free-play', { action }, 'Could not finish the session');
@@ -249,6 +273,7 @@ export function FreePlayControls() {
     } catch (error) {
       setFreePlay((previous) => (previous ? { ...previous, error: String(error) } : null));
     } finally {
+      endSessionOperation(action);
       setBusy(false);
     }
   }
