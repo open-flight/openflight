@@ -44,6 +44,8 @@ def _buffer_coverage(path):
 
 def _attempt(folder, run, root):
     result = _json(folder / "RESULT.json", {})
+    manual = result.get("control_type") == "manual_forced_snapshot"
+    control = result.get("ops_camera_control", {}) if manual else {}
     association = _json(folder / "fusion-association.json", {})
     settings = _json(folder / "trigger-policy.json", {})
     held = _json(folder / "iwr-held.json", {})
@@ -53,7 +55,7 @@ def _attempt(folder, run, root):
     controls = _rows(folder / "ops-camera/ops-control.jsonl")
     publication = _rows(folder / "publication.jsonl")
     ops = (
-        bool(result.get("ops_capture_observed"))
+        bool(control.get("ops_summary") if manual else result.get("ops_capture_observed"))
         and (folder / "ops-camera/ops-response.raw").is_file()
     )
     iwr_retained = (folder / "iwr-dump.bin").is_file()
@@ -80,7 +82,9 @@ def _attempt(folder, run, root):
                     "edge": row.get("edge"),
                     "host_received_mono_ns": row.get("received_mono_ns"),
                     "kernel_mono_interval_ns": [row.get("timestamp_ns")] * 2,
-                    "timestamp_meaning": "native sampling output edge; not contact",
+                    "timestamp_meaning": "software-requested sampling output edge; not contact"
+                    if manual
+                    else "native sampling output edge; not contact",
                     "device_timestamp": None,
                     "decision": routed.get("status", "observed_only"),
                     "reason": routed.get("reason")
@@ -91,7 +95,7 @@ def _attempt(folder, run, root):
                     else None,
                 }
             )
-    for row in iwr:
+    for row in [] if manual else iwr:
         candidates.append(
             {
                 **row,
@@ -99,7 +103,7 @@ def _attempt(folder, run, root):
                 "reason": "polls may repeat the same detector latch",
             }
         )
-    if held:
+    if held and not manual:
         candidates.append(
             {
                 "detector": "iwr",
@@ -112,18 +116,35 @@ def _attempt(folder, run, root):
             }
         )
     notification = _json(folder / "iwr-trigger-observation.json", None)
-    if isinstance(notification, dict):
+    if isinstance(notification, dict) and not manual:
         candidates.append({**notification, "detector": "iwr", "decision": "polled_latch_observed"})
     clips = []
-    camera_root = Path(result.get("camera_root", folder / "ops-camera"))
+    camera_root = (
+        folder / "ops-camera" if manual else Path(result.get("camera_root", folder / "ops-camera"))
+    )
     if not camera_root.is_relative_to(run):
         parts = camera_root.parts
         matches = [index for index, part in enumerate(parts) if part == run.name]
         camera_root = run.joinpath(*parts[matches[-1] + 1 :]) if matches else run
-    for clip in result.get("camera", {}).get("clips", []):
+    camera = control.get("camera_evidence", {}) if manual else result.get("camera", {})
+    camera_clips = list(camera.get("clips", []))
+    if manual and not camera_clips:
+        camera_clips = [
+            {"metadata": f"camera/{Path(path).name}/metadata.json"}
+            for path in control.get("detached_camera_captures", [])
+        ]
+    for clip in camera_clips:
         path = camera_root / clip["metadata"]
+        if manual and not path.is_file():
+            path = camera_root / "camera" / Path(clip["metadata"]).parent.name / "metadata.json"
+        if manual and not path.resolve().is_relative_to((folder / "ops-camera").resolve()):
+            continue
         relative = _relative(path, root)
-        if relative is None or not path.resolve().is_relative_to(run):
+        if (
+            relative is None
+            or not path.resolve().is_relative_to(run)
+            or (manual and not path.is_file())
+        ):
             continue
         clips.append(
             {
@@ -165,25 +186,32 @@ def _attempt(folder, run, root):
     coverage, coverage_status = _buffer_coverage(folder / "ops-coverage.json")
     return {
         "attempt": folder.relative_to(run).as_posix(),
+        "acquisition_kind": "manual_forced_snapshot" if manual else "native_detection",
+        "native_detection_tested": False if manual else result.get("native_detection_tested"),
         "settings": settings,
         "result": result,
         "association": association,
-        "decision": _json(
+        "decision": {"reason": "manual_control_not_native_detection", "publication_allowed": False}
+        if manual
+        else _json(
             folder / "policy-decision.json",
             {"reason": result.get("error", "interrupted before policy decision")},
         ),
         "candidates": sorted(candidates, key=lambda c: c.get("host_received_mono_ns") or 2**63),
         "routing": routes,
         "controls": controls,
-        "ops_sample_coverage": _rows(folder / "ops-camera/ops-summary.jsonl"),
+        "ops_sample_coverage": [control["ops_summary"]]
+        if manual and control.get("ops_summary")
+        else _rows(folder / "ops-camera/ops-summary.jsonl"),
         "ops_buffer_coverage": coverage,
         "ops_buffer_coverage_status": coverage_status,
-        "iwr_clock": held.get("mapping"),
+        "iwr_clock": None if manual else held.get("mapping"),
         "camera_clips": clips,
         "ops_retained": ops,
         "iwr_retained": iwr_retained,
-        "full_sensor_association": association.get("status") == "experimental_software_candidate",
-        "observed_armed_ns": exposure,
+        "full_sensor_association": not manual
+        and association.get("status") == "experimental_software_candidate",
+        "observed_armed_ns": None if manual else exposure,
         "host_rearm_command_ns": rearm_end - rearm_start
         if type(rearm_start) is int and type(rearm_end) is int and rearm_end >= rearm_start
         else None,
@@ -194,8 +222,10 @@ def _attempt(folder, run, root):
         and published >= processing_start
         else None,
         "trace_attempt_id": result.get("trace_attempt_id"),
-        "published": any(r.get("stage") == "published" for r in publication),
-        "counterfactual_policy_decisions": {
+        "published": not manual and any(r.get("stage") == "published" for r in publication),
+        "counterfactual_policy_decisions": {}
+        if manual
+        else {
             name: trigger_policy.decision(
                 trigger_policy.snapshot(name), ops=ops, iwr=iwr_retained, association=association
             )
@@ -255,12 +285,20 @@ def build_comparison(run, root, events=()):
         ids.add(identity)
         assigned.update(refs)
         valid_labels.append(label)
-    by_name = {a["attempt"]: a for a in attempts}
-    captured = {a["attempt"] for a in attempts if a["ops_retained"] or a["iwr_retained"]}
+    native = [a for a in attempts if a["acquisition_kind"] != "manual_forced_snapshot"]
+    by_name = {a["attempt"]: a for a in native}
+    grading_labels = [
+        {**label, "attempts": [name for name in label["attempts"] if name in by_name]}
+        for label in valid_labels
+        if not label["attempts"] or any(name in by_name for name in label["attempts"])
+    ]
+    captured = {a["attempt"] for a in native if a["ops_retained"] or a["iwr_retained"]}
     false_captures = sum(
-        len(set(label["attempts"]) & captured) for label in valid_labels if label["kind"] == "quiet"
+        len(set(label["attempts"]) & captured)
+        for label in grading_labels
+        if label["kind"] == "quiet"
     )
-    observed = [a["observed_armed_ns"] for a in attempts if a["observed_armed_ns"] is not None]
+    observed = [a["observed_armed_ns"] for a in native if a["observed_armed_ns"] is not None]
     armed_minutes = sum(observed) / 60e9 if observed else None
     return {
         "schema": "openflight.trigger-comparison.v1",
@@ -274,46 +312,50 @@ def build_comparison(run, root, events=()):
         "label_errors": errors,
         "counts": {
             "attempts_including_no_shot": len(attempts),
+            "manual_controls": len(attempts) - len(native),
+            "native_detection_attempts": len(native),
             "captured_attempts": len(captured),
-            "unlabelled_attempts": len(names - assigned),
+            "unlabelled_attempts": len(set(by_name) - assigned),
             "labelled_swings": sum(
-                label["kind"] in {"real_shot", "dry_swing"} for label in valid_labels
+                label["kind"] in {"real_shot", "dry_swing"} for label in grading_labels
             ),
             "detected_labelled_swings": sum(
                 bool(set(label["attempts"]) & captured)
-                for label in valid_labels
+                for label in grading_labels
                 if label["kind"] in {"real_shot", "dry_swing"}
             ),
-            "labelled_real_shots": sum(label["kind"] == "real_shot" for label in valid_labels),
+            "labelled_real_shots": sum(label["kind"] == "real_shot" for label in grading_labels),
             "missed_labelled_real_shots": sum(
                 not (set(label["attempts"]) & captured)
-                for label in valid_labels
+                for label in grading_labels
                 if label["kind"] == "real_shot"
             ),
             "unpublished_labelled_real_shots": sum(
                 not any(by_name[a]["published"] for a in label["attempts"])
-                for label in valid_labels
+                for label in grading_labels
                 if label["kind"] == "real_shot"
             ),
             "valid_dry_swings_retained": sum(
                 bool(set(label["attempts"]) & captured)
-                for label in valid_labels
+                for label in grading_labels
                 if label["kind"] == "dry_swing"
             ),
             "duplicate_labelled_attempts": sum(
                 max(0, len(set(label["attempts"]) & captured) - 1)
-                for label in valid_labels
+                for label in grading_labels
                 if label["kind"] in {"real_shot", "dry_swing"}
             ),
             "labelled_false_captures": false_captures,
             "full_sensor_associations": sum(a["full_sensor_association"] for a in attempts),
             "observed_armed_minutes": armed_minutes,
-            "attempts_missing_exposure": len(attempts) - len(observed),
+            "attempts_missing_exposure": len(native) - len(observed),
             "labelled_false_captures_per_observed_armed_minute": false_captures / armed_minutes
-            if armed_minutes and valid_labels and not errors and len(observed) == len(attempts)
+            if armed_minutes and grading_labels and not errors and len(observed) == len(native)
             else None,
         },
         "limitations": [
+            "Manual forced snapshots retain raw control evidence only; they are excluded from "
+            "native detection grading, armed exposure and counterfactual trigger policies.",
             "Labels grade only. Unlabelled and quiet attempts are not confirmed negatives.",
             "Observed armed exposure ends at first host detector observation; "
             "IWR polling can overestimate it. False capture rates use labelled evidence only.",

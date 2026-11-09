@@ -87,6 +87,63 @@ class SimplePartial(RuntimeError):
         self.raw = raw
 
 
+@pytest.mark.parametrize("label_kind", ["quiet", "real_shot", "dry_swing"])
+def test_exported_manual_producer_is_reviewed_without_native_detection_grading(
+    tmp_path, label_kind
+):
+    import shutil
+
+    from openflight.camera.trigger_comparison import build_comparison
+    from openflight.session_bundle import build_bundle, extract_bundle, validate_bundle
+
+    sessions = tmp_path / "original"
+    run = sessions / "tester/paired/run-01"
+    folder = run / "native-sync/owner/attempt-001"
+    folder.parent.mkdir(parents=True)
+    rig = FakeRig(folder / "ops-camera")
+    result = manual_attempt(
+        Collector(rig.actions),
+        SessionFiles(folder.parent, cooperative=True),
+        folder,
+        rig=rig,
+        sleep=lambda _: None,
+    )
+    (run / "trigger-labels.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "manual-label",
+                    "kind": label_kind,
+                    "attempts": ["native-sync/owner/attempt-001"],
+                }
+            ]
+        )
+    )
+    bundle = build_bundle(sessions, "tester", viewer=None, provenance={})
+    archive = sessions / bundle["path"]
+    validate_bundle(archive)
+    extracted = extract_bundle(archive, tmp_path / "extracted")
+    exported = extracted / "tester/paired/run-01"
+    shutil.rmtree(sessions)
+    report = build_comparison(exported, exported.parent)
+    item = report["attempts"][0]
+    assert item["acquisition_kind"] == "manual_forced_snapshot"
+    assert item["result"] == result
+    assert item["ops_retained"] and item["iwr_retained"]
+    assert item["camera_clips"][0]["facts"]
+    assert item["ops_sample_coverage"] == [result["ops_camera_control"]["ops_summary"]]
+    assert item["decision"]["reason"] == "manual_control_not_native_detection"
+    assert not item["counterfactual_policy_decisions"]
+    assert not item["full_sensor_association"] and not item["published"]
+    assert item["observed_armed_ns"] is None
+    assert all("software-requested" in row["timestamp_meaning"] for row in item["candidates"])
+    assert report["counts"]["captured_attempts"] == 0
+    assert report["counts"]["labelled_swings"] == 0
+    assert report["counts"]["missed_labelled_real_shots"] == 0
+    assert report["counts"]["labelled_false_captures"] == 0
+    assert report["counts"]["manual_controls"] == 1
+
+
 def test_manual_snapshot_uses_real_binary_reader_after_one_software_request(tmp_path):
     folder = tmp_path / "attempt-001"
     rig = FakeRig(folder / "ops-camera")

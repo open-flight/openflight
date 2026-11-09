@@ -50,6 +50,26 @@ def test_no_labels_does_not_invent_negatives_or_accuracy(tmp_path):
     assert (folder / "ops-camera/ops-response.raw").read_bytes() == b"original raw IQ"
 
 
+def test_manual_camera_metadata_cannot_borrow_another_attempt(tmp_path):
+    _, folder = attempt(tmp_path, 1)
+    _, other = attempt(tmp_path, 2)
+    write(other / "camera/metadata.json", {"foreign": True})
+    write(
+        folder / "RESULT.json",
+        {
+            "control_type": "manual_forced_snapshot",
+            "ops_camera_control": {
+                "camera_evidence": {
+                    "clips": [{"metadata": "../../attempt-002/camera/metadata.json"}]
+                }
+            },
+        },
+    )
+    item = build_comparison(tmp_path, tmp_path)["attempts"][0]
+    assert not item["camera_clips"]
+    assert item["native_detection_tested"] is False
+
+
 def test_polled_latch_is_reviewable_without_becoming_confirmation_or_contact_time(tmp_path):
     _, folder = attempt(tmp_path, 1)
     event = {
