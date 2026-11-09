@@ -566,6 +566,57 @@ def test_two_consumed_parser_shots_keep_ids_generations_and_refuse_new_late_free
     assert not tools.retry_safety(collector, result)["available"]
 
 
+@pytest.mark.parametrize("cooperative", [False, True])
+def test_actual_attempt_records_consumed_freeze_for_two_same_owner_captures(
+    tools, parser, tmp_path, monkeypatch, cooperative
+):
+    import joint_clock_rig
+
+    collector, port = parser
+    runtime, connection = collector.context.boot, collector.connection
+
+    class Rig:
+        native_capture = False
+        trace_attempt_id = "consumed-freeze-proof"
+
+        def __init__(self, **_kwargs):
+            self.stop = threading.Event()
+
+        def prepare(self):
+            pass
+
+        def start_wait(self):
+            port.complete_shot()
+            port.pending_result, port.freeze_requests = True, 1
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(joint_clock_rig, "RigControl", Rig)
+    monkeypatch.setattr(
+        tools, "camera_evidence", lambda *_a, **_kw: {"status": "missing_or_ambiguous", "clips": []}
+    )
+    files = tools.SessionFiles(tmp_path / "control", cooperative=cooperative)
+    camera = SimpleNamespace(output_dir=tmp_path / "camera")
+    for number in (1, 2):
+        result = tools.attempt(collector, files, tmp_path / f"attempt-{number:03d}", camera=camera)
+        assert result["consumed_freeze_req"] == "1"
+        assert result["held_capture_state"]["capture"]["active"] == "0"
+        assert result["held_capture_state"]["trigger"]["latched"] == "1"
+        assert result["iwr_shot_id"] == number and result["iwr_generation"] == number * 2 - 1
+        assert tools.retry_safety(collector, result)["available"]
+        saved = json.loads((tmp_path / f"attempt-{number:03d}/RESULT.json").read_text())
+        assert saved["consumed_freeze_req"] == result["held_capture_state"]["capture"]["freeze_req"]
+    assert collector.context.boot == runtime and collector.connection == connection
+    assert port.writes.count(b"sensorStart\n") == port.writes.count(b"l3dump\n") == 2
+    port.freeze_requests += 1
+    assert not tools.retry_safety(collector, result)["available"]
+    assert port.writes.count(b"sensorStart\n") == 2
+    port.freeze_requests = 1
+    port.post_seen = 1
+    assert not tools.retry_safety(collector, result)["available"]
+
+
 def test_stop_accepted_by_api_during_retry_proof_does_not_advance_to_rf(
     tools, parser, setup, monkeypatch
 ):

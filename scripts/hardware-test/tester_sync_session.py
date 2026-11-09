@@ -464,9 +464,8 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
         (folder / "iwr-result.bin").write_bytes(base64.b64decode(held["result_b64"]))
         (folder / "iwr-clock.bin").write_bytes(base64.b64decode(held["packet_b64"]))
         (folder / "iwr-held.json").write_text(json.dumps(held, indent=2, default=asdict) + "\n")
-        if files.cooperative:
-            result["held_capture_state"] = collector.snapshot()
-            result["consumed_freeze_req"] = result["held_capture_state"]["capture"]["freeze_req"]
+        result["held_capture_state"] = collector.snapshot()
+        result["consumed_freeze_req"] = result["held_capture_state"]["capture"]["freeze_req"]
         borrowed = object.__new__(IWR6843Radar)
         with (folder / "iwr-dump-uart.jsonl").open("x", encoding="utf-8") as journal:
 
