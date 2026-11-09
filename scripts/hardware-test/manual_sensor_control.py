@@ -129,6 +129,10 @@ def manual_attempt(collector, files, folder, *, rig=None, sleep=time.sleep):
                 collector.state["rf_start_attempted"] and not collector.state["stop_verified"]
             ):
                 raise RuntimeError("IWR framing or RF stop uncertain; end session")
+            if getattr(collector, "normal_slot_binding", None) and "iwr_raw" in result:
+                from normal_slot_clock_capture import collect_slot_clock
+
+                result["iwr_slot_clock"] = collect_slot_clock(collector, folder, manual=True)
         except BaseException as error:
             result["companion_error"] = repr(error)
             result["errors"].append({"component": "iwr-cleanup", "error": repr(error)})

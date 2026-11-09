@@ -525,16 +525,24 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
                     result["pre_stop_error"] = repr(error)
                     diagnostic_error = error
             collector.finish()
+            if getattr(collector, "normal_slot_binding", None) and "iwr_raw" in result:
+                from normal_slot_clock_capture import collect_slot_clock
+
+                try:
+                    result["iwr_slot_clock"] = collect_slot_clock(collector, folder, manual=False)
+                except BaseException as error:
+                    result["slot_clock_error"] = repr(error)
+                    raise
             if diagnostic_error is not None:
                 raise diagnostic_error
         except BaseException as error:
-            if error is not diagnostic_error:
+            if error is not diagnostic_error and "slot_clock_error" not in result:
                 result["stop_error"] = repr(error)
             raise
         finally:
             collector.command_boundary = boundary
             if rig is not None:
-                if "error" in result or "stop_error" in result:
+                if "error" in result or "stop_error" in result or "slot_clock_error" in result:
                     rig.stop.set()
                 try:
                     rig.close()
@@ -558,6 +566,7 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
                 and "companion_error" not in result
                 and "error" not in result
                 and "stop_error" not in result
+                and "slot_clock_error" not in result
             ):
                 result["status"] = "captured_unqualified"
             (folder / "RESULT.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -619,12 +628,25 @@ def resume_proof(package, files, capture_plan):
 
 @contextmanager
 def open_runtime(
-    package, files, *, capture_plan=iwr_capture_plan.DEFAULT, resume=False, diagnostic=False
+    package,
+    files,
+    *,
+    capture_plan=iwr_capture_plan.DEFAULT,
+    resume=False,
+    diagnostic=False,
+    normal_slot_clocks=False,
 ):
     """One RAM boot and UART lease shared by standalone and normal fusion sessions."""
     if diagnostic and resume:
         raise ValueError("Diagnostic inspection requires a fresh runtime; resume is unsupported")
     helper = load_package(package, **({"diagnostic": True} if diagnostic else {"shot_dumps": True}))
+    clock_binding = None
+    if normal_slot_clocks:
+        if diagnostic:
+            raise ValueError("Normal slot-clock capability cannot enable diagnostic firmware")
+        from normal_slot_clock_capture import package_capability
+
+        clock_binding = package_capability(package, helper)
     from joint_shot_clock import ShotCollector
 
     output = files.folder
@@ -721,6 +743,13 @@ def open_runtime(
                         raise RuntimeError("Resume attachment kernel reliability check failed")
                 else:
                     collector.establish_fresh_runtime()
+                if clock_binding is not None:
+                    if collector.context.build != clock_binding["source_fingerprint"]:
+                        raise ValueError("live runtime differs from verified slot-clock package")
+                    collector.normal_slot_binding = {
+                        **clock_binding,
+                        "boot": collector.context.boot,
+                    }
                 yield collector
     except BaseException as error:
         files.publish(
@@ -959,6 +988,7 @@ def run(
     diagnostic=False,
     stationary_ball_box=None,
     trigger_policy_name="independent",
+    normal_slot_clocks=False,
 ):
     """The UI supplies real switch/RESET confirmations; upload is RAM-only."""
     if trigger_policy_name not in trigger_policy.CAPTURE_SESSION_POLICIES:
@@ -1003,6 +1033,8 @@ def run(
         options = {"resume": True} if resume else {}
         if diagnostic:
             options["diagnostic"] = True
+        if normal_slot_clocks:
+            options["normal_slot_clocks"] = True
         with open_runtime(package, files, capture_plan=capture_plan, **options) as collector:
             collector.command_boundary = files.cancelled
             index, retry, previous, manual = 1, False, None, False
@@ -1091,6 +1123,11 @@ def main():
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--resume-zero-attempt", action="store_true")
     parser.add_argument(
+        "--normal-slot-clocks",
+        action="store_true",
+        help="Opt-in frozen OFS1 evidence; requires a reviewed capable normal package",
+    )
+    parser.add_argument(
         "--trigger-policy",
         choices=trigger_policy.CAPTURE_SESSION_POLICIES,
         default="independent",
@@ -1115,6 +1152,8 @@ def main():
         help="IWR phaseCaptureCfg plan for the shot session (only the pre phase differs)",
     )
     args = parser.parse_args()
+    if args.normal_slot_clocks and args.inspect_ball_lock:
+        parser.error("--normal-slot-clocks is only for capable normal firmware")
     if args.inspect_ball_lock and args.trigger_policy != "independent":
         parser.error("--trigger-policy applies only to normal capture")
     if args.inspect_ball_lock and args.resume_zero_attempt:
@@ -1130,10 +1169,14 @@ def main():
             args.stationary_ball_box = validate_box(args.stationary_ball_box)
         except ValueError as error:
             parser.error(str(error))
-    load_package(
+    helper = load_package(
         args.clock_package,
         **({"diagnostic": True} if args.inspect_ball_lock else {"shot_dumps": True}),
     )
+    if args.normal_slot_clocks:
+        from normal_slot_clock_capture import package_capability
+
+        package_capability(args.clock_package, helper)
     if not args.execute:
         print(
             json.dumps(
@@ -1182,6 +1225,8 @@ def main():
     options = {"resume": True} if args.resume_zero_attempt else {}
     if args.inspect_ball_lock:
         options["diagnostic"] = True
+    if args.normal_slot_clocks:
+        options["normal_slot_clocks"] = True
     if args.stationary_ball_box is not None:
         options["stationary_ball_box"] = args.stationary_ball_box
     if not args.inspect_ball_lock and args.trigger_policy != "independent":

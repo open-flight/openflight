@@ -81,6 +81,9 @@ class ShotCollector(ActiveCollector):
         self.command_boundary = None
         self._ball_status_count = 0
         self._ball_status_signature = None
+        self.normal_slot_binding = None
+        self.normal_slot_pending = None
+        self.normal_slot_dump_sequence = 0
 
     def establish_fresh_runtime(self):
         """Only the RAM loader's fresh startup may initialize generation tracking."""
@@ -431,9 +434,17 @@ class ShotCollector(ActiveCollector):
         """The existing dump reader borrows this same UART; it opens no second port."""
         if self.failed:
             raise ValueError("uncertain UART; raw dump not requested")
+        generation = self.generation
+        if self.normal_slot_binding:
+            self.normal_slot_pending = None
+            self.normal_slot_dump_sequence += 1
         try:
             raw, timing = radar.read_dump_timed(timeout_s=15)
             self.generation += 1
+            if self.normal_slot_binding:
+                from normal_slot_clock_capture import remember_dump
+
+                remember_dump(self, raw, generation)
             return raw, {
                 "sha256": hashlib.sha256(raw).hexdigest(),
                 "bytes": len(raw),
