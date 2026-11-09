@@ -30,6 +30,29 @@ ARTIFACTS = (
 )
 
 
+def reserve_native_capture(folder, command, token):
+    """Share one capture choice across the tester and kiosk HTTP processes."""
+    if command not in {"next", "manual"} or not isinstance(token, str) or not token:
+        raise ValueError("A capture action requires a phase identity")
+    folder = Path(folder)
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    reservation = folder / f"capture-action-{digest}.json"
+    try:
+        with reservation.open("x", encoding="utf-8") as stream:
+            json.dump({"command": command, "phase_token": token}, stream)
+    except FileExistsError as error:
+        raise RuntimeError(
+            "This phase already selected a capture action; refresh status"
+        ) from error
+    journal = folder / "commands.jsonl"
+    if journal.exists() and any(
+        json.loads(line).get("phase_token") == token
+        and json.loads(line).get("command") in {"next", "manual"}
+        for line in journal.read_text(encoding="utf-8").splitlines()
+    ):
+        raise RuntimeError("This phase already selected a capture action; refresh status")
+
+
 def validate_stationary_ball_box(box):
     """Accept only a declared subrectangle in the fixed inspection image plane."""
     if box is None:
@@ -396,11 +419,26 @@ class InternalSyncController:
                 )
                 return {"accepted": True}
             if self.job_action != "internal_sync":
+                if command in {"next", "manual"}:
+                    if (
+                        state.get("job", {}).get("action") != self.job_action
+                        or state.get("job", {}).get("state") != "running"
+                    ):
+                        raise RuntimeError("No matching running session worker")
+                    if not token or state.get("phase") != "next":
+                        raise RuntimeError("Session changed; refresh status before confirming")
+                    if command == "manual" and state.get("manual_available") is not True:
+                        raise RuntimeError("Manual capture requires verified idle readiness")
+                    reserve_native_capture(self.root / self.session, command, token)
                 if command in {"retry", "end"}:
                     raise ValueError(
                         "Pause/Retry/End controls apply only to the standalone session"
                     )
-                if command != "stop" and COMMANDS.get(state["phase"]) != command:
+                if (
+                    command != "stop"
+                    and COMMANDS.get(state["phase"]) != command
+                    and not (command == "manual" and state["phase"] == "next")
+                ):
                     raise ValueError("Command is not valid in the current phase")
                 if command != "stop" or state.get("phase_token"):
                     with (self.root / self.session / "commands.jsonl").open(

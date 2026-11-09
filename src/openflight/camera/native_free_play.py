@@ -123,7 +123,14 @@ class FreePlayNativeControls:
         """Expose acquisition state separately from normal calculated metric records."""
         if self.controller is None:
             return {"configured": self.package is not None, "enabled": False}
-        return {**self.controller.status(), "enabled": True}
+        state = self.controller.status()
+        paused = bool(self.pause_reader and self.pause_reader())
+        return {
+            **state,
+            "enabled": True,
+            "paused": paused,
+            "manual_available": state.get("manual_available") is True and not paused,
+        }
 
     def require_restored(self):
         """Do not open the normal firmware path while temporary boot still needs restoring."""
@@ -146,11 +153,13 @@ class FreePlayNativeControls:
                 return jsonify({"error": "No native free-play run"}), 409
             try:
                 if (
-                    payload.get("command") == "next"
+                    payload.get("command") in {"next", "manual"}
                     and self.pause_reader is not None
                     and self.pause_reader()
                 ):
                     raise RuntimeError("Resume free play before preparing a capture")
+                if set(payload) != {"command", "phase_token"}:
+                    raise ValueError("Only command and phase_token are accepted")
                 return jsonify(
                     self.controller.command(payload.get("command"), payload.get("phase_token"))
                 )

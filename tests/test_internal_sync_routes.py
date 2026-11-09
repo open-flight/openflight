@@ -687,3 +687,70 @@ def test_restored_inspection_allows_fresh_normal_mode_without_mutating_prior_ses
     assert response.status_code == 202 and response.json["mode"] == "capture"
     assert controller.session != prior.name and "--inspect-ball-lock" not in jobs.started[-1][1][0]
     assert before == {path.name: path.read_bytes() for path in prior.iterdir()}
+
+
+@pytest.mark.parametrize(
+    "first,second", [("manual", "next"), ("next", "manual"), ("manual", "manual")]
+)
+def test_native_capture_choice_is_shared_across_controllers(tmp_path, first, second):
+    from openflight.camera.internal_sync_routes import reserve_native_capture
+    from openflight.camera.native_free_play import FreePlayNativeControls
+
+    jobs = Jobs()
+    jobs.state = {"action": "free_play", "state": "running"}
+    paused = [False]
+    controls = FreePlayNativeControls(None, jobs, tmp_path, pause_reader=lambda: paused[0])
+    run = "a" * 32
+    control = tmp_path / "native-sync" / run
+    controls.prepare(control, run)
+    (control / "status.json").write_text(
+        json.dumps({"phase": "next", "phase_token": "one", "manual_available": True})
+    )
+    app = Flask(__name__)
+    controls.register(app)
+    client = app.test_client()
+    url = "/api/tester/free-play/native-sync/command"
+    assert client.get("/api/tester/free-play/native-sync").json["manual_available"]
+    paused[0] = True
+    assert not client.get("/api/tester/free-play/native-sync").json["manual_available"]
+    assert client.post(url, json={"command": first, "phase_token": "one"}).status_code == 409
+    assert not list(control.glob("capture-action-*"))
+    paused[0] = False
+    reserve_native_capture(control, first, "one")  # the child process producer
+    assert client.post(url, json={"command": second, "phase_token": "one"}).status_code == 409
+    assert not (control / "commands.jsonl").exists()
+    (control / "status.json").write_text(
+        json.dumps({"phase": "next", "phase_token": "two", "manual_available": True})
+    )
+    assert client.post(url, json={"command": first, "phase_token": "two"}).status_code == 200
+    with pytest.raises(RuntimeError, match="already selected"):
+        reserve_native_capture(control, second, "two")
+    assert len((control / "commands.jsonl").read_text().splitlines()) == 1
+    assert not jobs.started
+
+
+@pytest.mark.parametrize(
+    "state,token",
+    [
+        ({"phase": "next", "phase_token": "current", "manual_available": False}, "current"),
+        ({"phase": "armed", "phase_token": "current", "manual_available": True}, "current"),
+        ({"phase": "next", "phase_token": "current", "manual_available": True}, "stale"),
+    ],
+)
+def test_native_manual_route_refuses_unsafe_phase(tmp_path, state, token):
+    from openflight.camera.native_free_play import FreePlayNativeControls
+
+    jobs = Jobs()
+    jobs.state = {"action": "free_play", "state": "running"}
+    controls = FreePlayNativeControls(None, jobs, tmp_path)
+    control = tmp_path / "native-sync" / ("b" * 32)
+    controls.prepare(control, "b" * 32)
+    (control / "status.json").write_text(json.dumps(state))
+    app = Flask(__name__)
+    controls.register(app)
+    response = app.test_client().post(
+        "/api/tester/free-play/native-sync/command",
+        json={"command": "manual", "phase_token": token},
+    )
+    assert response.status_code == 409
+    assert not (control / "commands.jsonl").exists()
