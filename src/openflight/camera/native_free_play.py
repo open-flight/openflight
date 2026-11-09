@@ -64,8 +64,9 @@ def configure_command(
 class FreePlayNativeControls:
     """One active run's controls on the existing tester page; no separate capture job."""
 
-    def __init__(self, package, jobs, source, *, sessions_root=None):
+    def __init__(self, package, jobs, source, *, sessions_root=None, pause_reader=None):
         self.package, self.jobs, self.source = package, jobs, source
+        self.pause_reader = pause_reader
         self.controller = None
         self.pointer = Path(sessions_root) / "native-free-play.json" if sessions_root else None
         if self.pointer and self.pointer.exists():
@@ -141,6 +142,12 @@ class FreePlayNativeControls:
             if self.controller is None or not isinstance(payload, dict):
                 return jsonify({"error": "No native free-play run"}), 409
             try:
+                if (
+                    payload.get("command") == "next"
+                    and self.pause_reader is not None
+                    and self.pause_reader()
+                ):
+                    raise RuntimeError("Resume free play before preparing a capture")
                 return jsonify(
                     self.controller.command(payload.get("command"), payload.get("phase_token"))
                 )

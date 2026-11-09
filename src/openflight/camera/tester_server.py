@@ -8978,7 +8978,11 @@ def create_app(
     from openflight.camera import native_free_play
 
     native_controls = native_free_play.FreePlayNativeControls(
-        internal_sync_clock_package, jobs, REPO_ROOT, sessions_root=sessions_root
+        internal_sync_clock_package,
+        jobs,
+        REPO_ROOT,
+        sessions_root=sessions_root,
+        pause_reader=lambda: free_play.status().get("paused"),
     )
     native_controls.register(app)
 

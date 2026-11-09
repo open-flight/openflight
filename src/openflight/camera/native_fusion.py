@@ -12,6 +12,7 @@ import signal
 import sys
 import threading
 import time
+import uuid
 from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import fields, replace
@@ -26,6 +27,41 @@ from openflight.capture_trigger import CaptureRequest
 from openflight.kiosk_extensions import KioskExtension
 from openflight.ops_sync import analyze_recording
 from openflight.rolling_buffer.trigger import HardwareTriggeredCapture
+
+
+def prepare_native_pause(*, resuming: bool = False) -> None:
+    """Require an idle native owner and cancel queued preparation before a photo pause."""
+    from openflight import kiosk_extensions, tester_hooks  # noqa: PLC0415
+
+    with tester_hooks._pause_lock:  # pylint: disable=protected-access
+        owners = [
+            owner
+            for owner in kiosk_extensions.registered()
+            if isinstance(owner, NativeFusionExtension)
+        ]
+        if not owners:
+            raise RuntimeError("Wait for the native capture owner before pausing")
+        for owner in owners:
+            with owner.attempt_lock:
+                if (
+                    owner.files.state.get("phase") != "next"
+                    or not owner.finished.is_set()
+                    or owner.iwr_capture is not None
+                    or owner.camera_path is not None
+                ):
+                    raise RuntimeError("Wait for the native capture to finish before pausing")
+                owner.files.state["phase_token"] = uuid.uuid4().hex
+                owner.files.publish(
+                    "next",
+                    message="Prepare a new capture when ready."
+                    if resuming
+                    else "Resume free play, then prepare a new capture.",
+                )
+
+
+def resume_native_pause() -> None:
+    """Invalidate pause-era preparation; resuming never starts a capture."""
+    prepare_native_pause(resuming=True)
 
 
 def _verify_iwr_evidence(folder, result, held):
@@ -501,16 +537,22 @@ class NativeFusionExtension(KioskExtension):
 
         @server.app.post("/api/native-sync/next")
         def native_next():
+            from openflight import tester_hooks  # noqa: PLC0415
+
             payload = request.get_json(silent=True) or {}
-            if (
-                self.files.state["phase"] != "next"
-                or payload.get("phase_token") != self.files.state["phase_token"]
-            ):
-                return jsonify({"error": "Native capture phase changed; refresh first"}), 409
-            with (self.files.folder / "commands.jsonl").open("a", encoding="utf-8") as stream:
-                stream.write(
-                    json.dumps({"command": "next", "phase_token": payload["phase_token"]}) + "\n"
-                )
+            with tester_hooks._pause_lock:  # pylint: disable=protected-access
+                if tester_hooks.free_play_pause:
+                    return jsonify({"error": "Resume free play before preparing a capture"}), 409
+                if (
+                    self.files.state["phase"] != "next"
+                    or payload.get("phase_token") != self.files.state["phase_token"]
+                ):
+                    return jsonify({"error": "Native capture phase changed; refresh first"}), 409
+                with (self.files.folder / "commands.jsonl").open("a", encoding="utf-8") as stream:
+                    stream.write(
+                        json.dumps({"command": "next", "phase_token": payload["phase_token"]})
+                        + "\n"
+                    )
             return jsonify({"accepted": True})
 
     def open_collector(self):
@@ -567,6 +609,7 @@ class NativeFusionExtension(KioskExtension):
 
     def acquire(self, radar, processor, stop, started):
         """One controlled attempt; no new arm until the previous final publication."""
+        from openflight import tester_hooks  # noqa: PLC0415
         from openflight.iwr6843.driver import DumpTransferTiming
         from openflight.iwr6843.monitor import IWR6843Capture
 
@@ -587,19 +630,27 @@ class NativeFusionExtension(KioskExtension):
             self.iwr_capture = self.camera_path = self.association = None
             self.trigger_evidence = None
             self.owned_iwr_sha256 = None
-        self.files.publish(
-            "next",
-            message=(
-                "Previous shot not confirmed; capture saved. "
-                if (getattr(self.files, "state", {}).get("strike_corroboration") or {}).get(
-                    "status"
+        with tester_hooks._pause_lock:  # pylint: disable=protected-access
+            self.files.publish(
+                "next",
+                message=(
+                    "Previous shot not confirmed; capture saved. "
+                    if (getattr(self.files, "state", {}).get("strike_corroboration") or {}).get(
+                        "status"
+                    )
+                    == "unconfirmed"
+                    else ""
                 )
-                == "unconfirmed"
-                else ""
+                + "Remove the ball, leave the hitting area empty, then prepare the next attempt.",
             )
-            + "Remove the ball, leave the hitting area empty, then prepare the next attempt.",
-        )
-        while self.files.command() != "next":
+        while True:
+            with tester_hooks._pause_lock:  # pylint: disable=protected-access
+                if stop.is_set():
+                    raise InterruptedError("session stopped")
+                command = self.files.command()
+                if command == "next" and not tester_hooks.free_play_pause:
+                    self.files.publish("preparing", message="Preparing a fresh native capture.")
+                    break
             if stop.wait(0.05):
                 raise InterruptedError("session stopped")
         self.sequence += 1
