@@ -523,6 +523,15 @@ class SetupEligibility:
         self._log_outcome(tester_id, result, reading)
         return result
 
+    def invalidate(self, tester_id: str, *, reason: str) -> None:
+        """Require a new physical confirmation even if configuration and pose match."""
+        with self._lock:
+            self._confirmation_path(tester_id).unlink(missing_ok=True)
+            self._confirmations.pop(tester_id, None)
+            self._watches.pop(tester_id, None)
+            self._last_outcome.pop(tester_id, None)
+        self.record(tester_id, "confirmation_invalidated", {"reason": reason})
+
     def confirm(self, tester_id: str, config_hash: Any, physical_confirmed: Any, reading) -> dict:
         geometry_hash, geometry = self._geometry()
         current_hash = self._config_hash(geometry_hash)

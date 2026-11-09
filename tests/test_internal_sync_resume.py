@@ -18,6 +18,19 @@ BUILD = "9378430e391e8da317ce7552c6173159c8416490a5090f659b1da04fc37d0879"
 RUNTIME = "1234567890abcdef"
 MANIFEST = "21f9d6c4d14b44b9d5ea0dbd23a8ba885dd1f49e52bcae04f92b4aab715d2573"
 PROMPT = b"l3dump:/>"
+
+
+def allow_fixture_manifest(monkeypatch, digest):
+    from openflight.camera import sync_resume
+
+    lookup = sync_resume.reviewed_package_identity
+    monkeypatch.setattr(
+        sync_resume,
+        "reviewed_package_identity",
+        lambda supplied: lookup(MANIFEST if supplied == digest else supplied),
+    )
+
+
 STATS = (
     b"frames=0 wraps=0 active=0 calib=0x0 rf_faults=0 hwa_frames=0 hwa_out=0 "
     b"hwa_rearms=0 hwa_rearm_err=0 hwa_missed=0 freeze_req=0 freeze_done=0 freeze_to=0 "
@@ -276,14 +289,12 @@ def test_resume_nonce_cannot_reseed_reset_firmware_with_old_identity(collector_t
 
 
 def test_resume_route_creates_new_owned_child_and_keeps_prior_bytes(setup, prior, monkeypatch):
-    from openflight.camera import sync_resume
-
     client, controller, jobs, released = setup
     controller.root.mkdir()
     saved = controller.root / prior.name
     shutil.copytree(prior, saved)
     controller.session = prior.name
-    monkeypatch.setattr(sync_resume, "MANIFEST_SHA256", hashlib.sha256(b"{}").hexdigest())
+    allow_fixture_manifest(monkeypatch, hashlib.sha256(b"{}").hexdigest())
     before = {path.name: path.read_bytes() for path in saved.iterdir()}
     state = client.get("/api/tester/internal-sync").json
     assert state["resume_available"] is True
@@ -316,13 +327,11 @@ def test_resume_route_creates_new_owned_child_and_keeps_prior_bytes(setup, prior
     ],
 )
 def test_resume_refuses_stale_or_user_supplied_inputs(setup, prior, monkeypatch, payload):
-    from openflight.camera import sync_resume
-
     client, controller, jobs, released = setup
     controller.root.mkdir()
     shutil.copytree(prior, controller.root / prior.name)
     controller.session = prior.name
-    monkeypatch.setattr(sync_resume, "MANIFEST_SHA256", hashlib.sha256(b"{}").hexdigest())
+    allow_fixture_manifest(monkeypatch, hashlib.sha256(b"{}").hexdigest())
     assert client.post("/api/tester/internal-sync/resume", json=payload).status_code == 409
     assert not jobs.started and not released
 
@@ -357,7 +366,7 @@ def test_worker_resume_is_read_only_waits_next_and_retains_close_errors(
     package.mkdir()
     (package / "MANIFEST.json").write_text("{}")
     digest = hashlib.sha256(b"{}").hexdigest()
-    monkeypatch.setattr(sync_resume, "MANIFEST_SHA256", digest)
+    allow_fixture_manifest(monkeypatch, digest)
     output = prior.parent / ("b" * 32)
     output.mkdir()
     proof = sync_resume.inspect_prior(prior, manifest_sha256=digest, capture_plan="default")
@@ -472,7 +481,7 @@ def test_worker_revalidates_linked_evidence_before_any_ownership_or_uart_action(
     package.mkdir()
     (package / "MANIFEST.json").write_text("{}")
     digest = hashlib.sha256(b"{}").hexdigest()
-    monkeypatch.setattr(sync_resume, "MANIFEST_SHA256", digest)
+    allow_fixture_manifest(monkeypatch, digest)
     output = prior.parent / ("b" * 32)
     output.mkdir()
     proof = sync_resume.inspect_prior(prior, manifest_sha256=digest, capture_plan="default")

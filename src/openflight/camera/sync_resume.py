@@ -6,8 +6,8 @@ import json
 import re
 from pathlib import Path
 
-BUILD = "9378430e391e8da317ce7552c6173159c8416490a5090f659b1da04fc37d0879"
-MANIFEST_SHA256 = "21f9d6c4d14b44b9d5ea0dbd23a8ba885dd1f49e52bcae04f92b4aab715d2573"
+from openflight.camera.clock_package_identity import reviewed_package_identity
+
 FILES = ("status.json", "startup.bin", "commands.jsonl", "iwr-exchanges.json")
 
 
@@ -68,7 +68,8 @@ def pristine_stats(raw):
 def inspect_prior(folder, *, manifest_sha256, capture_plan):
     """Validate saved bytes only; availability never asserts current device state."""
     folder = Path(folder)
-    if manifest_sha256 != MANIFEST_SHA256:
+    identity = reviewed_package_identity(manifest_sha256)
+    if not identity.pristine_resume or identity.startup_marker is None:
         raise ValueError("Resume requires the reviewed freeze-safe package")
     if not re.fullmatch(r"[a-f0-9]{32}", folder.name):
         raise ValueError("Invalid prior session identity")
@@ -107,7 +108,7 @@ def inspect_prior(folder, *, manifest_sha256, capture_plan):
         not row.get("phase_token") for row in commands
     ):
         raise ValueError("Prior commands must contain only initial switch and RESET confirmations")
-    if b"usb-result-freeze-fix" not in raw["startup.bin"] or not raw[
+    if identity.startup_marker not in raw["startup.bin"] or not raw[
         "startup.bin"
     ].rstrip().endswith(b"l3dump:/>"):
         raise ValueError("Prior fresh RAM startup evidence missing")
@@ -157,7 +158,7 @@ def inspect_prior(folder, *, manifest_sha256, capture_plan):
             raise ValueError("Prior exchange completion is uncertain")
         replies.append(reply)
     expected = (
-        rf"OFCLKPROBE1 build={BUILD} request={runtime} boot={runtime} seq=0 tick_hz=200000000 counter_bits=32\n"
+        rf"OFCLKPROBE1 build={identity.build} request={runtime} boot={runtime} seq=0 tick_hz=200000000 counter_bits=32\n"
         rf"OFCLKSTAMP1 rx_tick=[0-9]+ tx_tick=[0-9]+ frame_seq=0 physical=unqualified\n"
         rf"OFCLKPROBEEND1 request={runtime} seq=0\nDone\nl3dump:/>"
     )
@@ -167,7 +168,7 @@ def inspect_prior(folder, *, manifest_sha256, capture_plan):
     return {
         "prior_session_id": folder.name,
         "runtime": runtime,
-        "build": BUILD,
+        "build": identity.build,
         "manifest_sha256": manifest_sha256,
         "capture_plan": capture_plan,
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in raw.items()},

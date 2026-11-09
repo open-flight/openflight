@@ -635,10 +635,13 @@ def open_runtime(
     resume=False,
     diagnostic=False,
     normal_slot_clocks=False,
+    preload_only=False,
 ):
     """One RAM boot and UART lease shared by standalone and normal fusion sessions."""
     if diagnostic and resume:
         raise ValueError("Diagnostic inspection requires a fresh runtime; resume is unsupported")
+    if preload_only and (resume or diagnostic):
+        raise ValueError("Preload must be an original normal fresh-runtime load")
     helper = load_package(package, **({"diagnostic": True} if diagnostic else {"shot_dumps": True}))
     clock_binding = None
     if normal_slot_clocks:
@@ -651,6 +654,7 @@ def open_runtime(
 
     output = files.folder
     collector = None
+    handle = None
     boot_restore_needed = resume
     kernel = {"before": None, "attachment": None, "after": None, "new_errors": None}
     try:
@@ -757,6 +761,10 @@ def open_runtime(
         )
         raise
     finally:
+        if preload_only:
+            files.state["uart_close_verified"] = (
+                handle is not None and getattr(handle, "is_open", None) is False
+            )
         if resume:
             try:
                 kernel["after"] = helper.kernel_errors()
@@ -979,6 +987,75 @@ def inspect_ball_lock(collector, files, folder):
     return result
 
 
+def run_preload(package, output, *, capture_plan=iwr_capture_plan.DEFAULT):
+    """Load once, prove never-RF, and release before enclosure reassembly."""
+    from openflight.camera import enclosure_startup as receipts
+
+    if output.exists() and any(
+        path.name.startswith("preload")
+        or path.name in {"startup.bin", "commands.jsonl", "iwr-exchanges.json"}
+        for path in output.iterdir()
+    ):
+        raise ValueError("Existing preload evidence cannot be overwritten or retried")
+    files = SessionFiles(output)
+    files.state.update(mode="preload", attempt_number=1, preload_ready=False)
+    before = after = None
+    try:
+        helper = load_package(package, shot_dumps=True)
+        port = helper.enhanced_port()
+        context = receipts.runtime_context(
+            package, Path(__file__).resolve().parents[2], capture_plan, helper.boot_identity(), port
+        )
+        receipts.write_json(output / "preload-context.json", context, exclusive=True)
+        before = receipts.read_kernel_history()
+        receipts.keep_bytes(output / receipts.KERNEL_FILES[0], before)
+        with open_runtime(
+            package, files, capture_plan=capture_plan, preload_only=True
+        ) as collector:
+            if collector.failed or collector.state["rf_start_attempted"] is not False:
+                raise ValueError("Preload must never configure or start RF")
+            if (
+                collector.host_boot != context["host_boot"]
+                or collector.context.build != helper.verify_package()["source_fingerprint"]
+            ):
+                raise ValueError("Preload runtime/source/host identity differs")
+        after = receipts.read_kernel_history()
+        receipts.keep_bytes(output / receipts.KERNEL_FILES[1], after)
+        current = receipts.runtime_context(
+            package, Path(__file__).resolve().parents[2], capture_plan, helper.boot_identity(), port
+        )
+        if current != context:
+            raise ValueError("Source, package, host boot or USB changed during preload")
+        receipts.validate_kernel_continuity(before, after, context["usb_identity"])
+        if (
+            files.state.get("uart_close_verified") is not True
+            or files.state.get("resources_released") is not True
+        ):
+            raise ValueError("Preload UART close or ownership release is uncertain")
+        files.publish(
+            "stopped",
+            preload_ready=True,
+            message="Firmware loaded and UART released. Reassemble and position the unit before fresh setup.",
+        )
+        return receipts.seal_preload(output, context, before, after)
+    except BaseException as error:
+        detail = {"error": repr(error), "physical_timing_qualified": False}
+        if before is not None and after is None:
+            try:
+                after = receipts.read_kernel_history()
+                receipts.keep_bytes(output / receipts.KERNEL_FILES[1], after)
+            except BaseException as history_error:
+                detail["kernel_after_error"] = repr(history_error)
+        receipts.write_json(output / "preload-failure.json", detail)
+        files.publish(
+            "failed",
+            error=repr(error),
+            preload_ready=False,
+            message="Preload failed; original evidence retained. Restore normal boot before trying again.",
+        )
+        raise
+
+
 def run(
     package,
     output,
@@ -1123,6 +1200,11 @@ def main():
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--resume-zero-attempt", action="store_true")
     parser.add_argument(
+        "--preload-only",
+        action="store_true",
+        help="Load an original never-RF runtime, retain proof and release for enclosure assembly",
+    )
+    parser.add_argument(
         "--normal-slot-clocks",
         action="store_true",
         help="Opt-in frozen OFS1 evidence; requires a reviewed capable normal package",
@@ -1152,6 +1234,8 @@ def main():
         help="IWR phaseCaptureCfg plan for the shot session (only the pre phase differs)",
     )
     args = parser.parse_args()
+    if args.preload_only and (args.resume_zero_attempt or args.inspect_ball_lock):
+        parser.error("--preload-only requires a fresh normal load, not resume or inspection")
     if args.normal_slot_clocks and args.inspect_ball_lock:
         parser.error("--normal-slot-clocks is only for capable normal firmware")
     if args.inspect_ball_lock and args.trigger_policy != "independent":
@@ -1183,6 +1267,7 @@ def main():
                 {
                     "preflight": "passed",
                     "devices_opened": False,
+                    "preload_only": args.preload_only,
                     "physical_timing_qualified": False,
                     "iwr_capture_plan": args.iwr_capture_plan,
                     **(
@@ -1217,6 +1302,9 @@ def main():
         return
     if args.output is None:
         parser.error("--output required")
+    if args.preload_only:
+        run_preload(args.clock_package.resolve(), args.output, capture_plan=args.iwr_capture_plan)
+        return
 
     def stop(_number, _frame):
         raise InterruptedError("tester stopped session")
