@@ -40,6 +40,7 @@ from openflight.raw_radar_replay import (
     benchmark_candidate_from_raw_replays,
     load_session_events,
     locate_recorded_capture,
+    read_recorded_iwr,
     replay_iwr_shot_bytes,
     replay_ops_capture,
     session_shot_events,
@@ -268,8 +269,7 @@ def _saved_iwr_raw(events, session_dir: Path):
     if event.get("capture_error"):
         return event, None, None, None, "IWR capture event records a capture error"
     try:
-        path, resolution = locate_recorded_capture(event.get("capture_path"), session_dir)
-        raw = path.read_bytes()
+        path, resolution, raw = read_recorded_iwr(event, events, session_dir)
     except (FileNotFoundError, OSError, TypeError, ValueError) as error:
         return event, None, None, None, f"saved IWR dump is unreadable: {error}"
     if not raw:

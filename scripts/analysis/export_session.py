@@ -29,10 +29,11 @@ import json
 import shutil
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from openflight.camera import attempt_ledger
 from openflight.capture_facts import trigger_controls
+from openflight.raw_radar_replay import locate_recorded_capture, read_recorded_iwr
 from openflight.rig_geometry import geometry_fingerprint
 from openflight.runtime_provenance_export import export_runtime_provenance
 from openflight.shot_updates import read_session_jsonl
@@ -72,15 +73,100 @@ def _by_shot(events: list[dict], kind: str) -> dict[int, dict]:
     return out
 
 
-def _index(source: Path) -> dict[str, Path]:
-    """Every capture under the run by basename; the recorded paths belong to the Pi."""
+def _locate(source: Path, recorded_path: str | None) -> Path | None:
+    try:
+        return locate_recorded_capture(recorded_path, source)[0]
+    except (FileNotFoundError, ValueError):
+        if not isinstance(recorded_path, str) or not recorded_path:
+            return None
+        flavour = PureWindowsPath if "\\" in recorded_path else PurePosixPath
+        name = flavour(recorded_path).name
+        # Legacy exports moved camera directories without their parent folders.
+        # Keep that compatibility only when the basename has one confined match.
+        matches = [
+            path
+            for path in source.rglob(name)
+            if not path.is_symlink() and path.resolve().is_relative_to(source)
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+
+def _preserve_replay_inputs(source: Path, out: Path, events: list[dict]) -> dict:
+    """Keep native diagnostics and replay inputs outside the filtered paired dataset."""
+    files = set(source.glob("session_*.jsonl")) | set(source.glob("radar_raw_*.log"))
+    reference_photos = []
+    for event in events:
+        if event.get("type") == "face_photo":
+            recorded = event.get("path")
+            relative = PurePosixPath(recorded) if isinstance(recorded, str) else None
+            path = source / recorded if relative is not None else None
+            if (
+                relative is None
+                or not recorded
+                or relative.is_absolute()
+                or PureWindowsPath(recorded).drive
+                or ".." in relative.parts
+                or "\\" in recorded
+                or path.is_symlink()
+                or not path.is_file()
+                or not path.resolve().is_relative_to(source)
+                or (
+                    event.get("sha256") is not None
+                    and hashlib.sha256(path.read_bytes()).hexdigest() != event["sha256"]
+                )
+            ):
+                reference_photos.append(
+                    {
+                        "path": recorded,
+                        "status": "refused",
+                        "reason": "missing, unconfined or digest-mismatched reference photo",
+                    }
+                )
+            else:
+                files.add(path)
+                reference_photos.append(
+                    {
+                        "path": recorded,
+                        "status": "preserved"
+                        if event.get("sha256") is not None
+                        else "unverified_legacy",
+                    }
+                )
+        if event.get("type") not in ("camera_capture", "iwr6843_capture"):
+            continue
+        path = _locate(source, event.get("capture_path"))
+        if path is not None:
+            files.update(path.rglob("*") if path.is_dir() else [path])
+    attempts = []
+    for native in source.glob("native-sync"):
+        files.update(native.rglob("*"))
+        for folder in sorted(native.glob("*/attempt-*")):
+            if folder.is_dir() and not folder.is_symlink():
+                attempts.append({"native_id": folder.relative_to(source).as_posix()})
+    inventory = []
+    for path in sorted(files):
+        if not path.is_file() or path.is_symlink():
+            continue
+        relative = path.resolve().relative_to(source)
+        destination = out / "replay_inputs" / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, destination)
+        raw = destination.read_bytes()
+        inventory.append(
+            {
+                "path": relative.as_posix(),
+                "bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        )
     return {
-        path.name: path for pattern in ("camera_*", "*.l3dump") for path in source.rglob(pattern)
+        "status": "preserved",
+        "dir": "replay_inputs",
+        "files": inventory,
+        "native_attempts": attempts,
+        "reference_photos": reference_photos,
+        "purpose": "raw replay and diagnostics; not accepted paired training rows",
     }
-
-
-def _locate(index: dict[str, Path], recorded_path: str | None) -> Path | None:
-    return index.get(Path(recorded_path).name) if recorded_path else None
 
 
 def fused_status(shot: dict) -> str | None:
@@ -202,6 +288,15 @@ def export_session(
         report.problems.append(f"expected one session_start, found {len(starts)}")
         return report
     start = starts[0]
+    portable_destination = out / "replay_inputs"
+    if portable_destination.is_symlink() or (
+        portable_destination.exists()
+        and (not portable_destination.is_dir() or any(portable_destination.iterdir()))
+    ):
+        report.problems.append(
+            "replay_inputs destination is not empty; use a fresh export directory"
+        )
+        return report
     shots = _by_shot(events, "shot_detected")
     cameras = _by_shot(events, "camera_capture")
     dumps = _by_shot(events, "iwr6843_capture")
@@ -232,7 +327,7 @@ def export_session(
     else:
         (out / "rig_geometry.json").unlink(missing_ok=True)
 
-    index = _index(source)
+    replay_inputs = _preserve_replay_inputs(source, out, events)
     rows: list[dict] = []
     manifest_shots: list[dict] = []
     partial_captures: list[dict] = []
@@ -251,8 +346,13 @@ def export_session(
             reasons.append("no_radar_capture_event")
         elif dump.get("capture_error"):
             reasons.append(f"radar_capture_error ({dump['capture_error']})")
-        cam_dir = _locate(index, cam.get("capture_path")) if cam else None
-        dump_file = _locate(index, dump.get("capture_path")) if dump else None
+        cam_dir = _locate(source, cam.get("capture_path")) if cam else None
+        dump_file = _locate(source, dump.get("capture_path")) if dump else None
+        if dump_file is not None:
+            try:
+                read_recorded_iwr(dump, events, source)
+            except (OSError, ValueError) as error:
+                reasons.append(f"radar_evidence_refused ({error})")
         if cam and (cam_dir is None or not (cam_dir / "frames.npz").is_file()):
             reasons.append("camera_frames_missing_on_disk")
         if dump and (dump_file is None or not dump_file.is_file()):
@@ -437,6 +537,7 @@ def export_session(
         },
         "shots": manifest_shots,
         "partial_captures": partial_captures,
+        "replay_inputs": replay_inputs,
         "excluded_shots": [
             {"shot_number": n, "reasons": r} for n, r in sorted(report.excluded.items())
         ],
@@ -458,6 +559,23 @@ def validate_export(out: Path) -> list[str]:
         return [f"manifest.json unreadable: {exc}"]
     if manifest.get("contract_version") != CONTRACT_VERSION:
         problems.append("contract_version is not 1")
+    for entry in (manifest.get("replay_inputs") or {}).get("files", []):
+        relative = Path(entry["path"])
+        path = out / "replay_inputs" / relative
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or path.is_symlink()
+            or not path.resolve().is_relative_to((out / "replay_inputs").resolve())
+        ):
+            problems.append(f"replay input path refused: {entry['path']}")
+            continue
+        try:
+            raw = path.read_bytes()
+            if len(raw) != entry["bytes"] or hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+                problems.append(f"replay input differs from inventory: {entry['path']}")
+        except OSError:
+            problems.append(f"replay input missing: {entry['path']}")
     starts = []
     if not (out / "session.jsonl").is_file():
         problems.append("session.jsonl missing")

@@ -40,6 +40,58 @@ def unavailable(reason: str) -> dict:
     }
 
 
+def _source_record(events, session_uuid, number):
+    """Select an own-shot observation without promoting an unpublished candidate."""
+    published = [event for event in events if event.get("type") == "shot_detected"]
+    candidates = [
+        event
+        for event in events
+        if event.get("type") == "capture_candidate"
+        and event.get("late_evidence_retained") is not True
+    ]
+    if len(published) > 1 or (not published and len(candidates) > 1):
+        raise ValueError("ambiguous published or terminal candidate records")
+    event = next(iter(published or candidates), {})
+    kind = event.get("type")
+    record = event.get("candidate") if kind == "capture_candidate" else event
+    record = record if isinstance(record, dict) else {}
+    if event and (
+        type(record.get("shot_number")) is not int
+        or type(event.get("shot_number")) is not int
+        or event.get("shot_number") != number
+        or event.get("session_uuid") not in (None, session_uuid)
+        or record.get("shot_number") != number
+        or record.get("session_uuid") not in (None, session_uuid)
+    ):
+        raise ValueError("source candidate or published record identity mismatch")
+    context = record.get("camera_fusion_context")
+    context = {} if context is None else context
+    if kind == "capture_candidate" and (
+        not isinstance(context, dict)
+        or (
+            context
+            and (
+                context.get("available") is True
+                or "shot_number" in context
+                or "session_uuid" in context
+            )
+            and (
+                type(context.get("shot_number")) is not int
+                or context.get("shot_number") != number
+                or context.get("session_uuid") != session_uuid
+            )
+        )
+    ):
+        raise ValueError("source candidate camera context identity mismatch")
+    return record, {
+        "session_uuid": session_uuid,
+        "shot_number": number,
+        "source_published": kind == "shot_detected",
+        "source_disposition": kind or "unavailable",
+        "source_strike_corroboration": deepcopy(event.get("strike_corroboration")),
+    }
+
+
 def _isolated_extensions(function):
     @wraps(function)
     def run(*args, **kwargs):
@@ -366,14 +418,9 @@ def replay_full_shot(
 ):
     """Recompute one own-shot result; saved derived metrics never seed the Shot."""
     start = next(event for event in events if event.get("type") == "session_start")
-    record = next((event for event in events if event.get("type") == "shot_detected"), {})
-    identity = {
-        "session_uuid": start["session_uuid"],
-        "shot_number": number,
-        "source_published": bool(record),
-    }
+    record, identity = _source_record(events, start["session_uuid"], number)
     if not record or ops_stage.get("status") != "ok" or sample_rate is None or club is None:
-        return {**unavailable("saved OPS input or published source shot unavailable"), **identity}
+        return {**unavailable("saved OPS input or own source observation unavailable"), **identity}
     entry = next(event for event in events if event.get("type") == "rolling_buffer_capture")
     errors = {}
     with _LOCK:
@@ -465,7 +512,10 @@ def replay_full_shot(
                     context = {}
             if look is not None and seed_source.startswith("authenticated"):
                 seed["seed"] = server._reference_ball_from_look(look)
-            shot = _fresh_ops(entry, start, number, sample_rate, club)
+            try:
+                shot = _fresh_ops(entry, start, number, sample_rate, club)
+            except ValueError as error:
+                return {**unavailable(f"OPS raw producer refused: {error}"), **identity}
             if (config.get("native_sensor_timing") or {}).get("enabled") is True:
                 from openflight.strike_corroboration import pending
 

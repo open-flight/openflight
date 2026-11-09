@@ -67,6 +67,104 @@ def locate_recorded_capture(recorded: str, session_dir: Path) -> tuple[Path, str
     )
 
 
+def read_recorded_iwr(event: Mapping, events: list, session_dir: Path) -> tuple[Path, str, bytes]:
+    """Load own raw bytes; native attempts also require their retained identity sidecars."""
+    path, resolution = locate_recorded_capture(event.get("capture_path"), session_dir)
+    raw = path.read_bytes()
+    if path.name != "iwr-dump.bin" and "native-sync" not in path.parts:
+        return path, resolution, raw
+    try:
+        if type(event.get("shot_number")) is not int or event["shot_number"] <= 0:
+            raise ValueError("native IWR capture event requires a positive integer shot identity")
+        session_uuid = next(
+            item["session_uuid"] for item in events if item.get("type") == "session_start"
+        )
+        if event.get("session_uuid") not in (None, session_uuid):
+            raise ValueError("native IWR capture event session identity mismatch")
+        folder = path.parent
+        sidecars = []
+        for name in ("RESULT.json", "iwr-held.json", "fusion-association.json"):
+            sidecar = folder / name
+            if (
+                sidecar.is_symlink()
+                or not sidecar.is_file()
+                or not _inside(sidecar, session_dir.resolve())
+            ):
+                raise ValueError(f"native IWR sidecar {name} missing or outside session")
+            payload = json.loads(sidecar.read_text(encoding="utf-8"))
+            if not isinstance(payload, Mapping):
+                raise ValueError(f"native IWR sidecar {name} is not an object")
+            sidecars.append(payload)
+        result, held, association = sidecars
+        notice = result["iwr_trigger_observation"]
+        for key in ("shot_id", "generation"):
+            value = held["record"][key]
+            if (
+                type(value) is not int
+                or value <= 0
+                or any(
+                    type(claim) is not int or claim != value
+                    for claim in (
+                        result[f"iwr_{key}"],
+                        notice[f"expected_{key}"],
+                        association[f"iwr_{key}"],
+                    )
+                )
+            ):
+                raise ValueError(f"native IWR {key} mismatch")
+        digest = hashlib.sha256(raw).hexdigest()
+        if len(raw) != result["iwr_raw"]["bytes"] or digest != result["iwr_raw"]["sha256"]:
+            raise ValueError("native IWR size or digest mismatch")
+        if event.get("capture_bytes") is not None and event["capture_bytes"] != len(raw):
+            raise ValueError("native IWR capture event size mismatch")
+        sources = [
+            source for source in events if source.get("shot_number") == event.get("shot_number")
+        ]
+        published = [source for source in sources if source.get("type") == "shot_detected"]
+        candidates = [
+            source
+            for source in sources
+            if source.get("type") == "capture_candidate"
+            and source.get("late_evidence_retained") is not True
+        ]
+        selected = published or candidates
+        if len(selected) != 1:
+            raise ValueError("native IWR requires one own published or terminal candidate binding")
+        for source in selected:
+            record = source.get("candidate", source)
+            if not isinstance(record, Mapping):
+                raise ValueError("native IWR source record is not an object")
+            if (
+                type(source.get("shot_number")) is not int
+                or type(record.get("shot_number")) is not int
+                or record["shot_number"] != source["shot_number"]
+                or source.get("session_uuid") not in (None, session_uuid)
+                or record.get("session_uuid") not in (None, session_uuid)
+            ):
+                raise ValueError("native IWR source candidate identity mismatch")
+            bound = record.get("native_sensor_timing") or {}
+            if not isinstance(bound, Mapping):
+                raise ValueError("native IWR source timing is not an object")
+            if any(
+                not isinstance(bound.get(key), str) or not bound[key]
+                for key in ("event_id", "arm_id", "host_boot")
+            ) or any(
+                type(bound.get(key)) is not int or bound[key] <= 0
+                for key in ("iwr_shot_id", "iwr_generation")
+            ):
+                raise ValueError("native IWR source binding is missing or invalid")
+            for key in ("event_id", "arm_id", "host_boot", "iwr_shot_id", "iwr_generation"):
+                if bound[key] != association.get(key):
+                    raise ValueError(f"native IWR source {key} mismatch")
+            if bound.get("iwr_raw_sha256") not in (None, digest):
+                raise ValueError("native IWR source digest mismatch")
+        if association.get("iwr_raw_sha256") not in (None, digest):
+            raise ValueError("native IWR association digest mismatch")
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"native IWR evidence refused: {error}") from error
+    return path, resolution, raw
+
+
 def _benchmark_metric(
     value: Any,
     *,
