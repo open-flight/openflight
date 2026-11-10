@@ -9,6 +9,7 @@ for (const viewport of [{ width: 640, height: 400 }, ...KIOSK_VIEWPORTS]) {
       let enabled = true;
       let paused: object | null = null;
       const target = { run_id: 'current-run', shot_number: 7, raw_capture: 'capture-7' };
+      let latestTarget = target;
       const photos: object[] = [];
       const actions: string[] = [];
       await page.route('**/api/**', (route) => route.fulfill({ status: 404, json: {} }));
@@ -41,7 +42,8 @@ for (const viewport of [{ width: 640, height: 400 }, ...KIOSK_VIEWPORTS]) {
       await page.route('**/api/free-play/photo', async (route) => {
         const body = route.request().postDataJSON();
         photos.push(body);
-        if (body.action === 'capture') {
+        expect(body.photo_target).toEqual(target);
+        if (body.action === 'capture' && JSON.stringify(body.photo_target) !== JSON.stringify(latestTarget)) {
           await route.fulfill({ status: 409, json: { error: 'Photo target changed; pause again for a fresh target' } });
         } else {
           paused = null;
@@ -63,6 +65,7 @@ for (const viewport of [{ width: 640, height: 400 }, ...KIOSK_VIEWPORTS]) {
         expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
       }
       await page.screenshot({ path: test.info().outputPath('normal-photo.png') });
+      latestTarget = { ...target, shot_number: 8, raw_capture: 'capture-8' };
       await capture.tap();
       await expect(dialog.getByRole('alert')).toContainText('Photo target changed');
       await expect(dialog).toBeVisible();
