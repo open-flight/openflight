@@ -42,6 +42,10 @@ class KioskExtension:  # pylint: disable=unused-argument
     def on_startup(self, args) -> None:
         """After session logging starts and before any sensor is opened."""
 
+    def normal_native_sources(self):
+        """Trusted archive roots for an explicitly selected normal native run."""
+        return None
+
     def after_camera_setup(self) -> None:
         """After the high-speed camera was set up (or skipped), before any shot."""
 

@@ -903,6 +903,8 @@ def _add_arguments(parser) -> None:
         help="Required SHA-256 fingerprint of the measured tester rig geometry",
     )
     parser.add_argument("--tester-free-play", action="store_true")
+    parser.add_argument("--normal-native-package", type=Path, default=None)
+    parser.add_argument("--normal-native-control", type=Path, default=None)
     parser.add_argument("--tester-native-sync-package", type=Path, default=None)
     parser.add_argument("--tester-native-sync-control", type=Path, default=None)
     parser.add_argument("--tester-native-sync-handoff", type=Path, default=None)
@@ -926,6 +928,23 @@ def _add_arguments(parser) -> None:
 
 def _configure(args, parser) -> None:
     """Refuse inconsistent tester flags, then apply them to this kiosk."""
+    normal_native = getattr(args, "normal_native_package", None) is not None
+    if normal_native != (getattr(args, "normal_native_control", None) is not None):
+        parser.error("normal native requires both package and a new control directory")
+    if normal_native:
+        if (
+            args.tester_free_play
+            or args.tester_setup_required
+            or args.tester_native_sync_package
+            or args.tester_native_sync_handoff
+        ):
+            parser.error("normal native cannot inherit tester admission or another native owner")
+        if args.normal_native_control.exists():
+            parser.error(
+                "normal native requires a new control directory; retained owners cannot reload"
+            )
+        args.tester_native_sync_package = args.normal_native_package
+        args.tester_native_sync_control = args.normal_native_control
     if args.tester_free_play and (
         not args.tester_setup_required
         or not args.tester_id
@@ -980,8 +999,7 @@ def _configure(args, parser) -> None:
             parser.error(str(error))
     if native_sync:
         if (
-            not args.tester_free_play
-            or not args.tester_setup_required
+            (not normal_native and (not args.tester_free_play or not args.tester_setup_required))
             or args.trigger != "hardware"
             or not args.iwr6843
             or not args.camera_capture
@@ -1009,17 +1027,18 @@ def _configure(args, parser) -> None:
         from openflight.camera.native_fusion import NativeFusionExtension
         from openflight.kiosk_extensions import register
 
-        register(
-            NativeFusionExtension(
-                args.tester_native_sync_package.resolve(),
-                args.tester_native_sync_control.resolve(),
-                policy=selected_policy or "independent",
-                ops_pre_trigger_segments=args.tester_ops_pre_trigger_segments,
-                capture_plan=capture_plan or "default",
-                stationary_ball_box=stationary_ball_box,
-                handoff=native_handoff.resolve() if native_handoff is not None else None,
-            )
+        extension = NativeFusionExtension(
+            args.tester_native_sync_package.resolve(),
+            args.tester_native_sync_control.resolve(),
+            policy=selected_policy or "independent",
+            ops_pre_trigger_segments=args.tester_ops_pre_trigger_segments,
+            capture_plan=capture_plan or "default",
+            stationary_ball_box=stationary_ball_box,
+            handoff=native_handoff.resolve() if native_handoff is not None else None,
         )
+        if normal_native:
+            extension.normal_native = True
+        register(extension)
     global study_mode_enabled, tester_setup_required, tester_config_hash  # pylint: disable=global-statement
     study_mode_enabled = bool(args.study_mode)
     tester_setup_required = bool(args.tester_setup_required)
@@ -1044,6 +1063,21 @@ def _configure(args, parser) -> None:
         free_play_config["trigger_policy"] = snapshot(
             selected_policy or ("independent" if native_sync else "sound"),
             getattr(args, "tester_ops_pre_trigger_segments", None),
+        )
+    if normal_native:
+        from openflight.camera.trigger_policy import snapshot
+
+        free_play_config.update(
+            enabled=True,
+            session_mode="normal_native",
+            phase="recording",
+            run_id=args.normal_native_control.name,
+            unit_id=platform.node(),
+            native_sync_enabled=True,
+            geometry_unverified=True,
+            trigger_policy=snapshot(
+                selected_policy or "independent", args.tester_ops_pre_trigger_segments
+            ),
         )
     global free_play_plan, free_play_plan_path, free_play_study  # pylint: disable=global-statement
     free_play_plan = free_play_plan_path = free_play_study = None
@@ -1622,6 +1656,14 @@ def _free_play_extra() -> dict:
         "paused": _pause_state(),
         "tester_url": f"http://{host}:{int(free_play_config.get('control_port') or 8765)}/",
     }
+
+
+def _normal_native_sources():
+    roots = kiosk_extensions.first("normal_native_sources")
+    session = server.get_session_logger()
+    if roots is None or session is None:
+        raise RuntimeError("Normal native capture sources are unavailable")
+    return {**roots, "session": Path(session.log_dir)}
 
 
 extension = kiosk_extensions.register(TesterKioskExtension())

@@ -53,6 +53,13 @@ resolve_buffer_split() {
 # otherwise passed through unchanged, so the server remains the CLI owner.
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --normal-native)
+            require_value "$@"
+            SERVER_ARGS+=(--normal-native-package "$2"
+                --normal-native-control "$STARTUP_LOG_PATH/normal-native-$(date +%Y%m%dT%H%M%S)-$$"
+                --trigger hardware --iwr6843 --camera-capture)
+            shift 2
+            ;;
         --dry-run)
             DRY_RUN=true
             shift
@@ -228,7 +235,7 @@ shutdown_server() {
     log "Requesting graceful hardware shutdown..."
     if curl -fsS --max-time 2 -X POST "http://$HOST:$WEB_PORT/api/shutdown" >/dev/null 2>&1; then
         shutdown_polls=80
-        if has_server_arg --tester-native-sync-package; then shutdown_polls=240; fi
+        if has_server_arg --tester-native-sync-package || has_server_arg --normal-native-package; then shutdown_polls=240; fi
         for ((attempt=0; attempt<shutdown_polls; attempt++)); do
             if ! kill -0 "$SERVER_PID" 2>/dev/null; then
                 wait "$SERVER_PID" 2>/dev/null || true
@@ -468,7 +475,7 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 UV_SYNC_ARGS=(--quiet)
-if has_server_arg --tester-native-sync-package && [ "${OPENFLIGHT_UV_RUN_ARGS:-}" = "--no-sync" ]; then
+if { has_server_arg --tester-native-sync-package || has_server_arg --normal-native-package; } && [ "${OPENFLIGHT_UV_RUN_ARGS:-}" = "--no-sync" ]; then
     if [ -z "${UV_PROJECT_ENVIRONMENT:-}" ] || [ ! -x "$UV_PROJECT_ENVIRONMENT/bin/python" ]; then
         show_startup_failure "server" "Existing test environment unavailable" "Set UV_PROJECT_ENVIRONMENT to the tested camera environment."
     fi
@@ -510,7 +517,7 @@ SERVER_PID=$!
 
 log "Waiting for server to start..."
 startup_polls=30
-if has_server_arg --tester-native-sync-package; then startup_polls=3600; fi
+if has_server_arg --tester-native-sync-package || has_server_arg --normal-native-package; then startup_polls=3600; fi
 for ((attempt=0; attempt<startup_polls; attempt++)); do
     curl -fsS "http://$HOST:$WEB_PORT" >/dev/null 2>&1 && break
     kill -0 "$SERVER_PID" 2>/dev/null || break

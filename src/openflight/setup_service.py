@@ -263,7 +263,7 @@ class SetupService:  # pylint: disable=too-many-instance-attributes
         self._camera_available = camera_available
         self._setup_blocked = setup_blocked
         self._config = box_config or placement_box.load_config()
-        self._action_lock = threading.Lock()
+        self._action_lock = threading.RLock()
         self._record = load(self._path)
         self._live: dict[str, Any] = {}
         self._unapplied: set[str] = set()
@@ -307,6 +307,35 @@ class SetupService:  # pylint: disable=too-many-instance-attributes
             },
             "unapplied": dict(self._apply_errors),
         }
+
+    def native_admission(self) -> dict:
+        """Freeze measured box/range and the normal service's explicit setup provenance."""
+        with self._action_lock:
+            snapshot = self.snapshot()
+            if (
+                not snapshot["live"]["setup_possible"]
+                or self._apply_errors
+                or self.applied_revision != self.revision
+                or load(self._path) != self._record
+                or snapshot["box"].get("state") != "confirmed"
+                or snapshot["ball_range"].get("state") != "set"
+                or snapshot["aim"].get("state") not in {"set", "skipped"}
+                or snapshot["net_range"].get("state") not in {"set", "default"}
+                or snapshot["scene"].get("state") not in {"set", "default", "not_set"}
+            ):
+                raise RuntimeError("Fresh measured setup must be complete and applied")
+            return {
+                "revision": self.revision,
+                "sha256": self.sha256,
+                "context": dataclasses.asdict(self._ctx),
+            }
+
+    def reserve_native(self, expected, reserve):
+        """Reserve capture under the same lock that serializes setup changes."""
+        with self._action_lock:
+            if self.native_admission() != expected:
+                raise RuntimeError("Accepted setup changed; complete fresh measured setup")
+            reserve()
 
     def apply_all(self) -> list[str]:
         """Put every section into effect again; the sections that failed."""

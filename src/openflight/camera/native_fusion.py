@@ -557,7 +557,26 @@ class NativeFusionExtension(KioskExtension):
 
         atexit.register(server._cleanup_hardware_for_shutdown)  # pylint: disable=protected-access
         signal.signal(signal.SIGTERM, self.terminate)
-        args.iwr6843_config = str(self.open_collector())
+        bootstrap = None
+        self.normal_startup = None
+        if getattr(self, "normal_native", False):
+            from openflight.camera.normal_native import NormalNativeStartup
+
+            self.normal_startup = NormalNativeStartup(self.files, lambda: server.setup_service)
+            self.normal_startup.register(server.app)
+            bootstrap = self.normal_startup.serve_bootstrap(
+                args.host, args.web_port, server.FRONTEND_DIST_DIR
+            )
+        try:
+            args.iwr6843_config = str(self.open_collector())
+            if self.normal_startup is not None:
+                if self.collector.state["rf_start_attempted"]:
+                    raise RuntimeError("Normal setup requires a pristine never-RF collector")
+                self.normal_startup.loaded()
+        finally:
+            if bootstrap is not None:
+                bootstrap.shutdown()
+                bootstrap.server_close()
         self.files.publish(
             "next",
             manual_available=True,
@@ -587,9 +606,13 @@ class NativeFusionExtension(KioskExtension):
                     or (command == "manual" and not self.files.state.get("manual_available"))
                 ):
                     return jsonify({"error": "Native capture phase changed; refresh first"}), 409
+                if self.normal_startup is not None:
+                    self.normal_startup.require_ready(reserve=True)
                 try:
                     reserve_native_capture(self.files.folder, command, payload["phase_token"])
                 except RuntimeError as error:
+                    if self.normal_startup is not None:
+                        self.normal_startup.capture_reserved = False
                     return jsonify({"error": str(error)}), 409
                 with (self.files.folder / "commands.jsonl").open("a", encoding="utf-8") as stream:
                     stream.write(
@@ -633,6 +656,25 @@ class NativeFusionExtension(KioskExtension):
         config = self.files.folder / "native-profile.cfg"
         config.write_text("\n".join(self.collector.profile) + "\n")
         return config
+
+    def before_setup_action(self, _section, _action, _payload):
+        if getattr(self, "normal_native", False) and (
+            (
+                getattr(self, "normal_startup", None) is not None
+                and self.normal_startup.capture_reserved
+            )
+            or self.files.state.get("command_pending")
+            or self.files.state.get("phase") != "next"
+            or self.worker_alive
+            or self.publishing
+        ):
+            return "Wait for the native owner to finish before changing setup"
+        return None
+
+    def normal_native_sources(self):
+        if getattr(self, "normal_native", False):
+            return {"control": self.files.folder, "package": self.package}
+        return None
 
     def camera_trigger_source(self):
         """The camera follows the OPS capture's GPIO edge, requested or native."""
@@ -756,6 +798,9 @@ class NativeFusionExtension(KioskExtension):
                     raise InterruptedError("session stopped")
                 command = self.files.command()
                 if command in {"next", "manual"} and not tester_hooks.free_play_pause:
+                    startup = getattr(self, "normal_startup", None)
+                    if startup is not None:
+                        startup.require_ready(reserve=True)
                     self.files.publish(
                         "manual_capture" if command == "manual" else "preparing",
                         manual_available=False,
@@ -786,6 +831,11 @@ class NativeFusionExtension(KioskExtension):
         )
         self.previous_result = result
         self.worker_alive = False
+        startup = getattr(self, "normal_startup", None)
+        if startup is not None:
+            (folder / "normal-setup-admission.json").write_text(
+                json.dumps(startup.accepted, indent=2) + "\n"
+            )
         settings = getattr(self, "policy", trigger_policy.snapshot("independent"))
         (folder / "trigger-policy.json").write_text(json.dumps(settings, indent=2) + "\n")
         if (
@@ -974,6 +1024,9 @@ class NativeFusionExtension(KioskExtension):
         (folder / "retry-safety.json").write_text(json.dumps(proof, indent=2) + "\n")
         if not proof["available"]:
             raise RuntimeError(proof["reason"])
+        startup = getattr(self, "normal_startup", None)
+        if startup is not None:
+            startup.capture_reserved = False
 
     def save_policy_decision(self, folder, result, association, settings):
         """Retained attempts include failures and no-shot outcomes under every policy."""
