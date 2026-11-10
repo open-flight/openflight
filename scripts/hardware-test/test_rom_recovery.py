@@ -78,7 +78,10 @@ def test_rom_must_be_proven_before_any_image_or_rf_write(tmp_path, fault):
         assert not port.breaks and (tmp_path / "rom-uart.bin").read_bytes() == b"unexpected\n"
 
 
-def test_actual_rom_load_fresh_collector_stops_at_next_without_rf(tmp_path, monkeypatch):
+@pytest.mark.parametrize("startup_fails", [False, True])
+def test_actual_rom_load_fresh_collector_stops_at_next_without_rf(
+    tmp_path, monkeypatch, startup_fails
+):
     port = Port()
 
     @contextmanager
@@ -101,16 +104,42 @@ def test_actual_rom_load_fresh_collector_stops_at_next_without_rf(tmp_path, monk
             yield handle
 
     monkeypatch.setattr(recovery, "open_rom", lease)
-    monkeypatch.setattr(
-        HELPER, "startup", lambda _handle: b"OpenFlight normal-slot-clock-v1\nl3dump:/>"
-    )
+    original_write_text = Path.write_text
+
+    def delayed_proof_write(path, *args, **kwargs):
+        if path.name == "rom-load.json":
+            assert port.baudrate == 1_041_667, (
+                "startup baud must change before slow proof serialization/write"
+            )
+            assert port.timeout == 0.05 and port.write_timeout == 0.25
+        return original_write_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", delayed_proof_write)
+    startup_raw = b"OpenFlight normal-slot-clock-v1\nl3dump:/>"
+
+    def startup(_handle):
+        if startup_fails:
+            error = RuntimeError("incomplete startup")
+            error.raw = b"retained partial startup"
+            raise error
+        return startup_raw
+
+    monkeypatch.setattr(HELPER, "startup", startup)
     monkeypatch.setattr(HELPER, "boot_identity", lambda: "fake-host-boot")
     files = session.SessionFiles(tmp_path / "session", cooperative=True)
-    with session.open_runtime(PACKAGE, files, load_from_rom=True) as collector:
-        files.publish("next")
-        assert collector.fresh_runtime and collector.generation == 0 and collector.next_shot == 1
-        assert collector.normal_slot_binding["boot"] == collector.context.boot
-        assert files.state["phase"] == "next"
+    if startup_fails:
+        with pytest.raises(RuntimeError, match="incomplete startup"):
+            with session.open_runtime(PACKAGE, files, load_from_rom=True):
+                pytest.fail("startup failure cannot yield a collector")
+        assert (files.folder / "startup.bin").read_bytes() == b"retained partial startup"
+    else:
+        with session.open_runtime(PACKAGE, files, load_from_rom=True) as collector:
+            files.publish("next")
+            assert (
+                collector.fresh_runtime and collector.generation == 0 and collector.next_shot == 1
+            )
+            assert collector.normal_slot_binding["boot"] == collector.context.boot
+            assert files.state["phase"] == "next"
     assert not port.is_open
     assert not port.breaks
     assert port.writes[0] == b"\xaa\x00\x03\x20\x20"

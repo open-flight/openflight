@@ -151,6 +151,9 @@ def load_verified_rom(helper, port, image, folder):
         transport.quiet()
         proof["rom_verified"] = transport.rom_verified = True
         loader.load_ram(image, handshake=False)
+        # CLOSE starts the application: switch before serializing the large UART proof.
+        port.baudrate = 1_041_667
+        port.timeout, port.write_timeout = 0.05, 0.25
         proof["ram_loaded"] = True
     except BaseException as error:
         proof["error"] = repr(error)

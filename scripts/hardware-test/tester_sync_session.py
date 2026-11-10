@@ -776,7 +776,12 @@ def open_runtime(
                         helper.RamOnlyLoader(handle).load_ram(image)
                     handle.baudrate = 1_041_667
                     handle.timeout, handle.write_timeout = 0.05, 0.25
-                    startup = helper.startup(handle)
+                    try:
+                        startup = helper.startup(handle)
+                    except BaseException as error:
+                        if isinstance(getattr(error, "raw", None), bytes):
+                            (output / "startup.bin").write_bytes(error.raw)
+                        raise
                     (output / "startup.bin").write_bytes(startup)
                 collector = ShotCollector(
                     handle,
