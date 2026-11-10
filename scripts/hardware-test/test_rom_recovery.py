@@ -43,6 +43,8 @@ class Port(WIRE.Port):
         self.breaks.append(value)
         if not value and self.fault != "no_ack":
             self.pending = b"bad" + ACK_FRAME if self.fault == "malformed" else ACK_FRAME
+            if self.fault == "partial_ack":
+                self.pending = ACK_FRAME[:-1]
 
     def write(self, raw):
         if raw.startswith(b"\xaa"):
@@ -51,14 +53,16 @@ class Port(WIRE.Port):
             if opcode != 0x20:
                 self.image_writes.append(opcode)
             if self.fault != "no_ping":
-                self.pending = ACK_FRAME
+                self.pending = ACK_FRAME[:-1] if self.fault == "partial_ping" else ACK_FRAME
             return len(raw) - 1 if self.fault == "short" else len(raw)
         result = super().write(raw)
         self.pending = self.pending.replace(b"frame_seq=101", b"frame_seq=0")
         return result
 
 
-@pytest.mark.parametrize("fault", ["no_ack", "no_ping", "pending", "malformed", "short"])
+@pytest.mark.parametrize(
+    "fault", ["no_ack", "no_ping", "pending", "malformed", "short", "partial_ack", "partial_ping"]
+)
 def test_rom_must_be_proven_before_any_image_or_rf_write(tmp_path, fault):
     port = Port(fault)
     with pytest.raises((RuntimeError, ValueError)):

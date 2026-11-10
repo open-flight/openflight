@@ -169,7 +169,11 @@ def test_rom_recovery_refuses_active_or_unsupported_owner(setup, monkeypatch, re
     monkeypatch.setattr(
         routes.subprocess,
         "run",
-        lambda *_a, **_k: SimpleNamespace(returncode=0, stdout=b"orphan", stderr=b""),
+        lambda *_a, **_k: SimpleNamespace(
+            returncode=0 if reason == "orphan" else 1,
+            stdout=b"orphan" if reason == "orphan" else b"",
+            stderr=b"",
+        ),
     )
     response = client.post(
         "/api/tester/internal-sync/start",
