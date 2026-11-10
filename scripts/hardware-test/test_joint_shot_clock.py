@@ -1126,7 +1126,8 @@ def test_held_track_diagnostic_uses_owned_double_completion_before_dump(tmp_path
 
 
 @pytest.mark.parametrize(
-    "fault", [None, "semantic", "partial", "unknown", "short", "error", "during_enable"]
+    "fault",
+    [None, "semantic", "partial", "unknown", "short", "error", "during_enable", "queued_after"],
 )
 def test_attempt_retains_held_track_before_dump_and_hard_stops_uncertain_reply(
     tmp_path, monkeypatch, fault
@@ -1161,6 +1162,19 @@ def test_attempt_retains_held_track_before_dump_and_hard_stops_uncertain_reply(
         return count
 
     monkeypatch.setattr(port, "write", diagnostic_write)
+    if fault == "queued_after":
+        read = port.read
+        diagnostic_reads = bytearray()
+
+        def queued_after(count):
+            raw = read(count)
+            if port.writes[-1] == b"triggerLog track\n":
+                diagnostic_reads.extend(raw)
+                if diagnostic_reads.endswith(b"Done\nDone\nl3dump:/>"):
+                    port.pending += b"unclaimed tail"
+            return raw
+
+        monkeypatch.setattr(port, "read", queued_after)
 
     class Rig:
         arm_id, boot_id, native_capture, trace_attempt_id = "arm", "boot", False, "trace"
