@@ -6,6 +6,7 @@ interface NativeState {
   enabled?: boolean;
   phase?: string;
   phase_token?: string;
+  command_pending?: boolean;
   message?: string;
   manual_available?: boolean;
   paused?: unknown;
@@ -21,18 +22,19 @@ export function NativeSyncControls({ paused = false }: { paused?: boolean }) {
   const [fresh, setFresh] = useState(false);
   const [error, setError] = useState('');
   const [consumed, setConsumed] = useState<Set<string>>(() => new Set());
-  const authority = useRef({ received: 0, busy: false, consumed: new Set<string>() });
+  const authority = useRef({ received: 0, busy: false, revision: 0, consumed: new Set<string>() });
   useEffect(() => {
     let active = true;
     let refreshing = false;
     async function refresh() {
       if (refreshing) return;
       refreshing = true;
+      const revision = authority.current.revision;
       try {
         const response = await fetch('/api/native-sync', { cache: 'no-store', signal: AbortSignal.timeout(2000) });
         if (!response.ok) throw new Error('Native status unavailable');
         const answer: NativeState = await response.json();
-        if (active) {
+        if (active && revision === authority.current.revision) {
           authority.current.received = Date.now();
           setState(answer);
           setFresh(true);
@@ -58,7 +60,15 @@ export function NativeSyncControls({ paused = false }: { paused?: boolean }) {
   }, []);
   if (!state.enabled) return null;
   const token = state.phase_token;
-  const disabled = checkpointBlocked || busy || !fresh || paused || !!state.paused || !token || consumed.has(token);
+  const disabled =
+    checkpointBlocked ||
+    busy ||
+    !fresh ||
+    paused ||
+    !!state.paused ||
+    !!state.command_pending ||
+    !token ||
+    consumed.has(token);
   async function capture(action: 'next' | 'manual') {
     if (
       disabled ||
@@ -80,7 +90,17 @@ export function NativeSyncControls({ paused = false }: { paused?: boolean }) {
         body: JSON.stringify({ phase_token: token }),
         signal: AbortSignal.timeout(3000),
       });
-      if (!response.ok) throw new Error((await response.json()).error || 'Could not prepare capture');
+      if (!response.ok) {
+        if (response.status === 400 || response.status === 409) {
+          // A refusal did not queue this request; only a later poll may authorize retry.
+          authority.current.revision++;
+          authority.current.received = 0;
+          authority.current.consumed.delete(token);
+          setConsumed(new Set(authority.current.consumed));
+          setFresh(false);
+        }
+        throw new Error((await response.json()).error || 'Could not prepare capture');
+      }
       setError('');
     } catch (failure) {
       setError(String(failure));
