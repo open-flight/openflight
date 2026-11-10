@@ -547,6 +547,9 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
             (folder / "iwr-dump.partial.bin").write_bytes(error.raw)
         raise
     finally:
+        result["candidate_continuity"] = deepcopy(
+            getattr(collector, "candidate_continuity", None)
+        ) or {"status": "unknown", "physical_timing_qualified": False}
         if files.cooperative and (result.get("pause_requested") or result.get("end_requested")):
             files.publish(
                 "stopping",

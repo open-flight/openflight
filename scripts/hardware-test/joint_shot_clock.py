@@ -85,6 +85,7 @@ class ShotCollector(ActiveCollector):
         self.fresh_runtime = False
         self.observed_ball = None
         self.candidate_loss = None
+        self.candidate_continuity = None
         self._pending_trigger_callback = False
         self.trigger_observation = None
         self.notice_rows = []
@@ -189,6 +190,7 @@ class ShotCollector(ActiveCollector):
         self.generation += 1
         self.observed_ball = None
         self.candidate_loss = None
+        self.candidate_continuity = None
         self._pending_trigger_callback = False
         self.trigger_observation = None
         self._ball_status_count = 0
@@ -276,19 +278,36 @@ class ShotCollector(ActiveCollector):
 
     def _note_candidate_loss(self, state):
         """After enable, loss quiets guidance but cannot rule out a pending launch."""
-        if self.candidate_loss is not None:
-            return
         try:
             if self.observed_ball is None:
                 raise ValueError("IWR ball candidate observation missing")
             self._require_candidate(state, self.observed_ball[1], self.observed_ball[2]["ball"])
         except ValueError as error:
-            self.candidate_loss = {
-                "reason": str(error),
-                "ball": deepcopy(state["ball"]),
-                "host_observed_mono_ns": self.now(),
-                "physical_timing_qualified": False,
-            }
+            if self.candidate_loss is None:
+                self.candidate_loss = {
+                    "reason": str(error),
+                    "ball": deepcopy(state["ball"]),
+                    "host_observed_mono_ns": self.now(),
+                    "physical_timing_qualified": False,
+                }
+            continuity = self.candidate_continuity
+            continuity["first_loss"] = deepcopy(self.candidate_loss)
+            if continuity["status"] != "observed_replaced":
+                continuity["status"] = "unverified_after_loss"
+            original = continuity["arm_candidate"]["ball"]
+            # A release followed by another lock is stronger than departure alone.
+            # These are host observations before notice, not physical-event ordering.
+            ball = state["ball"]
+            if (
+                ball["state"] == "locked"
+                and ball["locks"] != original["locks"]
+                and ball["releases"] != original["releases"]
+            ):
+                continuity["status"] = "observed_replaced"
+                if not continuity["replacement_observations"]:
+                    continuity["replacement_observations"].append(
+                        {"ball": deepcopy(ball), "host_observed_mono_ns": self.now()}
+                    )
 
     def arm(self, index):
         """Only a bin observed by wait_ball may be enabled by the caller."""
@@ -310,6 +329,14 @@ class ShotCollector(ActiveCollector):
             raise ValueError("IWR not ready before arming")
         if self.now() >= self.deadline_ns:
             raise TimeoutError("Capture deadline expired before trigger enable")
+        self.candidate_continuity = {
+            "status": "observed_continuous",
+            "arm_candidate": {"ball": deepcopy(state["ball"]), "host_observed_mono_ns": self.now()},
+            "first_loss": None,
+            "replacement_observations": [],
+            "physical_timing_qualified": False,
+            "limitation": "Polled identity continuity; neither ball identity nor physical event ordering is verified.",
+        }
         self.command(f"triggerCfg {index} 1 1")
         state = self.snapshot()
         if state["trigger"]["latched"] == "1":
@@ -419,6 +446,8 @@ class ShotCollector(ActiveCollector):
             "not physical trigger or contact",
             "physical_timing_qualified": False,
         }
+        if self.candidate_continuity is not None:
+            self.candidate_continuity["trigger_observed_mono_ns"] = received_ns
         if on_trigger is not None:
             on_trigger(deepcopy(self.trigger_observation))
 
@@ -451,6 +480,7 @@ class ShotCollector(ActiveCollector):
                 {
                     **state,
                     "candidate_loss": self.candidate_loss,
+                    "candidate_continuity": deepcopy(self.candidate_continuity),
                     "trigger_observed": self.trigger_observation is not None,
                 },
             )

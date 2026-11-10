@@ -1029,3 +1029,91 @@ def test_slow_publication_keeps_owned_data_and_monitor_until_real_completion_or_
         == "publication_not_complete_after_60s"
     )
     assert all(phase in {"processing", "next"} for phase, _fields in statuses)
+
+
+@pytest.mark.parametrize(
+    "continuity,allowed,status",
+    [
+        ({"status": "observed_replaced"}, False, "observed_replaced"),
+        ({"status": "observed_continuous"}, True, "observed_continuous"),
+        ({"status": "unverified_after_loss"}, True, "unverified_after_loss"),
+        (None, True, "unknown"),
+    ],
+)
+def test_candidate_continuity_admission_preserves_departure_and_historical_limits(
+    tmp_path, continuity, allowed, status
+):
+    from openflight.camera import trigger_policy
+
+    owner = object.__new__(NativeFusionExtension)
+    result = {"ops_capture_observed": True, "iwr_shot_id": 1}
+    if continuity is not None:
+        result["candidate_continuity"] = continuity
+    association = {"status": "experimental_software_candidate"}
+    outcome = owner.save_policy_decision(
+        tmp_path, result, association, trigger_policy.snapshot("iwr_led")
+    )
+    assert outcome["publication_allowed"] is allowed
+    assert outcome["candidate_continuity"]["status"] == status
+    assert (
+        json.loads((tmp_path / "fusion-association.json").read_text())["candidate_continuity"][
+            "status"
+        ]
+        == status
+    )
+    if not allowed:
+        assert outcome["reason"] == "addressed_candidate_replaced_before_trigger_observation"
+
+
+def test_replacement_refuses_native_processor_after_retaining_raw_and_safe_retry(
+    tmp_path, monkeypatch
+):
+    import threading
+
+    from openflight import tester_hooks
+    from openflight.camera.capture_runtime import CameraCaptureRuntime, SavedCameraCapture
+    from openflight.camera.trigger_policy import snapshot
+
+    owner = object.__new__(NativeFusionExtension)
+    statuses, originals = [], {}
+    owner.files = SimpleNamespace(
+        folder=tmp_path,
+        state={},
+        command=lambda: "next",
+        publish=lambda phase, **fields: statuses.append((phase, fields)),
+    )
+    owner.collector, owner.attempt_lock = object(), threading.Lock()
+    owner.camera = CameraCaptureRuntime(output_dir=tmp_path / "run/camera", use_gpio_trigger=False)
+    owner.publishing, owner.sequence = False, 0
+    owner.policy = snapshot("iwr_led")
+    monkeypatch.setattr(tester_hooks, "free_play_pause", {})
+
+    def attempt(*_args, **_kwargs):
+        folder, result, camera = bundle(tmp_path)
+        (folder / "ops-camera/RESULT.json").write_text(json.dumps({"host_quiet": True}))
+        result.update(
+            ops_capture_observed=True, candidate_continuity={"status": "observed_replaced"}
+        )
+        originals.update({path: path.read_bytes() for path in folder.rglob("*") if path.is_file()})
+        owner.camera._captures.append(SavedCameraCapture(1, 1, 2, camera, {}))
+        return result
+
+    owner.tools = SimpleNamespace(
+        attempt=attempt,
+        retry_safety=lambda *_a: {"available": True, "reason": "fixture stop verified"},
+    )
+    processor = SimpleNamespace(
+        parse_capture=lambda *_a: pytest.fail("replaced identity entered processor")
+    )
+    assert (
+        owner.acquire(None, processor, threading.Event(), lambda: pytest.fail("processing started"))
+        is None
+    )
+    folder = tmp_path / "attempt-001"
+    assert all(path.read_bytes() == raw for path, raw in originals.items())
+    assert json.loads((folder / "retry-safety.json").read_text())["available"]
+    assert not owner.camera._captures
+    assert statuses[-1][0] == "next"
+    assert "candidate changed" in statuses[-1][1]["message"]
+    assert "evidence saved" in statuses[-1][1]["message"]
+    assert "Hybrid" not in statuses[-1][1]["message"]

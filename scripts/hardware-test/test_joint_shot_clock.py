@@ -495,6 +495,10 @@ def test_post_enable_candidate_loss_waits_quietly_then_stops_and_keeps_evidence(
     assert closed == [True]
     assert started == [True] and "NoTriggerTimeout" in result["error"]
     assert result["expected_no_trigger"] == "armed" and result["aborted"]
+    assert result["candidate_continuity"]["status"] == "unverified_after_loss"
+    assert result["candidate_continuity"]["replacement_observations"] == []
+    saved = json.loads((files.folder / "attempt-001/RESULT.json").read_text())
+    assert saved["candidate_continuity"] == result["candidate_continuity"]
     rows = [
         json.loads(line)
         for line in (files.folder / "attempt-001/iwr-observations.jsonl").read_text().splitlines()
@@ -604,6 +608,7 @@ def test_immediate_post_enable_latch_preserves_observation_and_honours_stop(monk
 
     monkeypatch.setattr(port, "write", latch_after_enable)
     state_after_arm = collector.arm(index)
+    assert collector.candidate_continuity["status"] == "observed_continuous"
     assert state_after_arm["capture"]["active"] == "0"
     observed = deepcopy(collector.trigger_observation)
     assert observed["exchange_index"] == len(collector.rows) - 1
@@ -1032,3 +1037,45 @@ def test_club51_refuses_a_ball_outside_its_retained_pre_window(index):
 def test_unknown_capture_plan_opens_nothing():
     with pytest.raises(ValueError, match="unknown IWR capture plan"):
         wire(capture_plan="club64")
+
+
+def test_replacement_epoch_before_delayed_notice_is_preserved_as_admission_refusal(monkeypatch):
+    """The stationary placement control changed identity long before its notice."""
+    collector, port = wire()
+    collector.begin()
+    index, _ = collector.wait_ball(lambda *_: None, lambda: False)
+    collector.arm(index)
+    original = deepcopy(collector.observed_ball[2]["ball"])
+    port.ball_reason = "gone"
+    # Recorded attempt-002 order, ending in a delayed notice at frame5683.
+    transitions = iter(
+        [
+            ("waiting", 0, 1, 1),
+            ("locked", 24, 2, 1),
+            ("waiting", 0, 2, 2),
+            ("locked", 20, 3, 2),
+            ("waiting", 0, 3, 3),
+            ("locked", 41, 4, 3),
+        ]
+    )
+
+    def notice(budget):
+        collector.sleep(budget)
+        transition = next(transitions, None)
+        if transition is not None:
+            port.ball_state, port.ball_bin, port.ball_locks, port.ball_releases = transition
+            port.ball_reason = "none" if port.ball_state == "locked" else "gone"
+            return None
+        port.complete_shot()
+        return port.clock()
+
+    monkeypatch.setattr(collector, "wait_notice", notice)
+    held = collector.wait_result(lambda *_: None, lambda: False)
+    assert held["record"]["shot_id"] == 1  # retain the actual event/raw path
+    continuity = collector.candidate_continuity
+    assert continuity["status"] == "observed_replaced"
+    assert continuity["arm_candidate"]["ball"] == original
+    assert continuity["first_loss"] == collector.candidate_loss
+    assert continuity["replacement_observations"][0]["ball"]["locks"] == "2"
+    assert len(continuity["replacement_observations"]) == 1
+    assert continuity["physical_timing_qualified"] is False

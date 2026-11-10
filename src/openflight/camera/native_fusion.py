@@ -833,7 +833,10 @@ class NativeFusionExtension(KioskExtension):
         if not outcome["publication_allowed"]:
             self.require_safe_retry(folder, result)
             self.files.publish(
-                "next", message="Hybrid unconfirmed; evidence saved. Prepare another attempt."
+                "next",
+                message="Addressed candidate changed; evidence saved. Prepare another attempt."
+                if outcome["reason"] == "addressed_candidate_replaced_before_trigger_observation"
+                else "Hybrid unconfirmed; evidence saved. Prepare another attempt.",
             )
             return None
         raw = (
@@ -984,6 +987,18 @@ class NativeFusionExtension(KioskExtension):
             outcome.update(publication_allowed=False, reason="candidate_unavailable_before_iwr_arm")
         if result.get("expected_no_trigger"):
             outcome.update(publication_allowed=False, reason="expected_no_trigger_deadline")
+        continuity = deepcopy(result.get("candidate_continuity")) or {
+            "status": "unknown",
+            "physical_timing_qualified": False,
+        }
+        association["candidate_continuity"] = continuity
+        outcome["candidate_continuity"] = continuity
+        if continuity.get("status") == "observed_replaced":
+            outcome.update(
+                publication_allowed=False,
+                reason="addressed_candidate_replaced_before_trigger_observation",
+            )
+        (folder / "fusion-association.json").write_text(json.dumps(association, indent=2) + "\n")
         (folder / "policy-decision.json").write_text(json.dumps(outcome, indent=2) + "\n")
         return outcome
 
