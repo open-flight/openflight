@@ -1598,6 +1598,10 @@ def free_play_photo_route():
             if free_play_pause.get("cause") != "photo":
                 raise RuntimeError("tap Photograph the face first")
             target = free_play_pause.get("photo_target")
+            if free_play_config.get("session_mode") == "normal_native" and (
+                body.get("photo_target") != target or target != _photo_target()
+            ):
+                raise RuntimeError("Photo target changed; refresh before Skip")
             event = {"photo_target": deepcopy(target), "binding_status": "unlinked"}
             if (
                 isinstance(target, Mapping)

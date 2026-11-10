@@ -28,13 +28,22 @@ class NormalNativeStartup:
         with self.lock:
             self._change("reassemble")
 
+    def close(self):
+        with self.lock:
+            self._change("closed")
+
     def _setup(self):
         service = self.setup_reader()
         return service.native_admission() if service is not None else None
 
     def require_ready(self, *, reserve=False):
         with self.lock:
-            if not self.reassembled or self.accepted is None or self._setup() != self.accepted:
+            if (
+                self.phase == "closed"
+                or not self.reassembled
+                or self.accepted is None
+                or self._setup() != self.accepted
+            ):
                 raise RuntimeError("Complete fresh measured setup and accept it before Prepare")
             if reserve:
                 self.setup_reader().reserve_native(
@@ -54,7 +63,7 @@ class NormalNativeStartup:
             if phase == "ready" and setup != self.accepted:
                 phase = "setup"
             return {
-                "enabled": phase != "ready",
+                "enabled": phase not in {"ready", "closed"},
                 "session_mode": "normal_native",
                 "phase": phase,
                 "phase_token": token,
@@ -72,6 +81,8 @@ class NormalNativeStartup:
     def action(self, action, token):
         with self.lock:
             state = self.status()
+            if self.phase == "closed":
+                raise RuntimeError("Native startup is closed; start a new run")
             if not isinstance(token, str) or token != state["phase_token"]:
                 raise RuntimeError("Startup phase changed; refresh first")
             if action in {"switches_set", "reset_pressed"}:

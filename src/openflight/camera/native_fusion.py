@@ -560,7 +560,15 @@ class NativeFusionExtension(KioskExtension):
         bootstrap = None
         self.normal_startup = None
         if getattr(self, "normal_native", False):
+            from openflight.camera.clock_package_identity import reviewed_package_identity
+            from openflight.camera.enclosure_startup import digest
             from openflight.camera.normal_native import NormalNativeStartup
+
+            identity = reviewed_package_identity(digest(Path(self.package) / "MANIFEST.json"))
+            if not identity.normal_slot_clocks:
+                raise ValueError("Normal native requires a reviewed normal slot-clock package")
+            self.normal_slot_clocks = True
+            self.files.state["normal_slot_clocks"] = True
 
             self.normal_startup = NormalNativeStartup(self.files, lambda: server.setup_service)
             self.normal_startup.register(server.app)
@@ -646,6 +654,8 @@ class NativeFusionExtension(KioskExtension):
     def open_collector(self):
         """Open the shared runtime on the selected plan; the kiosk decodes the same profile."""
         options = {}
+        if getattr(self, "normal_native", False):
+            options["normal_slot_clocks"] = self.normal_slot_clocks
         if getattr(self, "handoff", None) is not None:
             options = {"handoff": self.handoff, "normal_slot_clocks": self.normal_slot_clocks}
         self.collector = self.stack.enter_context(
@@ -1193,6 +1203,9 @@ class NativeFusionExtension(KioskExtension):
 
     def before_capture_stop(self):
         """Stop the shared worker before the normal camera and OPS ports close."""
+        startup = getattr(self, "normal_startup", None)
+        if startup is not None:
+            startup.close()
         self.stop_acquisition()
 
     def after_capture_stop(self):

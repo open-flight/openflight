@@ -6,8 +6,12 @@ import pytest
 from flask import Flask
 
 from openflight.camera.normal_native import NormalNativeStartup
-from tests.test_setup_service import BALL_PX, _confirm_box
-from tests.test_setup_service import make as make_fixture, scene as scene_fixture
+from tests.test_setup_service import (
+    BALL_PX,
+    _confirm_box,
+    make as make_fixture,
+    scene as scene_fixture,
+)
 
 make = make_fixture
 scene = scene_fixture
@@ -45,6 +49,16 @@ def test_actual_worker_confirmations_are_phase_bound_and_single_use(startup):
         == 409
     )
     assert '"command": "switches_set"' in (owner.files.folder / "commands.jsonl").read_text()
+    with pytest.raises(RuntimeError):
+        owner.require_ready()
+
+
+def test_closed_owner_never_reopens_setup_or_prepare(startup):
+    owner, _service = startup
+    owner.close()
+    assert owner.status()["enabled"] is False
+    with pytest.raises(RuntimeError):
+        owner.action("reassembled", owner.status()["phase_token"])
     with pytest.raises(RuntimeError):
         owner.require_ready()
 
@@ -93,3 +107,56 @@ def test_bootstrap_http_serves_before_hardware_initialization(startup, tmp_path)
     finally:
         http.shutdown()
         http.server_close()
+
+
+def test_real_native_startup_hook_exposes_controls_before_open_then_gates_prepare(
+    startup, monkeypatch, tmp_path, scene
+):
+    import atexit
+    import signal
+
+    from tester_sync_session import SessionFiles
+
+    from openflight import server, tester_hooks
+    from openflight.camera.clock_package_identity import NORMAL_SLOT_MANIFEST
+    from openflight.camera.native_fusion import NativeFusionExtension
+
+    _old, service = startup
+    owner = NativeFusionExtension.__new__(NativeFusionExtension)
+    owner.normal_native = True
+    owner.package = tmp_path / "package"
+    owner.package.mkdir()
+    (owner.package / "MANIFEST.json").write_text("fixture")
+    monkeypatch.setattr(
+        "openflight.camera.enclosure_startup.digest", lambda _path: NORMAL_SLOT_MANIFEST
+    )
+    owner.files = SessionFiles(tmp_path / "native")
+    monkeypatch.setattr(server, "app", Flask(__name__))
+    monkeypatch.setattr(server, "setup_service", service)
+    monkeypatch.setattr(atexit, "register", lambda *_args: None)
+    monkeypatch.setattr(signal, "signal", lambda *_args: None)
+    monkeypatch.setattr(tester_hooks, "free_play_pause", {})
+
+    def open_collector():
+        assert owner.normal_startup.status()["setup_required"]
+        owner.files.publish("switches", message="Set physical switches")
+        state = owner.normal_startup.status()
+        owner.normal_startup.action("switches_set", state["phase_token"])
+        owner.collector = SimpleNamespace(state={"rf_start_attempted": False})
+        return tmp_path / "profile.cfg"
+
+    monkeypatch.setattr(owner, "open_collector", open_collector)
+    owner.on_startup(SimpleNamespace(host="127.0.0.1", web_port=0))
+    client = server.app.test_client()
+    phase = owner.files.state["phase_token"]
+    assert client.post("/api/native-sync/next", json={"phase_token": phase}).status_code == 409
+    assert not owner.collector.state["rf_start_attempted"]
+    owner.normal_startup.action("reassembled", owner.normal_startup.status()["phase_token"])
+    _confirm_box(service, scene)
+    assert service.aim("skip")["ok"]
+    assert service.range("measure")["ok"]
+    owner.normal_startup.action("accept_setup", owner.normal_startup.status()["phase_token"])
+    assert client.post("/api/native-sync/next", json={"phase_token": phase}).status_code == 200
+    assert owner.normal_startup.capture_reserved
+    assert client.post("/api/native-sync/next", json={"phase_token": phase}).status_code == 409
+    assert not owner.collector.state["rf_start_attempted"]

@@ -18,6 +18,24 @@ from tests.test_free_play_reach import TESTER, kiosk as _kiosk_fixture
 kiosk = _kiosk_fixture
 
 
+def test_normal_native_stale_skip_cannot_resume_current_photo_pause(kiosk, monkeypatch):
+    monkeypatch.setitem(tester_hooks.free_play_config, "session_mode", "normal_native")
+    paused = kiosk.client.post("/api/free-play/pause", json={"cause": "photo"})
+    assert paused.status_code == 200
+    current = paused.get_json()["paused"]["photo_target"]
+    stale = {**current, "run_id": "older-run"}
+    response = kiosk.client.post(
+        "/api/free-play/photo", json={"action": "skip", "photo_target": stale}
+    )
+    assert response.status_code == 409
+    assert tester_hooks.free_play_pause["photo_target"] == current
+    response = kiosk.client.post(
+        "/api/free-play/photo", json={"action": "skip", "photo_target": current}
+    )
+    assert response.status_code == 200
+    assert not tester_hooks.free_play_pause
+
+
 def _logger(root, run, kiosk, monkeypatch):
     folder = root / TESTER / "arm6" / "paired" / run
     log = SessionLogger(log_dir=folder, enabled=True)
