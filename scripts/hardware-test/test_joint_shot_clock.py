@@ -1311,6 +1311,10 @@ def test_track_refuses_queued_uart_and_wrong_owned_identity(tmp_path, monkeypatc
     assert not proof["uart_framing_verified"] and proof["refusal"]
     if fault == "queued_after":
         assert (tmp_path / "iwr-track.raw").read_bytes().endswith(b"unclaimed tail")
+        assert proof["exchange"]["queued_after_completion_bytes"] == len(b"unclaimed tail")
+        assert (
+            proof["exchange"]["queued_read_after_ns"] >= proof["exchange"]["queued_read_before_ns"]
+        )
     if collector.failed:
         collector.finish()
         assert len(port.writes) == writes + (fault == "queued_after")

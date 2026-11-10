@@ -102,7 +102,10 @@ class ActiveCollector(Collector):
         row["expected_completions"] = completions
         try:
             if command == "triggerLog track" and self.port.in_waiting:
-                raw.extend(self.port.read(min(self.port.in_waiting, 16_384)))
+                row["queued_before_command_bytes"] = self.port.in_waiting
+                row["queued_read_before_ns"] = self.now()
+                raw.extend(self.port.read(min(row["queued_before_command_bytes"], 16_384)))
+                row["queued_read_after_ns"] = self.now()
                 raise ValueError("queued UART before track diagnostic")
             encoded = (command + "\n").encode("ascii")
             count = self.port.write(encoded)
@@ -124,7 +127,14 @@ class ActiveCollector(Collector):
                         from trigger_track_diagnostic import validate_track_reply
 
                         if self.port.in_waiting:
-                            raw.extend(self.port.read(min(self.port.in_waiting, 16_384 - len(raw))))
+                            row["queued_after_completion_bytes"] = self.port.in_waiting
+                            row["queued_read_before_ns"] = self.now()
+                            raw.extend(
+                                self.port.read(
+                                    min(row["queued_after_completion_bytes"], 16_384 - len(raw))
+                                )
+                            )
+                            row["queued_read_after_ns"] = self.now()
                             raise ValueError("queued UART after track diagnostic completion")
                         row["diagnostic_reply"] = validate_track_reply(normalized, PROMPT)
                         row["cli_ready_ns"] = stamp
