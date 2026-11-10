@@ -284,7 +284,16 @@ class InternalSyncController:
             self.launch(session, folder, resume=True)
             return self.status()
 
-    def launch(self, session, folder, *, resume=False, mode="capture"):
+    def launch(
+        self,
+        session,
+        folder,
+        *,
+        resume=False,
+        mode="capture",
+        load_from_rom=False,
+        previous_session=None,
+    ):
         """Publish one new owner before starting its fixed worker command."""
         package = self.inspection_package if mode == "ball_lock_inspection" else self.package
         command = [
@@ -307,6 +316,8 @@ class InternalSyncController:
                 command.append("--normal-slot-clocks")
         if resume:
             command.append("--resume-zero-attempt")
+        if load_from_rom:
+            command.append("--load-from-rom")
         if mode == "preload":
             command.append("--preload-only")
         if mode == "ball_lock_inspection":
@@ -318,7 +329,22 @@ class InternalSyncController:
                     ["--stationary-ball-box", *(str(value) for value in self.stationary_ball_box)]
                 )
         (folder / "session.json").write_text(
-            json.dumps({"mode": mode}, indent=2) + "\n", encoding="utf-8"
+            json.dumps(
+                {
+                    "mode": mode,
+                    **(
+                        {
+                            "recovery_kind": "fresh_ram_from_verified_rom",
+                            "previous_session_id": previous_session,
+                        }
+                        if load_from_rom
+                        else {}
+                    ),
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
         )
         self.session = session
         latest = self.root / "latest-session.tmp"
@@ -326,9 +352,12 @@ class InternalSyncController:
         latest.replace(self.root / "latest-session.txt")
         self.jobs.start(self.job_action, [command], folder / "session.log")
 
-    def start(self, mode="capture"):
+    def start(self, mode="capture", *, load_from_rom=False):
         """Launch the reviewed script through the same owner as all tester actions."""
         with self.lock:
+            if type(load_from_rom) is not bool:
+                raise ValueError("load_from_rom must be an explicit boolean")
+            previous_session = self.session
             if (
                 mode not in MODES
                 or (mode == "preload" and self.job_action != "enclosure_preload")
@@ -341,7 +370,40 @@ class InternalSyncController:
                 raise ValueError(
                     f"Start tester with --internal-sync-{option}-package pointing to the reviewed {option} package"
                 )
-            reason = self.start_reason(self.status())
+            if load_from_rom:
+                if mode != "capture" or self.job_action != "internal_sync":
+                    raise ValueError("ROM recovery is a fresh normal capture session only")
+                identity = PACKAGE_IDENTITIES.get(
+                    hashlib.sha256((package / "MANIFEST.json").read_bytes()).hexdigest()
+                )
+                if identity is None or not identity.normal_slot_clocks:
+                    raise ValueError("ROM recovery requires the reviewed normal slot-clock package")
+                state = self.status()
+                if self.jobs.status().get("state") == "running" or (
+                    self.session and state.get("phase") not in {"failed", "stopped", "finished"}
+                ):
+                    raise RuntimeError(
+                        "ROM recovery requires a terminal prior session and no active job"
+                    )
+                worker_thread = getattr(self.jobs, "_thread", None)
+                worker_process = getattr(self.jobs, "_process", None)
+                if (worker_thread is not None and worker_thread.is_alive()) or (
+                    worker_process is not None and worker_process.poll() is None
+                ):
+                    raise RuntimeError(
+                        "Previous tester worker is still alive; ROM recovery refused"
+                    )
+                workers = subprocess.run(
+                    ["pgrep", "-af", "[t]ester_sync_session.py"],
+                    capture_output=True,
+                    timeout=5,
+                    check=False,
+                )
+                if workers.returncode != 1 or workers.stdout or workers.stderr:
+                    raise RuntimeError("Existing or uncertain session worker; ROM recovery refused")
+                reason = None
+            else:
+                reason = self.start_reason(self.status())
             if reason:
                 raise RuntimeError(reason)
             if mode == "ball_lock_inspection":
@@ -394,7 +456,16 @@ class InternalSyncController:
                 )
                 + "\n"
             )
-            self.launch(session, folder, mode=mode)
+            if load_from_rom:
+                self.launch(
+                    session,
+                    folder,
+                    mode=mode,
+                    load_from_rom=True,
+                    previous_session=previous_session,
+                )
+            else:
+                self.launch(session, folder, mode=mode)
             return self.status()
 
     def command(self, command, token):
@@ -537,10 +608,15 @@ def register(app, controller, page):
         payload = request.get_json(silent=True) if request.get_data() else {}
         if not isinstance(payload, dict):
             return jsonify({"error": "JSON object required"}), 400
-        if set(payload) - {"mode"}:
+        if set(payload) - {"mode", "load_from_rom"}:
             return jsonify({"error": "Only a session mode is accepted"}), 409
         try:
-            return jsonify(controller.start(payload.get("mode", "capture"))), 202
+            return jsonify(
+                controller.start(
+                    payload.get("mode", "capture"),
+                    load_from_rom=payload.get("load_from_rom", False),
+                )
+            ), 202
         except (ValueError, RuntimeError) as error:
             return jsonify({"error": str(error)}), 409
 

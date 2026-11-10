@@ -102,6 +102,85 @@ def test_launch_selects_slot_clocks_only_for_reviewed_normal_capability(
     assert ("--resume-zero-attempt" in command) is resume
 
 
+def test_explicit_rom_recovery_retains_failed_session_and_links_new_owner(setup, monkeypatch):
+    import hashlib
+
+    from openflight.camera import internal_sync_routes as routes
+    from openflight.camera.clock_package_identity import NORMAL_SLOT_MANIFEST, PACKAGE_IDENTITIES
+
+    client, controller, jobs, _ = setup
+    client.post("/api/tester/internal-sync/start")
+    phase(controller, "failed", normal_boot_restore_needed=True, resources_released=False)
+    prior = controller.root / controller.session
+    before = {p.name: p.read_bytes() for p in prior.iterdir() if p.is_file()}
+    old = controller.session
+    jobs.state = {"state": "error", "action": "internal_sync"}
+    digest = hashlib.sha256((controller.package / "MANIFEST.json").read_bytes()).hexdigest()
+    monkeypatch.setattr(
+        routes, "PACKAGE_IDENTITIES", {digest: PACKAGE_IDENTITIES[NORMAL_SLOT_MANIFEST]}
+    )
+    monkeypatch.setattr(
+        routes.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(returncode=1, stdout=b"", stderr=b""),
+    )
+    response = client.post("/api/tester/internal-sync/start", json={"load_from_rom": True})
+    assert response.status_code == 202
+    assert controller.session != old
+    metadata = json.loads((controller.root / controller.session / "session.json").read_text())
+    assert metadata["previous_session_id"] == old
+    assert metadata["recovery_kind"] == "fresh_ram_from_verified_rom"
+    assert "--load-from-rom" in jobs.started[-1][1][0]
+    assert "--normal-slot-clocks" in jobs.started[-1][1][0]
+    assert {p.name: p.read_bytes() for p in prior.iterdir() if p.is_file()} == before
+
+
+@pytest.mark.parametrize("value", [1, "true", None, [], {}])
+def test_rom_recovery_requires_exact_explicit_boolean(setup, value):
+    client, _, jobs, _ = setup
+    assert (
+        client.post("/api/tester/internal-sync/start", json={"load_from_rom": value}).status_code
+        == 409
+    )
+    assert not jobs.started
+
+
+@pytest.mark.parametrize(
+    "reason", ["active", "orphan", "legacy", "diagnostic", "thread", "process"]
+)
+def test_rom_recovery_refuses_active_or_unsupported_owner(setup, monkeypatch, reason):
+    from openflight.camera import internal_sync_routes as routes
+    from openflight.camera.clock_package_identity import NORMAL_SLOT_MANIFEST, PACKAGE_IDENTITIES
+
+    client, controller, jobs, _ = setup
+    if reason != "legacy":
+        digest = routes.hashlib.sha256(
+            (controller.package / "MANIFEST.json").read_bytes()
+        ).hexdigest()
+        monkeypatch.setattr(
+            routes, "PACKAGE_IDENTITIES", {digest: PACKAGE_IDENTITIES[NORMAL_SLOT_MANIFEST]}
+        )
+    if reason == "active":
+        jobs.state = {"state": "running"}
+    if reason == "thread":
+        jobs._thread = SimpleNamespace(is_alive=lambda: True)
+    if reason == "process":
+        jobs._process = SimpleNamespace(poll=lambda: None)
+    monkeypatch.setattr(
+        routes.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(returncode=0, stdout=b"orphan", stderr=b""),
+    )
+    response = client.post(
+        "/api/tester/internal-sync/start",
+        json={
+            "load_from_rom": True,
+            "mode": "ball_lock_inspection" if reason == "diagnostic" else "capture",
+        },
+    )
+    assert response.status_code == 409 and not jobs.started
+
+
 def test_configured_iwr_led_policy_reaches_normal_worker(tmp_path):
     package = tmp_path / "package"
     package.mkdir()

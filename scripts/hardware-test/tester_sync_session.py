@@ -11,7 +11,7 @@ import sys
 import time
 import uuid
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
@@ -653,11 +653,16 @@ def open_runtime(
     normal_slot_clocks=False,
     preload_only=False,
     handoff=None,
+    load_from_rom=False,
 ):
     """One RAM boot and UART lease shared by standalone and normal fusion sessions."""
     if handoff is not None and (resume or diagnostic or preload_only):
         raise ValueError("Enclosure handoff requires an exclusive normal attachment")
     attaching = resume or handoff is not None
+    if load_from_rom and (attaching or diagnostic or preload_only):
+        raise ValueError("ROM load is a fresh normal capture session only")
+    if load_from_rom:
+        normal_slot_clocks = True
     if diagnostic and resume:
         raise ValueError("Diagnostic inspection requires a fresh runtime; resume is unsupported")
     if preload_only and (resume or diagnostic):
@@ -676,6 +681,7 @@ def open_runtime(
     collector = None
     handle = None
     boot_restore_needed = attaching
+    owned_state = resource_ownership
     kernel = {"before": None, "attachment": None, "after": None, "new_errors": None}
     try:
         proof = resume_proof(package, files, capture_plan) if resume else None
@@ -683,8 +689,14 @@ def open_runtime(
             from openflight.camera.enclosure_handoff import inspect_bundle
 
             inspect_bundle(handoff)
-        helper.require_unowned()
-        if not resource_ownership()["resources_released"]:
+        if load_from_rom:
+            from rom_recovery import load_verified_rom, open_rom, ownership
+
+            owned_state = ownership
+        else:
+            helper.require_unowned()
+            owned_state = resource_ownership
+        if not owned_state()["resources_released"]:
             raise ValueError("IWR, OPS and camera must be unowned before this session")
         boot_restore_needed = True
         if attaching:
@@ -696,6 +708,14 @@ def open_runtime(
                 resources_released=False,
                 restore_instructions=RESTORE_INSTRUCTIONS,
             )
+        elif load_from_rom:
+            files.publish(
+                "loading",
+                message="Checking the already-running ROM loader, then loading fresh temporary RAM firmware. No RESET or flash write.",
+                normal_boot_restore_needed=True,
+                resources_released=False,
+                recovery_kind="fresh_ram_from_verified_rom",
+            )
         else:
             files.publish(
                 "switches",
@@ -705,8 +725,8 @@ def open_runtime(
                 resources_released=False,
             )
             files.wait("switches_set")
-        port = helper.enhanced_port()
-        with helper.IWR6843DeviceLock(port):
+        port = None if load_from_rom else helper.enhanced_port()
+        with nullcontext() if load_from_rom else helper.IWR6843DeviceLock(port):
             if handoff is not None:
                 from openflight.camera import enclosure_startup
                 from openflight.camera.enclosure_handoff import consume_handoff
@@ -722,18 +742,24 @@ def open_runtime(
                     handoff, context, enclosure_startup.read_kernel_history(), output
                 )
             opener = open_existing_serial if attaching else helper.open_serial
-            with opener(port) as handle:
+            lease = open_rom(helper, output) if load_from_rom else opener(port)
+            with lease as handle:
                 if not attaching:
-                    files.publish(
-                        "reset",
-                        message="Enhanced UART is open. Press IWR RESET once, wait at least one second, then confirm.",
-                    )
-                    files.wait("reset_pressed")
+                    if not load_from_rom:
+                        files.publish(
+                            "reset",
+                            message="Enhanced UART is open. Press IWR RESET once, wait at least one second, then confirm.",
+                        )
+                        files.wait("reset_pressed")
                     files.publish(
                         "loading",
                         message="Loading reviewed temporary RAM firmware; no flash write.",
                     )
-                    helper.RamOnlyLoader(handle).load_ram((package / "clock.ram.bin").read_bytes())
+                    image = (package / "clock.ram.bin").read_bytes()
+                    if load_from_rom:
+                        load_verified_rom(helper, handle, image, output)
+                    else:
+                        helper.RamOnlyLoader(handle).load_ram(image)
                     handle.baudrate = 1_041_667
                     handle.timeout, handle.write_timeout = 0.05, 0.25
                     startup = helper.startup(handle)
@@ -839,7 +865,7 @@ def open_runtime(
             files.state["iwr_lifecycle"] = collector.state
         files.publish(
             files.state["phase"],
-            **resource_ownership(),
+            **owned_state(),
             normal_boot_restore_needed=boot_restore_needed,
             restore_instructions=RESTORE_INSTRUCTIONS if boot_restore_needed else None,
         )
@@ -1115,6 +1141,7 @@ def run(
     stationary_ball_box=None,
     trigger_policy_name="independent",
     normal_slot_clocks=False,
+    load_from_rom=False,
 ):
     """The UI supplies real switch/RESET confirmations; upload is RAM-only."""
     if trigger_policy_name not in trigger_policy.CAPTURE_SESSION_POLICIES:
@@ -1157,6 +1184,8 @@ def run(
         if diagnostic and resume:
             raise ValueError("Diagnostic inspection does not support resume")
         options = {"resume": True} if resume else {}
+        if load_from_rom:
+            options["load_from_rom"] = True
         if diagnostic:
             options["diagnostic"] = True
         if normal_slot_clocks:
@@ -1249,6 +1278,11 @@ def main():
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--resume-zero-attempt", action="store_true")
     parser.add_argument(
+        "--load-from-rom",
+        action="store_true",
+        help="Explicit fresh RAM load from an already-running verified ROM; no RESET",
+    )
+    parser.add_argument(
         "--preload-only",
         action="store_true",
         help="Load an original never-RF runtime, retain proof and release for enclosure assembly",
@@ -1283,6 +1317,10 @@ def main():
         help="IWR phaseCaptureCfg plan for the shot session (only the pre phase differs)",
     )
     args = parser.parse_args()
+    if args.load_from_rom:
+        if args.resume_zero_attempt or args.inspect_ball_lock or args.preload_only:
+            parser.error("--load-from-rom is exclusive to a fresh normal capture session")
+        args.normal_slot_clocks = True
     if args.preload_only and (args.resume_zero_attempt or args.inspect_ball_lock):
         parser.error("--preload-only requires a fresh normal load, not resume or inspection")
     if args.normal_slot_clocks and args.inspect_ball_lock:
@@ -1360,6 +1398,8 @@ def main():
 
     signal.signal(signal.SIGTERM, stop)
     options = {"resume": True} if args.resume_zero_attempt else {}
+    if args.load_from_rom:
+        options["load_from_rom"] = True
     if args.inspect_ball_lock:
         options["diagnostic"] = True
     if args.normal_slot_clocks:
