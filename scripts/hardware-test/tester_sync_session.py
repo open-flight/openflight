@@ -668,14 +668,17 @@ def open_runtime(
     preload_only=False,
     handoff=None,
     load_from_rom=False,
+    attach_loaded_ram=False,
 ):
     """One RAM boot and UART lease shared by standalone and normal fusion sessions."""
     if handoff is not None and (resume or diagnostic or preload_only):
         raise ValueError("Enclosure handoff requires an exclusive normal attachment")
     attaching = resume or handoff is not None
-    if load_from_rom and (attaching or diagnostic or preload_only):
+    if (load_from_rom or attach_loaded_ram) and (
+        attaching or diagnostic or preload_only or (load_from_rom and attach_loaded_ram)
+    ):
         raise ValueError("ROM load is a fresh normal capture session only")
-    if load_from_rom:
+    if load_from_rom or attach_loaded_ram:
         normal_slot_clocks = True
     if diagnostic and resume:
         raise ValueError("Diagnostic inspection requires a fresh runtime; resume is unsupported")
@@ -694,16 +697,23 @@ def open_runtime(
     output = files.folder
     collector = None
     handle = None
-    boot_restore_needed = attaching
+    boot_restore_needed = attaching or attach_loaded_ram
     owned_state = resource_ownership
     kernel = {"before": None, "attachment": None, "after": None, "new_errors": None}
     try:
         proof = resume_proof(package, files, capture_plan) if resume else None
+        if attach_loaded_ram:
+            from openflight.camera.fresh_ram_attachment import inspect_parent
+
+            proof = json.loads((output / "loaded-ram-proof.json").read_text())
+            parent = output.parent / proof["prior_session_id"]
+            if inspect_parent(parent, package, host_boot=helper.boot_identity()) != proof:
+                raise ValueError("Loaded RAM parent proof changed")
         if handoff is not None:
             from openflight.camera.enclosure_handoff import inspect_bundle
 
             inspect_bundle(handoff)
-        if load_from_rom:
+        if load_from_rom or attach_loaded_ram:
             from rom_recovery import load_verified_rom, open_rom, ownership
 
             owned_state = ownership
@@ -722,13 +732,17 @@ def open_runtime(
                 resources_released=False,
                 restore_instructions=RESTORE_INSTRUCTIONS,
             )
-        elif load_from_rom:
+        elif load_from_rom or attach_loaded_ram:
             files.publish(
                 "loading",
-                message="Checking the already-running ROM loader, then loading fresh temporary RAM firmware. No RESET or flash write.",
+                message="Checking the completed fresh RAM load and live pristine application; no RESET, load or RF."
+                if attach_loaded_ram
+                else "Checking the already-running ROM loader, then loading fresh temporary RAM firmware. No RESET or flash write.",
                 normal_boot_restore_needed=True,
                 resources_released=False,
-                recovery_kind="fresh_ram_from_verified_rom",
+                recovery_kind="verified_fresh_ram_attachment"
+                if attach_loaded_ram
+                else "fresh_ram_from_verified_rom",
             )
         else:
             files.publish(
@@ -739,8 +753,10 @@ def open_runtime(
                 resources_released=False,
             )
             files.wait("switches_set")
-        port = None if load_from_rom else helper.enhanced_port()
-        with nullcontext() if load_from_rom else helper.IWR6843DeviceLock(port):
+        port = None if load_from_rom or attach_loaded_ram else helper.enhanced_port()
+        with (
+            nullcontext() if load_from_rom or attach_loaded_ram else helper.IWR6843DeviceLock(port)
+        ):
             if handoff is not None:
                 from openflight.camera import enclosure_startup
                 from openflight.camera.enclosure_handoff import consume_handoff
@@ -756,9 +772,23 @@ def open_runtime(
                     handoff, context, enclosure_startup.read_kernel_history(), output
                 )
             opener = open_existing_serial if attaching else helper.open_serial
-            lease = open_rom(helper, output) if load_from_rom else opener(port)
+            lease = open_rom(helper, output) if load_from_rom or attach_loaded_ram else opener(port)
             with lease as handle:
-                if not attaching:
+                if attach_loaded_ram:
+                    from rom_recovery import handle_identity, identity
+
+                    if (
+                        identity(Path(handle.port)) != proof["usb_identity"]
+                        or handle_identity(handle) != proof["usb_identity"]["stat"]
+                    ):
+                        raise ValueError("Loaded RAM USB connection changed")
+                    handle.baudrate = 1_041_667
+                    handle.timeout, handle.write_timeout = 0.05, 0.25
+                    if handle.in_waiting:
+                        raw = handle.read(min(handle.in_waiting, 16384))
+                        (output / "loaded-ram-unexpected-uart.bin").write_bytes(raw)
+                        raise ValueError("Queued application data; fresh attachment refused")
+                if not attaching and not attach_loaded_ram:
                     if not load_from_rom:
                         files.publish(
                             "reset",
@@ -803,7 +833,49 @@ def open_runtime(
                     "resuming" if attaching else "loading",
                     iwr_capture_plan=deepcopy(collector.capture_plan),
                 )
-                if attaching:
+                if attach_loaded_ram:
+                    from openflight.camera.sync_resume import pristine_stats
+
+                    collector.identity(initial=False)
+                    if collector.context.frame_seq != 0 or collector.context.tick_hz != 200000000:
+                        raise ValueError("Loaded RAM application is not fresh and idle")
+                    first_stats, _ = collector.exchange("stats")
+                    pristine_stats(first_stats)
+                    expected_runtime = collector.context.boot
+                    (output / "loaded-ram-precheck.json").write_text(
+                        json.dumps(
+                            {"context": asdict(collector.context), "exchanges": collector.rows},
+                            indent=2,
+                        )
+                        + "\n"
+                    )
+                    collector = ShotCollector(
+                        handle,
+                        build=helper.verify_package()["source_fingerprint"],
+                        host_boot=helper.boot_identity(),
+                        sleep=time.sleep,
+                        capture_plan=capture_plan,
+                    )
+                    attachment = collector.attach_zero_attempt_runtime(expected_runtime)
+                    from openflight.camera.fresh_ram_attachment import verify_empty_result
+
+                    result_row = next(
+                        row for row in collector.rows if row["command"] == "triggerLog result"
+                    )
+                    verify_empty_result(base64.b64decode(result_row["received_b64"]))
+                    attachment.update(
+                        prior=proof,
+                        context=asdict(collector.context),
+                        connection=collector.connection,
+                        generation=collector.generation,
+                        next_shot=collector.next_shot,
+                        startup_missing_not_fabricated=True,
+                    )
+                    (output / "loaded-ram-attachment.json").write_text(
+                        json.dumps(attachment, indent=2) + "\n"
+                    )
+                    files.state["generation_basis"] = proof["generation_basis"]
+                elif attaching:
                     attachment = collector.attach_zero_attempt_runtime(proof["runtime"])
                     attachment.update(
                         prior=proof,
@@ -1161,6 +1233,7 @@ def run(
     trigger_policy_name="independent",
     normal_slot_clocks=False,
     load_from_rom=False,
+    attach_loaded_ram=False,
 ):
     """The UI supplies real switch/RESET confirmations; upload is RAM-only."""
     if trigger_policy_name not in trigger_policy.CAPTURE_SESSION_POLICIES:
@@ -1205,6 +1278,8 @@ def run(
         options = {"resume": True} if resume else {}
         if load_from_rom:
             options["load_from_rom"] = True
+        if attach_loaded_ram:
+            options["attach_loaded_ram"] = True
         if diagnostic:
             options["diagnostic"] = True
         if normal_slot_clocks:
@@ -1302,6 +1377,11 @@ def main():
         help="Explicit fresh RAM load from an already-running verified ROM; no RESET",
     )
     parser.add_argument(
+        "--attach-loaded-ram",
+        action="store_true",
+        help="Explicit attachment to a verified fresh RAM load whose startup prompt was lost",
+    )
+    parser.add_argument(
         "--preload-only",
         action="store_true",
         help="Load an original never-RF runtime, retain proof and release for enclosure assembly",
@@ -1339,6 +1419,15 @@ def main():
     if args.load_from_rom:
         if args.resume_zero_attempt or args.inspect_ball_lock or args.preload_only:
             parser.error("--load-from-rom is exclusive to a fresh normal capture session")
+        args.normal_slot_clocks = True
+    if args.attach_loaded_ram:
+        if (
+            args.load_from_rom
+            or args.resume_zero_attempt
+            or args.inspect_ball_lock
+            or args.preload_only
+        ):
+            parser.error("--attach-loaded-ram is exclusive to verified fresh normal RAM")
         args.normal_slot_clocks = True
     if args.preload_only and (args.resume_zero_attempt or args.inspect_ball_lock):
         parser.error("--preload-only requires a fresh normal load, not resume or inspection")
@@ -1419,6 +1508,8 @@ def main():
     options = {"resume": True} if args.resume_zero_attempt else {}
     if args.load_from_rom:
         options["load_from_rom"] = True
+    if args.attach_loaded_ram:
+        options["attach_loaded_ram"] = True
     if args.inspect_ball_lock:
         options["diagnostic"] = True
     if args.normal_slot_clocks:

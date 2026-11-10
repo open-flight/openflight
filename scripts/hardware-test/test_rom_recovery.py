@@ -78,6 +78,25 @@ def test_rom_must_be_proven_before_any_image_or_rf_write(tmp_path, fault):
         assert not port.breaks and (tmp_path / "rom-uart.bin").read_bytes() == b"unexpected\n"
 
 
+def test_complete_ram_transfer_remains_true_if_application_baud_setter_fails(tmp_path):
+    class FailingBaud(Port):
+        @property
+        def baudrate(self):
+            return 115200
+
+        @baudrate.setter
+        def baudrate(self, value):
+            if value == 1_041_667:
+                raise OSError("baud setter failed")
+
+    port = FailingBaud()
+    with pytest.raises(OSError, match="baud setter failed"):
+        recovery.load_verified_rom(HELPER, port, (PACKAGE / "clock.ram.bin").read_bytes(), tmp_path)
+    proof = json.loads((tmp_path / "rom-load.json").read_text())
+    assert proof["ram_loaded"] is True and "baud setter failed" in proof["error"]
+    assert port.image_writes[-1] == 0x22
+
+
 @pytest.mark.parametrize("startup_fails", [False, True])
 def test_actual_rom_load_fresh_collector_stops_at_next_without_rf(
     tmp_path, monkeypatch, startup_fails

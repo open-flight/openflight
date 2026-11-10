@@ -31,6 +31,10 @@ ARTIFACTS = (
 )
 
 
+def host_boot_identity():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
 def reserve_native_capture(folder, command, token):
     """Share one capture choice across the tester and kiosk HTTP processes."""
     if command not in {"next", "manual"} or not isinstance(token, str) or not token:
@@ -293,6 +297,7 @@ class InternalSyncController:
         mode="capture",
         load_from_rom=False,
         previous_session=None,
+        attach_loaded_ram=False,
     ):
         """Publish one new owner before starting its fixed worker command."""
         package = self.inspection_package if mode == "ball_lock_inspection" else self.package
@@ -318,6 +323,8 @@ class InternalSyncController:
             command.append("--resume-zero-attempt")
         if load_from_rom:
             command.append("--load-from-rom")
+        if attach_loaded_ram:
+            command.append("--attach-loaded-ram")
         if mode == "preload":
             command.append("--preload-only")
         if mode == "ball_lock_inspection":
@@ -334,10 +341,12 @@ class InternalSyncController:
                     "mode": mode,
                     **(
                         {
-                            "recovery_kind": "fresh_ram_from_verified_rom",
+                            "recovery_kind": "verified_fresh_ram_attachment"
+                            if attach_loaded_ram
+                            else "fresh_ram_from_verified_rom",
                             "previous_session_id": previous_session,
                         }
-                        if load_from_rom
+                        if load_from_rom or attach_loaded_ram
                         else {}
                     ),
                 },
@@ -352,11 +361,13 @@ class InternalSyncController:
         latest.replace(self.root / "latest-session.txt")
         self.jobs.start(self.job_action, [command], folder / "session.log")
 
-    def start(self, mode="capture", *, load_from_rom=False):
+    def start(self, mode="capture", *, load_from_rom=False, attach_loaded_ram=False):
         """Launch the reviewed script through the same owner as all tester actions."""
         with self.lock:
             if type(load_from_rom) is not bool:
                 raise ValueError("load_from_rom must be an explicit boolean")
+            if type(attach_loaded_ram) is not bool or (load_from_rom and attach_loaded_ram):
+                raise ValueError("attach_loaded_ram requires an exclusive explicit boolean")
             previous_session = self.session
             if (
                 mode not in MODES
@@ -370,7 +381,8 @@ class InternalSyncController:
                 raise ValueError(
                     f"Start tester with --internal-sync-{option}-package pointing to the reviewed {option} package"
                 )
-            if load_from_rom:
+            attachment_proof = None
+            if load_from_rom or attach_loaded_ram:
                 if mode != "capture" or self.job_action != "internal_sync":
                     raise ValueError("ROM recovery is a fresh normal capture session only")
                 identity = PACKAGE_IDENTITIES.get(
@@ -401,6 +413,14 @@ class InternalSyncController:
                 )
                 if workers.returncode != 1 or workers.stdout or workers.stderr:
                     raise RuntimeError("Existing or uncertain session worker; ROM recovery refused")
+                if attach_loaded_ram:
+                    from openflight.camera.fresh_ram_attachment import inspect_parent
+
+                    if not self.session:
+                        raise ValueError("Fresh RAM attachment requires the latest failed parent")
+                    attachment_proof = inspect_parent(
+                        self.root / self.session, package, host_boot=host_boot_identity()
+                    )
                 reason = None
             else:
                 reason = self.start_reason(self.status())
@@ -456,7 +476,18 @@ class InternalSyncController:
                 )
                 + "\n"
             )
-            if load_from_rom:
+            if attach_loaded_ram:
+                (folder / "loaded-ram-proof.json").write_text(
+                    json.dumps(attachment_proof, indent=2) + "\n"
+                )
+                self.launch(
+                    session,
+                    folder,
+                    mode=mode,
+                    attach_loaded_ram=True,
+                    previous_session=previous_session,
+                )
+            elif load_from_rom:
                 self.launch(
                     session,
                     folder,
@@ -608,13 +639,14 @@ def register(app, controller, page):
         payload = request.get_json(silent=True) if request.get_data() else {}
         if not isinstance(payload, dict):
             return jsonify({"error": "JSON object required"}), 400
-        if set(payload) - {"mode", "load_from_rom"}:
+        if set(payload) - {"mode", "load_from_rom", "attach_loaded_ram"}:
             return jsonify({"error": "Only a session mode is accepted"}), 409
         try:
             return jsonify(
                 controller.start(
                     payload.get("mode", "capture"),
                     load_from_rom=payload.get("load_from_rom", False),
+                    attach_loaded_ram=payload.get("attach_loaded_ram", False),
                 )
             ), 202
         except (ValueError, RuntimeError) as error:
