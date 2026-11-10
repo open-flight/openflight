@@ -1,4 +1,4 @@
-"""Explicit fresh RAM load only after a same-handle quiet ROM handshake; no reset."""
+"""Explicit fresh RAM load from initialized ROM after same-handle quiet PING; no reset."""
 
 import base64
 import json
@@ -131,28 +131,23 @@ class Transport:
 
 
 def load_verified_rom(helper, port, image, folder):
-    """Same handle: BREAK/ACK/PING first, then sealed storage-4-only RAM loader."""
-    from bootloader import ACK_FRAME, OP_PING
+    """Same handle: initialized-ROM PING/ACK first, then storage-4-only RAM load."""
+    from bootloader import OP_PING
 
     transport = Transport(port)
 
     class Loader(helper.RamOnlyLoader):
         def _send(self, opcode, data=b"", **kwargs):
             if not transport.rom_verified:
-                received = bytes(transport.received)
-                if (
-                    opcode != OP_PING
-                    or data
-                    or not received.endswith(ACK_FRAME)
-                    or received[: -len(ACK_FRAME)].strip(b"\0")
-                ):
-                    raise ValueError("Only a clean ROM ACK followed by empty PING permits RAM load")
+                if opcode != OP_PING or data:
+                    raise ValueError("Only empty PING to initialized ROM permits RAM load")
             return super()._send(opcode, data, **kwargs)
 
     loader = Loader(transport)
     proof = {"rom_verified": False, "ram_loaded": False, "physical_reset_performed": False}
     try:
-        loader.handshake()
+        transport.quiet()
+        loader._send(OP_PING)  # pylint: disable=protected-access
         transport.quiet()
         proof["rom_verified"] = transport.rom_verified = True
         loader.load_ram(image, handshake=False)

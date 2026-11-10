@@ -41,10 +41,7 @@ class Port(WIRE.Port):
     @break_condition.setter
     def break_condition(self, value):
         self.breaks.append(value)
-        if not value and self.fault != "no_ack":
-            self.pending = b"bad" + ACK_FRAME if self.fault == "malformed" else ACK_FRAME
-            if self.fault == "partial_ack":
-                self.pending = ACK_FRAME[:-1]
+        raise AssertionError("Initialized ROM recovery must never send BREAK")
 
     def write(self, raw):
         if raw.startswith(b"\xaa"):
@@ -52,8 +49,14 @@ class Port(WIRE.Port):
             opcode = raw[4]
             if opcode != 0x20:
                 self.image_writes.append(opcode)
-            if self.fault != "no_ping":
-                self.pending = ACK_FRAME[:-1] if self.fault == "partial_ping" else ACK_FRAME
+            if self.fault not in {"no_ack", "no_ping"}:
+                self.pending = (
+                    ACK_FRAME[:-1]
+                    if self.fault in {"partial_ack", "partial_ping"}
+                    else b"\x00\x04\xcc\x00\x33"
+                    if self.fault == "malformed"
+                    else ACK_FRAME
+                )
             return len(raw) - 1 if self.fault == "short" else len(raw)
         result = super().write(raw)
         self.pending = self.pending.replace(b"frame_seq=101", b"frame_seq=0")
@@ -68,6 +71,7 @@ def test_rom_must_be_proven_before_any_image_or_rf_write(tmp_path, fault):
     with pytest.raises((RuntimeError, ValueError)):
         recovery.load_verified_rom(HELPER, port, (PACKAGE / "clock.ram.bin").read_bytes(), tmp_path)
     assert port.image_writes == []
+    assert not port.breaks
     assert all(raw.startswith(b"\xaa") and raw[4] == 0x20 for raw in port.writes)
     assert json.loads((tmp_path / "rom-load.json").read_text())["ram_loaded"] is False
     if fault == "pending":
@@ -108,6 +112,8 @@ def test_actual_rom_load_fresh_collector_stops_at_next_without_rf(tmp_path, monk
         assert collector.normal_slot_binding["boot"] == collector.context.boot
         assert files.state["phase"] == "next"
     assert not port.is_open
+    assert not port.breaks
+    assert port.writes[0] == b"\xaa\x00\x03\x20\x20"
     assert 0x21 in port.image_writes and 0x26 in port.image_writes and port.image_writes[-1] == 0x22
     assert all(
         raw.startswith(b"\xaa") or raw.startswith(b"triggerLog clockProbe ") or raw == b"stats\n"
