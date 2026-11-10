@@ -172,6 +172,48 @@ def test_real_measured_setup_after_reassembly_and_revision_change(startup, scene
         owner.require_ready()
 
 
+@pytest.mark.parametrize("previously_accepted", [False, True])
+def test_failed_admission_write_never_authorizes_prepare(
+    startup, scene, monkeypatch, previously_accepted
+):
+    owner, service = startup
+    owner.loaded()
+    owner.action("reassembled", owner.status()["phase_token"])
+    _confirm_box(service, scene)
+    assert service.aim("skip")["ok"]
+    scene.in_box = BALL_PX
+    assert service.range("measure")["ok"]
+    if previously_accepted:
+        owner.action("accept_setup", owner.status()["phase_token"])
+        assert service.range("clear")["ok"]
+        assert service.range("measure")["ok"]
+    previous = owner.accepted
+    previous_token = owner.status()["phase_token"]
+
+    def fail_write(*_args):
+        raise OSError("Admission storage unavailable")
+
+    app = Flask(__name__)
+    owner.register(app)
+    with monkeypatch.context() as patch:
+        patch.setattr("openflight.camera.enclosure_startup.write_json", fail_write)
+        response = app.test_client().post(
+            "/api/normal-native/startup",
+            json={"action": "accept_setup", "phase_token": previous_token},
+        )
+    assert response.status_code == 409
+    assert "Admission storage unavailable" in response.json["error"]
+    assert owner.accepted == previous
+    assert owner.status()["phase"] == "setup"
+    assert owner.status()["phase_token"] == previous_token
+    with pytest.raises(RuntimeError, match="Complete fresh measured setup"):
+        owner.require_ready(reserve=True)
+    assert not owner.capture_reserved
+    owner.action("accept_setup", previous_token)
+    owner.require_ready(reserve=True)
+    assert owner.capture_reserved
+
+
 def test_bootstrap_http_serves_before_hardware_initialization(startup, tmp_path):
     import urllib.request
 

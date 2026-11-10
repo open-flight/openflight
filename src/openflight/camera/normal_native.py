@@ -39,7 +39,7 @@ class NormalNativeStartup:
     def require_ready(self, *, reserve=False):
         with self.lock:
             if (
-                self.phase == "closed"
+                self.phase != "ready"
                 or not self.reassembled
                 or self.accepted is None
                 or self._setup() != self.accepted
@@ -104,12 +104,13 @@ class NormalNativeStartup:
                 self.reassembled = True
                 self._change("setup")
             elif action == "accept_setup" and self.phase in {"setup", "ready"}:
-                self.accepted = self._setup()
-                if self.accepted is None:
+                accepted = self._setup()
+                if accepted is None:
                     raise RuntimeError("Wait for measured setup to initialize")
                 from openflight.camera.enclosure_startup import write_json
 
-                write_json(self.files.folder / "normal-setup-admission.json", self.accepted)
+                write_json(self.files.folder / "normal-setup-admission.json", accepted)
+                self.accepted = accepted
                 self._change("ready")
             else:
                 raise RuntimeError("Action does not match the current startup phase")
