@@ -94,7 +94,7 @@ def sequence(tmp_path, monkeypatch):
         def wait_result(self, observe, _cancelled, *, on_trigger):
             observe("armed", {"trigger": {"latched": "0"}})
             if self.outcomes.get(self.index) == "timeout":
-                raise TimeoutError("no IWR result")
+                raise NoTriggerTimeout("armed", "no IWR result")
             self.shot_id += 1
             self.held = True
             on_trigger({"expected_shot_id": self.shot_id, "expected_generation": self.generation})
@@ -198,8 +198,17 @@ def sequence(tmp_path, monkeypatch):
     class CandidateUnavailable(ValueError):
         """Candidate loss from the fake collector, without loading hardware drivers."""
 
+    class NoTriggerTimeout(TimeoutError):
+        def __init__(self, stage, message):
+            super().__init__(message)
+            self.stage = stage
+
     monkeypatch.setitem(
-        sys.modules, "joint_shot_clock", SimpleNamespace(CandidateUnavailable=CandidateUnavailable)
+        sys.modules,
+        "joint_shot_clock",
+        SimpleNamespace(
+            CandidateUnavailable=CandidateUnavailable, NoTriggerTimeout=NoTriggerTimeout
+        ),
     )
     owner = object.__new__(NativeFusionExtension)
     owner.tools, owner.files = tools, files

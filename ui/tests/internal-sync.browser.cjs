@@ -78,6 +78,25 @@ function healthyIwr() {
   return { capture: { active: '1' }, trigger: { enabled: '1', latched: '0' }, ball: { state: 'locked', follow: '1', reason: 'none', bin: '32', locks: '1', releases: '0' }, candidate_loss: null, trigger_observed: false };
 }
 
+for (const [width, height] of [[1024, 600], [800, 480], [800, 400]]) {
+  test(`companions prepare before background and placement at ${width}x${height}`, async () => {
+    const f = await fixture({ width, height });
+    try {
+      await f.phase('preparing_sensors', { iwr: null });
+      assert.match(await f.page.locator('#instruction').innerText(), /Keep the lane empty.*Do not place the ball yet/);
+      const message = await f.page.locator('#message').innerText();
+      assert.match(message, /Background learning and ball placement follow/);
+      assert.doesNotMatch(message, /reported a candidate|Wait for Armed/);
+      for (const id of ['stop', 'end']) {
+        const button = f.page.locator('#' + id), box = await button.boundingBox();
+        assert.equal(await button.isEnabled(), true);
+        assert.ok(box.y + box.height <= height, `${id} remains visible`);
+      }
+      assert.deepEqual(f.errors, []);
+    } finally { await f.context.close(); }
+  });
+}
+
 const inspectionArtifacts = ['RESULT.json', 'iwr-exchanges.json', 'ball-evidence/reply.bin', 'ball-evidence/exchange.json', 'ball-evidence/decoded.json', 'ball-evidence/coverage.json'];
 function inspected(index, extra = {}) {
   return { name: `attempt-${String(index).padStart(3, '0')}`, diagnostic: true, status: 'diagnostic_saved_unqualified', outcome: 'host_observed_lock', artifacts: inspectionArtifacts, ...extra };
@@ -665,12 +684,12 @@ for (const [width, height] of [[1024, 600], [800, 480], [800, 400]]) {
         assert.equal(commands.length, slot);
         assert.equal(commands.at(-1).command, 'next');
         assert.equal(await page.locator('#confirm').isDisabled(), true);
+        await phase('preparing_sensors');
+        assert.match(await page.locator('#instruction').innerText(), /Keep the lane empty.*Do not place the ball yet/);
         await phase('learning_background');
         assert.match(await page.locator('#instruction').innerText(), /lane empty/);
         await phase('place_ball');
         assert.match(await page.locator('#instruction').innerText(), /Place the ball/);
-        await phase('preparing_sensors');
-        assert.match(await page.locator('#instruction').innerText(), /Do not swing yet/);
         await phase('armed', { iwr: healthyIwr() });
         assert.match(await page.locator('#instruction').innerText(), slot === 1 ? /dry swing.*do not hit/ : /one real strike/);
         assert.match(await page.locator('#message').innerText(), /30 seconds/);

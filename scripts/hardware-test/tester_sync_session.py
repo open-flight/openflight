@@ -307,6 +307,7 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
     )
 
     def observe(phase, state):
+        check_setup(before_arm="armed_mono_ns" not in result)
         with (folder / "iwr-observations.jsonl").open("a", encoding="utf-8") as stream:
             stream.write(
                 json.dumps(
@@ -370,6 +371,13 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
             stream.write(json.dumps(event, indent=2) + "\n")
 
     rig = None
+    setup_error = None
+
+    def check_setup(*, before_arm=True):
+        check = getattr(rig, "assert_setup_quiet", None)
+        if check is not None:
+            check(before_arm=before_arm)
+
     external_camera = camera is not None
     camera_root = camera.output_dir.parent if external_camera else folder / "ops-camera"
     previous_metadata = frozenset((camera_root / "camera").rglob("metadata.json"))
@@ -385,14 +393,9 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
                 raise
         if files.cooperative:
             files.cancelled()
-        collector.begin()
-        index, address = collector.wait_ball(observe, cancelled)
-        if files.cooperative:
-            files.cancelled()
-        result["address_observation"] = address
         files.publish(
             "preparing_sensors",
-            message="IWR candidate reported; stay still while the camera and OPS prepare. This is not verified ball presence.",
+            message="Keep the area empty while the camera and OPS prepare, before background learning or ball placement.",
         )
         camera = camera or CameraCaptureRuntime(
             output_dir=folder / "ops-camera/camera",
@@ -425,7 +428,19 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
         )
         if files.cooperative:
             files.cancelled()
+        rig.iwr_setup_guard = True
+        result["companion_prepare_started_mono_ns"] = time.monotonic_ns()
         rig.prepare()
+        result["companion_prepare_completed_mono_ns"] = time.monotonic_ns()
+        check_setup()
+        if files.cooperative:
+            files.cancelled()
+        result["iwr_begin_requested_mono_ns"] = time.monotonic_ns()
+        collector.begin()
+        index, address = collector.wait_ball(observe, cancelled)
+        if files.cooperative:
+            files.cancelled()
+        result["address_observation"] = address
         if guarded:
             files.publish(
                 "checking_stationary_ball",
@@ -459,10 +474,15 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
                 raise
         if files.cooperative:
             files.cancelled()
+        check_setup()
+        result["iwr_arm_requested_mono_ns"] = time.monotonic_ns()
+        rig.iwr_arm_requested_mono_ns = result["iwr_arm_requested_mono_ns"]
         collector.arm(index)
         result["armed_mono_ns"] = time.monotonic_ns()
+        check_setup(before_arm=False)
         rig.start_wait()
         held = collector.wait_result(observe, cancelled, on_trigger=trigger_observed)
+        check_setup(before_arm=False)
         result["iwr_result_received_mono_ns"] = time.monotonic_ns()
         files.publish("saving", message="Saving both radar records and the camera clip.")
         (folder / "iwr-result.bin").write_bytes(base64.b64decode(held["result_b64"]))
@@ -577,6 +597,11 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
                     rig.close()
                 except Exception as error:
                     result["companion_error"] = repr(error)
+                try:
+                    check_setup(before_arm=False)
+                except Exception as error:
+                    result["companion_error"] = repr(error)
+                    setup_error = error
                 result["ops_capture_observed"] = rig.native_capture
                 result["trace_attempt_id"] = rig.trace_attempt_id
                 result["camera_root"] = str(camera_root)
@@ -613,6 +638,8 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
                     "planned_activity_index": files.state.get("planned_activity_index"),
                 }
             )
+            if setup_error is not None:
+                raise setup_error
     return result
 
 

@@ -160,6 +160,28 @@ def tools(monkeypatch):
     return importlib.import_module("tester_sync_session")
 
 
+@pytest.fixture
+def quiet_companions(monkeypatch):
+    import joint_clock_rig
+
+    class Rig:
+        native_capture = False
+        trace_attempt_id = None
+        arm_id = None
+
+        def __init__(self, **kwargs):
+            self.folder = kwargs["folder"]
+            self.stop = threading.Event()
+
+        def prepare(self):
+            self.folder.mkdir()
+
+        def close(self):
+            (self.folder / "RESULT.json").write_text(json.dumps({"host_quiet": True}))
+
+    monkeypatch.setattr(joint_clock_rig, "RigControl", Rig)
+
+
 def append(files, command, token=None, **fields):
     with (files.folder / "commands.jsonl").open("a") as f:
         f.write(
@@ -300,12 +322,19 @@ def test_noncooperative_native_prearm_loss_retains_attempt_and_requires_explicit
 
         def prepare(self):
             self.folder.mkdir()
-            port.ball_locks += 1
 
         def close(self):
             (self.folder / "RESULT.json").write_text(json.dumps({"host_quiet": True}))
 
     monkeypatch.setattr(joint_clock_rig, "RigControl", Rig)
+    original_wait_ball = collector.wait_ball
+
+    def wait_ball(*args):
+        selected = original_wait_ball(*args)
+        port.ball_locks += 1
+        return selected
+
+    monkeypatch.setattr(collector, "wait_ball", wait_ball)
     monkeypatch.setattr(
         tools, "camera_evidence", lambda *_a, **_kw: {"status": "missing_or_ambiguous", "clips": []}
     )
@@ -376,7 +405,7 @@ def test_stop_cannot_silently_discard_late_unconsumed_event(tools, parser, race)
 
 @pytest.mark.parametrize("poisoned", [False, True])
 def test_pre_stop_diagnostic_never_skips_known_framing_stop(
-    tools, parser, tmp_path, monkeypatch, poisoned
+    tools, parser, tmp_path, monkeypatch, poisoned, quiet_companions
 ):
     collector, port = parser
     files = tools.SessionFiles(tmp_path, cooperative=True)
@@ -384,7 +413,7 @@ def test_pre_stop_diagnostic_never_skips_known_framing_stop(
 
     def cancelled():
         calls.append(True)
-        if len(calls) > 1:
+        if collector.state["rf_start_attempted"]:
             raise tools.AttemptStopped("stop")
         return False
 
@@ -403,7 +432,7 @@ def test_pre_stop_diagnostic_never_skips_known_framing_stop(
 
 
 def test_cooperative_stop_mid_reply_retry_and_end_keep_one_runtime_and_original_attempts(
-    tools, parser, tmp_path, monkeypatch
+    tools, parser, tmp_path, monkeypatch, quiet_companions
 ):
     collector, port = parser
     runtime, connection = collector.context.boot, collector.connection
@@ -659,7 +688,7 @@ def test_stop_accepted_by_api_during_retry_proof_does_not_advance_to_rf(
 
 
 def test_end_accepted_during_profile_reply_prevents_sensor_start(
-    tools, parser, tmp_path, monkeypatch
+    tools, parser, tmp_path, monkeypatch, quiet_companions
 ):
     collector, port = parser
     files = tools.SessionFiles(tmp_path, cooperative=True)
@@ -701,13 +730,20 @@ def test_prearm_candidate_loss_is_recoverable_setup_abort_after_safe_cleanup(
             self.stop = threading.Event()
 
         def prepare(self):
-            port.ball_state = "waiting"
-            port.ball_bin = 0
+            pass
 
         def close(self):
             closed.append(True)
 
     monkeypatch.setattr(joint_clock_rig, "RigControl", Rig)
+    original_wait_ball = collector.wait_ball
+
+    def wait_ball(*args):
+        selected = original_wait_ball(*args)
+        port.ball_state, port.ball_bin = "waiting", 0
+        return selected
+
+    monkeypatch.setattr(collector, "wait_ball", wait_ball)
     monkeypatch.setattr(
         tools,
         "camera_evidence",

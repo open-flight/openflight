@@ -67,6 +67,12 @@ class RigControl:
         self.trace_attempt_id = None
         self.camera_started = self.ops_connected = False
         self.idle_command_completed = False
+        self.iwr_arm_requested_mono_ns = None
+        self.iwr_setup_guard = False
+        self.setup_capture = threading.Event()
+        self.setup_refusal = None
+        self.ops_serial_uncertain = False
+        self.rearm_ack_pending = False
 
     def emit(self, name, row):
         with self.lock:
@@ -80,6 +86,11 @@ class RigControl:
                 raise ValueError("GPIO boot or initial level differs")
             self.gpio_ready.set()
         if row["type"] == "edge" and row["edge"] == "rising" and self.arm_id is not None:
+            if self.iwr_setup_guard and (
+                self.iwr_arm_requested_mono_ns is None
+                or row["timestamp_ns"] < self.iwr_arm_requested_mono_ns
+            ):
+                self.setup_capture.set()
             request = CaptureRequest(
                 event_id=uuid.uuid4().hex,
                 source=self.capture_source,
@@ -101,6 +112,61 @@ class RigControl:
                         "consumers": outcome["consumers"],
                     }
                 )
+
+    def assert_setup_quiet(self, *, before_arm=True):
+        """Unexpected preparation captures are retained and never become a shot."""
+        reason = self.setup_refusal
+        if self.setup_capture.is_set():
+            reason = "GPIO capture predates IWR arm request"
+        if before_arm:
+            serial = getattr(self.radar, "serial", None)
+            try:
+                queued = serial.in_waiting if serial is not None else 0
+                if queued:
+                    raw = serial.read(min(queued, 65536))
+                    with (self.folder / "ops-prearm-uart.raw").open("ab") as stream:
+                        stream.write(raw)
+                    expected = (
+                        self.rearm_ack_pending
+                        and raw == b'{"PowerMode":"Active Continuously"}\r\n'
+                        and len(raw) == queued
+                        and serial.in_waiting == 0
+                    )
+                    self.emit(
+                        "ops-control.jsonl",
+                        {
+                            "type": "prearm_uart_retained",
+                            "mono_ns": self.now(),
+                            "bytes": len(raw),
+                            "expected_pa_reply": expected,
+                        },
+                    )
+                    if expected:
+                        self.rearm_ack_pending = False
+                    else:
+                        self.ops_serial_uncertain = True
+                        reason = "Unexpected OPS UART bytes before IWR arm"
+            except BaseException:
+                self.ops_serial_uncertain = True
+                raise
+            state = self.camera.ready_snapshot()
+            if any(
+                state.get(key)
+                for key in (
+                    "collecting_tail",
+                    "awaiting_handoff",
+                    "saving",
+                    "pending_saves",
+                    "saved_captures",
+                )
+            ):
+                reason = "Camera capture activity before IWR arm"
+        if reason:
+            self.setup_refusal = reason
+            self.ops_serial_uncertain = True
+            if not any(row.get("component") == "setup-capture" for row in self.errors):
+                self.errors.append({"component": "setup-capture", "error": reason})
+            raise RuntimeError(reason)
 
     def _record(self):
         try:
@@ -222,6 +288,7 @@ class RigControl:
         )
         if not self.radar.rearm_internal_speed_trigger():
             raise RuntimeError("explicit native rearm failed")
+        self.rearm_ack_pending = True
         self.emit(
             "ops-control.jsonl",
             {
@@ -358,16 +425,17 @@ class RigControl:
                     raise RuntimeError("OPS collector did not return within its bound")
             if getattr(self.radar, "serial", None) is not None:
                 try:
-                    response = self.radar._send_command("PI")  # pylint: disable=protected-access
-                    self.idle_command_completed = True
-                    self.emit(
-                        "ops-control.jsonl",
-                        {
-                            "type": "idle_requested",
-                            "response": response,
-                            "idle_verified": False,
-                        },
-                    )
+                    if not self.ops_serial_uncertain and not self.setup_capture.is_set():
+                        response = self.radar._send_command("PI")  # pylint: disable=protected-access
+                        self.idle_command_completed = True
+                        self.emit(
+                            "ops-control.jsonl",
+                            {
+                                "type": "idle_requested",
+                                "response": response,
+                                "idle_verified": False,
+                            },
+                        )
                 finally:
                     if self.keep_radar:
                         self.radar.serial = self.original_serial

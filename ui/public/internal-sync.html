@@ -99,7 +99,7 @@ function guide(phase){
  if(phase==='preparing_attempt')return ['Preparing this attempt — do not swing.','Keep the lane empty and stay still. Wait for the ball-placement and Armed instructions.'];
  if(phase==='learning_background')return ['Keep the lane empty. Do not swing.','Ball out; stand clear while the IWR learns the background.'];
  if(phase==='place_ball')return ['Place the ball, then stay still.','Wait for Armed before the '+activity+'.'];
- if(phase==='preparing_sensors')return ['Stay still. Do not swing yet.','IWR reported a candidate, not verified ball presence. OPS and camera are preparing. Wait for Armed.'];
+ if(phase==='preparing_sensors')return ['Keep the lane empty. Do not place the ball yet.','OPS and camera are preparing. Background learning and ball placement follow. Do not swing.'];
  if(phase==='candidate_lost')return ['Candidate lost — do not swing.','Hold still. Any capture already in progress can finish within the finite wait. Do not retry or press RESET.'];
  if(['pausing','stopping'].includes(phase))return ['Hold still — stopping this attempt.','Do not swing. Wait for the pause check; Retry appears only when the loaded session reports it is safe.'];
  if(phase==='paused')return ['Attempt paused — do not swing.',state.retry_available===true?'Remove the ball and leave the lane empty. Tap Retry for the same planned '+activity+', or End session.':(state.retry_reason||'Retry is not available until the session verifies a safe pause.')+' Do not retry or press RESET.'];
