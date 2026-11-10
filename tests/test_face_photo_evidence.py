@@ -36,6 +36,19 @@ def test_normal_native_stale_skip_cannot_resume_current_photo_pause(kiosk, monke
     assert not tester_hooks.free_play_pause
 
 
+def test_normal_native_skip_can_abandon_its_own_obsolete_photo_target(kiosk, monkeypatch):
+    monkeypatch.setitem(tester_hooks.free_play_config, "session_mode", "normal_native")
+    paused = kiosk.client.post("/api/free-play/pause", json={"cause": "photo"})
+    assert paused.status_code == 200
+    current = paused.get_json()["paused"]["photo_target"]
+    monkeypatch.setattr(tester_hooks, "_photo_target", lambda: {**current, "shot_number": 999})
+    response = kiosk.client.post(
+        "/api/free-play/photo", json={"action": "skip", "photo_target": current}
+    )
+    assert response.status_code == 200
+    assert not tester_hooks.free_play_pause
+
+
 def _logger(root, run, kiosk, monkeypatch):
     folder = root / TESTER / "arm6" / "paired" / run
     log = SessionLogger(log_dir=folder, enabled=True)

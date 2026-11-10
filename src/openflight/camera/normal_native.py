@@ -75,7 +75,7 @@ class NormalNativeStartup:
                     "reassemble": "Reassemble and position the unit, then confirm.",
                     "setup": "Complete fresh measured setup, then accept it.",
                     "ready": "Setup accepted. Use Prepare for each attempt.",
-                }.get(self.phase, "Native startup stopped."),
+                }.get(phase, "Native startup stopped."),
             }
 
     def action(self, action, token):

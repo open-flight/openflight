@@ -63,6 +63,54 @@ def test_closed_owner_never_reopens_setup_or_prepare(startup):
         owner.require_ready()
 
 
+def test_normal_cli_reserves_new_owner_without_tester_admission(monkeypatch, tmp_path):
+    from openflight import kiosk_extensions, tester_hooks
+    from openflight.camera import native_fusion
+    from tests.test_native_fusion import _kiosk_parser
+
+    built = []
+    monkeypatch.setattr(
+        native_fusion,
+        "NativeFusionExtension",
+        lambda *args, **kwargs: (built.append((args, kwargs)) or SimpleNamespace()),
+    )
+    monkeypatch.setattr(kiosk_extensions, "register", lambda _owner: None)
+    for name in ("tester_setup_required", "tester_config_hash", "study_mode_enabled"):
+        monkeypatch.setattr(tester_hooks, name, getattr(tester_hooks, name))
+    monkeypatch.setattr(tester_hooks, "free_play_config", {})
+    monkeypatch.setattr(tester_hooks.tester_page, "configure", lambda _port: None)
+    control = tmp_path / "new-owner"
+    argv = [
+        "--normal-native-package",
+        str(tmp_path / "package"),
+        "--normal-native-control",
+        str(control),
+        "--trigger",
+        "hardware",
+        "--iwr6843",
+        "--camera-capture",
+    ]
+    parser = _kiosk_parser()
+    tester_hooks._configure(parser.parse_args(argv), parser)
+    assert control.is_dir()
+    assert built[0][0][1] == control
+    assert tester_hooks.free_play_config["session_mode"] == "normal_native"
+    assert "tester_id" not in tester_hooks.free_play_config
+    assert not tester_hooks.tester_setup_required
+    assert tester_hooks.tester_config_hash is None
+    with pytest.raises(RuntimeError, match="Stop & save"):
+        tester_hooks.checkpoint_controller()
+    with server_request_context(tester_hooks):
+        assert tester_hooks._free_play_extra()["tester_url"] is None
+    with pytest.raises(SystemExit):
+        tester_hooks._configure(parser.parse_args(argv), parser)
+    assert len(built) == 1
+
+
+def server_request_context(tester_hooks):
+    return tester_hooks.server.app.test_request_context("/")
+
+
 def test_real_measured_setup_after_reassembly_and_revision_change(startup, scene):
     owner, service = startup
     owner.loaded()
@@ -85,6 +133,7 @@ def test_real_measured_setup_after_reassembly_and_revision_change(startup, scene
     assert owner.accepted["context"]["rig_sha256"] == "rig-a"
     assert service.range("clear")["ok"]
     assert owner.status()["phase"] == "setup"
+    assert "Complete fresh measured setup" in owner.status()["message"]
     with pytest.raises(RuntimeError):
         owner.require_ready()
 

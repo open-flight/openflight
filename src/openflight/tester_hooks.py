@@ -1027,6 +1027,11 @@ def _configure(args, parser) -> None:
         from openflight.camera.native_fusion import NativeFusionExtension
         from openflight.kiosk_extensions import register
 
+        if normal_native:
+            try:
+                native_control.mkdir(parents=True, exist_ok=False)
+            except FileExistsError:
+                parser.error("normal native control directory was reserved by another owner")
         extension = NativeFusionExtension(
             args.tester_native_sync_package.resolve(),
             args.tester_native_sync_control.resolve(),
@@ -1471,6 +1476,8 @@ def checkpoint_controller():
     from openflight.camera.native_fusion import NativeFusionExtension
     from openflight.session_checkpoint import NativeCheckpoint
 
+    if free_play_config.get("session_mode") == "normal_native":
+        raise RuntimeError("Use Stop & save for this normal native session")
     if (
         not free_play_config.get("native_sync_enabled")
         or free_play_config.get("phase") != "recording"
@@ -1598,8 +1605,9 @@ def free_play_photo_route():
             if free_play_pause.get("cause") != "photo":
                 raise RuntimeError("tap Photograph the face first")
             target = free_play_pause.get("photo_target")
-            if free_play_config.get("session_mode") == "normal_native" and (
-                body.get("photo_target") != target or target != _photo_target()
+            if (
+                free_play_config.get("session_mode") == "normal_native"
+                and body.get("photo_target") != target
             ):
                 raise RuntimeError("Photo target changed; refresh before Skip")
             event = {"photo_target": deepcopy(target), "binding_status": "unlinked"}
@@ -1658,7 +1666,9 @@ def _free_play_extra() -> dict:
     host = (request.host or "localhost").split(":")[0] or "localhost"
     return {
         "paused": _pause_state(),
-        "tester_url": f"http://{host}:{int(free_play_config.get('control_port') or 8765)}/",
+        "tester_url": None
+        if free_play_config.get("session_mode") == "normal_native"
+        else f"http://{host}:{int(free_play_config.get('control_port') or 8765)}/",
     }
 
 
@@ -1683,4 +1693,5 @@ register_kiosk_routes(
     lambda: _finish_free_play_capture(),  # pylint: disable=unnecessary-lambda
     progress=lambda: _free_play_progress(),  # pylint: disable=unnecessary-lambda
     extra=_free_play_extra,
+    normal_sources=_normal_native_sources,
 )
