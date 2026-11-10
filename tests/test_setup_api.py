@@ -211,8 +211,9 @@ def test_aim_and_range_go_through_the_api_and_the_target_line_route(kiosk, scene
     assert line["yaw_deg"] == pytest.approx(setup["aim"]["yaw_deg"])
     assert line["total_uncertainty_deg"] == pytest.approx(setup["aim"]["uncertainty_deg"])
     assert line["source"] == setup["aim"]["source"]
+    assert server.ball_at_address_monitor.latest() is None
     look = kiosk.client.get("/api/ball-at-address").get_json()
-    assert look["reason"] == "no look yet" and look["state"] == "unknown"
+    assert look == {"reason": "no look at the box yet", "state": "unknown"}
 
 
 def test_the_view_is_the_latest_camera_frame(kiosk, monkeypatch):

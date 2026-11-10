@@ -27,6 +27,27 @@ from tests.test_native_fusion import TIMING, bundle
 @pytest.fixture
 def sequence(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "scripts/hardware-test"))
+
+    def device_dependency(*_args, **_kwargs):
+        pytest.fail("Attempt sequence must not use sealed device dependencies")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "clock_evidence",
+        SimpleNamespace(_hex=device_dependency, map_tick=device_dependency),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "usb_collector",
+        SimpleNamespace(PROMPT=b"l3dump:/>", Collector=object, ExchangeError=RuntimeError),
+    )
+    parser_spec = importlib.util.spec_from_file_location(
+        "sequence_clock_active",
+        Path(__file__).parents[1] / "scripts/hardware-test/joint_clock_active.py",
+    )
+    parser = importlib.util.module_from_spec(parser_spec)
+    parser_spec.loader.exec_module(parser)
+    monkeypatch.setitem(sys.modules, "joint_clock_active", parser)
     tools = importlib.import_module("tester_sync_session")
     root = tmp_path / "sessions"
     run = root / "tester/arm5/paired/run-01"
