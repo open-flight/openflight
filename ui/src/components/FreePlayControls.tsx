@@ -82,8 +82,12 @@ export function FreePlayStatus({
             <strong className={ready ? 'free-play__ready' : undefined}>
               {ready
                 ? state.bundle?.name
-                  ? state.session_mode === 'normal_native' ? `Session saved: ${state.bundle.name}` : `Package ready: ${state.bundle.name} · ${SEND_FROM}`
-                  : `Package ready · ${SEND_FROM}`
+                  ? state.session_mode === 'normal_native'
+                    ? `Session saved: ${state.bundle.name}`
+                    : `Package ready: ${state.bundle.name} · ${SEND_FROM}`
+                  : state.session_mode === 'normal_native'
+                    ? 'Session saved'
+                    : `Package ready · ${SEND_FROM}`
                 : state.phase === 'recording'
                   ? state.paused
                     ? 'Free play: paused'
@@ -98,7 +102,9 @@ export function FreePlayStatus({
             ) : null}
             {state.error ? <span role="alert">{state.error}</span> : null}
             {ready && state.session_mode === 'normal_native' && state.bundle?.download_url ? (
-              <a className="free-play__download" href={state.bundle.download_url} download>Save session</a>
+              <a className="free-play__download" href={state.bundle.download_url} download>
+                Save session
+              </a>
             ) : null}
           </>
         )}
@@ -211,7 +217,8 @@ export function FreePlayActions() {
         'The kiosk did not answer'
       );
       setFreePlay((previous) => (previous ? { ...previous, paused: answer.paused ?? null, error: null } : previous));
-      if (action === 'pause' && state?.session_mode !== 'normal_native') openTesterPage(state?.tester_url, '#free-play-photo');
+      if (action === 'pause' && state?.session_mode !== 'normal_native')
+        openTesterPage(state?.tester_url, '#free-play-photo');
     } catch (error) {
       setFreePlay((previous) => (previous ? { ...previous, error: String(error) } : previous));
     } finally {
@@ -222,7 +229,21 @@ export function FreePlayActions() {
   return (
     <>
       {state?.session_mode === 'normal_native' && state.phase === 'recording' && state.paused?.cause === 'photo' ? (
-        <NormalFacePhoto target={state.paused.photo_target} onComplete={(answer) => setFreePlay((previous) => previous ? { ...previous, paused: answer.paused ?? null, error: null } : previous)} />
+        <NormalFacePhoto
+          key={JSON.stringify(state.paused.photo_target)}
+          target={state.paused.photo_target}
+          onComplete={(answer) =>
+            setFreePlay((previous) =>
+              previous?.session_mode === 'normal_native' &&
+              previous.phase === 'recording' &&
+              previous.run_id === state.run_id &&
+              previous.paused?.cause === 'photo' &&
+              JSON.stringify(previous.paused.photo_target) === JSON.stringify(state.paused?.photo_target)
+                ? { ...previous, paused: answer.paused ?? null, error: null }
+                : previous
+            )
+          }
+        />
       ) : null}
       {state?.enabled && state.phase === 'recording' && state.native_sync_enabled && state.run_id && state.tester_id ? (
         <NativeCheckpoint key={`${state.tester_id}:${state.run_id}`} testerId={state.tester_id} runId={state.run_id} />

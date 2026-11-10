@@ -1,10 +1,65 @@
-.normal-photo { position: fixed; inset: 0; z-index: 1500; padding: 0.5rem; display: grid; place-items: center; background: rgb(0 0 0 / 92%); }
-.normal-photo__dialog { width: min(100%, 40rem); height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--color-surface); color: var(--color-text); border-radius: var(--radius-lg); font-size: 0.8rem; text-transform: none; letter-spacing: normal; }
-.normal-photo header, .normal-photo footer { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0.5rem; }
-.normal-photo h2 { margin: 0; font-size: 1rem; }
-.normal-photo__body { overflow-y: auto; min-height: 0; padding: 0 0.75rem; touch-action: none; user-select: none; }
-.normal-photo__body * { touch-action: none; }
-.normal-photo__body img { display: block; max-width: 100%; height: 9rem; object-fit: contain; margin: auto; }
-.normal-photo button, .free-play__download { min-height: 44px; padding: 0.35rem 0.75rem; font-size: 0.8rem; }
-.normal-photo [role='alert'] { color: var(--color-error); }
-.free-play__download { display: inline-flex; align-items: center; color: var(--color-accent); }
+.normal-photo {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  padding: 0.5rem;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 92%);
+}
+.normal-photo__dialog {
+  width: min(100%, 40rem);
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-radius: var(--radius);
+  font-size: 0.8rem;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.normal-photo header,
+.normal-photo footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem;
+}
+.normal-photo h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.normal-photo__body {
+  overflow-y: auto;
+  min-height: 0;
+  padding: 0 0.75rem;
+  touch-action: none;
+  user-select: none;
+}
+.normal-photo__body * {
+  touch-action: none;
+}
+.normal-photo__body img {
+  display: block;
+  max-width: 100%;
+  height: 9rem;
+  object-fit: contain;
+  margin: auto;
+}
+.normal-photo button,
+.free-play__download {
+  min-height: 44px;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8rem;
+}
+.normal-photo [role='alert'] {
+  color: var(--color-error);
+}
+.free-play__download {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-accent);
+}

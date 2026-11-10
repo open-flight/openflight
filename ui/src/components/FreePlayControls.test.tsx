@@ -5,6 +5,20 @@ import { openTesterPage } from '../utils/testerPage';
 
 const noop = () => {};
 describe('Free-play status', () => {
+  it('keeps normal session completion local with or without a named bundle', () => {
+    for (const bundle of [null, { name: 'current.zip', download_url: '/api/current.zip' }]) {
+      const html = renderToString(
+        <FreePlayStatus
+          state={{ enabled: true, session_mode: 'normal_native', phase: 'ready', bundle }}
+          onAction={noop}
+        />
+      );
+      expect(html).toContain('Session saved');
+      expect(html).not.toContain('tester page');
+      expect(html).toContain('>Done</button>');
+      if (bundle) expect(html).toContain('href="/api/current.zip"');
+    }
+  });
   it('only appears in a free-play kiosk', () => {
     expect(renderToString(<FreePlayStatus state={{ enabled: false }} onAction={noop} />)).toBe('');
   });
