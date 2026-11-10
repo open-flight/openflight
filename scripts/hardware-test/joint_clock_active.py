@@ -101,6 +101,9 @@ class ActiveCollector(Collector):
         completions = 2 if command in self.DOUBLE_COMPLETION_COMMANDS else 1
         row["expected_completions"] = completions
         try:
+            if command == "triggerLog track" and self.port.in_waiting:
+                raw.extend(self.port.read(min(self.port.in_waiting, 16_384)))
+                raise ValueError("queued UART before track diagnostic")
             encoded = (command + "\n").encode("ascii")
             count = self.port.write(encoded)
             row["write_return_ns"], row["written_bytes"] = self.now(), count
@@ -117,6 +120,15 @@ class ActiveCollector(Collector):
                 if raw.endswith(PROMPT):
                     normalized = bytes(raw).replace(b"\r\n", b"\n")
                     normalized.decode("ascii")
+                    if command == "triggerLog track":
+                        from trigger_track_diagnostic import validate_track_reply
+
+                        if self.port.in_waiting:
+                            raw.extend(self.port.read(min(self.port.in_waiting, 16_384 - len(raw))))
+                            raise ValueError("queued UART after track diagnostic completion")
+                        row["diagnostic_reply"] = validate_track_reply(normalized, PROMPT)
+                        row["cli_ready_ns"] = stamp
+                        return bytes(raw)
                     lines = normalized[: -len(PROMPT)].splitlines()
                     if (
                         lines.count(b"Done") != completions

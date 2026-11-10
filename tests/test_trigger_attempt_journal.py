@@ -133,6 +133,9 @@ def test_shared_collector_journals_partial_attempts_without_new_acquisition(
         state = {}
         port = object()
         host_boot = "boot"
+        context = SimpleNamespace(boot="runtime")
+        build = "a" * 64
+        generation, next_shot = 2, 2
         capture_plan = {
             "name": "default",
             "commands": ["phaseCaptureCfg 20 53 9 32 53 7 47 53 47 8 1"],
@@ -175,6 +178,16 @@ def test_shared_collector_journals_partial_attempts_without_new_acquisition(
         def snapshot(self):
             assert outcome == "complete" and calls[-1] == "rig_wait"
             return {"capture": {"active": "0", "freeze_req": "1"}, "trigger": {"latched": "1"}}
+
+        def command(self, command):
+            assert command == "triggerLog track" and outcome == "complete"
+            raw = (
+                b"clubtrack count=0\ndelivery points=0\n angle valid=none\n"
+                b"range impact fired=0 cause=none\nleave fired=0\nimpactfit verdict=unavailable\n"
+                b"Done\nDone\nl3dump:/>"
+            )
+            self.rows.append({"command": command, "received_b64": base64.b64encode(raw).decode()})
+            return raw
 
         def read_raw_dump(self, _radar):
             return b"owned raw IWR", {"bytes": 13}

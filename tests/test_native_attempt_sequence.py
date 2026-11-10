@@ -63,6 +63,8 @@ def sequence(tmp_path, monkeypatch):
 
     class Collector:
         host_boot = "boot"
+        context = SimpleNamespace(boot="runtime")
+        build = "a" * 64
         port = SimpleNamespace(port="test-boundary")
         capture_plan = {"name": "default"}
         failed = False
@@ -70,6 +72,10 @@ def sequence(tmp_path, monkeypatch):
         generation = 0
         shot_id = 0
         outcomes = {}
+
+        @property
+        def next_shot(self):
+            return self.shot_id + 1
 
         def __init__(self):
             self.rows, self.notice_rows, self.state = [], [], {}
@@ -109,6 +115,17 @@ def sequence(tmp_path, monkeypatch):
         def snapshot(self):
             assert self.held and self.shot_id > 0
             return {"capture": {"active": "0", "freeze_req": "1"}, "trigger": {"latched": "1"}}
+
+        def command(self, command):
+            assert command == "triggerLog track" and self.held
+            calls.append((self.index, "track"))
+            raw = (
+                f"clubtrack count={self.index}\ndelivery points=0\n angle valid=none\n"
+                "range impact fired=0 cause=none\nleave fired=0\nimpactfit verdict=unavailable\n"
+                "Done\nDone\nl3dump:/>"
+            ).encode()
+            self.rows.append({"command": command, "received_b64": base64.b64encode(raw).decode()})
+            return raw
 
         def read_raw_dump(self, _radar):
             self.held = False
@@ -288,7 +305,41 @@ def test_consecutive_attempts_keep_owned_partials_in_normal_review_and_package(s
     assert sequence.collector.failed
     assert sequence.adapter.capture_for_shot(None) is None
     assert owner.camera_for_shot(None) is None
-    assert [event for _, event in sequence.calls] == ["begin", "arm", "wait", "finish", "close"] * 4
+    assert [event for _, event in sequence.calls] == [
+        "begin",
+        "arm",
+        "wait",
+        "track",
+        "finish",
+        "close",
+        "begin",
+        "arm",
+        "wait",
+        "finish",
+        "close",
+        "begin",
+        "arm",
+        "wait",
+        "track",
+        "finish",
+        "close",
+        "begin",
+        "arm",
+        "wait",
+        "track",
+        "finish",
+        "close",
+    ]
+    diagnostics = []
+    for number in (1, 3, 4):
+        folder = owner.files.folder / f"attempt-{number:03d}"
+        raw = (folder / "iwr-track.raw").read_bytes()
+        assert f"count={number}".encode() in raw
+        diagnostics.append(raw)
+        metadata = json.loads((folder / "iwr-track.json").read_text())
+        assert metadata["raw_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert len(set(diagnostics)) == 3
+    assert not (owner.files.folder / "attempt-002/iwr-track.raw").exists()
 
     review = write_review(sequence.root, "tester", {})
     assert review == build_session_review(sequence.root, "tester", analysis={})
@@ -317,6 +368,11 @@ def test_consecutive_attempts_keep_owned_partials_in_normal_review_and_package(s
     with zipfile.ZipFile(packaged["path"]) as archive:
         for path, content in before.items():
             assert archive.read(path.as_posix()) == content
+        for number in (1, 3, 4):
+            folder = owner.files.folder / f"attempt-{number:03d}"
+            for name in ("iwr-track.raw", "iwr-track.json"):
+                path = (folder / name).relative_to(sequence.root).as_posix()
+                assert archive.read(path) == (folder / name).read_bytes()
         assert json.loads(archive.read("tester/analysis/session_review.json")) == review
     cancelled = owner.files.folder / "attempt-004"
     assert (cancelled / "iwr-dump.partial.bin").read_bytes() == b"partial IWR transfer"

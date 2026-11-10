@@ -42,7 +42,14 @@ def trigger_commands(plan=iwr_capture_plan.DEFAULT):
 def lifecycle_commands(plan=iwr_capture_plan.DEFAULT):
     """Every line the collector may send under the plan, and those completing twice."""
     triggers = trigger_commands(plan)
-    double = ("debugCfg 0", "ball cfg 1 1", "triggerCfg 32 1 0", "ball status", *triggers)
+    double = (
+        "debugCfg 0",
+        "ball cfg 1 1",
+        "triggerCfg 32 1 0",
+        "ball status",
+        "triggerLog track",
+        *triggers,
+    )
     return (*shot_profile(plan), *double, "sensorStart", "sensorStop"), double
 
 

@@ -489,7 +489,18 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
         (folder / "iwr-clock.bin").write_bytes(base64.b64decode(held["packet_b64"]))
         (folder / "iwr-held.json").write_text(json.dumps(held, indent=2, default=asdict) + "\n")
         result["held_capture_state"] = collector.snapshot()
+        (folder / "iwr-held-state.json").write_text(
+            json.dumps(result["held_capture_state"], indent=2) + "\n"
+        )
         result["consumed_freeze_req"] = result["held_capture_state"]["capture"]["freeze_req"]
+        from trigger_track_diagnostic import save_trigger_track
+
+        try:
+            result["iwr_track_diagnostic"] = save_trigger_track(collector, folder, held)
+        finally:
+            diagnostic_path = folder / "iwr-track.json"
+            if diagnostic_path.is_file():
+                result["iwr_track_diagnostic"] = json.loads(diagnostic_path.read_text())
         borrowed = object.__new__(IWR6843Radar)
         with (folder / "iwr-dump-uart.jsonl").open("x", encoding="utf-8") as journal:
 

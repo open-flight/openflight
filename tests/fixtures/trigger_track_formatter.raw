@@ -1,0 +1,41 @@
+clubtrack active=0 why=none count=32 total=32 misses=0 bin=0.00 dest=41 dist=41.00 vel=0.00 speed=0.00 fit=0 residual=0.00 acq=0 assoc=0 coast=0 drop=0
+delivery points=0 az=0 el=0 speed=0.00 radial=0.00 path=0.00 attack=0.00 residualmm=0.00 conf=0.00 valid=none
+ angle az=0.00 el=0.00 coh=0.00 peak=0.0 psi=0.00 conf=0.00 valid=none estimates=0
+range impact fired=0 why=none cause=none offsetms=0.00 t=0 pending=0 passed=0 fired_n=0 armed=0
+leave fired=0 why=none start=0.00 speed=0.00 t=0 fired_n=0
+impactfit verdict=none t=0 spreadus=0 dtrigus=0 dropped=- nolock=0 club_in=missing club_out=missing ball_out=missing
+p frame=100 t=300000 bin=20.00 dist=21.00 range=0.94 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=101 t=303000 bin=20.20 dist=20.80 range=0.95 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=102 t=306000 bin=20.40 dist=20.60 range=0.96 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=103 t=309000 bin=20.60 dist=20.40 range=0.97 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=104 t=312000 bin=20.80 dist=20.20 range=0.98 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=105 t=315000 bin=21.00 dist=20.00 range=0.98 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=106 t=318000 bin=21.20 dist=19.80 range=0.99 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=107 t=321000 bin=21.40 dist=19.60 range=1.00 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=108 t=324000 bin=21.60 dist=19.40 range=1.01 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=109 t=327000 bin=21.80 dist=19.20 range=1.02 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=110 t=330000 bin=22.00 dist=19.00 range=1.03 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=111 t=333000 bin=22.20 dist=18.80 range=1.04 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=112 t=336000 bin=22.40 dist=18.60 range=1.05 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=113 t=339000 bin=22.60 dist=18.40 range=1.06 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=114 t=342000 bin=22.80 dist=18.20 range=1.07 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=115 t=345000 bin=23.00 dist=18.00 range=1.08 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=116 t=348000 bin=23.20 dist=17.80 range=1.09 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=117 t=351000 bin=23.40 dist=17.60 range=1.10 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=118 t=354000 bin=23.60 dist=17.40 range=1.11 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=119 t=357000 bin=23.80 dist=17.20 range=1.12 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=120 t=360000 bin=24.00 dist=17.00 range=1.13 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=121 t=363000 bin=24.20 dist=16.80 range=1.13 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=122 t=366000 bin=24.40 dist=16.60 range=1.14 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=123 t=369000 bin=24.60 dist=16.40 range=1.15 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=124 t=372000 bin=24.80 dist=16.20 range=1.16 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=125 t=375000 bin=25.00 dist=16.00 range=1.17 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=126 t=378000 bin=25.20 dist=15.80 range=1.18 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=127 t=381000 bin=25.40 dist=15.60 range=1.19 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=128 t=384000 bin=25.60 dist=15.40 range=1.20 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=129 t=387000 bin=25.80 dist=15.20 range=1.21 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=130 t=390000 bin=26.00 dist=15.00 range=1.22 vr=0.00 vd=0.00 coh=0 conf=0.50 angles=none
+p frame=131 t=393000 bin=26.20 dist=14.80 range=1.23 vr=0.00 vd=0.00 coh=0 conf=0.50 az=5.73 el=-
+Done
+Done
+l3dump:/>

@@ -1,6 +1,7 @@
 """Synthetic self-trigger lifecycle checks; no physical accuracy claims."""
 
 import base64
+import hashlib
 import json
 import os
 import struct
@@ -58,6 +59,16 @@ class ShotPort(WIRE.Port):
 
     def write(self, data):
         command = data.decode().strip()
+        if command == "triggerLog track":
+            assert not self.pending
+            self.writes.append(data)
+            self.pending = (
+                b"clubtrack active=0 count=1\ndelivery points=1\n angle valid=none estimates=0\n"
+                b"range impact fired=1 why=fired cause=crossing\nleave fired=0\n"
+                b"impactfit verdict=unavailable\np frame=101 t=303000 bin=20.00\n"
+                b"Done\nDone\nl3dump:/>"
+            )
+            return len(data)
         if command == "ball status":
             assert not self.pending
             self.writes.append(data)
@@ -495,6 +506,8 @@ def test_post_enable_candidate_loss_waits_quietly_then_stops_and_keeps_evidence(
     assert closed == [True]
     assert started == [True] and "NoTriggerTimeout" in result["error"]
     assert result["expected_no_trigger"] == "armed" and result["aborted"]
+    assert b"triggerLog track\n" not in port.writes
+    assert not (files.folder / "attempt-001/iwr-track.raw").exists()
     assert result["candidate_continuity"]["status"] == "unverified_after_loss"
     assert result["candidate_continuity"]["replacement_observations"] == []
     saved = json.loads((files.folder / "attempt-001/RESULT.json").read_text())
@@ -696,7 +709,11 @@ def dump_reader(port, monkeypatch):
 
 
 @pytest.mark.parametrize("chunk", [1, 17, 65536])
-def test_successive_parser_results_keep_independent_shot_and_rearm_identities(chunk, monkeypatch):
+def test_successive_parser_results_keep_independent_shot_and_rearm_identities(
+    chunk, monkeypatch, tmp_path
+):
+    from trigger_track_diagnostic import save_trigger_track
+
     collector, port = wire(chunk)
     radar = dump_reader(port, monkeypatch)
     first = None
@@ -712,6 +729,10 @@ def test_successive_parser_results_keep_independent_shot_and_rearm_identities(ch
         assert collector.next_shot == shot_id + 1
         if first is None:
             first, saved = held, deepcopy(held)
+        folder = tmp_path / str(shot_id)
+        folder.mkdir()
+        diagnostic = save_trigger_track(collector, folder, held)
+        assert diagnostic["shot_id"] == shot_id and diagnostic["generation"] == generation
         raw, evidence = collector.read_raw_dump(radar)
         assert raw == port.dump_payload
         assert evidence["transfer_timing"]["cli_ready_ns"] is not None
@@ -721,6 +742,7 @@ def test_successive_parser_results_keep_independent_shot_and_rearm_identities(ch
         assert collector.state["stop_verified"] and not port.active
         assert first == saved
     assert port.writes.count(b"l3dump\n") == 2
+    assert port.writes.count(b"triggerLog track\n") == 2
     assert b"l3release\n" not in port.writes
 
 
@@ -1079,3 +1101,248 @@ def test_replacement_epoch_before_delayed_notice_is_preserved_as_admission_refus
     assert continuity["replacement_observations"][0]["ball"]["locks"] == "2"
     assert len(continuity["replacement_observations"]) == 1
     assert continuity["physical_timing_qualified"] is False
+
+
+@pytest.mark.parametrize("chunk", [1, 17, 65536])
+def test_held_track_diagnostic_uses_owned_double_completion_before_dump(tmp_path, chunk):
+    from trigger_track_diagnostic import save_trigger_track
+
+    collector, port = wire(chunk)
+    collector.begin()
+    index, _ = collector.wait_ball(lambda *_: None, lambda: False)
+    collector.arm(index)
+    port.complete_shot()
+    held = collector.wait_result(lambda *_: None, lambda: False)
+    proof = save_trigger_track(collector, tmp_path, held)
+    assert proof["uart_framing_verified"] and proof["status"] == "retained_unqualified"
+    assert proof["range_cause"] == "crossing"
+    assert proof["range_fired"] is True and proof["leave_fired"] is False
+    assert proof["shot_id"] == held["record"]["shot_id"]
+    assert proof["generation"] == collector.generation
+    assert proof["physical_timing_qualified"] is False
+    assert (tmp_path / proof["raw_file"]).read_bytes().endswith(b"Done\nDone\nl3dump:/>")
+    assert port.writes[-1] == b"triggerLog track\n"
+    assert b"l3dump\n" not in port.writes
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "semantic", "partial", "unknown", "short", "error", "during_enable"]
+)
+def test_attempt_retains_held_track_before_dump_and_hard_stops_uncertain_reply(
+    tmp_path, monkeypatch, fault
+):
+    import tester_sync_session as tools
+
+    collector, port = wire(17)
+    dump_reader(port, monkeypatch)
+    write = port.write
+
+    def diagnostic_write(data):
+        count = write(data)
+        if (
+            fault == "during_enable"
+            and data.startswith(b"triggerCfg ")
+            and data.endswith(b" 1 1\n")
+        ):
+            port.complete_shot()
+        if data == b"triggerLog track\n":
+            assert (folder / "iwr-held.json").is_file()
+            assert (folder / "iwr-held-state.json").is_file()
+            if fault == "semantic":
+                port.pending = port.pending.replace(b"cause=crossing", b"cause=unknown")
+            elif fault == "partial":
+                port.pending = port.pending[:-8]
+            elif fault == "unknown":
+                port.pending = b"foreign UART bytes\n" + port.pending
+            elif fault == "short":
+                return len(data) - 1
+            elif fault == "error":
+                port.pending = b"Error: triggerLog rejected\nError -1\nl3dump:/>"
+        return count
+
+    monkeypatch.setattr(port, "write", diagnostic_write)
+
+    class Rig:
+        arm_id, boot_id, native_capture, trace_attempt_id = "arm", "boot", False, "trace"
+
+        def __init__(self, **_kwargs):
+            self.stop = threading.Event()
+
+        def prepare(self):
+            pass
+
+        def start_wait(self):
+            if not port.held:
+                port.complete_shot()
+
+        def close(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "joint_clock_rig", SimpleNamespace(RigControl=Rig))
+    monkeypatch.setattr(
+        tools, "camera_evidence", lambda *_a, **_k: {"status": "missing_or_ambiguous", "clips": []}
+    )
+    files = tools.SessionFiles(tmp_path / "session")
+    folder = files.folder / "attempt-001"
+    camera = SimpleNamespace(output_dir=tmp_path / "camera")
+    if fault in {None, "semantic", "during_enable"}:
+        result = tools.attempt(collector, files, folder, camera=camera, radar=object())
+        assert (folder / "iwr-dump.bin").read_bytes() == port.dump_payload
+        assert port.writes.index(b"triggerLog track\n") < port.writes.index(b"l3dump\n")
+        assert result["iwr_track_diagnostic"]["status"] == (
+            "refused" if fault == "semantic" else "retained_unqualified"
+        )
+        assert not collector.failed
+    else:
+        with pytest.raises(ExchangeError):
+            tools.attempt(collector, files, folder, camera=camera, radar=object())
+        assert collector.failed and port.writes[-1] == b"triggerLog track\n"
+        assert b"l3dump\n" not in port.writes and b"sensorStop\n" not in port.writes
+        assert not (folder / "iwr-dump.bin").exists()
+        assert (folder / "iwr-result.bin").read_bytes() == port.result
+        assert (folder / "iwr-clock.bin").is_file() and (folder / "iwr-held.json").is_file()
+        result = json.loads((folder / "RESULT.json").read_text())
+        assert not result["iwr_track_diagnostic"]["uart_framing_verified"]
+        assert result["iwr_track_diagnostic"]["refusal"]
+    proof = json.loads((folder / "iwr-track.json").read_text())
+    assert proof == result["iwr_track_diagnostic"]
+    assert (
+        proof["raw_sha256"] == hashlib.sha256((folder / "iwr-track.raw").read_bytes()).hexdigest()
+    )
+    assert proof["exchange"]["command"] == "triggerLog track"
+
+
+def test_track_cancel_before_command_does_not_reuse_prior_reply(tmp_path):
+    from trigger_track_diagnostic import save_trigger_track
+
+    collector, port = wire()
+    collector.begin()
+    index, _ = collector.wait_ball(lambda *_: None, lambda: False)
+    collector.arm(index)
+    port.complete_shot()
+    held = collector.wait_result(lambda *_: None, lambda: False)
+    count = len(port.writes)
+
+    def cancelled():
+        raise InterruptedError("accepted stop")
+
+    collector.command_boundary = cancelled
+    with pytest.raises(InterruptedError, match="accepted stop"):
+        save_trigger_track(collector, tmp_path, held)
+    assert len(port.writes) == count and not collector.failed
+    assert (tmp_path / "iwr-track.raw").read_bytes() == b""
+    proof = json.loads((tmp_path / "iwr-track.json").read_text())
+    assert proof["exchange"] == {} and not proof["uart_framing_verified"]
+    assert proof["exchange_index"] is None
+
+
+@pytest.mark.parametrize(
+    "range_fired,cause,leave_fired,status",
+    [
+        (0, "none", 1, "retained_unqualified"),
+        (0, "none", 0, "retained_unqualified"),
+        (1, "none", 0, "refused"),
+        (0, "crossing", 0, "refused"),
+    ],
+)
+def test_complete_track_semantics_never_upgrade_capture(
+    tmp_path, monkeypatch, range_fired, cause, leave_fired, status
+):
+    from trigger_track_diagnostic import save_trigger_track
+
+    collector, port = wire()
+    collector.begin()
+    index, _ = collector.wait_ball(lambda *_: None, lambda: False)
+    collector.arm(index)
+    port.complete_shot()
+    held = collector.wait_result(lambda *_: None, lambda: False)
+    write = port.write
+
+    def changed(data):
+        count = write(data)
+        if data == b"triggerLog track\n":
+            port.pending = port.pending.replace(
+                b"fired=1 why=fired cause=crossing",
+                f"fired={range_fired} why=fired cause={cause}".encode(),
+            )
+            port.pending = port.pending.replace(
+                b"leave fired=0", f"leave fired={leave_fired}".encode()
+            )
+        return count
+
+    monkeypatch.setattr(port, "write", changed)
+    proof = save_trigger_track(collector, tmp_path, held)
+    assert proof["status"] == status and proof["uart_framing_verified"]
+    assert proof["device_identity_embedded"] is False and not proof["physical_timing_qualified"]
+    assert not collector.failed
+
+
+@pytest.mark.parametrize("fault", ["queued_before", "queued_after", "identity"])
+def test_track_refuses_queued_uart_and_wrong_owned_identity(tmp_path, monkeypatch, fault):
+    from trigger_track_diagnostic import save_trigger_track
+
+    collector, port = wire()
+    collector.begin()
+    index, _ = collector.wait_ball(lambda *_: None, lambda: False)
+    collector.arm(index)
+    port.complete_shot()
+    held = collector.wait_result(lambda *_: None, lambda: False)
+    writes = len(port.writes)
+    if fault == "queued_before":
+        port.pending = b"prior unknown bytes"
+    elif fault == "queued_after":
+        read = port.read
+
+        def extra(count):
+            raw = read(count)
+            if raw.endswith(b"Done\nDone\nl3dump:/>"):
+                port.pending += b"unclaimed tail"
+            return raw
+
+        monkeypatch.setattr(port, "read", extra)
+    else:
+        held = deepcopy(held)
+        held["record"]["shot_id"] += 1
+    with pytest.raises(ValueError if fault == "identity" else ExchangeError):
+        save_trigger_track(collector, tmp_path, held)
+    assert len(port.writes) == writes + (fault == "queued_after")
+    assert collector.failed is (fault != "identity")
+    proof = json.loads((tmp_path / "iwr-track.json").read_text())
+    assert not proof["uart_framing_verified"] and proof["refusal"]
+    if fault == "queued_after":
+        assert (tmp_path / "iwr-track.raw").read_bytes().endswith(b"unclaimed tail")
+    if collector.failed:
+        collector.finish()
+        assert len(port.writes) == writes + (fault == "queued_after")
+
+
+@pytest.mark.parametrize("chunk", [1, 17, 65536])
+def test_exact_sealed_formatter_32point_fixture_through_real_reader(tmp_path, monkeypatch, chunk):
+    from trigger_track_diagnostic import save_trigger_track
+
+    # Synthetic C-formatter output from the exact sealed6dda source; not device evidence.
+    fixture = Path(__file__).parents[2] / "tests/fixtures/trigger_track_formatter.raw"
+    raw = fixture.read_bytes()
+    assert (
+        hashlib.sha256(raw).hexdigest()
+        == "4842c8f87160887df81de1207ea01f47857d5ff3616bbe4fcb550bab3c852562"
+    )
+    collector, port = wire(chunk)
+    collector.begin()
+    index, _ = collector.wait_ball(lambda *_: None, lambda: False)
+    collector.arm(index)
+    port.complete_shot()
+    held = collector.wait_result(lambda *_: None, lambda: False)
+    write = port.write
+
+    def formatted(data):
+        count = write(data)
+        if data == b"triggerLog track\n":
+            port.pending = raw
+        return count
+
+    monkeypatch.setattr(port, "write", formatted)
+    proof = save_trigger_track(collector, tmp_path, held)
+    assert proof["status"] == "retained_unqualified" and proof["uart_framing_verified"]
+    assert (tmp_path / "iwr-track.raw").read_bytes() == raw
+    assert sum(line.startswith(b"p ") for line in raw.splitlines()) == 32
