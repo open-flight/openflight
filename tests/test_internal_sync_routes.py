@@ -71,6 +71,10 @@ def test_start_uses_same_job_owner_and_fixed_script(setup):
     "manifest,mode,resume,expected",
     [
         ("NORMAL_SLOT_MANIFEST", "capture", False, True),
+        ("VALIDATION_MANIFEST", "capture", False, True),
+        ("VALIDATION_MANIFEST", "preload", False, True),
+        ("VALIDATION_MANIFEST", "capture", True, True),
+        ("VALIDATION_MANIFEST", "ball_lock_inspection", False, False),
         ("NORMAL_SLOT_MANIFEST", "capture", True, True),
         ("NORMAL_SLOT_MANIFEST", "preload", False, True),
         ("NORMAL_SLOT_MANIFEST", "ball_lock_inspection", False, False),

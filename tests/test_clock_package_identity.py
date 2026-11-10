@@ -32,7 +32,25 @@ def test_shared_registry_pins_both_resume_images_and_keeps_old_idle_only():
         slot.build = "other"
 
 
-@pytest.mark.parametrize("digest", [OFFLINE, "other", None])
+def test_validation_identity_is_explicit_and_retains_existing_entries():
+    from openflight.camera.clock_package_identity import (
+        PACKAGE_IDENTITIES,
+        VALIDATION_MANIFEST,
+        reviewed_package_identity,
+    )
+
+    identity = reviewed_package_identity(VALIDATION_MANIFEST)
+    assert len(PACKAGE_IDENTITIES) == 4
+    assert identity.build == "00d0fb0e7f01c249f1977959aecc392fb111f22c4711c61774f982b75e7f0344"
+    assert identity.ram_sha256 == "87ae0803858963f0f6b1c9b1786a621e43e19d529a339e317c6dfbf390d9c8da"
+    assert identity.startup_marker == b"quality-owner-validation-v1"
+    assert identity.shot_dumps and identity.pristine_resume and identity.normal_slot_clocks
+
+
+@pytest.mark.parametrize(
+    "digest",
+    [OFFLINE, "28376390d1c30497f30a9e08d69599a2867675e47046495ded6093011040574e", "other", None],
+)
 def test_unknown_or_frozen_offline_candidate_has_no_admission(digest):
     from openflight.camera.clock_package_identity import reviewed_package_identity
 

@@ -7,7 +7,7 @@ import re
 import struct
 from pathlib import Path
 
-from openflight.camera.clock_package_identity import NORMAL_SLOT_MANIFEST
+from openflight.camera.clock_package_identity import reviewed_package_identity
 
 
 def digest(raw):
@@ -18,9 +18,17 @@ def inspect_parent(folder, package, *, host_boot):
     folder, package = Path(folder), Path(package)
     if not re.fullmatch(r"[a-f0-9]{32}", folder.name) or folder.is_symlink() or not host_boot:
         raise ValueError("Invalid fresh RAM parent identity")
-    if digest((package / "MANIFEST.json").read_bytes()) != NORMAL_SLOT_MANIFEST:
+    manifest_bytes = (package / "MANIFEST.json").read_bytes()
+    manifest_sha256 = digest(manifest_bytes)
+    identity = reviewed_package_identity(manifest_sha256)
+    if not identity.pristine_resume or not identity.normal_slot_clocks:
         raise ValueError("Fresh RAM attachment requires exact reviewed normal slot package")
-    manifest = json.loads((package / "MANIFEST.json").read_bytes())
+    manifest = json.loads(manifest_bytes)
+    if (manifest["source_fingerprint"], manifest["ram_sha256"]) != (
+        identity.build,
+        identity.ram_sha256,
+    ):
+        raise ValueError("Wrong reviewed firmware identity")
     image = (package / "clock.ram.bin").read_bytes()
     if digest(image) != manifest["ram_sha256"]:
         raise ValueError("Sealed RAM image differs")
@@ -146,7 +154,7 @@ def inspect_parent(folder, package, *, host_boot):
     return {
         "prior_session_id": folder.name,
         "admission_host_boot": host_boot,
-        "manifest_sha256": NORMAL_SLOT_MANIFEST,
+        "manifest_sha256": manifest_sha256,
         "ram_sha256": digest(image),
         "usb_identity": usb,
         "parent_sha256": {name: digest(value) for name, value in raw.items()},

@@ -3,6 +3,7 @@
 import json
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +14,21 @@ from test_rom_recovery import HELPER, PACKAGE, WIRE, Port
 
 from openflight.camera import fresh_ram_attachment as proof_tools
 from tests.test_internal_sync_resume import STATS
+
+
+@pytest.mark.parametrize("fault", ["build", "ram_sha256", "pristine_resume", "normal_slot_clocks"])
+def test_fresh_attachment_checks_exact_identity_and_both_capabilities(tmp_path, monkeypatch, fault):
+    identity = proof_tools.reviewed_package_identity(
+        proof_tools.digest((PACKAGE / "MANIFEST.json").read_bytes())
+    )
+    changed = replace(
+        identity, **{fault: False if fault.endswith(("resume", "clocks")) else "0" * 64}
+    )
+    monkeypatch.setattr(proof_tools, "reviewed_package_identity", lambda _digest: changed)
+    folder = tmp_path / ("d" * 32)
+    folder.mkdir()
+    with pytest.raises(ValueError, match="reviewed"):
+        proof_tools.inspect_parent(folder, PACKAGE, host_boot="host")
 
 
 def parent_fixture(root):

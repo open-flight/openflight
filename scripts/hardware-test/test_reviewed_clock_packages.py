@@ -24,6 +24,7 @@ import tester_sync_session as session  # noqa: E402
         "OPENFLIGHT_CLOCK_FREEZE_PACKAGE",
         "OPENFLIGHT_NORMAL_SLOT_PACKAGE",
         "OPENFLIGHT_CLOCK_PREFIX_PACKAGE",
+        "OPENFLIGHT_VALIDATION_PACKAGE",
     ],
 )
 def test_preflight_accepts_only_the_selected_reviewed_package(variable):
@@ -67,6 +68,7 @@ def test_only_the_freeze_safe_image_is_admitted_for_shot_dumps():
     assert run_joint_clock.SHOT_DUMP_PACKAGES == {
         "21f9d6c4d14b44b9d5ea0dbd23a8ba885dd1f49e52bcae04f92b4aab715d2573",
         "1d50a1fd3eea426b2ddffd8cac10fd6fe61339dc82b9b8020873eb791433af28",
+        "b5016b0fecb116575018dd23bde091b29de6bf00d3dffcc42c2c550d7d6069aa",
     }
     assert run_joint_clock.SHOT_DUMP_PACKAGES < set(run_joint_clock.REVIEWED_PACKAGES)
 

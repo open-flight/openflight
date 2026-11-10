@@ -251,14 +251,16 @@ def test_health_probe_nonce_cannot_be_reused(prior, tmp_path):
 
 
 @pytest.mark.parametrize("fault", [None, "old_marker", "wrong_build", "frozen_manifest"])
-def test_new_exact_package_uses_shared_build_and_startup_identity(prior, fault):
+@pytest.mark.parametrize("package", ["NORMAL_SLOT_MANIFEST", "VALIDATION_MANIFEST"])
+def test_new_exact_package_uses_shared_build_and_startup_identity(prior, fault, package):
+    from openflight.camera import clock_package_identity
     from openflight.camera.clock_package_identity import (
-        NORMAL_SLOT_MANIFEST,
         reviewed_package_identity,
     )
     from openflight.camera.sync_resume import inspect_prior
 
-    identity = reviewed_package_identity(NORMAL_SLOT_MANIFEST)
+    package_manifest = getattr(clock_package_identity, package)
+    identity = reviewed_package_identity(package_manifest)
     (prior / "startup.bin").write_bytes(
         b"OpenFlight "
         + (b"usb-result-freeze-fix" if fault == "old_marker" else identity.startup_marker)
@@ -269,7 +271,7 @@ def test_new_exact_package_uses_shared_build_and_startup_identity(prior, fault):
         records[0]["command"], probe(build=BUILD if fault == "wrong_build" else identity.build)
     )
     (prior / "iwr-exchanges.json").write_text(json.dumps(records))
-    manifest = "949d3ea2" + "0" * 56 if fault == "frozen_manifest" else NORMAL_SLOT_MANIFEST
+    manifest = "949d3ea2" + "0" * 56 if fault == "frozen_manifest" else package_manifest
     if fault is None:
         assert (
             inspect_prior(prior, manifest_sha256=manifest, capture_plan="default")["build"]
