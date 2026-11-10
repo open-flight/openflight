@@ -36,9 +36,12 @@ interface FreePlayState {
   native_sync_enabled?: boolean;
 }
 
-const useFreePlayStore = create<{ state: FreePlayState | null }>(() => ({ state: null }));
+const useFreePlayStore = create<{ state: FreePlayState | null; revision: number }>(() => ({
+  state: null,
+  revision: 0,
+}));
 const setFreePlay = (update: (previous: FreePlayState | null) => FreePlayState | null) =>
-  useFreePlayStore.setState((store) => ({ state: update(store.state) }));
+  useFreePlayStore.setState((store) => ({ state: update(store.state), revision: store.revision + 1 }));
 
 // decision 3 (19 Oct): the tester sends the package from the tester page, never from here
 const SEND_FROM = 'send it from the tester page (step 8)';
@@ -267,6 +270,7 @@ export function FreePlayControls() {
     let timer: ReturnType<typeof setTimeout>;
     let controller: AbortController;
     async function poll() {
+      const revision = useFreePlayStore.getState().revision;
       controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 5000);
       try {
@@ -274,7 +278,7 @@ export function FreePlayControls() {
         const body: FreePlayState = await response.json();
         if (!active) return;
         if (!response.ok) throw new Error(body.error || 'Session status unavailable');
-        setFreePlay(() => body);
+        if (useFreePlayStore.getState().revision === revision) setFreePlay(() => body);
         if (!body.enabled) return;
       } catch (error) {
         if (active) setFreePlay((previous) => (previous ? { ...previous, error: String(error) } : null));
