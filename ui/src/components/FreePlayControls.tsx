@@ -9,6 +9,7 @@ import {
   useCheckpointStopBlocked,
 } from '../stores/useCheckpointStore';
 import { NativeSyncControls } from './NativeSyncControls';
+import { NormalFacePhoto } from './NormalFacePhoto';
 import { openTesterPage, returnToTesterPage } from '../utils/testerPage';
 import './FreePlayControls.css';
 
@@ -22,14 +23,15 @@ interface ExposureStudy {
 
 interface FreePlayState {
   enabled: boolean;
+  session_mode?: 'normal_native';
   tester_id?: string;
   run_id?: string;
   phase?: string;
   geometry_unverified?: boolean;
-  bundle?: { name: string; path?: string } | null;
+  bundle?: { name: string; path?: string; download_url?: string } | null;
   error?: string | null;
   exposure_study?: ExposureStudy | null;
-  paused?: { cause: string } | null;
+  paused?: { cause: string; photo_target?: Record<string, unknown> } | null;
   tester_url?: string | null;
   native_sync_enabled?: boolean;
 }
@@ -80,7 +82,7 @@ export function FreePlayStatus({
             <strong className={ready ? 'free-play__ready' : undefined}>
               {ready
                 ? state.bundle?.name
-                  ? `Package ready: ${state.bundle.name} · ${SEND_FROM}`
+                  ? state.session_mode === 'normal_native' ? `Session saved: ${state.bundle.name}` : `Package ready: ${state.bundle.name} · ${SEND_FROM}`
                   : `Package ready · ${SEND_FROM}`
                 : state.phase === 'recording'
                   ? state.paused
@@ -95,6 +97,9 @@ export function FreePlayStatus({
               <span className="free-play__study">{state.exposure_study.text}</span>
             ) : null}
             {state.error ? <span role="alert">{state.error}</span> : null}
+            {ready && state.session_mode === 'normal_native' && state.bundle?.download_url ? (
+              <a className="free-play__download" href={state.bundle.download_url} download>Save session</a>
+            ) : null}
           </>
         )}
       </div>
@@ -206,7 +211,7 @@ export function FreePlayActions() {
         'The kiosk did not answer'
       );
       setFreePlay((previous) => (previous ? { ...previous, paused: answer.paused ?? null, error: null } : previous));
-      if (action === 'pause') openTesterPage(state?.tester_url, '#free-play-photo');
+      if (action === 'pause' && state?.session_mode !== 'normal_native') openTesterPage(state?.tester_url, '#free-play-photo');
     } catch (error) {
       setFreePlay((previous) => (previous ? { ...previous, error: String(error) } : previous));
     } finally {
@@ -216,6 +221,9 @@ export function FreePlayActions() {
   }
   return (
     <>
+      {state?.session_mode === 'normal_native' && state.phase === 'recording' && state.paused?.cause === 'photo' ? (
+        <NormalFacePhoto target={state.paused.photo_target} onComplete={(answer) => setFreePlay((previous) => previous ? { ...previous, paused: answer.paused ?? null, error: null } : previous)} />
+      ) : null}
       {state?.enabled && state.phase === 'recording' && state.native_sync_enabled && state.run_id && state.tester_id ? (
         <NativeCheckpoint key={`${state.tester_id}:${state.run_id}`} testerId={state.tester_id} runId={state.run_id} />
       ) : null}
@@ -266,10 +274,10 @@ export function FreePlayControls() {
     setBusy(true);
     try {
       const body = await postFreePlay('/api/free-play', { action }, 'Could not finish the session');
-      if (action === 'stop') setFreePlay(() => body);
+      if (action === 'stop' || state?.session_mode === 'normal_native') setFreePlay(() => body);
       // the tester page lent this window: it shows the packaging and step 8 from here, and
       // after Done the kiosk this window shows is gone
-      returnToTesterPage(body.tester_url ?? state?.tester_url);
+      if (state?.session_mode !== 'normal_native') returnToTesterPage(body.tester_url ?? state?.tester_url);
     } catch (error) {
       setFreePlay((previous) => (previous ? { ...previous, error: String(error) } : null));
     } finally {
