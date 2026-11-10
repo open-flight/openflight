@@ -932,6 +932,31 @@ def _configure(args, parser) -> None:
     if normal_native != (getattr(args, "normal_native_control", None) is not None):
         parser.error("normal native requires both package and a new control directory")
     if normal_native:
+        control_root = args.normal_native_control.expanduser().resolve()
+        session_root = (
+            Path(args.log_dir).expanduser().resolve()
+            if args.log_dir
+            else control_root.with_name(control_root.name + "-session")
+        )
+        package_root = args.normal_native_package.expanduser().resolve()
+        roots = (control_root, session_root, package_root)
+        if any(
+            left == right or left in right.parents or right in left.parents
+            for index, left in enumerate(roots)
+            for right in roots[index + 1 :]
+        ):
+            parser.error("normal native session, control and package roots must be disjoint")
+        if args.no_logging or session_root.exists():
+            parser.error("normal native requires logging to a new dedicated session directory")
+        location_root = (session_root / args.session_location).resolve()
+        if location_root == session_root or session_root not in location_root.parents:
+            parser.error("normal native session location must remain within its session directory")
+        if args.iwr6843_output_dir:
+            output_root = Path(args.iwr6843_output_dir).expanduser().resolve()
+            if session_root not in output_root.parents:
+                parser.error("normal native IWR output must remain within its session directory")
+        args.log_dir = str(session_root)
+        args.normal_native_control = control_root
         if (
             args.tester_free_play
             or args.tester_setup_required
@@ -1030,6 +1055,7 @@ def _configure(args, parser) -> None:
         if normal_native:
             try:
                 native_control.mkdir(parents=True, exist_ok=False)
+                Path(args.log_dir).mkdir(parents=True, exist_ok=False)
             except FileExistsError:
                 parser.error("normal native control directory was reserved by another owner")
         extension = NativeFusionExtension(

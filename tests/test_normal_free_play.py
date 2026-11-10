@@ -70,6 +70,51 @@ def wait(config):
     assert config["phase"] not in {"stopping", "packaging"}
 
 
+def test_actual_normal_cli_defaults_archive_only_dedicated_session(normal, tmp_path, monkeypatch):
+    from openflight import kiosk_extensions, server, tester_hooks
+    from openflight.camera import native_fusion
+    from openflight.session_logger import SessionLogger
+
+    client, config, roots, _stopped = normal
+    historical = roots["session"]
+    (historical / "old-history-secret").write_text("earlier unrelated capture")
+    monkeypatch.setattr(
+        native_fusion, "NativeFusionExtension", lambda *_args, **_kwargs: SimpleNamespace()
+    )
+    monkeypatch.setattr(kiosk_extensions, "register", lambda _owner: None)
+    for name in ("tester_setup_required", "tester_config_hash", "study_mode_enabled"):
+        monkeypatch.setattr(tester_hooks, name, getattr(tester_hooks, name))
+    monkeypatch.setattr(tester_hooks, "free_play_config", {})
+    monkeypatch.setattr(tester_hooks.tester_page, "configure", lambda _port: None)
+    parser = server.build_parser()
+    args = parser.parse_args(
+        [
+            "--normal-native-package",
+            str(roots["package"]),
+            "--normal-native-control",
+            str(tmp_path / "current-control"),
+            "--trigger",
+            "hardware",
+            "--iwr6843",
+            "--camera-capture",
+        ]
+    )
+    tester_hooks._configure(args, parser)
+    logger = SessionLogger(log_dir=args.log_dir, enabled=True)
+    logger.start_session(config={"session_mode": "normal_native"})
+    logger.end_session()
+    roots.update(session=logger.log_dir, control=args.normal_native_control)
+    assert client.post("/api/free-play", json={"action": "stop"}).status_code == 200
+    wait(config)
+    assert config["phase"] == "ready", config
+    archive = tmp_path / "scoped.zip"
+    archive.write_bytes(client.get(config["bundle"]["download_url"]).data)
+    with zipfile.ZipFile(archive) as zipped:
+        assert not any("old-history-secret" in name for name in zipped.namelist())
+        assert not any("shots.jsonl" in name for name in zipped.namelist())
+        assert any(name.startswith("current/session/") for name in zipped.namelist())
+
+
 def test_stop_download_and_done_are_local_and_portable(normal, tmp_path):
     client, config, roots, stopped = normal
     (tmp_path / "unrelated-secret").write_text("do not package")

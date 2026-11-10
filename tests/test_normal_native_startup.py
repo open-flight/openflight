@@ -63,10 +63,14 @@ def test_closed_owner_never_reopens_setup_or_prepare(startup):
         owner.require_ready()
 
 
-def test_normal_cli_reserves_new_owner_without_tester_admission(monkeypatch, tmp_path):
-    from openflight import kiosk_extensions, tester_hooks
+@pytest.mark.parametrize(
+    "logging_case", ["default", "explicit", "shared", "disabled", "external_iwr", "escape"]
+)
+def test_normal_cli_reserves_new_owner_without_tester_admission(
+    monkeypatch, tmp_path, logging_case
+):
+    from openflight import kiosk_extensions, server, tester_hooks
     from openflight.camera import native_fusion
-    from tests.test_native_fusion import _kiosk_parser
 
     built = []
     monkeypatch.setattr(
@@ -90,8 +94,38 @@ def test_normal_cli_reserves_new_owner_without_tester_admission(monkeypatch, tmp
         "--iwr6843",
         "--camera-capture",
     ]
-    parser = _kiosk_parser()
-    tester_hooks._configure(parser.parse_args(argv), parser)
+    historical = tmp_path / "historical"
+    historical.mkdir()
+    sentinel = historical / "old-capture.bin"
+    sentinel.write_bytes(b"old unrelated session")
+    if logging_case == "explicit":
+        argv.extend(["--log-dir", str(tmp_path / "dedicated")])
+    elif logging_case == "shared":
+        argv.extend(["--log-dir", str(historical)])
+    elif logging_case == "disabled":
+        argv.append("--no-logging")
+    elif logging_case == "external_iwr":
+        argv.extend(["--iwr6843-output-dir", str(historical)])
+    elif logging_case == "escape":
+        argv.extend(["--session-location", "../outside"])
+    parser = server.build_parser()
+    args = parser.parse_args(argv)
+    if logging_case not in {"default", "explicit"}:
+        with pytest.raises(SystemExit):
+            tester_hooks._configure(args, parser)
+        assert not built and not control.exists()
+        assert sentinel.read_bytes() == b"old unrelated session"
+        return
+    tester_hooks._configure(args, parser)
+    from openflight.session_logger import SessionLogger
+
+    log = SessionLogger(log_dir=args.log_dir, enabled=True)
+    assert log.log_dir == (
+        tmp_path / ("new-owner-session" if logging_case == "default" else "dedicated")
+    )
+    assert log.log_dir.is_dir()
+    assert sentinel not in log.log_dir.rglob("*")
+    assert control not in log.log_dir.parents and log.log_dir not in control.parents
     assert control.is_dir()
     assert built[0][0][1] == control
     assert tester_hooks.free_play_config["session_mode"] == "normal_native"
