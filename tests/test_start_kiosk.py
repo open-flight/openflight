@@ -66,6 +66,44 @@ def test_default_command_is_minimal():
     assert Path(RIG[1]).is_file()
 
 
+def test_normal_native_alias_uses_one_owner_and_explicit_unit_uart():
+    package = "/reviewed/native-package"
+    uart = "/dev/serial/by-id/actual-unit-ops"
+    command = _dry_run(
+        "--normal-native",
+        package,
+        "--radar-port",
+        uart,
+        "--camera-capture-width",
+        "640",
+        "--camera-capture-height",
+        "400",
+        env={"OPENFLIGHT_STARTUP_LOG": "/tmp/normal-kiosk-test"},
+    )
+    assert command[:3] == ["openflight-server", "--web-port", "8080"]
+    assert command.count("--normal-native-package") == 1
+    assert command[command.index("--normal-native-package") + 1] == package
+    assert command.count("--normal-native-control") == 1
+    control = command[command.index("--normal-native-control") + 1]
+    assert re.fullmatch(r"/tmp/normal-kiosk-test/normal-native-\d{8}T\d{6}-\d+", control)
+    for flag, value in (
+        ("--trigger", "hardware"),
+        ("--port", uart),
+        ("--camera-capture-width", "640"),
+        ("--camera-capture-height", "400"),
+    ):
+        assert command.count(flag) == 1
+        assert command[command.index(flag) + 1] == value
+    assert command.count("--iwr6843") == command.count("--camera-capture") == 1
+    assert "--normal-native" not in command and "--radar-port" not in command
+    assert not any(argument.startswith("--tester-") for argument in command)
+    assert command[-len(RIG) :] == RIG
+
+
+def test_kiosk_wrapper_bash_syntax_is_valid():
+    subprocess.run(["bash", "-n", "scripts/start-kiosk.sh"], cwd=REPO_ROOT, check=True)
+
+
 @pytest.mark.parametrize("form", ["separate", "joined"])
 def test_a_named_rig_file_is_kept_and_not_doubled(form):
     arguments = (
