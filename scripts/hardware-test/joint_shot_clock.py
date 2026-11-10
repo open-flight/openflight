@@ -53,6 +53,14 @@ class CandidateUnavailable(ValueError):
     """Known candidate loss before enable; retry still requires a verified safe stop."""
 
 
+class NoTriggerTimeout(TimeoutError):
+    """A finite observation window expired without an observed trigger."""
+
+    def __init__(self, stage, message):
+        super().__init__(message)
+        self.stage = stage
+
+
 class ShotCollector(ActiveCollector):
     """Fixed profile, observed ball lock, independent expected result identities.
 
@@ -211,6 +219,8 @@ class ShotCollector(ActiveCollector):
                 self.observed_ball = (self.generation, index, state)
                 return index, state
             self.sleep(0.1)
+        if not self.failed and self.trigger_observation is None:
+            raise NoTriggerTimeout("ball", "no stable IWR ball placement observed")
         raise TimeoutError("no stable IWR ball placement observed")
 
     def _retain_ball_status(self, state, stats_index, cancelled):
@@ -465,6 +475,8 @@ class ShotCollector(ActiveCollector):
                     self._observe_trigger(state, "triggered_line", received, on_trigger)
             else:
                 self.sleep(0.05)
+        if not self.failed and self.trigger_observation is None:
+            raise NoTriggerTimeout("armed", "no held IWR result during armed interval")
         raise TimeoutError("no held IWR result during armed interval")
 
     def read_raw_dump(self, radar):

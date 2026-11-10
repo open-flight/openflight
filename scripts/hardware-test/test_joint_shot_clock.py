@@ -493,7 +493,8 @@ def test_post_enable_candidate_loss_waits_quietly_then_stops_and_keeps_evidence(
     assert port.writes.index(b"sensorStop\n") > port.writes.index(b"triggerCfg 20 1 1\n")
     assert collector.state["stop_verified"] and not port.active
     assert closed == [True]
-    assert started == [True] and "TimeoutError" in result["error"]
+    assert started == [True] and "NoTriggerTimeout" in result["error"]
+    assert result["expected_no_trigger"] == "armed" and result["aborted"]
     rows = [
         json.loads(line)
         for line in (files.folder / "attempt-001/iwr-observations.jsonl").read_text().splitlines()

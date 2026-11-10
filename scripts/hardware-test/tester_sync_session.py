@@ -282,10 +282,14 @@ def _retry_safety(collector, result):
 def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None):
     """Both radars self-trigger; OPS GPIO retains the camera; IWR is never forced."""
     from joint_clock_rig import RigControl
-    from joint_shot_clock import CandidateUnavailable
+    from joint_shot_clock import CandidateUnavailable, NoTriggerTimeout
     from ops_serial_journal import SerialJournal
     from record_ops_sync import record_gpio
-    from stationary_ball_check import validate_box, wait_for_stationary_ball
+    from stationary_ball_check import (
+        StationaryBallUnavailable,
+        validate_box,
+        wait_for_stationary_ball,
+    )
 
     from openflight.camera.capture_runtime import CameraCaptureRuntime, CameraCaptureSettings
     from openflight.iwr6843.driver import IWR6843Radar
@@ -483,6 +487,13 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
         result["iwr_generation"] = held["record"]["generation"]
         if files.cooperative:
             files.cancelled()
+    except NoTriggerTimeout as error:
+        result.update(
+            error=repr(error),
+            aborted=True,
+            expected_no_trigger=error.stage,
+            pause_requested=files.cooperative,
+        )
     except CandidateUnavailable as error:
         result.update(
             error=repr(error),
@@ -501,12 +512,15 @@ def attempt(collector, files, folder, *, camera=None, radar=None, cancelled=None
     except SessionEnded as error:
         result.update(error=repr(error), aborted="iwr_raw" not in result, end_requested=True)
         raise
-    except TimeoutError as error:
+    except StationaryBallUnavailable as error:
         result["error"] = repr(error)
         if files.cooperative and "armed_mono_ns" not in result:
             result.update(aborted=True, pause_requested=True)
         if collector.failed:
             raise
+    except TimeoutError as error:
+        result["error"] = repr(error)
+        raise
     except BaseException as error:
         result["error"] = repr(error)
         if getattr(error, "raw", None):

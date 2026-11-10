@@ -724,3 +724,197 @@ def test_prearm_candidate_loss_is_recoverable_setup_abort_after_safe_cleanup(
     assert collector.state["stop_verified"] and not collector.failed
     assert tools.retry_safety(collector, result)["available"]
     assert files.state["attempts"][0]["planned_activity_index"] == 1
+
+
+@pytest.mark.parametrize("stage", ["ball", "armed"])
+@pytest.mark.parametrize("prior_manuals", [0, 5])
+def test_expected_no_event_deadline_retains_same_native_owner_without_ops_publication(
+    tools, parser, tmp_path, monkeypatch, stage, prior_manuals
+):
+    import joint_clock_rig
+    from manual_sensor_control import manual_attempt
+    from test_ops_camera_control import FakeRig
+
+    from openflight import tester_hooks
+    from openflight.camera.capture_runtime import CameraCaptureRuntime
+    from openflight.camera.native_fusion import NativeFusionExtension, NativeFusionTrigger
+    from openflight.camera.trigger_policy import snapshot
+
+    collector, port = parser
+    runtime, connection = collector.context.boot, collector.connection
+    manual_files = tools.SessionFiles(tmp_path / "manual-control", cooperative=True)
+    for number in range(prior_manuals):
+        folder = tmp_path / f"manual-{number:03d}"
+        result = manual_attempt(
+            collector,
+            manual_files,
+            folder,
+            rig=FakeRig(folder / "ops-camera"),
+            sleep=lambda _: None,
+        )
+        assert tools.retry_safety(collector, result)["available"]
+    original_begin = collector.begin
+
+    def begin():
+        original_begin()
+        collector.deadline_ns = collector.now() + 200_000_000
+
+    monkeypatch.setattr(collector, "begin", begin)
+    port.ball_state = "waiting" if stage == "ball" else "locked"
+
+    class Rig:
+        native_capture = True
+        trace_attempt_id = "unexpected-ops-without-iwr-event"
+
+        def __init__(self, **kwargs):
+            self.folder = kwargs["folder"]
+            self.stop = threading.Event()
+
+        def prepare(self):
+            self.folder.mkdir()
+            (self.folder / "ops-response.raw").write_bytes(b"unexpected owned OPS evidence")
+
+        def start_wait(self):
+            pass
+
+        def close(self):
+            (self.folder / "RESULT.json").write_text(json.dumps({"host_quiet": True}))
+
+    monkeypatch.setattr(joint_clock_rig, "RigControl", Rig)
+    monkeypatch.setattr(
+        tools, "camera_evidence", lambda *_a, **_kw: {"status": "missing_or_ambiguous", "clips": []}
+    )
+    monkeypatch.setattr(tester_hooks, "free_play_pause", {})
+    owner = object.__new__(NativeFusionExtension)
+    owner.tools, owner.collector = tools, collector
+    owner.camera = CameraCaptureRuntime(output_dir=tmp_path / "camera", use_gpio_trigger=False)
+    owner.files = tools.SessionFiles(tmp_path / "control")
+    owner.policy = snapshot("ops_led")
+    owner.publishing, owner.sequence = False, 0
+    owner.attempt_lock = threading.Lock()
+    owner.monitor = SimpleNamespace(_running=True, _stop_event=threading.Event())
+    processor = SimpleNamespace(
+        parse_capture=lambda *_a: pytest.fail("no IWR event entered OPS metrics")
+    )
+    for number in (1, 2):
+        commands = iter(["next"])
+        owner.files.command = lambda: next(commands, None)
+        assert (
+            NativeFusionTrigger(owner).wait_for_trigger(
+                object(), processor, cancel_event=threading.Event()
+            )
+            is None
+        )
+        folder = owner.current_attempt
+        result = json.loads((folder / "RESULT.json").read_text())
+        assert result["expected_no_trigger"] == stage and result["aborted"]
+        assert "iwr_trigger_observation" not in result and "iwr_raw" not in result
+        assert json.loads((folder / "retry-safety.json").read_text())["available"]
+        policy = json.loads((folder / "policy-decision.json").read_text())
+        assert (
+            policy["publication_allowed"] is False
+            and policy["reason"] == "expected_no_trigger_deadline"
+        )
+        assert (
+            collector.context.boot == runtime
+            and collector.connection == connection
+            and collector.next_shot == 1
+        )
+        assert (
+            owner.monitor._running
+            and not owner.monitor._stop_event.is_set()
+            and not collector.failed
+        )
+        assert port.writes.count(b"sensorStart\n") == prior_manuals + number
+        owner.files.command = lambda: None
+
+        class Stop:
+            def is_set(self):
+                return False
+
+            def wait(self, _seconds):
+                assert port.writes.count(b"sensorStart\n") == prior_manuals + number
+                return True
+
+        with pytest.raises(InterruptedError):
+            owner.acquire(object(), processor, Stop(), None)
+    starts = port.writes.count(b"sensorStart\n")
+    port.freeze_requests, port.pending_result = 1, True
+    with pytest.raises(RuntimeError):
+        NativeFusionTrigger(owner).wait_for_trigger(
+            object(), processor, cancel_event=threading.Event()
+        )
+    assert port.writes.count(b"sensorStart\n") == starts
+    assert port.freeze_requests == 1 and port.pending_result
+    assert not owner.monitor._running and owner.monitor._stop_event.is_set()
+
+
+@pytest.mark.parametrize("fault", ["observed_trigger", "partial_uart"])
+def test_unknown_or_observed_trigger_deadlines_remain_fatal(
+    tools, parser, tmp_path, monkeypatch, fault
+):
+    import joint_clock_rig
+
+    collector, port = parser
+    original_begin, original_notice = collector.begin, collector.wait_notice
+
+    def begin():
+        original_begin()
+        collector.deadline_ns = collector.now() + 500_000_000
+
+    def notice(budget):
+        port.pending = b"Triggered\n" if fault == "observed_trigger" else b"Trig"
+        received = original_notice(budget)
+        port.clock.ns = collector.deadline_ns
+        return received
+
+    monkeypatch.setattr(collector, "begin", begin)
+    monkeypatch.setattr(collector, "wait_notice", notice)
+
+    class Rig:
+        native_capture = True
+        trace_attempt_id = "timeout-must-not-become-shot"
+
+        def __init__(self, **kwargs):
+            self.folder = kwargs["folder"]
+            self.stop = threading.Event()
+
+        def prepare(self):
+            self.folder.mkdir()
+
+        def start_wait(self):
+            pass
+
+        def close(self):
+            (self.folder / "RESULT.json").write_text(json.dumps({"host_quiet": True}))
+
+    monkeypatch.setattr(joint_clock_rig, "RigControl", Rig)
+    monkeypatch.setattr(
+        tools, "camera_evidence", lambda *_a, **_kw: {"status": "missing_or_ambiguous", "clips": []}
+    )
+    files = tools.SessionFiles(tmp_path / "control")
+    folder = files.folder / "attempt-001"
+    from usb_collector import ExchangeError
+
+    with pytest.raises(
+        TimeoutError if fault == "observed_trigger" else ExchangeError,
+        match="no held IWR result|incomplete unsolicited IWR line",
+    ):
+        tools.attempt(
+            collector,
+            files,
+            folder,
+            camera=SimpleNamespace(output_dir=tmp_path / "camera"),
+            radar=object(),
+        )
+    result = json.loads((folder / "RESULT.json").read_text())
+    assert "expected_no_trigger" not in result and result["error"]
+    assert "iwr_raw" not in result and b"l3dump\n" not in port.writes
+    assert collector.next_shot == 1
+    if fault == "observed_trigger":
+        assert (
+            collector.trigger_observation is not None
+            and (folder / "iwr-trigger-observation.json").is_file()
+        )
+    else:
+        assert collector.failed

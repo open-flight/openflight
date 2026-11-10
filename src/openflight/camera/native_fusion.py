@@ -788,7 +788,11 @@ class NativeFusionExtension(KioskExtension):
         self.worker_alive = False
         settings = getattr(self, "policy", trigger_policy.snapshot("independent"))
         (folder / "trigger-policy.json").write_text(json.dumps(settings, indent=2) + "\n")
-        if result.get("candidate_unavailable") or not result.get("ops_capture_observed"):
+        if (
+            result.get("candidate_unavailable")
+            or result.get("expected_no_trigger")
+            or not result.get("ops_capture_observed")
+        ):
             self.save_policy_decision(folder, result, {"reason": "no_ops_capture"}, settings)
             self.require_safe_retry(folder, result)
             if result.get("candidate_unavailable"):
@@ -978,6 +982,8 @@ class NativeFusionExtension(KioskExtension):
         )
         if result.get("candidate_unavailable"):
             outcome.update(publication_allowed=False, reason="candidate_unavailable_before_iwr_arm")
+        if result.get("expected_no_trigger"):
+            outcome.update(publication_allowed=False, reason="expected_no_trigger_deadline")
         (folder / "policy-decision.json").write_text(json.dumps(outcome, indent=2) + "\n")
         return outcome
 

@@ -74,7 +74,9 @@ def test_shared_collector_journals_partial_attempts_without_new_acquisition(
         def wait_result(self, publish, _cancelled, *, on_trigger=None):
             publish("armed", {"trigger": {"latched": "0"}})
             if outcome == "timeout":
-                raise TimeoutError("no IWR detection")
+                from joint_shot_clock import NoTriggerTimeout
+
+                raise NoTriggerTimeout("armed", "no IWR detection")
             if outcome == "cancel":
                 raise InterruptedError("session stopped")
             on_trigger(
