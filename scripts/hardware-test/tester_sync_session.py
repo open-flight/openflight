@@ -696,16 +696,27 @@ def open_runtime(
     handoff=None,
     load_from_rom=False,
     attach_loaded_ram=False,
+    resume_no_shot=False,
 ):
     """One RAM boot and UART lease shared by standalone and normal fusion sessions."""
     if handoff is not None and (resume or diagnostic or preload_only):
         raise ValueError("Enclosure handoff requires an exclusive normal attachment")
     attaching = resume or handoff is not None
+    application_attachment = attach_loaded_ram or resume_no_shot
     if (load_from_rom or attach_loaded_ram) and (
         attaching or diagnostic or preload_only or (load_from_rom and attach_loaded_ram)
     ):
         raise ValueError("ROM load is a fresh normal capture session only")
-    if load_from_rom or attach_loaded_ram:
+    if resume_no_shot and (
+        attaching
+        or diagnostic
+        or preload_only
+        or load_from_rom
+        or attach_loaded_ram
+        or capture_plan != iwr_capture_plan.DEFAULT
+    ):
+        raise ValueError("No-shot handoff is exclusive to the reviewed default normal capture plan")
+    if load_from_rom or application_attachment:
         normal_slot_clocks = True
     if diagnostic and resume:
         raise ValueError("Diagnostic inspection requires a fresh runtime; resume is unsupported")
@@ -724,7 +735,7 @@ def open_runtime(
     output = files.folder
     collector = None
     handle = None
-    boot_restore_needed = attaching or attach_loaded_ram
+    boot_restore_needed = attaching or application_attachment
     owned_state = resource_ownership
     kernel = {"before": None, "attachment": None, "after": None, "new_errors": None}
     try:
@@ -736,11 +747,23 @@ def open_runtime(
             parent = output.parent / proof["prior_session_id"]
             if inspect_parent(parent, package, host_boot=helper.boot_identity()) != proof:
                 raise ValueError("Loaded RAM parent proof changed")
+        if resume_no_shot:
+            from openflight.camera.no_shot_handoff import inspect_no_shot
+
+            proof = json.loads((output / "no-shot-proof.json").read_text())
+            name = proof["prior_session_id"]
+            if len(name) != 32 or any(value not in "abcdef0123456789" for value in name):
+                raise ValueError("Invalid no-shot parent identity")
+            if (
+                inspect_no_shot(output.parent / name, package, host_boot=helper.boot_identity())
+                != proof
+            ):
+                raise ValueError("No-shot parent proof changed")
         if handoff is not None:
             from openflight.camera.enclosure_handoff import inspect_bundle
 
             inspect_bundle(handoff)
-        if load_from_rom or attach_loaded_ram:
+        if load_from_rom or application_attachment:
             from rom_recovery import load_verified_rom, open_rom, ownership
 
             owned_state = ownership
@@ -759,15 +782,19 @@ def open_runtime(
                 resources_released=False,
                 restore_instructions=RESTORE_INSTRUCTIONS,
             )
-        elif load_from_rom or attach_loaded_ram:
+        elif load_from_rom or application_attachment:
             files.publish(
-                "loading",
-                message="Checking the completed fresh RAM load and live pristine application; no RESET, load or RF."
+                "resuming" if resume_no_shot else "loading",
+                message="Checking authenticated no-shot history and live stopped runtime; no RESET, load or RF."
+                if resume_no_shot
+                else "Checking the completed fresh RAM load and live pristine application; no RESET, load or RF."
                 if attach_loaded_ram
                 else "Checking the already-running ROM loader, then loading fresh temporary RAM firmware. No RESET or flash write.",
                 normal_boot_restore_needed=True,
                 resources_released=False,
-                recovery_kind="verified_fresh_ram_attachment"
+                recovery_kind="verified_no_shot_handoff"
+                if resume_no_shot
+                else "verified_fresh_ram_attachment"
                 if attach_loaded_ram
                 else "fresh_ram_from_verified_rom",
             )
@@ -780,9 +807,11 @@ def open_runtime(
                 resources_released=False,
             )
             files.wait("switches_set")
-        port = None if load_from_rom or attach_loaded_ram else helper.enhanced_port()
+        port = None if load_from_rom or application_attachment else helper.enhanced_port()
         with (
-            nullcontext() if load_from_rom or attach_loaded_ram else helper.IWR6843DeviceLock(port)
+            nullcontext()
+            if load_from_rom or application_attachment
+            else helper.IWR6843DeviceLock(port)
         ):
             if handoff is not None:
                 from openflight.camera import enclosure_startup
@@ -799,9 +828,13 @@ def open_runtime(
                     handoff, context, enclosure_startup.read_kernel_history(), output
                 )
             opener = open_existing_serial if attaching else helper.open_serial
-            lease = open_rom(helper, output) if load_from_rom or attach_loaded_ram else opener(port)
+            lease = (
+                open_rom(helper, output)
+                if load_from_rom or application_attachment
+                else opener(port)
+            )
             with lease as handle:
-                if attach_loaded_ram:
+                if application_attachment:
                     from rom_recovery import handle_identity, identity
 
                     if (
@@ -815,7 +848,7 @@ def open_runtime(
                         raw = handle.read(min(handle.in_waiting, 16384))
                         (output / "loaded-ram-unexpected-uart.bin").write_bytes(raw)
                         raise ValueError("Queued application data; fresh attachment refused")
-                if not attaching and not attach_loaded_ram:
+                if not attaching and not application_attachment:
                     if not load_from_rom:
                         files.publish(
                             "reset",
@@ -857,10 +890,18 @@ def open_runtime(
                     }
                 # the session header names the plan and every profile line it sends
                 files.publish(
-                    "resuming" if attaching else "loading",
+                    "resuming" if attaching or resume_no_shot else "loading",
                     iwr_capture_plan=deepcopy(collector.capture_plan),
                 )
-                if attach_loaded_ram:
+                if resume_no_shot:
+                    from openflight.camera.no_shot_handoff import attach_no_shot
+
+                    attachment = attach_no_shot(collector, proof)
+                    (output / "no-shot-attachment.json").write_text(
+                        json.dumps(attachment, indent=2) + "\n"
+                    )
+                    files.state["generation_basis"] = proof["generation_basis"]
+                elif attach_loaded_ram:
                     from openflight.camera.sync_resume import pristine_stats
 
                     collector.identity(initial=False)
@@ -1261,6 +1302,7 @@ def run(
     normal_slot_clocks=False,
     load_from_rom=False,
     attach_loaded_ram=False,
+    resume_no_shot=False,
 ):
     """The UI supplies real switch/RESET confirmations; upload is RAM-only."""
     if trigger_policy_name not in trigger_policy.CAPTURE_SESSION_POLICIES:
@@ -1307,6 +1349,8 @@ def run(
             options["load_from_rom"] = True
         if attach_loaded_ram:
             options["attach_loaded_ram"] = True
+        if resume_no_shot:
+            options["resume_no_shot"] = True
         if diagnostic:
             options["diagnostic"] = True
         if normal_slot_clocks:
@@ -1399,6 +1443,11 @@ def main():
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--resume-zero-attempt", action="store_true")
     parser.add_argument(
+        "--resume-no-shot",
+        action="store_true",
+        help="Verified released never-enabled no-shot handoff, not a shot resume",
+    )
+    parser.add_argument(
         "--load-from-rom",
         action="store_true",
         help="Explicit fresh RAM load from an already-running verified ROM; no RESET",
@@ -1443,6 +1492,16 @@ def main():
         help="IWR phaseCaptureCfg plan for the shot session (only the pre phase differs)",
     )
     args = parser.parse_args()
+    if args.resume_no_shot:
+        if (
+            args.load_from_rom
+            or args.attach_loaded_ram
+            or args.resume_zero_attempt
+            or args.inspect_ball_lock
+            or args.preload_only
+        ):
+            parser.error("--resume-no-shot requires an exclusive verified no-shot handoff")
+        args.normal_slot_clocks = True
     if args.load_from_rom:
         if args.resume_zero_attempt or args.inspect_ball_lock or args.preload_only:
             parser.error("--load-from-rom is exclusive to a fresh normal capture session")
@@ -1537,6 +1596,8 @@ def main():
         options["load_from_rom"] = True
     if args.attach_loaded_ram:
         options["attach_loaded_ram"] = True
+    if args.resume_no_shot:
+        options["resume_no_shot"] = True
     if args.inspect_ball_lock:
         options["diagnostic"] = True
     if args.normal_slot_clocks:

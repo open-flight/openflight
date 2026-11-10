@@ -298,6 +298,7 @@ class InternalSyncController:
         load_from_rom=False,
         previous_session=None,
         attach_loaded_ram=False,
+        resume_no_shot=False,
     ):
         """Publish one new owner before starting its fixed worker command."""
         package = self.inspection_package if mode == "ball_lock_inspection" else self.package
@@ -325,6 +326,8 @@ class InternalSyncController:
             command.append("--load-from-rom")
         if attach_loaded_ram:
             command.append("--attach-loaded-ram")
+        if resume_no_shot:
+            command.append("--resume-no-shot")
         if mode == "preload":
             command.append("--preload-only")
         if mode == "ball_lock_inspection":
@@ -341,12 +344,14 @@ class InternalSyncController:
                     "mode": mode,
                     **(
                         {
-                            "recovery_kind": "verified_fresh_ram_attachment"
+                            "recovery_kind": "verified_no_shot_handoff"
+                            if resume_no_shot
+                            else "verified_fresh_ram_attachment"
                             if attach_loaded_ram
                             else "fresh_ram_from_verified_rom",
                             "previous_session_id": previous_session,
                         }
-                        if load_from_rom or attach_loaded_ram
+                        if load_from_rom or attach_loaded_ram or resume_no_shot
                         else {}
                     ),
                 },
@@ -361,13 +366,19 @@ class InternalSyncController:
         latest.replace(self.root / "latest-session.txt")
         self.jobs.start(self.job_action, [command], folder / "session.log")
 
-    def start(self, mode="capture", *, load_from_rom=False, attach_loaded_ram=False):
+    def start(
+        self, mode="capture", *, load_from_rom=False, attach_loaded_ram=False, resume_no_shot=False
+    ):
         """Launch the reviewed script through the same owner as all tester actions."""
         with self.lock:
             if type(load_from_rom) is not bool:
                 raise ValueError("load_from_rom must be an explicit boolean")
             if type(attach_loaded_ram) is not bool or (load_from_rom and attach_loaded_ram):
                 raise ValueError("attach_loaded_ram requires an exclusive explicit boolean")
+            if type(resume_no_shot) is not bool or (
+                resume_no_shot and (load_from_rom or attach_loaded_ram)
+            ):
+                raise ValueError("resume_no_shot requires an exclusive explicit boolean")
             previous_session = self.session
             if (
                 mode not in MODES
@@ -382,7 +393,7 @@ class InternalSyncController:
                     f"Start tester with --internal-sync-{option}-package pointing to the reviewed {option} package"
                 )
             attachment_proof = None
-            if load_from_rom or attach_loaded_ram:
+            if load_from_rom or attach_loaded_ram or resume_no_shot:
                 if mode != "capture" or self.job_action != "internal_sync":
                     raise ValueError("ROM recovery is a fresh normal capture session only")
                 identity = PACKAGE_IDENTITIES.get(
@@ -419,6 +430,18 @@ class InternalSyncController:
                     if not self.session:
                         raise ValueError("Fresh RAM attachment requires the latest failed parent")
                     attachment_proof = inspect_parent(
+                        self.root / self.session, package, host_boot=host_boot_identity()
+                    )
+                if resume_no_shot:
+                    from openflight.camera.no_shot_handoff import inspect_no_shot
+
+                    if self.capture_plan != iwr_capture_plan.DEFAULT:
+                        raise ValueError(
+                            "No-shot handoff requires the retained default capture plan"
+                        )
+                    if not self.session:
+                        raise ValueError("No-shot handoff requires the latest stopped parent")
+                    attachment_proof = inspect_no_shot(
                         self.root / self.session, package, host_boot=host_boot_identity()
                     )
                 reason = None
@@ -476,7 +499,18 @@ class InternalSyncController:
                 )
                 + "\n"
             )
-            if attach_loaded_ram:
+            if resume_no_shot:
+                (folder / "no-shot-proof.json").write_text(
+                    json.dumps(attachment_proof, indent=2) + "\n"
+                )
+                self.launch(
+                    session,
+                    folder,
+                    mode=mode,
+                    resume_no_shot=True,
+                    previous_session=previous_session,
+                )
+            elif attach_loaded_ram:
                 (folder / "loaded-ram-proof.json").write_text(
                     json.dumps(attachment_proof, indent=2) + "\n"
                 )
@@ -639,7 +673,7 @@ def register(app, controller, page):
         payload = request.get_json(silent=True) if request.get_data() else {}
         if not isinstance(payload, dict):
             return jsonify({"error": "JSON object required"}), 400
-        if set(payload) - {"mode", "load_from_rom", "attach_loaded_ram"}:
+        if set(payload) - {"mode", "load_from_rom", "attach_loaded_ram", "resume_no_shot"}:
             return jsonify({"error": "Only a session mode is accepted"}), 409
         try:
             return jsonify(
@@ -647,6 +681,7 @@ def register(app, controller, page):
                     payload.get("mode", "capture"),
                     load_from_rom=payload.get("load_from_rom", False),
                     attach_loaded_ram=payload.get("attach_loaded_ram", False),
+                    resume_no_shot=payload.get("resume_no_shot", False),
                 )
             ), 202
         except (ValueError, RuntimeError) as error:
