@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
+import tempfile
 import threading
 import urllib.error
 import urllib.parse
@@ -10,7 +13,7 @@ import urllib.request
 from contextlib import nullcontext
 from pathlib import Path
 
-from flask import Response, jsonify, request
+from flask import Response, jsonify, request, send_file
 
 from openflight import session_bundle
 from openflight.camera import session_review_routes as review
@@ -483,13 +486,122 @@ def tester_request(config, path, payload=None):
         return json.load(response)
 
 
-def register_kiosk_routes(app, config, finish_capture, progress=None, extra=None):
+def _normal_bundle(config, sources):
+    """Seal only this stopped run's three explicit evidence roots."""
+    from openflight.camera.clock_package_identity import reviewed_package_identity
+    from openflight.session_checkpoint import digest, inventory
+
+    run_id = config["run_id"]
+    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", run_id):
+        raise ValueError("Invalid normal session identity")
+    roots = {key: Path(sources[key]) for key in ("session", "control", "package")}
+    if any(root.is_symlink() or not root.is_dir() for root in roots.values()):
+        raise ValueError("Normal evidence roots must be owned directories")
+    roots = {key: root.resolve(strict=True) for key, root in roots.items()}
+    package = roots["package"]
+    manifest_path = package / "MANIFEST.json"
+    manifest_sha256 = digest(manifest_path)
+    identity = reviewed_package_identity(manifest_sha256)
+    manifest = json.loads(manifest_path.read_bytes())
+    if (manifest["source_fingerprint"], manifest["ram_sha256"]) != (
+        identity.build,
+        identity.ram_sha256,
+    ):
+        raise ValueError("Normal package identity changed")
+    destination = roots["session"].parent / ".normal-native-bundles" / run_id
+    if any(destination.resolve().is_relative_to(root) for root in roots.values()) or any(
+        part.is_symlink() for part in (destination, destination.parent)
+    ):
+        raise ValueError("Normal bundle output overlaps evidence roots")
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="snapshot-", dir=destination) as temporary:
+        staging = Path(temporary)
+        target = staging / run_id
+        target.mkdir()
+        inputs = {}
+        for key, name in (("session", "session"), ("control", "native")):
+            root = roots[key]
+            if root.is_symlink() or not root.is_dir():
+                raise ValueError("Normal evidence root is not a directory")
+            before = inventory(root)
+            shutil.copytree(root, target / name)
+            if inventory(root) != before or inventory(target / name) != before:
+                raise session_bundle.SnapshotChanged(
+                    "Normal session evidence changed during packaging"
+                )
+            inputs[name] = before
+        sealed = target / "package"
+        sealed.mkdir()
+        shutil.copyfile(manifest_path, sealed / "MANIFEST.json")
+        if digest(sealed / "MANIFEST.json") != manifest_sha256:
+            raise session_bundle.SnapshotChanged("Normal package manifest changed")
+        for name, pin in manifest["files"].items():
+            relative = Path(name)
+            source = package / relative
+            if (
+                relative.is_absolute()
+                or ".." in relative.parts
+                or any(
+                    part.is_symlink()
+                    for part in (source, *source.parents)
+                    if part.is_relative_to(package)
+                )
+                or not source.resolve(strict=True).is_relative_to(package)
+            ):
+                raise ValueError("Unsafe normal package member")
+            if source.stat().st_size != pin["bytes"] or digest(source) != pin["sha256"]:
+                raise ValueError("Normal package member changed")
+            copied = sealed / relative
+            copied.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, copied)
+            if digest(copied) != pin["sha256"]:
+                raise session_bundle.SnapshotChanged("Normal package changed during packaging")
+        receipt = {
+            "session_mode": "normal_native",
+            "run_id": run_id,
+            "capture_closed": True,
+            "physical_timing_qualified": False,
+            "manifest_sha256": manifest_sha256,
+            "artifact_roots": {
+                str(roots[key]): f"{run_id}/{name}"
+                for key, name in (
+                    ("session", "session"),
+                    ("control", "native"),
+                    ("package", "package"),
+                )
+            },
+            "inputs": inputs,
+        }
+        (target / "normal-session.json").write_text(
+            json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
+        )
+        built = session_bundle.build_bundle(staging, run_id, viewer=None, provenance=receipt)
+        session_bundle.validate_bundle(Path(built["path"]))
+        output = destination / built["name"]
+        if output.exists():
+            raise ValueError("Normal bundle already exists")
+        shutil.move(built["path"], output)
+        shutil.move(str(built["path"]) + ".sha256", str(output) + ".sha256")
+    return {
+        **built,
+        "path": str(output),
+        "download_url": "/api/free-play/bundle/" + urllib.parse.quote(run_id, safe=""),
+    }
+
+
+def register_kiosk_routes(
+    app, config, finish_capture, progress=None, extra=None, normal_sources=None
+):
     """Stop acquisition, keep its UI alive, then ask the tester to package.
 
     ``progress`` returns the exposure study's line for the band, or None;
     ``extra`` adds its keys to every answer (the pause and the tester page's address).
     """
     lock = threading.Lock()
+    local_bundle = None
+
+    def normal():
+        return config.get("session_mode") == "normal_native"
 
     def body(more=None):
         payload = {**config, **(extra() if extra is not None else {}), **(more or {})}
@@ -501,7 +613,22 @@ def register_kiosk_routes(app, config, finish_capture, progress=None, extra=None
         return payload
 
     def finish():
+        nonlocal local_bundle
         try:
+            if normal():
+                if normal_sources is None:
+                    raise RuntimeError("Normal session evidence sources are unavailable")
+                if not config.get("capture_closed"):
+                    finish_capture()
+                    config["capture_closed"] = True
+                config["phase"] = "packaging"
+                local_bundle = _normal_bundle(config, normal_sources())
+                config.update(
+                    phase="ready",
+                    bundle={key: value for key, value in local_bundle.items() if key != "path"},
+                    error=None,
+                )
+                return
             try:
                 tester_request(config, "/progress", {"phase": "stopping"})
             except (OSError, ValueError):
@@ -513,6 +640,8 @@ def register_kiosk_routes(app, config, finish_capture, progress=None, extra=None
             config["phase"] = "packaging"
         except (OSError, ValueError, RuntimeError) as error:
             config.update(phase="error", error=str(error))
+            if normal():
+                return
             try:
                 tester_request(config, "/progress", {"phase": "error", "error": str(error)})
             except (OSError, ValueError):
@@ -532,6 +661,12 @@ def register_kiosk_routes(app, config, finish_capture, progress=None, extra=None
             ):
                 return jsonify(error="free-play request belongs to another run"), 409
             if payload.get("action") == "close":
+                if normal():
+                    with lock:
+                        if config.get("phase") != "ready":
+                            return jsonify(error="Wait for the saved session before closing"), 409
+                        config.update(phase="closed", enabled=False)
+                    return jsonify(body())
                 try:
                     return jsonify(tester_request(config, "/close", {}))
                 except (OSError, ValueError) as error:
@@ -561,10 +696,24 @@ def register_kiosk_routes(app, config, finish_capture, progress=None, extra=None
                 if config.get("phase") not in {"stopping", "packaging", "ready"}:
                     config.update(phase="stopping", error=None)
                     threading.Thread(target=finish, daemon=True, name="free-play-finish").start()
-        if config.get("phase") == "packaging":
+        if config.get("phase") == "packaging" and not normal():
             try:
                 state = tester_request(config, "")
                 config.update({key: state.get(key) for key in ("phase", "bundle", "error")})
             except (OSError, ValueError) as error:
                 return jsonify(body({"error": str(error)})), 503
         return jsonify(body())
+
+    @app.get("/api/free-play/bundle/<run_id>")
+    def normal_download(run_id):
+        if (
+            not normal()
+            or run_id != config.get("run_id")
+            or config.get("phase") not in {"ready", "closed"}
+            or local_bundle is None
+        ):
+            return jsonify(error="No saved bundle for this session"), 404
+        path = Path(local_bundle["path"])
+        if path.is_symlink() or not path.is_file():
+            return jsonify(error="Saved bundle unavailable"), 404
+        return send_file(path, as_attachment=True, download_name=local_bundle["name"])
