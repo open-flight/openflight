@@ -297,7 +297,12 @@ def _inspect_no_shot(folder, package, *, host_boot, released, ram_parent):
         return position
 
     for number, attempt in enumerate(attempts, 1):
+        before_proofs = cursor
         cursor = proofs(cursor)
+        if cursor - before_proofs != (0 if number == 1 else 6):
+            raise ValueError(
+                "Expected exact owned pause and explicit retry proofs before another attempt"
+            )
         result = json.loads((attempt / "RESULT.json").read_text())
         chain = result["iwr_exchanges"]
         if (
@@ -376,7 +381,10 @@ def _inspect_no_shot(folder, package, *, host_boot, released, ram_parent):
         if last_frame < frame:
             raise ValueError("Stop frame sequence reversed")
         cursor += len(chain)
+    before_proofs = cursor
     cursor = proofs(cursor)
+    if cursor - before_proofs != 3:
+        raise ValueError("Expected exactly one complete owned paused retry proof")
     if cursor != len(rows):
         raise ValueError("Unaccounted UART commands in parent")
     commands = [json.loads(line) for line in (folder / "commands.jsonl").read_text().splitlines()]

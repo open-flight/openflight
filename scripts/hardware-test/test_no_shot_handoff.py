@@ -156,7 +156,11 @@ def history(tmp_path, monkeypatch, *, released=True, return_owner=False, write_p
     monkeypatch.setattr(owned, "begin", begin)
     monkeypatch.setattr(owned, "arm", arm)
     commands = []
+    result = None
     for number in (1, 2):
+        if number > 1:
+            # Existing worker checks again for the explicit Retry, after its pause proof.
+            assert session.retry_safety(owned, result)["available"]
         files.publish("preparing_attempt", mode="capture", attempt_number=number)
         commands.append(
             {
@@ -174,7 +178,7 @@ def history(tmp_path, monkeypatch, *, released=True, return_owner=False, write_p
             radar=object(),
         )
         assert session.retry_safety(owned, result)["available"]
-    (folder / "iwr-exchanges.json").write_text(json.dumps(owned.rows))
+    (folder / "iwr-exchanges.json").write_text(json.dumps(owned.rows, indent=2) + "\n")
     (folder / "iwr-notices.json").write_text("[]")
     (folder / "commands.jsonl").write_text("".join(json.dumps(row) + "\n" for row in commands))
     files.publish(
@@ -417,6 +421,13 @@ def test_actual_run_end_closes_stopped_owner_without_new_uart_commands(tmp_path,
 
     monkeypatch.setattr(session, "open_runtime", lease)
 
+    def already_paused(_collector, _files, _result=None):
+        # Resume at the old worker's existing wait, whose one pause proof is in the journal.
+        files.publish("paused", retry_available=True, resources_released=False)
+        return files.wait("retry")
+
+    monkeypatch.setattr(session, "wait_retry", already_paused)
+
     def wait(expected):
         if expected == "next":
             raise session.AttemptStopped("already paused")
@@ -510,3 +521,12 @@ def test_next_explicit_begin_advances_authenticated_generation_only_once(tmp_pat
     assert owned.generation == 3 and owned.next_shot == 1 and owned.normal_slot_dump_sequence == 0
     assert port.writes.count(b"sensorStart\n") == 1
     owned.finish()
+
+
+def test_paused_preflight_requires_its_complete_owned_retry_proof(tmp_path, monkeypatch):
+    folder, _ = history(tmp_path, monkeypatch, released=False)
+    path = folder / "iwr-exchanges.json"
+    rows = json.loads(path.read_text())
+    path.write_text(json.dumps(rows[:-3]))
+    with pytest.raises(ValueError, match="retry proof"):
+        handoff.inspect_no_shot(folder, PACKAGE, host_boot="host", released=False)
