@@ -21,6 +21,7 @@ import { uiExtensions } from './extensions';
 import { ShutdownDialog, type ShutdownState } from './components/ShutdownDialog';
 import { CameraReplayDialog } from './components/CameraReplayDialog';
 import { SetupView } from './components/setup/SetupView';
+import { NormalStartup } from './components/NormalStartup';
 import { needsSetup } from './components/setup/setupWords';
 import {
   CameraPanel,
@@ -311,6 +312,7 @@ function AppContent() {
 
   return (
     <div className={`panel-app ${isLaunchDaddyMode ? 'app--launch-daddy' : ''} ${isExploding ? 'app--exploding' : ''}`}>
+      <NormalStartup setupOpen={currentView === 'setup'} onOpenSetup={() => { setPickerOpen(false); setCurrentView('setup'); }} />
       <LaunchDaddyOverlay />
 
       {/* In the flow above the panels, so it never covers the camera feed. */}
