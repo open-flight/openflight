@@ -67,6 +67,41 @@ def test_start_uses_same_job_owner_and_fixed_script(setup):
     assert client.post("/api/tester/internal-sync/start").status_code == 409
 
 
+@pytest.mark.parametrize(
+    "manifest,mode,resume,expected",
+    [
+        ("NORMAL_SLOT_MANIFEST", "capture", False, True),
+        ("NORMAL_SLOT_MANIFEST", "capture", True, True),
+        ("NORMAL_SLOT_MANIFEST", "preload", False, True),
+        ("NORMAL_SLOT_MANIFEST", "ball_lock_inspection", False, False),
+        ("NORMAL_MANIFEST", "capture", False, False),
+        ("LEGACY_IDLE_MANIFEST", "capture", False, False),
+        (None, "capture", False, False),
+    ],
+)
+def test_launch_selects_slot_clocks_only_for_reviewed_normal_capability(
+    setup, monkeypatch, manifest, mode, resume, expected
+):
+    from openflight.camera import clock_package_identity as identities, internal_sync_routes
+
+    _, controller, jobs, _ = setup
+    real_sha256 = internal_sync_routes.hashlib.sha256
+    manifest_bytes = (controller.package / "MANIFEST.json").read_bytes()
+    digest = getattr(identities, manifest) if manifest else real_sha256(manifest_bytes).hexdigest()
+    monkeypatch.setattr(
+        internal_sync_routes.hashlib,
+        "sha256",
+        lambda data: SimpleNamespace(hexdigest=lambda: digest),
+    )
+    controller.inspection_package = controller.package
+    folder = controller.root / "launch-test"
+    folder.mkdir(parents=True)
+    controller.launch("launch-test", folder, resume=resume, mode=mode)
+    command = jobs.started[0][1][0]
+    assert ("--normal-slot-clocks" in command) is expected
+    assert ("--resume-zero-attempt" in command) is resume
+
+
 def test_configured_iwr_led_policy_reaches_normal_worker(tmp_path):
     package = tmp_path / "package"
     package.mkdir()

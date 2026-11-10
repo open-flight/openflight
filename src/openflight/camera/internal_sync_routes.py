@@ -14,6 +14,7 @@ from pathlib import Path
 from flask import jsonify, request, send_file
 
 from openflight.camera import iwr_capture_plan, sync_resume, trigger_policy
+from openflight.camera.clock_package_identity import PACKAGE_IDENTITIES
 
 SESSION = re.compile(r"[a-f0-9]{32}")
 COMMANDS = {"switches": "switches_set", "reset": "reset_pressed", "next": "next", "paused": "retry"}
@@ -298,6 +299,12 @@ class InternalSyncController:
             "--iwr-capture-plan",
             self.capture_plan,
         ]
+        if mode != "ball_lock_inspection":
+            identity = PACKAGE_IDENTITIES.get(
+                hashlib.sha256((package / "MANIFEST.json").read_bytes()).hexdigest()
+            )
+            if identity is not None and identity.normal_slot_clocks:
+                command.append("--normal-slot-clocks")
         if resume:
             command.append("--resume-zero-attempt")
         if mode == "preload":
