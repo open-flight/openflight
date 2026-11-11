@@ -1207,6 +1207,7 @@ def _temporal_support(result, pairs, impact_idx, camera_s, sensor, attack_frames
                 [float(camera_s[first]), float(camera_s[last])] for first, last in spans
             ],
             cadence=_support_cadence(sensor, spans),
+            contact_bracket_cadence=_support_cadence(sensor, [(impact_idx, impact_idx + 1)]),
         )
         if name == "club_path_deg":
             item.update(
@@ -1223,6 +1224,20 @@ def _temporal_support(result, pairs, impact_idx, camera_s, sensor, attack_frames
                 + (
                     "gap in contributing support (missing frames inferred)"
                     if cadence == "gap_in_support"
+                    else "unknown; no usable sensor cadence evidence"
+                )
+            )
+            tier = "path_confidence_tier" if name == "club_path_deg" else "attack_confidence_tier"
+            if getattr(result, tier) in ("high", "medium"):
+                changes[tier] = "low"
+        bracket_cadence = item["contact_bracket_cadence"]["status"]
+        if bracket_cadence != "no_anomaly_detected":
+            # Both routes select reconstruction windows relative to the last-rest frame.
+            item["reasons"].append(
+                f"{name.removesuffix('_deg')} contact bracket sensor cadence "
+                + (
+                    "gap (missing frames inferred); rest-relative support selection is uncertain"
+                    if bracket_cadence == "gap_in_support"
                     else "unknown; no usable sensor cadence evidence"
                 )
             )

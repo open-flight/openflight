@@ -21,6 +21,67 @@ def test_small_positional_sigma_does_not_qualify_an_interval_chord():
     assert "curvature" in result.temporal_support["attack_angle_deg"]["reasons"][0]
 
 
+def test_actual_caller_contact_bracket_gap_is_separate_from_clean_fit_cadence():
+    from tests.test_camera_club_contact_tangent import _measured, _shot1_club
+
+    case = _shot1_club()
+    baseline = cd.estimate_chained_delivery(case["frames"], case["host"], **case["kwargs"])
+    rest = baseline.impact_frame
+    sensor = case["kwargs"]["sensor_timestamp_ns"].copy()
+    record = _measured(sensor[rest] + 1_000_000 + 149_000, rest=rest)
+    clean = cd.estimate_chained_delivery(
+        case["frames"], case["host"], **case["kwargs"], measured_contact=record
+    )
+    sensor[rest + 1 :] += 8_000_000
+    kwargs = {**case["kwargs"], "sensor_timestamp_ns": sensor}
+    gap = cd.estimate_chained_delivery(
+        case["frames"], case["host"], **kwargs, measured_contact=record
+    )
+    assert gap.contact_t_s == clean.contact_t_s
+    assert gap.contact_source == clean.contact_source == "ball_departure_extrapolation"
+    assert gap.head_positions == clean.head_positions
+    assert gap.attack_angle_deg == clean.attack_angle_deg
+    assert gap.club_path_deg == clean.club_path_deg
+    assert gap.attack_angle_sigma_deg == clean.attack_angle_sigma_deg
+    for name, tier in (
+        ("attack_angle_deg", "attack_confidence_tier"),
+        ("club_path_deg", "path_confidence_tier"),
+    ):
+        item = gap.temporal_support[name]
+        assert item["cadence"]["status"] == "no_anomaly_detected"
+        assert item["contact_bracket_cadence"]["status"] == "gap_in_support"
+        assert item["contact_bracket_cadence"]["gaps"][0]["after_frame"] == rest
+        assert any("contact bracket" in reason for reason in item["reasons"])
+        assert getattr(gap, tier) == "low"
+        assert (
+            clean.temporal_support[name]["contact_bracket_cadence"]["status"]
+            == "no_anomaly_detected"
+        )
+
+    from openflight import shot_models
+    from tests.test_contact_membership_uncertainty import _primary_camera_shot
+
+    for metric, tier, dependent in (
+        ("attack_angle", "attack_confidence_tier", "dynamic_loft"),
+        ("club_path", "path_confidence_tier", "face_angle"),
+    ):
+        shot = _primary_camera_shot(include_reason=False)
+        stage = shot.camera_fusion_processing["club_delivery"]
+        stage[tier] = "low"
+        setattr(shot, f"experimental_fused_{metric}_confidence", "low")
+        reason = next(
+            r for r in gap.temporal_support[f"{metric}_deg"]["reasons"] if "contact bracket" in r
+        )
+        stage["temporal_support"] = {f"{metric}_deg": {"reasons": [reason]}}
+        shot_models._attach_collision_model(shot)
+        exported = shot.to_dict()["metrics"]
+        assert reason in exported[metric]["note"]
+        assert reason in exported[dependent]["note"]
+        stage[f"{metric}_deg"] += 1
+        shot_models._attach_collision_model(shot)
+        assert reason not in (shot.to_dict()["metrics"][metric]["note"] or "")
+
+
 def test_preferred_self_consistency_requires_existing_corroboration_count():
     pair = _pair()
     result = cd.combine_approach_estimates(
@@ -119,10 +180,13 @@ def test_actual_caller_host_stall_does_not_create_sensor_gap_and_host_only_is_un
     assert stalled.attack_angle_deg == initial.attack_angle_deg
     for item in stalled.temporal_support.values():
         assert item["cadence"]["status"] == "no_anomaly_detected"
+        assert item["contact_bracket_cadence"]["status"] == "no_anomaly_detected"
     kwargs = {**case["kwargs"], "sensor_timestamp_ns": None}
     unknown = cd.estimate_chained_delivery(case["frames"], case["host"], **kwargs)
     for item in unknown.temporal_support.values():
         assert item["cadence"]["status"] == "unknown"
+        assert item["contact_bracket_cadence"]["status"] == "unknown"
+        assert any("contact bracket sensor cadence unknown" in reason for reason in item["reasons"])
 
 
 @pytest.mark.parametrize("metric", ["attack_angle", "club_path"])
