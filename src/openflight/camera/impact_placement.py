@@ -1459,7 +1459,8 @@ class ImpactPlacement:  # pylint: disable=too-many-instance-attributes
     ``impact_offset_mm`` heel to toe about the category's face centre (+ toe, either
     hand); ``impact_height_mm`` up the face (+ up). ``status``/``reason`` cover the offset
     (the shot fails with it); ``height_status``/``height_reason`` the height, which can
-    fail alone. Sigmas are 1-sigma budgets of named terms in quadrature.
+    fail alone. Sigmas are conditional 1-sigma budgets of named terms in quadrature;
+    they are unavailable when a required perturbation cannot be placed.
     """
 
     status: str
@@ -1681,18 +1682,23 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
     if not physical:
         return ImpactPlacement("rejected", why, frames=result_frames, **common)
 
-    def refit(**changes: float) -> tuple[float, float]:
+    refused_perturbations: list[dict[str, Any]] = []
+
+    def refit(**changes: float) -> tuple[float, float] | None:
         changed = replace(inputs, **changes)
         try:
             return placer.solve(changed, starts, frames, coarse=False).strike
-        except _Refused:
-            return strike
+        except _Refused as refused:
+            refused_perturbations.append({"inputs": changes, "reason": refused.reason})
+            return None
 
-    def term(name: str, sigma: float, value: float) -> tuple[float, float]:
+    def term(name: str, sigma: float, value: float) -> tuple[float | None, float | None]:
         if sigma <= 0.0:
             return (0.0, 0.0)
         high = refit(**{name: value + sigma})
         low = refit(**{name: value - sigma})
+        if high is None or low is None:
+            return (None, None)
         return (abs(high[0] - low[0]) / 2.0, abs(high[1] - low[1]) / 2.0)
 
     fraction_sigma = il.contact_fraction_sigma(shot)
@@ -1708,7 +1714,9 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
     )
     timing_scale = 1.0 if fraction_sigma == 0 else max((high_f - low_f) / fraction_sigma, 1e-9)
     terms = {
-        "contact_timing_mm": (
+        "contact_timing_mm": (None, None)
+        if timing_high is None or timing_low is None
+        else (
             abs(timing_high[0] - timing_low[0]) / timing_scale,
             abs(timing_high[1] - timing_low[1]) / timing_scale,
         ),
@@ -1742,7 +1750,10 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
         }
     width = term("sole_width", model.sole_width.sigma, inputs.sole_width)
     bounce = term("bounce", model.effective_bounce.sigma, inputs.bounce)
-    terms["sole_geometry_mm"] = (math.hypot(width[0], bounce[0]), math.hypot(width[1], bounce[1]))
+    terms["sole_geometry_mm"] = tuple(
+        None if width[i] is None or bounce[i] is None else math.hypot(width[i], bounce[i])
+        for i in range(2)
+    )
     before, after = fits[frames[0]], fits[frames[1]]
     fit_sigma = [
         math.sqrt(
@@ -1777,7 +1788,15 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
     if contact.warning is not None:
         offset_budget["contact_frame_ambiguity_mm"] = abs(after.toe_mm - before.toe_mm) / 2.0
         height_budget["contact_frame_ambiguity_mm"] = abs(after.up_mm - before.up_mm) / 2.0
-    diagnostics["offset_uncertainty_budget_mm"] = {k: round(v, 3) for k, v in offset_budget.items()}
+    diagnostics["offset_uncertainty_budget_mm"] = {
+        k: None if v is None else round(v, 3) for k, v in offset_budget.items()
+    }
+    diagnostics["uncertainty_budget_status"] = "incomplete" if refused_perturbations else "complete"
+    diagnostics["refused_uncertainty_perturbations"] = refused_perturbations
+    if refused_perturbations:
+        notes.append(
+            "uncertainty budget incomplete: perturbed club placement refused; sigma unavailable"
+        )
     diagnostics["face_rotation_rate_deg_s"] = {
         "value": il.FACE_CLOSURE_RATE_DEG_S,
         "source": il.FACE_CLOSURE_RATE_SOURCE,
@@ -1788,7 +1807,9 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
         "topline thickness and the back of the head (thin face plate plus sole strip)",
         "the head's arc within the bracket for the height axis",
     ]
-    offset_sigma = math.sqrt(sum(v * v for v in offset_budget.values()))
+    offset_sigma = (
+        None if refused_perturbations else math.sqrt(sum(v * v for v in offset_budget.values()))
+    )
     height: dict[str, Any] = {"height_status": "rejected"}
     if height_problems:
         height["height_reason"] = height_problems[0]
@@ -1798,13 +1819,15 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
             height["height_reason"] = why
         else:
             diagnostics["height_uncertainty_budget_mm"] = {
-                k: round(v, 3) for k, v in height_budget.items()
+                k: None if v is None else round(v, 3) for k, v in height_budget.items()
             }
             height.update(
                 height_status="ok",
                 height_reason="ok",
                 impact_height_mm=reading[1],
-                impact_height_sigma_mm=math.sqrt(sum(v * v for v in height_budget.values())),
+                impact_height_sigma_mm=None
+                if refused_perturbations
+                else math.sqrt(sum(v * v for v in height_budget.values())),
             )
     return ImpactPlacement(
         "ok",
@@ -2059,13 +2082,23 @@ def caption(placement: ImpactPlacement) -> str:
     if placement.status != "ok":
         return f"REJECTED: {placement.reason}"
     height = (
-        f"height {placement.impact_height_mm:+.1f} +/- {placement.impact_height_sigma_mm:.1f} mm"
+        f"height {placement.impact_height_mm:+.1f} "
+        + (
+            f"+/- {placement.impact_height_sigma_mm:.1f} mm"
+            if placement.impact_height_sigma_mm is not None
+            else "mm (uncertainty unavailable)"
+        )
         if placement.height_status == "ok"
         else f"height rejected: {placement.height_reason}"
     )
     return (
-        f"EXPERIMENTAL placement: offset {placement.impact_offset_mm:+.1f} +/- "
-        f"{placement.impact_offset_sigma_mm:.1f} mm (+ toe, {placement.handedness}-handed), "
+        f"EXPERIMENTAL placement: offset {placement.impact_offset_mm:+.1f} "
+        + (
+            f"+/- {placement.impact_offset_sigma_mm:.1f} mm"
+            if placement.impact_offset_sigma_mm is not None
+            else "mm (uncertainty unavailable)"
+        )
+        + f" (+ toe, {placement.handedness}-handed), "
         f"{height}"
     )
 

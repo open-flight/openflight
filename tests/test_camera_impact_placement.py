@@ -412,6 +412,84 @@ def test_the_strike_is_recovered_within_its_stated_sigma(strike_u, strike_v, fac
     )
 
 
+@pytest.mark.parametrize("failed_sides", [("high",), ("high", "low")])
+def test_refused_uncertainty_refits_preserve_nominal_without_reporting_a_sigma(
+    monkeypatch, failed_sides
+):
+    frames, ball = render(strike_u=6.0, strike_v=-10.0)
+    shot = prepare(frames, ball)
+    baseline = place(shot)
+    solve = ip._Placer.solve
+
+    def refuse_face_perturbation(self, inputs, starts, bracket, *, coarse):
+        side = "high" if inputs.face > 0.0 else "low"
+        if not coarse and inputs.face != 0.0 and side in failed_sides:
+            raise ip._Refused("synthetic_perturbed_head_outside_image")
+        return solve(self, inputs, starts, bracket, coarse=coarse)
+
+    monkeypatch.setattr(ip._Placer, "solve", refuse_face_perturbation)
+    result = place(shot)
+    assert result.status == "ok", result.reason
+    assert result.impact_offset_mm == baseline.impact_offset_mm
+    assert result.impact_height_mm == baseline.impact_height_mm
+    assert result.frames.keys() == baseline.frames.keys()
+    assert result.impact_offset_sigma_mm is None
+    assert result.impact_height_sigma_mm is None
+    assert result.diagnostics["offset_uncertainty_budget_mm"]["face_angle_mm"] is None
+    assert result.diagnostics["height_uncertainty_budget_mm"]["face_angle_mm"] is None
+    assert result.diagnostics["uncertainty_budget_status"] == "incomplete"
+    refused = result.diagnostics["refused_uncertainty_perturbations"]
+    assert len(refused) == len(failed_sides)
+    assert {r["inputs"]["face"] for r in refused} == {
+        1.0 if side == "high" else -1.0 for side in failed_sides
+    }
+    assert {r["reason"] for r in refused} == {"synthetic_perturbed_head_outside_image"}
+    assert "uncertainty unavailable" in ip.caption(result)
+
+    from types import SimpleNamespace
+
+    from openflight.camera import impact_live
+
+    reading = impact_live._reading(result, SimpleNamespace(face=None))
+    assert reading["status"] == "ok"
+    assert reading["impact_offset_mm"] == round(baseline.impact_offset_mm, 2)
+    assert reading["impact_offset_sigma_mm"] is None
+    assert reading["impact_height_sigma_mm"] is None
+    assert reading["notes"] == list(result.notes)
+    assert "uncertainty budget incomplete" in reading["notes"][0]
+    candidate = impact_live._candidate({**reading, "input_label": "estimated"}, "placement")
+    assert candidate.value == reading["impact_offset_mm"]
+    assert candidate.uncertainty is None
+
+
+@pytest.mark.parametrize(
+    "input_name, budget_term",
+    [("fraction", "contact_timing_mm"), ("sole_width", "sole_geometry_mm")],
+)
+def test_refused_timing_and_combined_geometry_terms_are_unknown(
+    monkeypatch, input_name, budget_term
+):
+    frames, ball = render(strike_u=6.0, strike_v=-10.0)
+    shot = prepare(frames, ball)
+    solve = ip._Placer.solve
+    nominal = {}
+
+    def refuse_perturbation(self, inputs, starts, bracket, *, coarse):
+        if coarse:
+            nominal[input_name] = getattr(inputs, input_name)
+        elif getattr(inputs, input_name) != nominal[input_name]:
+            raise ip._Refused("synthetic_perturbation_refused")
+        return solve(self, inputs, starts, bracket, coarse=coarse)
+
+    monkeypatch.setattr(ip._Placer, "solve", refuse_perturbation)
+    result = place(shot)
+    assert result.status == result.height_status == "ok"
+    assert result.impact_offset_sigma_mm is result.impact_height_sigma_mm is None
+    assert result.diagnostics["offset_uncertainty_budget_mm"][budget_term] is None
+    assert result.diagnostics["height_uncertainty_budget_mm"][budget_term] is None
+    assert len(result.diagnostics["refused_uncertainty_perturbations"]) == 2
+
+
 def test_a_measured_contact_instant_is_placed_with_its_own_sigma():
     """C13b: the ball's departure fit gives the instant inside the bracket; its sigma, not
     the uniform midpoint's, enters the contact-timing budget."""

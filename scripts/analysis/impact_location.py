@@ -72,20 +72,25 @@ def read_truth(path: Path) -> dict[str, dict[str, float]]:
     return truth
 
 
-def agreement(predicted: list[float], sigmas: list[float], truths: list[float]) -> dict[str, Any]:
-    """Bias, RMSE, SD after bias, n and the share of truths inside 1 and 2 sigma."""
+def agreement(
+    predicted: list[float], sigmas: list[float | None], truths: list[float]
+) -> dict[str, Any]:
+    """Nominal agreement; uncertainty_n counts only known sigmas for coverage."""
     count = len(predicted)
     if count == 0:
         return {"n": 0}
     error = np.asarray(predicted) - np.asarray(truths)
-    z = np.abs(error) / np.maximum(np.asarray(sigmas), 1e-9)
+    known = np.asarray([s is not None and math.isfinite(s) and s >= 0.0 for s in sigmas])
+    known_sigmas = np.asarray([s for s, use in zip(sigmas, known) if use])
+    z = np.abs(error[known]) / np.maximum(known_sigmas, 1e-9)
     return {
         "n": count,
         "bias_mm": float(np.mean(error)),
         "rmse_mm": float(np.sqrt(np.mean(error**2))),
         "sd_after_bias_mm": float(np.std(error, ddof=1)) if count > 1 else math.nan,
-        "within_1_sigma": float(np.mean(z <= 1.0)),
-        "within_2_sigma": float(np.mean(z <= 2.0)),
+        "uncertainty_n": int(np.sum(known)),
+        "within_1_sigma": float(np.mean(z <= 1.0)) if z.size else None,
+        "within_2_sigma": float(np.mean(z <= 2.0)) if z.size else None,
     }
 
 
@@ -174,10 +179,15 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     for axis, stats in (report.get("agreement") or {}).items():
         if isinstance(stats, dict) and stats.get("n"):
+            coverage = (
+                f"{stats['within_1_sigma']:.0%}/{stats['within_2_sigma']:.0%}"
+                if stats["uncertainty_n"]
+                else "unavailable"
+            )
             print(
                 f"  {axis}: n={stats['n']} bias {stats['bias_mm']:+.1f} mm "
                 f"RMSE {stats['rmse_mm']:.1f} mm, within 1/2 sigma "
-                f"{stats['within_1_sigma']:.0%}/{stats['within_2_sigma']:.0%}"
+                f"{coverage} (uncertainty n={stats['uncertainty_n']})"
             )
     print(f"wrote {written[0]} and {written[1].name}")
     print(json.dumps({"label": il.EXPERIMENTAL_LABEL}))
