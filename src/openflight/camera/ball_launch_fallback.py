@@ -23,7 +23,8 @@ with the OPS's: it is never the ball speed.
 Angles are in the unit's frame (lateral + target-right, forward, up), corrected for
 the camera's pitch (calibrated, else inferred from the resting ball on the floor)
 and roll, then turned onto the target line by the setup's aim yaw, the same one
-offset every horizontal angle takes (``horizontal_frame``).
+offset every nominal horizontal angle takes (``horizontal_frame``). A full calibrated
+placement already returns target-frame rays, so its fitted angle needs no further aim.
 
 Every value is labelled ``experimental`` until validated against TrackMan. Its
 1-sigma uncertainty is the fit's own (centroid noise) plus each named systematic,
@@ -44,6 +45,7 @@ import numpy as np
 from ..horizontal_frame import (
     MAX_PLAUSIBLE_LAUNCH_DEG,
     frame_for,
+    to_boresight_deg,
     to_reported_deg,
 )
 from ..source_labels import LABEL_EXPERIMENTAL
@@ -1103,7 +1105,20 @@ def estimate_camera_ball_launch(
         horizontal_terms["aim"] = float(geometry.horizontal_offset_sd_deg)
     vertical_sd = math.sqrt(sum(term * term for term in vertical_terms.values()))
     horizontal_sd = math.sqrt(sum(term * term for term in horizontal_terms.values()))
-    reported = float(to_reported_deg(base.horizontal_deg, geometry.horizontal_offset_deg))
+    already_target = isinstance(camera, CalibratedFallbackCamera)
+    reported = float(
+        to_reported_deg(
+            base.horizontal_deg, 0.0 if already_target else geometry.horizontal_offset_deg
+        )
+    )
+    boresight = base.horizontal_deg
+    if already_target:
+        boresight = (
+            float(to_boresight_deg(reported, geometry.horizontal_offset_deg))
+            if geometry.horizontal_offset_deg is not None
+            and math.isfinite(geometry.horizontal_offset_deg)
+            else None
+        )
     facts.update(
         speed_mph=base.speed_ms * MPH_PER_MS if ops_radial_mph is not None else None,
         camera_speed_mph=camera_only.speed_ms * MPH_PER_MS if camera_only else None,
@@ -1172,8 +1187,8 @@ def estimate_camera_ball_launch(
         contact=contact,
         vertical_deg=base.vertical_deg,
         horizontal_deg=reported,
-        horizontal_boresight_deg=base.horizontal_deg,
-        horizontal_frame=frame_for(geometry.horizontal_offset_deg),
+        horizontal_boresight_deg=boresight,
+        horizontal_frame=frame_for(0.0 if already_target else geometry.horizontal_offset_deg),
         **facts,
     )
 

@@ -426,8 +426,12 @@ def _velocity_angles(velocity: np.ndarray) -> tuple[float, float]:
     )
 
 
-def _in_output_frame(delivery: ChainedDelivery, offset_deg: float) -> ChainedDelivery:
-    """Turn every published path by the horizontal offset; gates stay in the measurement frame."""
+def _in_output_frame(
+    delivery: ChainedDelivery, offset_deg: float, *, already_target: bool = False
+) -> ChainedDelivery:
+    """Publish boresight paths with aim, or retain an already-target reconstruction."""
+    if already_target:
+        offset_deg = 0.0
     if offset_deg is None:
         return delivery
 
@@ -1648,9 +1652,12 @@ def _estimate_chained_delivery(
                 }
             ),
             geometry.horizontal_offset_deg,
+            already_target=geometry.calibrated_model is not None,
         )
     return _in_output_frame(
-        ChainedDelivery(**{**vars(result), **common}), geometry.horizontal_offset_deg
+        ChainedDelivery(**{**vars(result), **common}),
+        geometry.horizontal_offset_deg,
+        already_target=geometry.calibrated_model is not None,
     )
 
 
