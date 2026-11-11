@@ -34,6 +34,7 @@ from .source_labels import (
     is_calculated_source,
     is_measured_source,
     is_model_geometry_source,
+    iwr_club_anchor_note,
     iwr_model_age_note,
     range_source_label,
     shot_launch_label,
@@ -729,7 +730,36 @@ def with_input_labels(metrics: dict[str, dict[str, Any]], shot) -> dict[str, dic
         entry = metrics.get(metric_id)
         if entry and entry.get("source") in (_PATH_SOURCES["iwr"], _PATH_SOURCES["iwr_candidate"]):
             _add_note(entry, iwr_model_age_note(shot, metric_id))
+    _club_anchor_notes(metrics, shot)
     return metrics
+
+
+def _club_anchor_notes(metrics: dict[str, dict[str, Any]], shot) -> None:
+    bound = set()
+    why = iwr_club_anchor_note(shot)
+    for name in ("club_path", "attack_angle"):
+        entry = metrics.get(name) or {}
+        if entry.get("value") is not None and entry.get("source") in (
+            _PATH_SOURCES["iwr"],
+            _PATH_SOURCES["iwr_candidate"],
+        ):
+            bound.add(name)
+            _add_note(entry, why)
+    changed = True
+    while changed:
+        changed = False
+        for name, inputs in UPSTREAM.items():
+            entry = metrics.get(name) or {}
+            if name in bound or entry.get("value") is None:
+                continue
+            if entry.get("status") not in (*_LOWERABLE, EXPERIMENTAL):
+                continue
+            if name == "spin_rate" and not _model_spin(shot):
+                continue
+            if any(upstream in bound for upstream in _upstream_of(name, inputs, shot)):
+                bound.add(name)
+                _add_note(entry, why)
+                changed = True
 
 
 _CLUB_INPUTS = ("club_path", "attack_angle")

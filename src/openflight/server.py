@@ -5460,6 +5460,9 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
         # but never populate the canonical club fields or silently label them
         # as production radar measurements.
         if club_path is not None:
+            shot.scene_heights["iwr_fit"]["club_anchor_alignment"] = getattr(
+                club_path, "club_anchor_alignment", None
+            )
             shot.iwr6843_club_range_evidence = getattr(club_path, "range_evidence", None)
             accepted_path = club_path.path_deg if club_path.accepted else None
             candidate_path = (

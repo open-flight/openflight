@@ -395,6 +395,11 @@ def process_raw_capture(  # pylint: disable=too-many-arguments,too-many-locals
         tdm_sign=policy_sign if fallback else ball_sign,
         window_policy=club_window_policy,
     )
+    club_path.club_anchor_alignment = (
+        {"status": "applied", "shift_s": club_impact_correction_s}
+        if impact_t_s is not None
+        else {"status": "not_applied", "reason": "model impact anchor unavailable"}
+    )
     if fallback:
         club_path.status = f"{club_path.status}_tdm_sign_fallback"
     return measurement, club_path

@@ -151,6 +151,30 @@ def iwr_model_age_note(shot: Any, metric_id: str) -> Optional[str]:
     return None
 
 
+def iwr_club_anchor_note(shot: Any) -> str:
+    """The selected IWR club result's processor setting, never a sensor latency."""
+    scene = _field(shot, "scene_heights")
+    fit = scene.get("iwr_fit") if isinstance(scene, Mapping) else None
+    alignment = fit.get("club_anchor_alignment") if isinstance(fit, Mapping) else None
+    if isinstance(alignment, Mapping):
+        shift = alignment.get("shift_s")
+        if (
+            alignment.get("status") == "applied"
+            and isinstance(shift, (int, float))
+            and not isinstance(shift, bool)
+            and math.isfinite(shift)
+        ):
+            return (
+                f"IWR club processor model-anchor shift {shift * 1000:g} ms "
+                "(model alignment setting, not measured sensor or transport latency)"
+            )
+        if alignment.get("status") == "not_applied":
+            return (
+                "IWR club processor model-anchor shift not applied: model impact anchor unavailable"
+            )
+    return "IWR club processor model-anchor shift unknown: applied setting not retained"
+
+
 def record_label(label: Optional[str]) -> Optional[str]:
     """The metric-record label for a chain label: iwr_partial reads "estimated"."""
     return IWR_PARTIAL_RECORD_LABEL if label == LABEL_IWR_PARTIAL else label

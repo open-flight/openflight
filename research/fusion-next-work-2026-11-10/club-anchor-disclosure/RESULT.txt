@@ -1,0 +1,45 @@
+Club model-anchor disclosure, 10 November 2026 (Pacific)
+
+Base: canonical c1b1f742. Isolated branch fix/club-anchor-disclosure.
+Disclosure only: no correction, numeric algorithm, source/status policy, threshold,
+firmware, timing qualification or kiosk changes.
+
+process_raw_capture records its actual club_impact_correction_s on the club result
+only when a model impact anchor was supplied; a missing anchor records not_applied.
+ClubPathResult.to_dict retains the additive club_anchor_alignment metadata.
+The server copies that result metadata into the existing per-shot iwr_fit record.
+Publication names the processor model-anchor setting on selected IWR club path or
+attack, then on model outputs that depend on those selected values. Explicit zero
+and nondefault shifts remain explicit. Missing legacy metadata stays unknown.
+Camera/canonical routes do not inherit a retained IWR setting just because their
+numbers match. Observed OPS spin does not inherit a club model dependency.
+
+This is model alignment, not a measured acquisition or transport delay. Reprocessing
+historical raw data with a current processor produces current processing metadata;
+it does not establish the original acquisition's setting. No latency calibration,
+physical contact epoch, OPS sample phase or improved accuracy is claimed.
+
+Red before source changes: new actual-runtime/server/publication regression failed
+on the -0.002 case with KeyError: club_anchor_alignment (1 failed in 1.70s).
+The completed fixture explicitly supplies the horizontal phase reference and target
+frame required for the real publication chain to select an IWR club path.
+
+Validation (Windows; existing integration .venv, uv offline/no-sync, own explicit
+src/root/scripts/hardware-test PYTHONPATH; no installation):
+  uv run --offline --no-sync python -m pytest
+    tests/test_club_anchor_disclosure.py tests/test_per_shot_iwr.py
+    tests/test_iwr_model_age.py tests/test_source_labels.py tests/test_shot_metrics.py
+    tests/test_server_shot_models.py tests/test_iwr6843_live_replay.py
+    tests/test_metric_coverage.py -q
+  543 passed, one existing K-LD7 deprecation warning, 23.85s.
+  Ruff check and format --check: all six changed Python files pass.
+
+New nine cases cover -2 ms / explicit zero / +1.25 ms, runtime default versus saved
+snapshot, 37-record non-note field equality, missing legacy metadata, missing model
+anchor, selected camera/canonical/IWR candidate routes, and camera-only publication.
+Algorithms/raw capture acquisition are stubbed in the route regression; real
+processing and publication wiring run. These are software tests, not hardware proof.
+No broad capture replay matrix, Pi/SSH/device/load/deploy/install/push activity.
+
+Separate follow-up, not implemented: weak IWR launch-track label caps. Remaining
+physical timing/contact/OPS sample-phase/runtime/recall/accuracy gates stay open.

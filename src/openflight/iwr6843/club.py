@@ -196,6 +196,7 @@ class ClubPathResult:
     # The ball's angles take a verified unit's roll; the club path does not yet (about
     # 0.2 deg at a 3 deg roll and a -4 deg attack).
     roll: str = "roll not applied"
+    club_anchor_alignment: dict | None = None
     # Kept in memory only. Session JSON already records the scalar track
     # diagnostics above; serializing the fitted object would couple replay
     # files to Python implementation details.
