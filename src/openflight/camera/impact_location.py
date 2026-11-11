@@ -1262,6 +1262,23 @@ def prepare_shot(  # pylint: disable=too-many-branches,too-many-locals
                 f"the measured instant's bracket f{bracket} is not this contact's "
                 f"f{contact.last_rest_frame}: midpoint kept"
             )
+            if (
+                isinstance(bracket, int)
+                and not isinstance(bracket, bool)
+                and 0 <= bracket < len(frames) - 1
+                and isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                and 0.0 <= value <= 1.0
+                and contact_instant.get("time_basis") == "exposure_centres"
+                and contact_instant.get("clock", "sensor_timestamp_ns") == "sensor_timestamp_ns"
+            ):
+                fraction_note = fraction_note.replace("midpoint kept", "contact refused")
+                contact = replace(
+                    contact,
+                    status="rejected",
+                    reason="ball_departure_bracket_disagrees_with_contact",
+                )
         elif not isinstance(value, (int, float)) or not 0.0 <= float(value) <= 1.0:
             fraction_note = "the measured instant has no fraction inside its bracket"
         else:

@@ -1585,6 +1585,7 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
         "club_speed_source": shot.club_speed_source,
         "contact_fraction": shot.contact_fraction,
         "contact_fraction_source": shot.contact_fraction_source,
+        "contact_fraction_note": shot.contact_fraction_note,
         "contact_time_basis": shot.contact_time_basis,
         "frame_clock_source": shot.frame_clock_source,
         "frame_clock_error": shot.frame_clock_error,

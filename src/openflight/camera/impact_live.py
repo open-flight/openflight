@@ -87,6 +87,7 @@ PLAIN_REASONS: tuple[tuple[str, str], ...] = (
     (r"^resting_ball_contrast_", "the ball does not stand out from what is behind it"),
     (r"^ball_never_moved", "the camera never saw the ball leave"),
     (r"^ball_departure_witnesses_disagree", "the moment the ball left is unclear"),
+    (r"^ball_departure_bracket_disagrees_with_contact", "the contact estimates disagree"),
     (r"^ball_moved_before", "the ball moved before the clip's reference frames ended"),
     (r"^clip_has_\d+_frames", "the clip is too short"),
     (r"^no_background_frames", "the swing starts too early in the clip"),
@@ -200,6 +201,7 @@ class LiveAnalyser:
             "angle_input_decisions": clip.extra.get("angle_input_decisions", {}),
             "range_input_decision": clip.extra.get("range_input_decision", {}),
             "optics_input_decision": clip.extra.get("optics_input_decision", {}),
+            "contact_input_decision": clip.extra.get("contact_input_decision", {}),
         }
         if self.club_part_diagnostics:
             from .club_diagnostics import analyse_clip  # noqa: PLC0415

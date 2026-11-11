@@ -649,7 +649,11 @@ def _find_ball(clip: Clip, frames, camera, rig, range_m, ladder) -> il.RestingBa
 
 def shot_contact_instant(shot: Mapping[str, Any], fps: float | None) -> dict | None:
     """The shot's ball-defined contact instant (the camera fallback's departure fit, C13a) as
-    a bracket, a fraction inside it and that fraction's sigma in frames; None without one."""
+    a bracket, a fraction inside it and that fraction's sigma in frames; None without one.
+
+    Extraction (``instant_eligible`` in diagnostics) checks status and time basis only.
+    A returned record is input to preparation, not clock or contact-bracket admission.
+    """
     launch = shot.get("camera_fallback_launch") if isinstance(shot, Mapping) else None
     record = (launch or {}).get("contact") if isinstance(launch, Mapping) else None
     if not isinstance(record, Mapping) or record.get("status") != "measured":
@@ -660,6 +664,7 @@ def shot_contact_instant(shot: Mapping[str, Any], fps: float | None) -> dict | N
     sigma_ms = record.get("sigma_ms")
     frame_ms = 1000.0 / fps if fps else None
     return {
+        "clock": record.get("clock", "sensor_timestamp_ns"),
         "last_rest_frame": record.get("last_rest_frame"),
         "fraction": record.get("fraction"),
         "time_basis": "exposure_centres",
@@ -810,6 +815,7 @@ def prepare_clip(  # pylint: disable=too-many-locals
         capture_sensor_interval_ns=clip.extra.get("capture_sensor_interval_ns"),
         decisions=clip.extra.setdefault("angle_input_decisions", {}),
     )
+    instant = shot_contact_instant(shot, clip.fps)
     clip.prepared = il.prepare_shot(
         frames,
         clip.ball,
@@ -822,13 +828,40 @@ def prepare_clip(  # pylint: disable=too-many-locals
         ball_range_sigma_mm=clip.range_sigma_mm,
         ball_range_source=clip.range_source,
         contact_fraction=options.contact_fraction,
-        contact_instant=shot_contact_instant(shot, clip.fps),
+        contact_instant=instant,
         exposure_us=clip.exposure_us,
         frame_timestamps_ns=clip.extra.get("capture_frame_timestamps_ns"),
         frame_exposure_us=clip.extra.get("capture_frame_exposure_us"),
         name=clip.shot_id,
         club=clip.club,
     )
+    launch = shot.get("camera_fallback_launch")
+    launch = launch if isinstance(launch, Mapping) else {}
+    declared = launch.get("contact")
+    declared = declared if isinstance(declared, Mapping) else {}
+    instant_reason = None
+    if instant is None:
+        if not launch:
+            instant_reason = "no_camera_fallback_launch"
+        elif not declared:
+            instant_reason = "no_departure_contact_record"
+        elif declared.get("status") != "measured":
+            instant_reason = "departure_contact_not_measured"
+        else:
+            instant_reason = "departure_contact_time_basis_not_supported"
+    clip.extra["contact_input_decision"] = {
+        "producer_status": launch.get("status"),
+        "producer_reason": launch.get("reason"),
+        "declared_contact_status": declared.get("status"),
+        "declared_contact_reason": declared.get("reason"),
+        "declared_clock": declared.get("clock"),
+        "declared_time_basis": declared.get("time_basis"),
+        "instant_eligible": instant is not None,
+        "instant_eligibility_reason": instant_reason,
+        "fraction_source": clip.prepared.contact_fraction_source,
+        "note": clip.prepared.contact_fraction_note,
+        "contact": clip.prepared.contact.as_dict(),
+    }
     from openflight.camera.dynamic_lie import estimate_dynamic_lie, unavailable  # noqa: PLC0415
 
     if rectified is not None and model is None:
