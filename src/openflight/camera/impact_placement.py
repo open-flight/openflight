@@ -64,6 +64,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -629,10 +630,12 @@ class SceneHeights:
 
 @dataclass(frozen=True)
 class CameraTilt:
-    """The camera's pitch (+ up) and roll about its axis, labelled; level unless measured."""
+    """Labelled pitch/roll, optionally residuals about a verified full camera pose."""
 
     pitch: il.Labelled
     roll: il.Labelled
+    level_to_camera: tuple[tuple[float, ...], ...] | None = None
+    provenance: Mapping[str, Any] | None = None
 
     @classmethod
     def level(cls) -> "CameraTilt":
@@ -644,7 +647,17 @@ class CameraTilt:
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-ready fields."""
-        return {"pitch": self.pitch.as_dict(), "roll": self.roll.as_dict()}
+        result = {"pitch": self.pitch.as_dict(), "roll": self.roll.as_dict()}
+        if self.level_to_camera is not None:
+            result.update(
+                level_to_camera=(
+                    self.level_to_camera.tolist()
+                    if isinstance(self.level_to_camera, np.ndarray)
+                    else deepcopy(self.level_to_camera)
+                ),
+                provenance=deepcopy(dict(self.provenance or {})),
+            )
+        return result
 
 
 def _level_to_camera(pitch_deg: float, roll_deg: float) -> np.ndarray:
@@ -740,9 +753,23 @@ class _Refused(Exception):
 class _Placer:  # pylint: disable=too-many-instance-attributes
     """The fit for one prepared shot: frames, geometry, per-frame ICP and interpolation."""
 
-    def __init__(self, shot: il.PreparedShot, model: ClubModel) -> None:
+    def __init__(self, shot: il.PreparedShot, model: ClubModel, *, level_to_camera=None) -> None:
         self.shot = shot
         self.model = model
+        self.level_to_camera = None
+        if level_to_camera is not None:
+            from .calibrated_projection import _proper_rotation  # noqa: PLC0415
+
+            try:
+                if any(
+                    isinstance(v, (bool, np.bool_))
+                    for v in np.asarray(level_to_camera, dtype=object).flat
+                ):
+                    raise ValueError("camera pose matrix must not contain booleans")
+                rotation = _proper_rotation(level_to_camera)
+            except (TypeError, ValueError) as exc:
+                raise _Refused("invalid_camera_pose_rotation") from exc
+            self.level_to_camera = tuple(tuple(float(v) for v in row) for row in rotation)
         camera = shot.camera
         self.focal = float(camera.focal_px)
         self.centre = np.asarray(camera.principal_point_px, dtype=float)
@@ -850,8 +877,11 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
     # -- geometry --
 
     def rotation(self, inputs: _Inputs) -> np.ndarray:
-        """Level frame to camera frame for these inputs' pitch and roll."""
-        return _level_to_camera(inputs.pitch, inputs.roll)
+        """Level frame to analysis pixels' optical frame, with optical pitch/roll residuals."""
+        residual = _level_to_camera(inputs.pitch, inputs.roll)
+        if self.level_to_camera is None:
+            return residual
+        return residual @ np.asarray(self.level_to_camera)
 
     def ball_level(self, inputs: _Inputs) -> np.ndarray:
         """The ball centre in the level frame from its pixel and depth."""
@@ -1596,7 +1626,7 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
         return ImpactPlacement("rejected", f"bracket_spans_{span_s * 1000:.1f}_ms", **common)
     diagnostics["bracket_frames"] = list(frames)
     try:
-        placer = _Placer(shot, model)
+        placer = _Placer(shot, model, level_to_camera=tilt.level_to_camera)
     except _Refused as refused:
         return ImpactPlacement("rejected", refused.reason, **common)
     placer.shaft_enabled = shaft_constraint
@@ -2106,6 +2136,74 @@ def caption(placement: ImpactPlacement) -> str:
 # --- the session route ---------------------------------------------------------------
 
 
+def _clip_camera_tilt(clip: session.Clip, shot: Mapping, start: Mapping) -> CameraTilt | None:
+    """Revalidate the prepared capture's pose and adapt boresight angles to optical pixels."""
+    from .calibrated_projection import _proper_rotation  # noqa: PLC0415
+    from .impact_optics import recorded_model  # noqa: PLC0415
+
+    decision = clip.extra.get("optics_input_decision") or {}
+    model = recorded_model(shot, start.get("session_uuid"), clip.extra.get("capture_npz_sha256"))
+    if model is None:
+        if decision.get("placement_applied") or (
+            clip.prepared.camera.source == "calibrated_rectified_candidate"
+            and decision.get("research_override") is not True
+        ):
+            raise ValueError("prepared calibrated placement lost its bound model")
+        return None
+    if (
+        shot.get("shot_number") != clip.shot_number
+        or decision.get("applied") is not True
+        or decision.get("coordinate_frame") != "rectified_optical_rdf"
+        or decision.get("placement_model_sha256") != model.snapshot["sha256"]
+        or clip.prepared.camera.source != "calibrated_rectified_candidate"
+        or clip.mirrored
+        or clip.prepared.flipped != (clip.handedness == "left")
+    ):
+        raise ValueError("prepared capture frame or calibrated model does not match placement")
+    config = start.get("config")
+    target = config.get("target_line") if isinstance(config, Mapping) else None
+    target = target if isinstance(target, Mapping) else {}
+    aim = target.get("horizontal_offset_deg")
+    if isinstance(aim, bool) or not isinstance(aim, (int, float)) or not math.isfinite(aim):
+        raise ValueError("calibrated placement requires an explicit finite target-line offset")
+    context = shot["camera_fusion_context"]
+    captured_aim = context["geometry"]["parameters"].get("ball_horizontal_output_offset_deg")
+    if captured_aim != aim:
+        raise ValueError("capture target-line offset does not match placement")
+    source = target.get("source") or "session_declared_unqualified"
+    if decision.get("placement_aim") != {"value_deg": aim, "source": source}:
+        raise ValueError("prepared target-line offset does not match placement")
+    angle = math.radians(aim)
+    c, s = math.cos(angle), math.sin(angle)
+    boresight_to_target = np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
+    rdf_to_lfu = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])
+    rotation = model.optical_to_world_lfu.T @ boresight_to_target @ rdf_to_lfu
+    if clip.prepared.flipped:
+        reflection = np.diag([-1.0, 1.0, 1.0])
+        rotation = reflection @ rotation @ reflection
+    rotation = _proper_rotation(rotation)
+    residual = "assumed residual optical-axis pose uncertainty around recorded placement"
+    return CameraTilt(
+        il.Labelled(0.0, CAMERA_TILT_SIGMA_DEG, residual),
+        il.Labelled(0.0, CAMERA_TILT_SIGMA_DEG, residual),
+        tuple(tuple(float(v) for v in row) for row in rotation),
+        {
+            "source": "recorded_calibrated_placement",
+            "applied_to": "impact_placement",
+            "model_sha256": model.snapshot["sha256"],
+            "capture_context_sha256": context["sha256"],
+            "target_line_offset_deg": aim,
+            "target_line_source": source,
+            "analysis_flipped": clip.prepared.flipped,
+            "physical_qualified": False,
+            "uncertainty": (
+                "assumed optical pitch/roll residuals left-multiply full pose; "
+                "yaw and systematic calibration uncertainty are not bounded"
+            ),
+        },
+    )
+
+
 def place_clip(
     clip: session.Clip,
     shot: Mapping[str, Any],
@@ -2131,10 +2229,19 @@ def place_clip(
         target_line_offset_deg=session.target_line_offset_deg(start),
         lie=shot_lie_input(clip.extra.get("dynamic_lie"), shot, clip.club),
     )
+    try:
+        tilt = _clip_camera_tilt(clip, shot, start)
+    except (ValueError, TypeError, KeyError) as exc:
+        return (
+            ImpactPlacement("rejected", f"calibrated_pose: {exc}"),
+            orientation,
+            scene,
+        )
     placement = place_impact(
         clip.prepared,
         orientation,
         scene=scene,
+        tilt=tilt,
         attack_angle=face.attack_angle,
         centre_from_toe=centre_from_toe or face.face_centre_from_toe,
         centre_height=face.face_centre_height,

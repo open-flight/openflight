@@ -255,7 +255,10 @@ class LiveAnalyser:
             readings[PLACEMENT] = _with_inputs(reading, clip, orientation, ip.ANGLES)
             return _candidate(readings[PLACEMENT], "impact_placement")
 
-        run_start = {"config": dict(job.get("start") or {})}
+        run_start = {
+            "session_uuid": job.get("session_uuid"),
+            "config": dict(job.get("start") or {}),
+        }
         resolution = source_chain.resolve(
             RESOLVED_INPUT, [source_chain.Route(PLACEMENT, placement)]
         )

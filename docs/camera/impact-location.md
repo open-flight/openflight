@@ -13,6 +13,27 @@ Code: `src/openflight/camera/impact_location.py` (one shot),
 `src/openflight/camera/impact_live.py`. All four are research code
 (`config/module_buckets.json`: RESEARCH).
 
+## Camera pose in the current placement route
+
+Live and session placement use `impact_placement.py`. Intrinsic rectification removes
+distortion and saved-image orientation; it leaves an optical image, not a world-level
+image. When the shot carries a verified session/capture-bound calibrated snapshot,
+placement now uses its full rotation, including yaw. The session aim must match the
+capture's frozen geometry, and the prepared frame and model must still match. Missing
+or inconsistent bound evidence refuses placement instead of assuming a level camera.
+
+The rotation reconciles the target-frame snapshot with the existing boresight-relative
+face angles and the left-handed analysis flip. Ball rays, head and shaft projection,
+scene checks and uncertainty refits share that rotation. Diagnostics retain the model
+and context fingerprints, declared aim source and analysis flip. The residual optical
+pitch/roll uncertainty remains an **assumed** ±1 degree; yaw and systematic calibration
+uncertainty are not bounded by that budget.
+
+Clips without a bound pose retain the labelled level-camera assumption. This does not
+assign a measured pose to older recordings or correct their strike marks. Placement
+remains `experimental_unqualified`; independent face geometry, contact timing and
+physical strike-reference validation remain required.
+
 ## What it reports
 
 | Field | Meaning |

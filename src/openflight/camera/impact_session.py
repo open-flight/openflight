@@ -726,6 +726,14 @@ def prepare_clip(  # pylint: disable=too-many-locals
                 decision["depth_origin_source"] = "recorded_calibrated_placement"
                 decision["placement_applied"] = True
                 decision["placement_scope"] = "ball_depth_only"
+                decision["placement_model_sha256"] = model.snapshot["sha256"]
+                config = run.start.get("config")
+                target = config.get("target_line") if isinstance(config, Mapping) else None
+                target = target if isinstance(target, Mapping) else {}
+                decision["placement_aim"] = {
+                    "value_deg": target.get("horizontal_offset_deg"),
+                    "source": target.get("source") or "session_declared_unqualified",
+                }
             else:
                 decision["depth_origin_source"] = "session_rig_unqualified"
     except (ValueError, TypeError, KeyError) as exc:

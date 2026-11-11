@@ -138,8 +138,23 @@ def render(  # pylint: disable=too-many-locals,too-many-arguments
     frame_starts_ms=None,
     frame_exposures_ms=None,
     contact_time_ms=None,
+    camera_rotation=None,
+    left_handed=False,
+    path_deg=None,
 ):
     """Frames of one right-handed swing and the resting ball (saved orientation, unmirrored)."""
+
+    def camera_point(point):
+        if camera_rotation is None and not left_handed:
+            return point
+        point = np.asarray(point, dtype=float)
+        if left_handed:
+            point = point * [-1.0, 1.0, 1.0]
+        return point if camera_rotation is None else np.asarray(camera_rotation) @ point
+
+    def project(point):
+        return _project(camera_point(point))
+
     rng = np.random.default_rng(11)
     rows = np.arange(HEIGHT, dtype=float)[:, None]
     texture = cv2.GaussianBlur(rng.normal(0.0, 12.0, (HEIGHT, WIDTH)), (0, 0), 3.0)
@@ -149,7 +164,7 @@ def render(  # pylint: disable=too-many-locals,too-many-arguments
     ball = ball_centre()
     contact_point = ball - il.BALL_RADIUS_MM * normal
     face_centre = contact_point - strike_u * toe - strike_v * up
-    f, a = math.radians(PATH_DEG), math.radians(ATTACK_DEG)
+    f, a = math.radians(PATH_DEG if path_deg is None else path_deg), math.radians(ATTACK_DEG)
     velocity = CLUB_SPEED * np.array(
         [math.sin(f) * math.cos(a), -math.sin(a), math.cos(f) * math.cos(a)]
     )
@@ -190,17 +205,17 @@ def render(  # pylint: disable=too-many-locals,too-many-arguments
                 where = ball + travel * np.array([0.0, -math.sin(launch), math.cos(launch)])
             else:
                 where = ball
-            layers.append(("ball", where[2], where))
+            layers.append(("ball", camera_point(where)[2], where))
             if show_head and abs(elapsed) <= HEAD_SHOWN_MS:
                 moved = (
                     velocity * elapsed * (1.0 if elapsed <= 0 else il.POST_IMPACT_SPEED_FRACTION)
                 )
                 centre = face_centre + moved
-                layers.append(("head", centre[2], centre))
+                layers.append(("head", camera_point(centre)[2], centre))
             for kind, _depth, where in sorted(layers, key=lambda item: -item[1]):
                 if kind == "ball":
-                    x, y = _fine(_project(where))
-                    radius = FOCAL * il.BALL_RADIUS_MM / where[2] * SUPERSAMPLE
+                    x, y = _fine(project(where))
+                    radius = FOCAL * il.BALL_RADIUS_MM / camera_point(where)[2] * SUPERSAMPLE
                     cv2.circle(
                         image,
                         (round(x * 16), round(y * 16)),
@@ -211,14 +226,14 @@ def render(  # pylint: disable=too-many-locals,too-many-arguments
                     )
                     continue
                 points = [where + u * toe + v * up for u, v in OUTLINE]
-                pixels = np.array([_project(p) for p in points])
+                pixels = np.array([project(p) for p in points])
                 sole_quads = [
                     np.array(
                         [
-                            _project(points[i]),
-                            _project(points[(i + 1) % len(points)]),
-                            _project(points[(i + 1) % len(points)] + sole),
-                            _project(points[i] + sole),
+                            project(points[i]),
+                            project(points[(i + 1) % len(points)]),
+                            project(points[(i + 1) % len(points)] + sole),
+                            project(points[i] + sole),
                         ]
                     )
                     for i in SOLE_EDGES
@@ -244,7 +259,7 @@ def render(  # pylint: disable=too-many-locals,too-many-arguments
                 else:
                     base = where + shaft_base[0] * toe + shaft_base[1] * up
                     tip = base + 300.0 * (shaft_dir[0] * toe + shaft_dir[1] * up)
-                p0, p1 = _fine(_project(base)), _fine(_project(tip))
+                p0, p1 = _fine(project(base)), _fine(project(tip))
                 cv2.line(
                     image,
                     (round(p0[0] * 16), round(p0[1] * 16)),
@@ -256,8 +271,8 @@ def render(  # pylint: disable=too-many-locals,too-many-arguments
             stack.append(image.reshape(HEIGHT, SUPERSAMPLE, WIDTH, SUPERSAMPLE).mean(axis=(1, 3)))
         frame = np.mean(stack, axis=0) + rng.normal(0.0, 1.5, background.shape)
         clip[index] = np.clip(frame, 0, 255).astype(np.uint8)
-    bx, by = _project(ball)
-    return clip, il.RestingBall(bx, by, 2.0 * FOCAL * il.BALL_RADIUS_MM / BALL_RANGE_MM)
+    bx, by = project(ball)
+    return clip, il.RestingBall(bx, by, 2.0 * FOCAL * il.BALL_RADIUS_MM / camera_point(ball)[2])
 
 
 @pytest.fixture(autouse=True)
