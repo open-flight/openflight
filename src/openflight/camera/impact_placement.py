@@ -1411,10 +1411,12 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
 
     def _carry_toe(self, inputs, fits, frames, axes, velocity, contact):
         """C22b: a bracket frame whose toe edge was not found takes its heel-toe from the
-        other frame's, carried by the club's motion between them (the start every frame's
-        fit takes), and its sole is refitted there; the carry's sigma is the travel times
-        the club direction's sigma in the face plane. Both frames without a toe edge: the
-        fits stand as they are (the placement refuses by name)."""
+        other frame's, carried by the supplied club direction, then refitted there.
+        Fitted motion may include the missing toe itself and cannot supply this carry.
+        The carry's sigma is supplied travel times the direction's sigma in the face plane.
+        Both frames without a toe edge stand as they are (the placement refuses by name).
+        A toe found on the refit retains the carry only as initialization evidence.
+        """
         missing = [
             f
             for f in frames
@@ -1425,8 +1427,9 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
         lost = missing[0]
         kept = frames[0] if lost == frames[1] else frames[1]
         moved = self._motion_ms(lost, contact) - self._motion_ms(kept, contact)
-        carried = fits[kept].toe_mm - float(velocity @ axes[0]) * moved
-        sigma = float(np.linalg.norm(velocity)) * abs(moved) * self.motion_sigma_rad
+        carry_velocity = self.velocity(inputs)
+        carried = fits[kept].toe_mm - float(carry_velocity @ axes[0]) * moved
+        sigma = float(np.linalg.norm(carry_velocity)) * abs(moved) * self.motion_sigma_rad
         record = self.frame(lost)
         factor = 1.0 if record.time_ms - contact <= 0.0 else il.POST_IMPACT_SPEED_FRACTION
         refit = self.fit_frame(
@@ -1437,14 +1440,21 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
             velocity * factor,
             coarse=False,
         )
-        edges = {
-            **refit.edges,
-            "toe": {
-                **refit.edges["toe"],
-                "carried_from_frame": kept,
-                "carried_sigma_mm": round(sigma, 3),
+        toe_edge = {
+            **refit.edges["toe"],
+            "carry_initialization": {
+                "from_frame": kept,
+                "toe_mm": round(carried, 3),
+                "motion_source": "supplied_club_direction",
+                "velocity_mm_per_ms": [round(float(v), 6) for v in carry_velocity],
+                "direction_sigma_deg": round(math.degrees(self.motion_sigma_rad), 6),
+                "sigma_mm": round(sigma, 3),
+                "sigma_source": "supplied_travel_times_direction_sigma",
             },
         }
+        if refit.edges["toe"].get("accepted", 0) < MIN_EDGE_SAMPLES["toe"]:
+            toe_edge.update(carried_from_frame=kept, carried_sigma_mm=round(sigma, 3))
+        edges = {**refit.edges, "toe": toe_edge}
         return {**fits, lost: replace(refit, edges=edges)}
 
     def in_plane_velocity(self, inputs, fits, frames, axes) -> np.ndarray:
