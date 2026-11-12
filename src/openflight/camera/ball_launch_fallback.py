@@ -782,6 +782,7 @@ def _contact_record(
         "clock": "sensor_timestamp_ns",
         "sensor_ns": sensor_ns,
         "sigma_ms": fit.contact_sd_s * 1e3,
+        "sigma_basis": "statistical_fit_covariance_only",
         "last_rest_frame": rest,
         "first_moved_frame": after,
         "fraction": (fit.contact_s - float(times_s[rest])) / gap if gap > 0 else None,
@@ -930,7 +931,7 @@ def _speed_check(main: _Fit, camera_only: Optional[_Fit], ops_radial_mph, n_poin
 
 
 def _systematics(
-    track, geometry: FallbackGeometry, ops_radial_mph, base: _Fit, start
+    track, geometry: FallbackGeometry, ops_radial_mph, base: _Fit, start, contact_evidence=None
 ) -> dict[str, tuple[float, float]]:
     """Each named systematic's effect on (vertical, horizontal): refit at +-1 sigma."""
     sweeps: dict[str, list[dict]] = {}
@@ -946,10 +947,53 @@ def _systematics(
         sweeps["ball_distance"] = [
             {"distance_shift_m": sign * geometry.ball_distance_sd_m} for sign in (1, -1)
         ]
+    ops_sweeps = (
+        {
+            "ops_speed": [
+                {"ops_radial_mph": ops_radial_mph + s * OPS_RADIAL_SD_MPH} for s in (1, -1)
+            ],
+            "ops_reading_time": [{"ops_reading_s": t} for t in OPS_READING_SPAN_S],
+        }
+        if ops_radial_mph is not None
+        else {}
+    )
+    if contact_evidence is not None:
+        contact_evidence.update(
+            reference="base_fit_before_lit_cap_correction",
+            base_contact_s=base.contact_s,
+            combination="not_combined_shared_track_nuisances",
+            sources={
+                name: [{"variant": change, "status": "not_evaluated"} for change in changes]
+                for name, changes in {**sweeps, **ops_sweeps}.items()
+            },
+        )
+
+    def record_contact(name, index, refit):
+        if contact_evidence is None:
+            return
+        row = contact_evidence["sources"][name][index]
+        if refit is None:
+            row["status"] = "refused"
+        elif not math.isfinite(refit.contact_s):
+            row["status"] = "nonfinite_contact"
+        else:
+            row.update(
+                contact_s=refit.contact_s,
+                contact_delta_ms=(refit.contact_s - base.contact_s) * 1000.0,
+            )
+            bounds = contact_evidence.get("capture_exposure_centres_s")
+            row["status"] = (
+                "support_unknown"
+                if bounds is None
+                else "within_capture"
+                if bounds[0] <= refit.contact_s < bounds[1]
+                else "outside_capture"
+            )
+
     effects: dict[str, tuple[float, float]] = {}
     for name, changes in sweeps.items():
         shifts = []
-        for change in changes:
+        for index, change in enumerate(changes):
             camera, ball, _distance = pose(geometry, **change)
             refit = fit_launch(
                 track,
@@ -959,6 +1003,7 @@ def _systematics(
                 ops_radial_mph=ops_radial_mph,
                 start=start,
             )
+            record_contact(name, index, refit)
             if refit is None:
                 return {name: (math.inf, math.inf)}
             shifts.append(
@@ -967,15 +1012,9 @@ def _systematics(
         effects[name] = (max(abs(s[0]) for s in shifts), max(abs(s[1]) for s in shifts))
     if ops_radial_mph is not None:
         camera, ball, _distance = pose(geometry)
-        for name, variants in (
-            (
-                "ops_speed",
-                [{"ops_radial_mph": ops_radial_mph + s * OPS_RADIAL_SD_MPH} for s in (1, -1)],
-            ),
-            ("ops_reading_time", [{"ops_reading_s": t} for t in OPS_READING_SPAN_S]),
-        ):
+        for name, variants in ops_sweeps.items():
             shifts = []
-            for variant in variants:
+            for index, variant in enumerate(variants):
                 refit = fit_launch(
                     track,
                     camera=camera,
@@ -985,6 +1024,7 @@ def _systematics(
                     ops_reading_s=variant.get("ops_reading_s", OPS_READING_S),
                     start=start,
                 )
+                record_contact(name, index, refit)
                 if refit is None:
                     return {name: (math.inf, math.inf)}
                 shifts.append(
@@ -1092,7 +1132,8 @@ def estimate_camera_ball_launch(
             else base
         )
     speed_check = _speed_check(base, camera_only, ops_radial_mph, len(track))
-    effects = _systematics(track, geometry, ops_radial_mph, base, start)
+    contact_evidence = {"capture_exposure_centres_s": [float(times[0]), float(times[-1])]}
+    effects = _systematics(track, geometry, ops_radial_mph, base, start, contact_evidence)
     vertical_terms = {
         "fit": base.stat_sd[0],
         **{name: effect[0] for name, effect in effects.items()},
@@ -1124,7 +1165,11 @@ def estimate_camera_ball_launch(
         camera_speed_mph=camera_only.speed_ms * MPH_PER_MS if camera_only else None,
         camera_speed_sd_mph=camera_only.stat_sd[2] * MPH_PER_MS if camera_only else None,
         speed_check=speed_check,
-        uncertainty={"vertical_deg": vertical_terms, "horizontal_deg": horizontal_terms},
+        uncertainty={
+            "vertical_deg": vertical_terms,
+            "horizontal_deg": horizontal_terms,
+            "contact_time_systematics": contact_evidence,
+        },
         vertical_sd_deg=vertical_sd,
         horizontal_sd_deg=horizontal_sd,
     )
