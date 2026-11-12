@@ -88,6 +88,9 @@ def vertical_crop_limits(width: int, height: int) -> dict[str, int] | None:
     if (width, height) == (320, 200):
         # Keep five pixels of margin around the driver's centered +/-75 limit.
         return {"min_px": -70, "max_px": 70, "step_px": 10}
+    if (width, height) == (640, 200):
+        # The driver's 2:1 strip sampling permits +/-100 output rows.
+        return {"min_px": -100, "max_px": 100, "step_px": 10}
     return None
 
 

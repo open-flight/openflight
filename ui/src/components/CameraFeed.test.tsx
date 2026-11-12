@@ -43,6 +43,26 @@ const captureSettings: CameraCaptureSettings = {
 };
 
 describe('CameraFeed', () => {
+  it('labels the opt-in 640x200 sensor view without claiming a different mode', () => {
+    const html = renderToString(
+      <CameraFeed
+        captureSettings={{
+          ...captureSettings,
+          width: 640,
+          height: 200,
+          vertical_offset_min_px: -100,
+          vertical_offset_max_px: 100,
+        }}
+        captureSettingsError={null}
+        onUpdateCaptureSettings={vi.fn()}
+      />
+    );
+    expect(html).toContain('640 × 200 sensor window');
+    expect(html).not.toContain('real 320');
+    expect(verticalViewTargets(-60, 10, false).up).toBe(-70);
+    expect(verticalViewTargets(-80, 10, true).up).toBe(-70);
+  });
+
   it('maps view direction through the 180-degree mount rotation', () => {
     expect(verticalViewTargets(0, 10, true)).toEqual({ up: 10, down: -10 });
     expect(verticalViewTargets(0, 10, false)).toEqual({ up: -10, down: 10 });

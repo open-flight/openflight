@@ -90,7 +90,11 @@ function CaptureSettingsPanel({ settings, exposureQuality, error, onUpdate, boxS
         <section className="camera-settings__section">
           <div className="camera-settings__section-title">
             <span>Sensor view</span>
-            <small>real 320 × 200 crop</small>
+            <small>
+              {settings.width && settings.height
+                ? `${settings.width} × ${settings.height} sensor window`
+                : 'Sensor window'}
+            </small>
           </div>
           <div className="camera-settings__view-controls">
             <button
