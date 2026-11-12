@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import itertools
 import math
 
 import numpy as np
@@ -23,6 +24,108 @@ def _band_crossing(profile, start, step, level):
             return index + step * (level - profile[index]) / (profile[other] - profile[index])
         index = other
     return None
+
+
+def _bilinear_values(array, points):
+    x, y = points[:, 0], points[:, 1]
+    xi, yi = np.floor(x).astype(int), np.floor(y).astype(int)
+    fx, fy = x - xi, y - yi
+    return (
+        (1 - fx) * (1 - fy) * array[yi, xi]
+        + fx * (1 - fy) * array[yi, xi + 1]
+        + (1 - fx) * fy * array[yi + 1, xi]
+        + fx * fy * array[yi + 1, xi + 1]
+    )
+
+
+def _attachment_witness(
+    frame, background, variation, axis, candidate, *, background_frame_indices, view_id
+):
+    """Signed image support beside a candidate; never a physical attachment decision."""
+    direction = np.array(axis["direction_px"], dtype=float)
+    direction /= np.linalg.norm(direction)
+    normal = np.array([-direction[1], direction[0]])
+    endpoint = np.asarray(axis["end_px"], float)
+    offsets = np.arange(-8, 9)
+    height, width = frame.shape
+    rows = []
+    for along in candidate["baseline_sample_along_px"]:
+        row = {"along_px": float(along), "supported": False, "reason": "cross_section_clipped"}
+        points = endpoint + along * direction + offsets[:, None] * normal
+        if (
+            (points < 0).any()
+            or (points[:, 0] >= width - 1).any()
+            or (points[:, 1] >= height - 1).any()
+        ):
+            rows.append(row)
+            continue
+        raw = _bilinear_values(frame, points)
+        delta = raw - _bilinear_values(background, points)
+        spread = _bilinear_values(variation, points)
+        peak_index = min(range(6, 11), key=lambda index: (-delta[index], abs(offsets[index])))
+        peak = float(delta[peak_index])
+        threshold = max(20.0, impact_location.MOVING_SIGMA * float(spread[peak_index]))
+        foreground = abs(delta) > np.maximum(
+            impact_location.MOVING_FLOOR_DN, impact_location.MOVING_SIGMA * spread
+        )
+        first = last = peak_index
+        if foreground[peak_index]:
+            while first > 0 and foreground[first - 1]:
+                first -= 1
+            while last < len(offsets) - 1 and foreground[last + 1]:
+                last += 1
+            count = last - first + 1
+        else:
+            count = 0
+        censored = bool(count and (first == 0 or last == len(offsets) - 1))
+        left = _band_crossing(delta, peak_index, -1, 0.5 * peak) if peak > 0 else None
+        right = _band_crossing(delta, peak_index, 1, 0.5 * peak) if peak > 0 else None
+        ridge_width = None if left is None or right is None else float(right - left)
+        saturated = int((raw >= impact_location.SATURATED_DN).sum())
+        if saturated:
+            reason = "saturated_context"
+        elif peak < threshold:
+            reason = "positive_peak_below_threshold"
+        elif ridge_width is None:
+            reason = "broad_or_censored_positive_region"
+        elif ridge_width > 8:
+            reason = "broad_positive_region"
+        else:
+            reason = None
+        row.update(
+            supported=reason is None,
+            reason=reason,
+            positive_peak_dn=peak,
+            peak_offset_px=int(offsets[peak_index]),
+            positive_threshold_dn=threshold,
+            positive_half_height_width_px=ridge_width,
+            abs_foreground_width_samples=count,
+            abs_foreground_censored=censored,
+            abs_foreground_width_px=None if censored else count,
+            saturated_samples=saturated,
+        )
+        rows.append(row)
+    support = [row["supported"] for row in rows]
+    runs = [(value, len(list(group))) for value, group in itertools.groupby(support)]
+    return {
+        "algorithm": "candidate_signed_shaft_attachment_witness_v1",
+        "status": "compatible_image_pattern_not_identity"
+        if len(rows) == 12 and all(support)
+        else "incomplete_or_ambiguous_image_support",
+        "measurement_eligible": False,
+        "anatomical_identity": "unresolved",
+        "background_frame_indices": list(background_frame_indices),
+        "view_id": view_id,
+        "support_rows": sum(support),
+        "rows": rows,
+        "longest_support_run": max((length for value, length in runs if value), default=0),
+        "largest_gap_rows": max((length for value, length in runs if not value), default=0),
+        "terminal_gap_rows": next(
+            (index for index, value in enumerate(reversed(support)) if value), len(support)
+        ),
+        "sample_offsets_px": offsets.tolist(),
+        "scope": "current_image_pattern_only_not_anatomy_or_independent_uncertainty",
+    }
 
 
 def _ferrule_band(frame, axis):
@@ -313,6 +416,17 @@ def analyse_clip(clip):
                 expected_identity=identity,
                 background_frame_indices=range(past),
             )
+            ferrule_band = _ferrule_band(frame, branch["axis"])
+            for candidate in ferrule_band.get("raw_candidates", ()):
+                candidate["attachment_witness"] = _attachment_witness(
+                    frame,
+                    background,
+                    variation,
+                    branch["axis"],
+                    candidate,
+                    background_frame_indices=range(past),
+                    view_id=view_id,
+                )
             records.append(
                 {
                     **branch,
@@ -320,7 +434,7 @@ def analyse_clip(clip):
                     "coordinate_mapping": mapping,
                     "ball_veto_source": veto_source,
                     "association": trackers[key].update(packet),
-                    "ferrule_band": _ferrule_band(frame, branch["axis"]),
+                    "ferrule_band": ferrule_band,
                     "visibility_input": (
                         "own uncertain current flying-ball proposal; separate identity branches"
                     ),

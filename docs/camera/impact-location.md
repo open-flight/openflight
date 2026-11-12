@@ -45,7 +45,12 @@ current-shaft support screen; passing that screen is not physical validation. Mi
 endpoints, clipped band context and ambiguous bands stay named and unavailable.
 The bounded bidirectional scan records requested and valid sample distances; a
 clipped irrelevant profile tail does not remove a fully supported local band. Its
-local baseline statistic and support remain in the candidate record. Capture,
+local baseline statistic and support remain in the candidate record.
+Each raw candidate's `attachment_witness` additionally records signed current change
+against the same past background, positive ridge/foreground widths, censored samples
+and actual support/gaps. A continuous narrow positive image pattern cannot distinguish
+a same-looking sleeve or edge-on head; it neither selects anatomy nor changes the
+candidate, and row counts are not independent uncertainty measurements. Capture,
 frame, sensor-time/exposure and coordinate/optics identities remain beside the points.
 The graph does not select object identity, so `image_vertical_motion_reversal` remains
 `unavailable_identity_not_selected`; this is not a turf-contact detector. Diagnostics
