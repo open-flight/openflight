@@ -2350,8 +2350,8 @@ def bracket_chord_terms_mm(
             * (shot.frame_time_ms(after_frame) - shot.contact_ms())
         )
     return {
-        "arc_chord_mm": travelled_before * travelled_after / (2.0 * arc_radius),
-        "face_rotation_mm": _face_rotation_mm(shot, before_frame, after_frame),
+        "arc_chord_mm": abs(travelled_before * travelled_after / (2.0 * arc_radius)),
+        "face_rotation_mm": abs(_face_rotation_mm(shot, before_frame, after_frame)),
     }
 
 

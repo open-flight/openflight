@@ -1461,13 +1461,12 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
     def in_plane_velocity(self, inputs, fits, frames, axes) -> np.ndarray:
         """The head's in-face-plane velocity before contact the two fits imply, mm/ms."""
         contact = self.contact_ms(inputs.fraction)
-        lead = max(contact - self._time(frames[0]), 0.0)
-        lag = max(self._time(frames[1]) - contact, 0.0) * il.POST_IMPACT_SPEED_FRACTION
-        if lead + lag <= 0.0:
+        span = self._motion_ms(frames[1], contact) - self._motion_ms(frames[0], contact)
+        if span <= 0.0:
             return np.zeros(3)
         before, after = fits[frames[0]], fits[frames[1]]
-        toe_rate = -(after.toe_mm - before.toe_mm) / (lead + lag)
-        up_rate = -(after.up_mm - before.up_mm) / (lead + lag)
+        toe_rate = -(after.toe_mm - before.toe_mm) / span
+        up_rate = -(after.up_mm - before.up_mm) / span
         return toe_rate * axes[0] + up_rate * axes[1]
 
     def interpolate(self, inputs, fits, frames) -> tuple[float, float]:
@@ -1480,14 +1479,14 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
         )
 
     def weights(self, inputs: _Inputs, frames: tuple[int, int]) -> tuple[float, float]:
-        """Interpolation weights to contact with the head slowed after it (linear in time)."""
+        """Signed contact weights, allowing exposure-end contact beyond both centres."""
         contact = self.contact_ms(inputs.fraction)
-        before_gap = max(contact - self._time(frames[0]), 0.0)
-        after_gap = max(self._time(frames[1]) - contact, 0.0) * il.POST_IMPACT_SPEED_FRACTION
-        total = before_gap + after_gap
-        if total <= 0.0:
+        before = self._motion_ms(frames[0], contact)
+        after = self._motion_ms(frames[1], contact)
+        span = after - before
+        if span <= 0.0:
             return 0.5, 0.5
-        return after_gap / total, before_gap / total
+        return after / span, -before / span
 
 
 # --- S3: the reading -----------------------------------------------------------------
