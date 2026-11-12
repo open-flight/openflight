@@ -9,7 +9,9 @@ result is labelled ``experimental_unqualified`` and every refusal names its reas
 
 Per-shot inputs, each with its source:
 
-- the ball's range: versioned own-shot IWR evidence bound to this camera capture;
+- the ball's range: versioned own-shot evidence bound to this camera capture,
+  selected upstream from the camera's angular-size-derived located tee, else IWR
+  launch point; capture association does not qualify physical accuracy;
   run/session scalars and camera priors cannot supply it. An explicit caller
   ``range_m`` remains an unqualified research override. IWR slant range becomes
   ball depth through the rig's IWR offset and the resting ball's ray;
@@ -890,6 +892,23 @@ def _blur(location: il.ImpactLocation, edge: str) -> float | None:
     return ((location.diagnostics.get("edge_blur") or {}).get("measured_10_90_mm") or {}).get(edge)
 
 
+def ball_size_input_decision(clip: Clip) -> dict[str, str]:
+    """Disclose diameter conditioning; this is not an admission or range qualification.
+
+    Even a free diameter needs independent range provenance to be a range witness.
+    The existing size comparison remains a conditional consistency check.
+    """
+    if clip.ball_source == "detector_at_the_range_size":
+        return {
+            "status": "not_independent",
+            "reason": "diameter_fit_constrained_by_supplied_range",
+        }
+    return {
+        "status": "independence_not_established",
+        "reason": "independent_diameter_and_range_provenance_not_established",
+    }
+
+
 def result_row(
     clip: Clip, location: il.ImpactLocation | None, template: il.HeadTemplate | None
 ) -> dict[str, Any]:
@@ -907,6 +926,7 @@ def result_row(
         "ball_range_mm": clip.range_mm,
         "ball_range_source": clip.range_source,
         "ball_source": clip.ball_source,
+        "ball_size_input_decision": ball_size_input_decision(clip),
         "club_speed_source": clip.extra.get("club_speed_source"),
         "dynamic_loft_source": face.dynamic_loft.source if face else None,
         "face_centre_height_source": face.face_centre_height.source if face else None,

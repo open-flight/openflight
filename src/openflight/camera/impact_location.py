@@ -25,9 +25,13 @@ toe), less the sole datum (the silhouette's bottom is the trailing edge, below
 the leading edge by parallax and bounce), less r sin(loft), along the face
 (divided by cos(loft)), less the face-centre height.
 
-The distance to the ball is never read from its size: it comes in from the IWR
-(or the session's tee range) through the rig, and a resting ball whose size
-contradicts it is refused.
+The session caller supplies capture-bound own-shot range evidence (the camera's
+angular-size-derived located tee, else IWR launch point), or an explicit unqualified
+research override, through the rig. Preparation does not itself infer range from
+diameter. Its size comparison is conditional: the session detector first
+tries a diameter constrained by that same range, so this is not an independent
+ball-size witness. Free/recorded diameters also require independent range provenance
+before such a claim could be made. A size mismatch can still be refused.
 
 Constants and where they come from. The research's pixel constants were
 measured at 3.5732 mm/px (320x200, 1581 mm, f = 466.7 px) and are carried here in

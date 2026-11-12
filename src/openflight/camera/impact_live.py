@@ -180,6 +180,7 @@ class LiveAnalyser:
     ) -> dict[str, Any]:
         """One shot's reading: ok with both axes, or refused with a named reason."""
         from openflight.camera import impact_location as il  # noqa: PLC0415
+        from openflight.camera.impact_session import ball_size_input_decision  # noqa: PLC0415
 
         started = time.perf_counter()
         stop = should_stop or (lambda: False)
@@ -196,6 +197,7 @@ class LiveAnalyser:
             "analysis_frame_size": clip.frame_size,
             "recorded_frame_size": clip.extra.get("recorded_frame_size", clip.frame_size),
             "ball_range_source": clip.range_source,
+            "ball_size_input_decision": ball_size_input_decision(clip),
             "stages_ms": stages,
             "dynamic_lie": clip.extra.get("dynamic_lie"),
             "angle_input_decisions": clip.extra.get("angle_input_decisions", {}),

@@ -40,10 +40,16 @@ physical strike-reference validation remain required.
 |---|---|
 | `impact_offset_mm` | Heel to toe along the face, + toward the toe, for either hand |
 | `impact_height_mm` | Up the face from the face centre, + up, along the face |
-| `impact_offset_sigma_mm`, `impact_height_sigma_mm` | 1 sigma: named terms in quadrature |
+| `impact_offset_sigma_mm`, `impact_height_sigma_mm` | 1 sigma: named terms in quadrature; null when the placement uncertainty budget is incomplete |
 | `label` | Always `experimental_unqualified` |
 | `status` / `reason` | `ok`, or `rejected` with the reason. A rejected offset rejects the shot |
 | `height_status` / `height_reason` | Height can be refused on its own |
+
+Placement `ok` describes the nominal candidate, not completeness of its uncertainty
+budget or physical validation. If a perturbation refit is refused, the nominal value
+can remain `ok` while its aggregate sigma is null. The route diagnostics retain
+`uncertainty_budget_status="incomplete"`, the refused perturbations and a note saying
+sigma is unavailable. A null sigma is not zero uncertainty.
 
 Both axes are the face coordinates of the contact point **P = B − r·n̂**:
 
@@ -53,14 +59,27 @@ Both axes are the face coordinates of the contact point **P = B − r·n̂**:
 
 ## The shared steps
 
-1. **The ball's range.** The shot's own IWR slant range comes first, then the run's
-   selected tee range, then the session's tee-range handoff, then `--range-m`. A camera
-   range prior is never used. The rig's IWR offset turns the slant range into the ball's
-   depth along the resting ball's ray. The range is **never** read from the ball's size.
-   A resting ball whose size contradicts the range by more than 35 % is refused.
+1. **The ball's range.** Upstream selection prefers the shot's camera-located tee
+   (resting-ball angular size through the camera model), else its IWR launch point.
+   The session/live reader requires versioned own-shot evidence bound to the camera
+   capture and matching the selected range/source/label. Run/session range scalars
+   and camera priors cannot supply it. Capture binding does not establish physical
+   accuracy. An explicit `--range-m` remains an unqualified research override.
+   The rig's IWR offset turns slant range into depth along the resting ball's ray.
+   Preparation does not infer range from diameter; upstream located-tee range does.
+   The session detector first tries a diameter constrained by that same supplied
+   range (within 1 %). Its size
+   comparison is therefore conditional consistency, not independent range validation.
+   `ball_size_input_decision` discloses this conditioning. A free, recorded or supplied
+   diameter does not establish independence either without independent range provenance.
+   The existing comparison can still refuse a mismatch: the diameter/expected-diameter
+   ratio must lie between `1 / 1.35` and `1.35`; slant-to-depth conversion and fallback
+   diameter routes can change this ratio.
 2. **Contact, from the ball.** Contact is the first frame in which the resting ball has
-   moved. The witnesses are its top rim, its top cap and the departing ball, and a
-   second witness must confirm. Some balls cannot be seen to leave: a saturated view, or
+   moved. The witnesses are its top rim, its top cap and the departing ball. The top-rim
+   route needs cap or departing-ball confirmation; cap departure can stand alone when
+   the top edge is unavailable, and its confirmation field is then empty. Some balls
+   cannot be seen to leave: a saturated view, or
    a ball with no contrast against what surrounds it. Then the shot is refused by name.
    A ball clock (the ball's own flight fit, on the bench) can stand in; it is labelled
    `ball_clock` and adds a one-frame ambiguity term.

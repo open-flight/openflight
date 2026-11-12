@@ -1843,7 +1843,7 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
         "source": il.FACE_CLOSURE_RATE_SOURCE,
     }
     diagnostics["not_in_uncertainty"] = [
-        "lens distortion (pinhole assumed) and the principal point",
+        "residual lens/rectification and principal-point calibration uncertainty",
         "the club's own outline against the population average beyond the face-centre spread",
         "topline thickness and the back of the head (thin face plate plus sole strip)",
         "the head's arc within the bracket for the height axis",
