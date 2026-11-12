@@ -1,11 +1,11 @@
 """Observe actual solve passes without ICP or a nonlinear placement."""
 
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import numpy as np
 import pytest
 
-from openflight.camera import impact_placement as ip
+from openflight.camera import impact_location as il, impact_placement as ip
 
 INPUTS = ip._Inputs(5.0, 27.0, 3.0, 0.0, 0.0, 1740.0, 31.0, -8.0, 18.0, 20.0, 4.0, 0.5)
 FRAMES = (14, 15)
@@ -29,6 +29,7 @@ def observer(monkeypatch, *, transient_toe_shift=0.0, reacquire=False, support="
     placer = object.__new__(ip._Placer)
     placer.motion_sigma_rad = np.deg2rad(2.0)
     placer.shot = SimpleNamespace(frame_time_ms=lambda index: (index - 14) * 4.0)
+    placer.shot.motion_ms = MethodType(il.PreparedShot.motion_ms, placer.shot)
     monkeypatch.setattr(placer, "contact_ms", lambda fraction: 4.0 * fraction)
     monkeypatch.setattr(
         placer, "frame", lambda index: SimpleNamespace(index=index, time_ms=placer._time(index))

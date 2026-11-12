@@ -1,5 +1,6 @@
 """Known-answer temporal interpolation without image fitting."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -79,18 +80,43 @@ def test_contact_interpolation_degenerate_span(frames):
     assert placer.in_plane_velocity(inputs, fits, frames, np.eye(3)) == pytest.approx(np.zeros(3))
 
 
-@pytest.mark.parametrize("fraction", [0.25, 0.95, 1.0])
-def test_chord_budget_reports_magnitudes_at_recorded_contact_boundary(fraction):
-    shot = clocked_shot(fraction, recorded=True)
-    before_s = (shot.contact_ms() - 0.1) / 1000.0
-    after_s = (3.3 - shot.contact_ms()) / 1000.0
+@pytest.mark.parametrize(
+    "fraction,recorded,basis,gaps,gammas",
+    [
+        (0.4, False, None, (-0.5, 0.5), (1.0, 0.83)),
+        (0.95, False, None, (-1.05, -0.05), (1.0, 1.0)),
+        (1.0, False, None, (-1.1, -0.1), (1.0, 1.0)),
+        (0.25, True, None, (-0.95, 2.25), (1.0, 0.83)),
+        (0.95, True, None, (-3.33, -0.13), (1.0, 1.0)),
+        (1.0, True, None, (-3.5, -0.3), (1.0, 1.0)),
+        (0.0, True, "exposure_centres", (0.0, 3.2), (1.0, 0.83)),
+    ],
+)
+def test_chord_budget_uses_model_times_and_actual_contact_phase(
+    fraction, recorded, basis, gaps, gammas
+):
+    shot = clocked_shot(fraction, recorded=recorded, basis=basis)
+    assert tuple(shot.frame_time_ms(i) - shot.contact_ms() for i in (0, 1)) == pytest.approx(gaps)
+    before_s, after_s = (gap / 1000.0 for gap in gaps)
     radius = il.ARC_RADIUS_MM / np.cos(np.deg2rad(il.SWING_PLANE_DEG))
-    expected_arc = abs(
-        31.0**2 * 1e6 * il.POST_IMPACT_SPEED_FRACTION * before_s * after_s / (2 * radius)
-    )
+    expected_arc = abs(31.0**2 * 1e6 * gammas[0] * gammas[1] * before_s * after_s / (2 * radius))
     expected_rotation = abs(
         il.MAX_IRON_BLADE_MM * np.deg2rad(il.FACE_CLOSURE_RATE_DEG_S) ** 2 * before_s * after_s / 2
     )
     assert il.bracket_chord_terms_mm(shot, 0, 1) == pytest.approx(
         {"arc_chord_mm": expected_arc, "face_rotation_mm": expected_rotation}
+    )
+
+
+@pytest.mark.parametrize("fraction", [0.4, 0.95, 1.0])
+def test_chord_budget_equivalent_uniform_clocks(fraction):
+    legacy = clocked_shot(fraction)
+    recorded = replace(
+        legacy,
+        frame_timestamps_ns=(10**18, 10**18 + 1_000_000),
+        frame_exposure_us=(200.0, 200.0),
+    )
+    assert recorded.contact_ms() == pytest.approx(legacy.contact_ms())
+    assert il.bracket_chord_terms_mm(legacy, 0, 1) == pytest.approx(
+        il.bracket_chord_terms_mm(recorded, 0, 1)
     )

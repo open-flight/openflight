@@ -902,6 +902,11 @@ class PreparedShot:  # pylint: disable=too-many-instance-attributes
         after = self.frame_time_ms(last + 1) + offset * self.frame_exposure_ms(last + 1)
         return before + fraction * (after - before)
 
+    def motion_ms(self, index: int, contact: float) -> float:
+        """Signed model time from contact, slowed only for postcontact travel."""
+        elapsed = self.frame_time_ms(index) - contact
+        return elapsed * (1.0 if elapsed <= 0.0 else POST_IMPACT_SPEED_FRACTION)
+
     def background_stop(self, first: int) -> int:
         """Exclusive end of the quiet background before the swing window."""
         last = self.contact.last_rest_frame
@@ -2309,13 +2314,9 @@ def _face_rotation_mm(shot: PreparedShot, before_frame: int, after_frame: int) -
     A point ``r`` from the shaft turning at ``w`` leaves the chord by
     ``r * w**2 * t_before * t_after / 2`` at contact, the arc chord's form.
     """
-    last_rest = shot.contact.last_rest_frame
-    assert last_rest is not None
-    t_before = (last_rest + shot.contact_fraction - before_frame) / shot.fps
-    t_after = (after_frame - last_rest - shot.contact_fraction) / shot.fps
-    if shot.frame_timestamps_ns:
-        t_before = (shot.contact_ms() - shot.frame_time_ms(before_frame)) / 1000.0
-        t_after = (shot.frame_time_ms(after_frame) - shot.contact_ms()) / 1000.0
+    contact = shot.contact_ms()
+    t_before = (contact - shot.frame_time_ms(before_frame)) / 1000.0
+    t_after = (shot.frame_time_ms(after_frame) - contact) / 1000.0
     rate = math.radians(FACE_CLOSURE_RATE_DEG_S)
     return MAX_IRON_BLADE_MM * rate**2 * t_before * t_after / 2.0
 
@@ -2330,25 +2331,10 @@ def bracket_chord_terms_mm(
     at the ASSUMED ``FACE_CLOSURE_RATE_DEG_S``. Both are budget terms of any reading
     interpolated across the bracket.
     """
-    last_rest = shot.contact.last_rest_frame
-    assert last_rest is not None
-    fraction, speed = shot.contact_fraction, shot.club_speed_mps
-    travelled_before = speed * (last_rest + fraction - before_frame) * 1000.0 / shot.fps
-    travelled_after = (
-        speed
-        * POST_IMPACT_SPEED_FRACTION
-        * (after_frame - last_rest - fraction)
-        * 1000.0
-        / shot.fps
-    )
+    contact = shot.contact_ms()
+    travelled_before = abs(shot.club_speed_mps * shot.motion_ms(before_frame, contact))
+    travelled_after = abs(shot.club_speed_mps * shot.motion_ms(after_frame, contact))
     arc_radius = ARC_RADIUS_MM / math.cos(math.radians(SWING_PLANE_DEG))
-    if shot.frame_timestamps_ns:
-        travelled_before = speed * (shot.contact_ms() - shot.frame_time_ms(before_frame))
-        travelled_after = (
-            speed
-            * POST_IMPACT_SPEED_FRACTION
-            * (shot.frame_time_ms(after_frame) - shot.contact_ms())
-        )
     return {
         "arc_chord_mm": abs(travelled_before * travelled_after / (2.0 * arc_radius)),
         "face_rotation_mm": abs(_face_rotation_mm(shot, before_frame, after_frame)),

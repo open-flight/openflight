@@ -1407,8 +1407,7 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
 
     def _motion_ms(self, index: int, contact: float) -> float:
         """The frame's time from contact as the head covers it (slowed after contact)."""
-        elapsed = self._time(index) - contact
-        return elapsed * (1.0 if elapsed <= 0.0 else il.POST_IMPACT_SPEED_FRACTION)
+        return self.shot.motion_ms(index, contact)
 
     def _carry_toe(self, inputs, fits, frames, axes, velocity, contact):
         """C22b: a bracket frame whose toe edge was not found takes its heel-toe from the
