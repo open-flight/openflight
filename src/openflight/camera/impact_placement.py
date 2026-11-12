@@ -1728,7 +1728,15 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
     def refit(**changes: float) -> tuple[float, float] | None:
         changed = replace(inputs, **changes)
         try:
-            return placer.solve(changed, starts, frames, coarse=False).strike
+            perturbed = placer.solve(changed, starts, frames, coarse=False)
+            for frame in frames:
+                count = perturbed.fits[frame].edges["sole"]["accepted"]
+                if (
+                    fits[frame].edges["sole"]["accepted"] >= MIN_EDGE_SAMPLES["sole"]
+                    and count < MIN_EDGE_SAMPLES["sole"]
+                ):
+                    raise _Refused(f"sole_edge_lost_on_uncertainty_frame_{frame}_{count}_samples")
+            return perturbed.strike
         except _Refused as refused:
             refused_perturbations.append({"inputs": changes, "reason": refused.reason})
             return None
