@@ -211,6 +211,10 @@ class LiveAnalyser:
             diagnostic_started = time.perf_counter()
             try:
                 base["club_part_diagnostics"] = analyse_clip(clip)
+                base["club_part_diagnostics"]["owner"] = {
+                    "session_uuid": job.get("session_uuid"),
+                    "shot_number": job.get("shot_number"),
+                }
             except Exception as error:  # pylint: disable=broad-exception-caught
                 base["club_part_diagnostics"] = {
                     "status": "withheld_invalid_diagnostic_inputs",

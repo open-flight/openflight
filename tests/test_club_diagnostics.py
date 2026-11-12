@@ -96,6 +96,7 @@ def test_optional_observer_failure_preserves_legacy_refusal(monkeypatch):
         frame_size="640x400",
         extra={},
         range_source="test",
+        ball_source="",
         error=None,
         prepared=SimpleNamespace(
             contact=SimpleNamespace(status="bad", reason="legacy_contact_refusal")

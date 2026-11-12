@@ -36,6 +36,21 @@ physical strike-reference validation remain required.
 
 ## What it reports
 
+`--impact-club-part-diagnostics` optionally records current-image evidence in the
+post-shot worker; it is off by default. Its per-frame `ferrule_band` is a conditional
+dark-band hypothesis along the current shaft axis, not measured anatomy or an impact
+estimate. Raw candidates retain crossings, contrast and length in prepared analysis
+pixels. `usable_point_px` additionally requires the declared 25 DN contrast and
+current-shaft support screen; passing that screen is not physical validation. Missing
+endpoints, clipped band context and ambiguous bands stay named and unavailable.
+The bounded bidirectional scan records requested and valid sample distances; a
+clipped irrelevant profile tail does not remove a fully supported local band. Its
+local baseline statistic and support remain in the candidate record. Capture,
+frame, sensor-time/exposure and coordinate/optics identities remain beside the points.
+The graph does not select object identity, so `image_vertical_motion_reversal` remains
+`unavailable_identity_not_selected`; this is not a turf-contact detector. Diagnostics
+do not change published metrics, their admission or the club's geometry.
+
 | Field | Meaning |
 |---|---|
 | `impact_offset_mm` | Heel to toe along the face, + toward the toe, for either hand |
