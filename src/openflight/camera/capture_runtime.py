@@ -67,8 +67,7 @@ MAX_PENDING_SAVES = 3
 MAX_REMEMBERED_REJECTIONS = 64
 EXPOSURE_SPLIT_DEFINITION = (
     "frames whose SensorTimestamp is at or before the trigger's CLOCK_BOOTTIME time; "
-    "libcamera stamps SensorTimestamp on CLOCK_BOOTTIME at the start of the first "
-    "row's exposure"
+    "optical phase unverified for the installed mode and driver"
 )
 
 

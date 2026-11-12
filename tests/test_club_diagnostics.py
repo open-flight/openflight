@@ -8,7 +8,8 @@ import cv2
 import numpy as np
 import pytest
 
-from openflight.camera import club_diagnostics as diagnostic, impact_live
+from openflight.camera import club_diagnostics as diagnostic, club_rigid_motion, impact_live
+from openflight.camera.club_sequence import ClubFrameIdentity
 
 
 def clip():
@@ -47,6 +48,12 @@ def test_optional_diagnostics_keep_current_pixel_and_crop_identity():
     assert any(frame["parts"] is not None for frame in result["frames"])
     for frame in result["frames"]:
         identity = frame["identity"]
+        assert identity["timestamp_semantics"] == "unknown"
+        assert (
+            identity["sensor_timestamp_ns"]
+            == current.extra["capture_frame_timestamps_ns"][identity["frame_index"]]
+        )
+        assert identity["exposure_us"] == 298.0
         assert (
             identity["frame_sha256"]
             == hashlib.sha256(before[identity["frame_index"]].tobytes()).hexdigest()
@@ -54,6 +61,17 @@ def test_optional_diagnostics_keep_current_pixel_and_crop_identity():
         assert frame["coordinate_mapping"]["roi_origin_px"] == (40, 60)
         assert frame["association"]["physical_pose"] is frame["association"]["strike"] is None
     assert np.array_equal(current.prepared.frames, before)
+
+
+def test_unverified_diagnostic_identity_cannot_define_exposure_support():
+    result = diagnostic.analyse_clip(clip())
+    assert result["frames"]
+    for row in result["frames"]:
+        identity = ClubFrameIdentity(**row["identity"])
+        with pytest.raises(ValueError, match="known sensor exposure timestamp semantics required"):
+            club_rigid_motion.exposure_interval_ns(
+                identity.sensor_timestamp_ns, identity.exposure_us, identity.timestamp_semantics
+            )
 
 
 def test_missing_frame_timing_has_named_refusal_without_inventing_it():
@@ -147,6 +165,7 @@ def test_opted_in_analysis_preserves_synthetic_legacy_metrics(tmp_path):
         assert off[key] == on[key]
     extra = on["club_part_diagnostics"]
     assert extra["status"] == "current_image_hypotheses_only" and extra["frames"]
+    assert all(row["identity"]["timestamp_semantics"] == "unknown" for row in extra["frames"])
     assert extra["physical_pose"] is extra["strike"] is None
 
 

@@ -146,7 +146,10 @@ def test_a_saved_clip_carries_the_exposure_split_and_both_clocks(tmp_path):
         "boottime_minus_monotonic_ns": 250,
         "exposure_split": capture_runtime.EXPOSURE_SPLIT_DEFINITION,
     }
-    assert "start of the first row's exposure" in capture_runtime.EXPOSURE_SPLIT_DEFINITION
+    split = written["trigger_clocks"]["exposure_split"]
+    assert "SensorTimestamp is at or before the trigger's CLOCK_BOOTTIME time" in split
+    assert "optical phase unverified for the installed mode and driver" in split
+    assert "start of the first row's exposure" not in split
 
 
 def test_a_clip_without_the_sensor_clock_records_no_exposure_split(tmp_path):

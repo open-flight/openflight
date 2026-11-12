@@ -384,7 +384,7 @@ def analyse_clip(clip):
             hashlib.sha256(frame.tobytes()).hexdigest(),
             int(stamps[index]),
             float(exposures[index]),
-            "recorded_start",
+            "unknown",
             view_id,
             clip.extra.get("template_capture_context"),
             clip.extra.get("template_capture_context"),
