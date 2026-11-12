@@ -65,7 +65,9 @@ def contour_hypotheses(shape, evidence, geometry, normalized_change):
     valid = regions["head"] | regions["neck"]
     strong = _pixels(shape, evidence["strong_points"]) & valid
     weak = _pixels(shape, [p["xy"] for p in evidence["weak_points"]]) & valid
-    edges = (strong & ~cv2.erode(strong, np.ones((3, 3), np.uint8))) | weak
+    boundary_available = "strong_boundary_points" in evidence
+    boundary = _pixels(shape, evidence.get("strong_boundary_points", [])) & valid
+    edges = boundary | weak
     necks = _groups((strong | weak) & regions["neck"].astype(np.uint8))
     necks = [g for g in necks if len(g) >= 3]
     candidates = []
@@ -135,6 +137,9 @@ def contour_hypotheses(shape, evidence, geometry, normalized_change):
         else "withheld_no_current_region",
         "candidates": candidates,
         "current_edge_points": np.column_stack(np.nonzero(edges)[::-1]).tolist(),
+        "strong_boundary_status": "explicit_current_change_boundary"
+        if boundary_available
+        else "strong_boundary_unavailable",
         "neck_hypotheses": len(necks),
         "selected_candidate": None,
         "measurement_eligible": False,

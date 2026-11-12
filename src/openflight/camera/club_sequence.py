@@ -128,7 +128,11 @@ def bind_observation(frame, evidence, identity, *, expected_identity, background
         for key in ("qualified_outline", "physical_pose", "strike"):
             if evidence.get(key) is not None:
                 raise ValueError("a part observation cannot carry physical metric qualification")
-        points = evidence["strong_points"] + [p["xy"] for p in evidence["weak_points"]]
+        points = (
+            evidence["strong_points"]
+            + evidence.get("strong_boundary_points", [])
+            + [p["xy"] for p in evidence["weak_points"]]
+        )
         for x, y in points:
             if (
                 type(x) is not int

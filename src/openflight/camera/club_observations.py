@@ -183,7 +183,12 @@ def observe_parts(frame, background, variation, record: Mapping) -> dict:
     anchor, _, _, radius, _ = _geometry(record)
     delta = frame.astype(float) - background
     threshold = np.maximum(MOVING_SIGMA * variation, MOVING_FLOOR_DN)
-    strong = (abs(delta) > threshold) & all_parts
+    full_strong = (abs(delta) > threshold).astype(np.uint8)
+    full_boundary = full_strong & ~cv2.erode(
+        full_strong, np.ones((3, 3), np.uint8), borderType=cv2.BORDER_REPLICATE
+    )
+    strong = full_strong.astype(bool) & all_parts
+    by, bx = np.nonzero(full_boundary.astype(bool) & all_parts)
     sy, sx = np.nonzero(strong)
     points = np.column_stack((sx, sy)).tolist()
     smooth = cv2.GaussianBlur(delta.astype(np.float32), (5, 5), 1.0)
@@ -227,6 +232,8 @@ def observe_parts(frame, background, variation, record: Mapping) -> dict:
     return {
         "schema": "openflight.club_part_observations.v1",
         "strong_points": points,
+        "strong_boundary_points": np.column_stack((bx, by)).tolist(),
+        "strong_boundary_source": "full_unmasked_current_change_before_search_restriction",
         "weak_points": weak_points,
         "parts": memberships,
         "region": region,
