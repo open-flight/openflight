@@ -1188,6 +1188,168 @@ def test_the_session_route_reads_the_shots_own_d_plane_and_scene(tmp_path):
     assert row["lens_height_source"] == il.RIG_LENS_HEIGHT
 
 
+@pytest.mark.parametrize(
+    "entry,handedness,aim,expected,reason",
+    [
+        ({"value": 7.0, "label": "measured", "frame": "unit_boresight"}, "right", None, 7.0, None),
+        ({"value": 7.0, "label": "calculated", "frame": "target_line"}, "right", 3.0, 4.0, None),
+        (
+            {"value": 7.0, "label": "model_geometry", "frame": "target_line"},
+            "left",
+            3.0,
+            -4.0,
+            None,
+        ),
+        (
+            {
+                "value": 7.0,
+                "label": "estimated",
+                "frame": "unit_boresight",
+                "experimental": True,
+                "reason": "weak track",
+            },
+            "left",
+            None,
+            -7.0,
+            None,
+        ),
+        ({}, "right", None, 0.0, "not_recorded_on_this_shot"),
+        (
+            {"value": float("inf"), "label": "measured", "frame": "unit_boresight"},
+            "right",
+            None,
+            0.0,
+            "invalid_value",
+        ),
+        (
+            {"value": True, "label": "measured", "frame": "unit_boresight"},
+            "right",
+            None,
+            0.0,
+            "invalid_value",
+        ),
+        (
+            {"value": 7.0, "label": "measured", "frame": "target_line"},
+            "right",
+            float("nan"),
+            0.0,
+            "target_line_transform_unknown",
+        ),
+        (
+            {"value": 7.0, "label": "measured", "frame": "target_line"},
+            "right",
+            True,
+            0.0,
+            "target_line_transform_unknown",
+        ),
+        (
+            {"value": "bad", "label": "measured", "frame": "unit_boresight"},
+            "right",
+            None,
+            0.0,
+            "invalid_value",
+        ),
+        (
+            {"value": float("nan"), "label": "measured", "frame": "unit_boresight"},
+            "right",
+            None,
+            0.0,
+            "invalid_value",
+        ),
+        (
+            {"value": 7.0, "label": "unavailable", "frame": "unit_boresight", "reason": "withheld"},
+            "right",
+            None,
+            0.0,
+            "withheld",
+        ),
+        ({"value": 7.0, "label": "measured"}, "right", None, 0.0, "horizontal_frame_unknown"),
+        (
+            {"value": 7.0, "label": "measured", "frame": "mixed"},
+            "right",
+            3.0,
+            0.0,
+            "horizontal_frame_unknown",
+        ),
+        (
+            {"value": 7.0, "label": "measured", "frame": "target_line"},
+            "right",
+            None,
+            0.0,
+            "target_line_transform_unknown",
+        ),
+    ],
+)
+def test_place_clip_forwards_labelled_path(monkeypatch, entry, handedness, aim, expected, reason):
+    captured = {}
+
+    def capture(_shot, _orientation, **kwargs):
+        captured.update(kwargs)
+        return ip.ImpactPlacement("rejected", "boundary_only")
+
+    monkeypatch.setattr(ip, "place_impact", capture)
+    monkeypatch.setattr(ip, "_clip_camera_tilt", lambda *_: None)
+    clip = SimpleNamespace(
+        face=il.FaceInputs.priors("7-iron"),
+        club="7-iron",
+        handedness=handedness,
+        extra={},
+        prepared=object(),
+    )
+    start = {"config": {"target_line": {"horizontal_offset_deg": aim}}}
+    placement, _, _ = ip.place_clip(
+        clip,
+        {"collision_model": {"inputs": {"club_path": {"source": "shot path", **entry}}}},
+        start,
+    )
+    path = captured["club_path"]
+    assert path.value == expected
+    provenance = placement.diagnostics["club_path_provenance"]
+    assert provenance["reason"] == reason
+    if reason:
+        assert path.sigma == ip.PATH_PRIOR_SIGMA_DEG
+        assert path.source == ip.PRIOR_PATH
+        assert provenance["origin"] == ip.ORIGIN_PRIOR
+    else:
+        assert path.sigma == ip.ANGLE_SIGMA_BY_STATUS[entry["label"]]
+        assert path.source.startswith(entry["label"])
+        assert provenance["input"] == {"source": "shot path", **entry}
+    assert captured["attack_angle"] is clip.face.attack_angle
+    json.dumps(placement.as_dict(), allow_nan=False)
+    if reason == "invalid_value":
+        assert provenance["input"]["value"] is None
+
+
+def test_session_route_forwards_collision_path(tmp_path, monkeypatch):
+    root = write_session(tmp_path)
+    events_path = next(root.rglob("*.jsonl"))
+    events = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines()]
+    events[-1]["collision_model"] = {
+        "inputs": {
+            "club_path": {
+                "value": 8.0,
+                "label": "calculated",
+                "source": "arc",
+                "frame": "unit_boresight",
+            }
+        }
+    }
+    events_path.write_text(
+        "\n".join(json.dumps(event) for event in events) + "\n", encoding="utf-8"
+    )
+    captured = []
+
+    def capture(_shot, _orientation, **kwargs):
+        captured.append(kwargs["club_path"])
+        return ip.ImpactPlacement("rejected", "boundary_only")
+
+    monkeypatch.setattr(ip, "place_impact", capture)
+    ip.analyse_session(root)
+    assert len(captured) == 1
+    assert captured[0].value == 8.0
+    assert captured[0].source == "calculated (arc)"
+
+
 def test_the_session_route_takes_the_shots_d_plane_when_it_has_no_capture_angles(tmp_path):
     report = ip.analyse_session(write_session(tmp_path, angles="d_plane"))
     row = report["rows"][0]

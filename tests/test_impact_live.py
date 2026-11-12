@@ -535,6 +535,35 @@ def test_placement_reads_a_shot_on_its_own_clip(tmp_path):
     json.dumps(reading)
 
 
+def test_live_route_forwards_collision_path(tmp_path, monkeypatch):
+    from openflight.camera import impact_placement as ip
+
+    job = Session(tmp_path).job(handedness="left", mirror=True)
+    job["shot"]["collision_model"] = {
+        "inputs": {
+            "club_path": {
+                "value": 9.0,
+                "label": "estimated",
+                "source": "head track",
+                "frame": "unit_boresight",
+                "experimental": True,
+                "reason": "weak track",
+            }
+        }
+    }
+    captured = []
+
+    def capture(_shot, _orientation, **kwargs):
+        captured.append(kwargs["club_path"])
+        return ip.ImpactPlacement("rejected", "boundary_only")
+
+    monkeypatch.setattr(ip, "place_impact", capture)
+    live.LiveAnalyser().analyse(job)
+    assert len(captured) == 1
+    assert captured[0].value == -9.0
+    assert captured[0].source.startswith("estimated (head track)")
+
+
 def test_the_shots_own_d_plane_orientation_is_used_with_its_labels(tmp_path):
     analyser, session = live.LiveAnalyser(), Session(tmp_path)
     reading = analyser.analyse(with_d_plane(session.job(), face_status="model_geometry"))

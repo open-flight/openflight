@@ -76,6 +76,7 @@ from scipy import ndimage
 from openflight.camera import impact_location as il, impact_session as session
 from openflight.camera.impact_angle_evidence import ANGLE_SIGMA_BY_STATUS
 from openflight.collision_model import STATUS_NOT_MEASURED, Metric
+from openflight.numeric import finite
 from openflight.source_labels import LABEL_ESTIMATED
 
 SCHEMA = "openflight.impact_placement.v1"
@@ -2223,6 +2224,48 @@ def _clip_camera_tilt(clip: session.Clip, shot: Mapping, start: Mapping) -> Came
     )
 
 
+def _shot_club_path(
+    shot: Mapping[str, Any], start: Mapping[str, Any], handedness: str
+) -> tuple[il.Labelled, dict[str, Any]]:
+    """The collision model's labelled path, converted once into analysis orientation."""
+    collision = shot.get("collision_model")
+    inputs = collision.get("inputs") if isinstance(collision, Mapping) else None
+    entry = inputs.get("club_path") if isinstance(inputs, Mapping) else None
+    entry = dict(entry) if isinstance(entry, Mapping) else {}
+    value, label, frame = entry.get("value"), entry.get("label"), entry.get("frame")
+    reason = None
+    if not entry or value is None:
+        reason = entry.get("reason") or "not_recorded_on_this_shot"
+    elif not finite(value):
+        reason = "invalid_value"
+    elif not isinstance(label, str) or label not in ANGLE_SIGMA_BY_STATUS:
+        reason = entry.get("reason") or f"status_{label}"
+    elif frame not in ("unit_boresight", "target_line"):
+        reason = "horizontal_frame_unknown"
+    else:
+        value = session.face_angle_in_analysis_orientation(
+            float(value), frame, session.target_line_offset_deg(start), handedness
+        )
+        if value is None or not math.isfinite(value):
+            reason = "target_line_transform_unknown"
+    if reason == "invalid_value":
+        entry["value"] = None
+    provenance = {
+        "origin": ORIGIN_PRIOR if reason else "collision_input",
+        "label": LABEL_ESTIMATED if reason else label,
+        "reason": reason,
+        "input": entry,
+    }
+    if reason:
+        return il.Labelled(0.0, PATH_PRIOR_SIGMA_DEG, PRIOR_PATH), provenance
+    source = f"{label} ({entry.get('source')})"
+    if entry.get("experimental"):
+        source += "; experimental"
+    if entry.get("reason"):
+        source += f"; {entry['reason']}"
+    return il.Labelled(value, ANGLE_SIGMA_BY_STATUS[label], source), provenance
+
+
 def place_clip(
     clip: session.Clip,
     shot: Mapping[str, Any],
@@ -2236,7 +2279,8 @@ def place_clip(
     ``shot`` its shot record (its ``collision_model`` block gives the D-plane angles);
     ``start`` the session start record (the aim). The orientation is
     ``orientation_for_shot``'s, the scene the face inputs' lens height, the attack and
-    face centre the face inputs'; ``centre_from_toe`` overrides the face centre for research.
+    face centre the face inputs'. Path is the collision model's labelled input;
+    ``centre_from_toe`` overrides the face centre for research.
     """
     face = clip.face
     scene = SceneHeights.from_face_inputs(face)
@@ -2256,16 +2300,19 @@ def place_clip(
             orientation,
             scene,
         )
+    club_path, path_provenance = _shot_club_path(shot, start, clip.handedness)
     placement = place_impact(
         clip.prepared,
         orientation,
         scene=scene,
         tilt=tilt,
         attack_angle=face.attack_angle,
+        club_path=club_path,
         centre_from_toe=centre_from_toe or face.face_centre_from_toe,
         centre_height=face.face_centre_height,
     )
     placement.diagnostics["orientation_provenance"] = orientation.provenance()
+    placement.diagnostics["club_path_provenance"] = path_provenance
     placement.diagnostics["dynamic_lie_estimate"] = clip.extra.get("dynamic_lie")
     return placement, orientation, scene
 
