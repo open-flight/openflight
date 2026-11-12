@@ -100,6 +100,9 @@ ROI_BELOW_M = 0.12
 HOSEL_NEAR_BALL_M = 0.35
 MIN_CHORD_PX = 2.0
 BACKGROUND_FRAMES = (12, 3)  # median of frames last_rest-12 .. last_rest-4
+DEPTH_WALK_MAX_PASSES = 200
+# Numerical fixed-point stability, not a physical depth uncertainty or noise floor.
+DEPTH_WALK_TOLERANCE_M = 1e-6
 
 
 @dataclass(frozen=True)
@@ -802,15 +805,22 @@ class _Observation:
         """The chords and each frame's depth, walked back from contact at each chord's own
         forward speed."""
         forwards = {pair: speed for pair in self.pairs}
-        chords: list[dict] = []
-        depths: dict = {}
-        for _ in range(4):
-            depths = self._depths(depth_contact, contact_ns, forwards, contact_forward)
+        depths = self._depths(depth_contact, contact_ns, forwards, contact_forward)
+        for _ in range(DEPTH_WALK_MAX_PASSES):
             chords = [
                 self._chord(pair, scale, depths, contact_ns, speed, pitch) for pair in self.pairs
             ]
             forwards = {pair: chord["forward"] for pair, chord in zip(self.pairs, chords)}
-        return chords, depths
+            updated = self._depths(depth_contact, contact_ns, forwards, contact_forward)
+            residual = max(abs(updated[index] - depths[index]) for index in depths)
+            if residual <= DEPTH_WALK_TOLERANCE_M:
+                return chords, depths
+            depths = updated
+        raise _TrackRejected(
+            "rejected_depth_walk_not_converged",
+            f"head depth reconstruction did not converge in {DEPTH_WALK_MAX_PASSES} passes "
+            f"(last depth update {residual * 1000:.6f} mm)",
+        )
 
     def _depths(self, depth_contact, contact_ns, forwards, contact_forward) -> dict:
         """Each tracked frame's depth: the last from contact, earlier ones chord by chord."""
