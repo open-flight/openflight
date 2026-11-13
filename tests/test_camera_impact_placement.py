@@ -624,22 +624,22 @@ def test_refused_contact_and_ball_clock_do_not_adopt_a_measured_basis(monkeypatc
     )
 
 
-def test_the_detected_shaft_line_is_reported_unused_when_robust_rows_are_rejected():
-    """The rendered line is found but does not survive the model correspondence gate."""
+def test_the_model_shaft_axis_is_used_when_the_head_corner_is_off_axis():
+    """The unchanged rendered axis supplies positive robust rows on both frames."""
     frames, ball = render(strike_u=8.0, strike_v=-11.0, model_shaft=True)
     shot = prepare(frames, ball)
     with_shaft = place(shot)
     without = place(shot, shaft_constraint=False)
 
     assert with_shaft.status == "ok" and with_shaft.height_status == "ok", with_shaft.reason
-    assert with_shaft.diagnostics["shaft_constraint"]["status"] == "detected_not_used"
+    assert with_shaft.diagnostics["shaft_constraint"]["status"] == "fitted"
     assert with_shaft.diagnostics["shaft_constraint"]["detected_frames"] == [14, 15]
-    assert with_shaft.diagnostics["shaft_constraint"]["used_frames"] == []
+    assert with_shaft.diagnostics["shaft_constraint"]["used_frames"] == [14, 15]
     assert without.diagnostics["shaft_constraint"]["status"] == "off"
     for frame in with_shaft.diagnostics["frames"].values():
         assert frame["edges"]["shaft"]["found"] is True and frame["edges"]["shaft"]["rows"] > 0
-        assert frame["edges"]["shaft"]["rows_kept"] == 0
-        assert frame["edges"]["shaft"]["weight"] == 0.0
+        assert frame["edges"]["shaft"]["rows_kept"] == frame["edges"]["shaft"]["rows"] == 8
+        assert frame["edges"]["shaft"]["weight"] > 0.0
     assert "shaft_line_mm" in with_shaft.diagnostics["height_uncertainty_budget_mm"]
     assert "shaft_line_mm" in with_shaft.diagnostics["offset_uncertainty_budget_mm"]
     assert abs(with_shaft.impact_height_mm + 11.0) <= 1.0
@@ -668,10 +668,10 @@ def test_a_steep_shaft_barely_moves_a_height_the_sole_edge_misreads():
     shot = prepare(frames, ball)
     with_shaft, without = place(shot), place(shot, shaft_constraint=False)
 
-    assert with_shaft.diagnostics["shaft_constraint"]["status"] == "detected_not_used"
-    assert with_shaft.diagnostics["shaft_constraint"]["used_frames"] == []
+    assert with_shaft.diagnostics["shaft_constraint"]["status"] == "fitted"
+    assert with_shaft.diagnostics["shaft_constraint"]["used_frames"] == [14, 15]
     assert all(
-        frame["edges"]["shaft"]["rows_kept"] == 0
+        frame["edges"]["shaft"]["rows_kept"] == frame["edges"]["shaft"]["rows"] == 8
         for frame in with_shaft.diagnostics["frames"].values()
     )
     assert abs(with_shaft.impact_height_mm - without.impact_height_mm) < 0.1

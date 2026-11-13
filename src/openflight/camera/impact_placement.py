@@ -954,7 +954,10 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
         if anchor is not None and anchor.shaft_top_px is not None:
             direction = np.asarray(anchor.direction_px, dtype=float)
             found = {
-                "point_px": np.asarray(anchor.point_px, dtype=float),
+                "point_px": np.asarray(
+                    anchor.axis_point_px if anchor.axis_point_px is not None else anchor.point_px,
+                    dtype=float,
+                ),
                 "top_px": np.asarray(anchor.shaft_top_px, dtype=float),
                 "normal_px": np.array([-direction[1], direction[0]]),
                 "residual_px": max(float(anchor.shaft_residual_px or 0.0), MIN_RESIDUAL_PX),

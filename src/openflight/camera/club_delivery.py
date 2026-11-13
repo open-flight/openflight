@@ -1944,7 +1944,8 @@ def _shaft_at_contact(
                 "status": "not_measured",
                 "reason": f"no shaft line at f{index}: {refusal or 'no upper end'}",
             }
-        points = np.array([anchor.point_px, anchor.shaft_top_px])
+        axis_point = anchor.axis_point_px if anchor.axis_point_px is not None else anchor.point_px
+        points = np.array([axis_point, anchor.shaft_top_px])
         depth = range_at(float(camera_s[index]))
         if depth is None:
             return {"status": "not_measured", "reason": f"unsupported shaft range at f{index}"}
