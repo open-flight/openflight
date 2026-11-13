@@ -2303,6 +2303,54 @@ def _shot_club_path(
     return il.Labelled(value, ANGLE_SIGMA_BY_STATUS[label], source), provenance
 
 
+def _shot_attack_angle(
+    face: il.FaceInputs, shot: Mapping[str, Any]
+) -> tuple[il.Labelled, dict[str, Any]]:
+    """Prefer admitted capture evidence, then the selected vertical collision input."""
+    fallback = face.attack_angle
+    if fallback.evidence is not None:
+        return fallback, {
+            "origin": ORIGIN_CAPTURE,
+            "label": fallback.evidence.status,
+            "source": fallback.source,
+            "reason": None,
+            "input": fallback.as_dict(),
+        }
+    collision = shot.get("collision_model")
+    inputs = collision.get("inputs") if isinstance(collision, Mapping) else None
+    entry = inputs.get("attack_angle") if isinstance(inputs, Mapping) else None
+    entry = dict(entry) if isinstance(entry, Mapping) else {}
+    value, label = entry.get("value"), entry.get("label")
+    reason = None
+    if not entry or value is None:
+        reason = entry.get("reason") or "not_recorded_on_this_shot"
+    elif not finite(value):
+        reason = "invalid_value"
+        entry["value"] = None
+    elif not isinstance(label, str) or label not in ANGLE_SIGMA_BY_STATUS:
+        reason = entry.get("reason") or f"status_{label}"
+    elif entry.get("frame") is not None:
+        reason = "invalid_vertical_frame"
+    provenance = {
+        "origin": (ORIGIN_PRIOR if fallback.source.startswith("prior") else ORIGIN_GIVEN)
+        if reason
+        else "collision_input",
+        "label": LABEL_ESTIMATED if reason else label,
+        "source": fallback.source,
+        "reason": reason,
+        "input": entry,
+    }
+    if reason:
+        return fallback, provenance
+    source = f"{label} ({entry.get('source')})"
+    if entry.get("experimental"):
+        source += "; experimental"
+    if entry.get("reason"):
+        source += f"; {entry['reason']}"
+    provenance["source"] = source
+    return il.Labelled(float(value), ANGLE_SIGMA_BY_STATUS[label], source), provenance
+
+
 def place_clip(
     clip: session.Clip,
     shot: Mapping[str, Any],
@@ -2316,8 +2364,9 @@ def place_clip(
     ``clip`` as ``impact_session.prepare_clip`` left it (prepared, with its face inputs);
     ``shot`` its shot record (its ``collision_model`` block gives the D-plane angles);
     ``start`` the session start record (the aim). The orientation is
-    ``orientation_for_shot``'s, the scene the face inputs' lens height, the attack and
-    face centre the face inputs'. Path is the collision model's labelled input;
+    ``orientation_for_shot``'s, the scene the face inputs' lens height and the face
+    centre the face inputs'. Attack prefers capture evidence, then the collision input,
+    else the face inputs' fallback. Path is the collision model's labelled input;
     ``centre_from_toe`` overrides the face centre for research.
     """
     if not isinstance(multiframe_comparison, bool):
@@ -2341,12 +2390,13 @@ def place_clip(
             scene,
         )
     club_path, path_provenance = _shot_club_path(shot, start, clip.handedness)
+    attack_angle, attack_provenance = _shot_attack_angle(face, shot)
     placement = place_impact(
         clip.prepared,
         orientation,
         scene=scene,
         tilt=tilt,
-        attack_angle=face.attack_angle,
+        attack_angle=attack_angle,
         club_path=club_path,
         centre_from_toe=centre_from_toe or face.face_centre_from_toe,
         centre_height=face.face_centre_height,
@@ -2354,6 +2404,7 @@ def place_clip(
     )
     placement.diagnostics["orientation_provenance"] = orientation.provenance()
     placement.diagnostics["club_path_provenance"] = path_provenance
+    placement.diagnostics["attack_angle_provenance"] = attack_provenance
     placement.diagnostics["dynamic_lie_estimate"] = clip.extra.get("dynamic_lie")
     return placement, orientation, scene
 
