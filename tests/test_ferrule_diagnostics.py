@@ -121,7 +121,10 @@ def test_existing_extension_option_reaches_normal_worker_settings(monkeypatch):
         extension.add_arguments(parser)
         extension.configure(parser.parse_args(args), parser)
         extension.dispatcher.warm()
-    assert calls == [{"club_part_diagnostics": False}, {"club_part_diagnostics": True}]
+    assert calls == [
+        {"club_part_diagnostics": False, "multiframe_comparison": False},
+        {"club_part_diagnostics": True, "multiframe_comparison": False},
+    ]
 
 
 def test_existing_observer_retains_candidate_and_authoritative_frame_identity():
@@ -160,7 +163,8 @@ def test_live_enabled_diagnostics_preserve_every_published_value_and_input(monke
     orientation = ip.orientation_for_shot(current.face, {}, club="7-iron")
     calls = []
 
-    def placement(observed_clip, _shot, _start):
+    def placement(observed_clip, _shot, _start, *, multiframe_comparison):
+        assert multiframe_comparison is False
         calls.append(observed_clip)
         return (
             ip.ImpactPlacement(

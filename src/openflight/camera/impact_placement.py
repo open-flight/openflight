@@ -1557,6 +1557,7 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
     centre_from_toe: il.Labelled | None = None,
     centre_height: il.Labelled | None = None,
     shaft_constraint: bool = True,
+    multiframe_comparison: bool = False,
 ) -> ImpactPlacement:
     """Place the club model at the given orientation on the shot's bracket frames; read the strike.
 
@@ -1567,6 +1568,8 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
     anchor, a research override); by default the category's reference centre. Fails
     closed with a named reason.
     """
+    if not isinstance(multiframe_comparison, bool):
+        raise ValueError("multiframe_comparison must be boolean")
     tilt = tilt or CameraTilt.level()
     priors = il.FaceInputs.priors(shot.club)
     attack_angle = attack_angle or priors.attack_angle
@@ -1663,6 +1666,20 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
         return ImpactPlacement("rejected", refused.reason, **common)
     strike, fits = solution.strike, solution.fits
     starts = {f: fits[f].start() for f in frames}
+    if multiframe_comparison:
+        try:
+            from .impact_multiframe import compare  # noqa: PLC0415
+
+            diagnostics["multiframe_comparison"] = compare(
+                placer, inputs, solution, head_axes(*orientation.values()), MIN_EDGE_SAMPLES
+            )
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            diagnostics["multiframe_comparison"] = {
+                "status": "withheld",
+                "reason": f"comparison_failed_{type(error).__name__}",
+                "physical_phase_qualified": False,
+                "published_result_changed": False,
+            }
     result_frames = dict(fits)
     _mark_contact(placer, inputs, result_frames, strike)
     diagnostics["frames"] = {
@@ -2270,6 +2287,7 @@ def place_clip(
     start: Mapping[str, Any],
     *,
     centre_from_toe: il.Labelled | None = None,
+    multiframe_comparison: bool = False,
 ) -> tuple[ImpactPlacement, Orientation, SceneHeights]:
     """One prepared clip placed and read: the session route's and the live producer's call.
 
@@ -2280,6 +2298,8 @@ def place_clip(
     face centre the face inputs'. Path is the collision model's labelled input;
     ``centre_from_toe`` overrides the face centre for research.
     """
+    if not isinstance(multiframe_comparison, bool):
+        raise ValueError("multiframe_comparison must be boolean")
     face = clip.face
     scene = SceneHeights.from_face_inputs(face)
     orientation = orientation_for_shot(
@@ -2308,6 +2328,7 @@ def place_clip(
         club_path=club_path,
         centre_from_toe=centre_from_toe or face.face_centre_from_toe,
         centre_height=face.face_centre_height,
+        multiframe_comparison=multiframe_comparison,
     )
     placement.diagnostics["orientation_provenance"] = orientation.provenance()
     placement.diagnostics["club_path_provenance"] = path_provenance
@@ -2357,7 +2378,11 @@ CSV_FIELDS = (
 
 
 def analyse_session(
-    root: Path, options: session.Options | None = None, *, overlays: Path | None = None
+    root: Path,
+    options: session.Options | None = None,
+    *,
+    overlays: Path | None = None,
+    multiframe_comparison: bool = False,
 ) -> dict[str, Any]:
     """Every clip of a recorded session placed and read; the report as a JSON-ready dict.
 
@@ -2366,6 +2391,8 @@ def analyse_session(
     shot's capture-bound angles, else its D-plane, else the priors); the scene's heights
     come from the session's start record. No self-built template is made or used.
     """
+    if not isinstance(multiframe_comparison, bool):
+        raise ValueError("multiframe_comparison must be boolean")
     options = options or session.Options()
     clips = session.find_clips(root)
     if options.shots:
@@ -2402,6 +2429,7 @@ def analyse_session(
             clip,
             run.shots.get(clip.shot_number, {}) if run is not None else {},
             run.start if run is not None else {},
+            multiframe_comparison=multiframe_comparison,
             centre_from_toe=(
                 il.Labelled(float(options.face_centre_from_toe_mm), 0.0, il.RESEARCH_OVERRIDE)
                 if options.face_centre_from_toe_mm is not None

@@ -146,6 +146,7 @@ class LiveAnalyser:
         analysis_max_width: int | None = ANALYSIS_MAX_WIDTH,
         lens_id: str | None = None,
         club_part_diagnostics: bool = False,
+        multiframe_comparison: bool = False,
     ):
         self.routes = ROUTES
         self.analysis_max_width = analysis_max_width
@@ -153,6 +154,9 @@ class LiveAnalyser:
         if not isinstance(club_part_diagnostics, bool):
             raise ValueError("club_part_diagnostics must be boolean")
         self.club_part_diagnostics = club_part_diagnostics
+        if not isinstance(multiframe_comparison, bool):
+            raise ValueError("multiframe_comparison must be boolean")
+        self.multiframe_comparison = multiframe_comparison
 
     def _prepare(self, job: Mapping[str, Any]):
         from openflight.camera import impact_session  # noqa: PLC0415
@@ -252,7 +256,10 @@ class LiveAnalyser:
             placed = time.perf_counter()
             try:
                 placed_clip, orientation, _scene = ip.place_clip(
-                    clip, job.get("shot") or {}, run_start
+                    clip,
+                    job.get("shot") or {},
+                    run_start,
+                    multiframe_comparison=self.multiframe_comparison,
                 )
             finally:
                 stages["placement_ms"] = (time.perf_counter() - placed) * 1000.0
@@ -775,13 +782,18 @@ class ImpactLiveExtension(kiosk_extensions.KioskExtension):
     def __init__(self, runner_factory=None):
         self.enabled = False
         self.club_part_diagnostics = False
+        self.multiframe_comparison = False
         self._start: dict[str, Any] = {}
         self._clips: dict[tuple, str] = {}
         self.dispatcher = Dispatcher(
             runner_factory
             or (
                 lambda on_result: ProcessRunner(
-                    on_result, settings={"club_part_diagnostics": self.club_part_diagnostics}
+                    on_result,
+                    settings={
+                        "club_part_diagnostics": self.club_part_diagnostics,
+                        "multiframe_comparison": self.multiframe_comparison,
+                    },
                 )
             ),
             self._publish,
@@ -789,6 +801,11 @@ class ImpactLiveExtension(kiosk_extensions.KioskExtension):
         )
 
     def add_arguments(self, parser) -> None:
+        parser.add_argument(
+            "--impact-multiframe-comparison",
+            action="store_true",
+            help="Include conditional model-clock multi-frame comparison diagnostics",
+        )
         parser.add_argument(
             "--impact-club-part-diagnostics",
             action="store_true",
@@ -803,6 +820,10 @@ class ImpactLiveExtension(kiosk_extensions.KioskExtension):
     def configure(self, args, parser) -> None:
         self.enabled = not getattr(args, "no_impact_live", False)
         self.club_part_diagnostics = getattr(args, "impact_club_part_diagnostics", False) is True
+        value = getattr(args, "impact_multiframe_comparison", False)
+        if not isinstance(value, bool):
+            raise ValueError("multiframe_comparison must be boolean")
+        self.multiframe_comparison = value
 
     def session_start_config(self, config: dict) -> None:
         start = {key: config.get(key) for key in START_KEYS if key in config}

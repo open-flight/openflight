@@ -141,6 +141,7 @@ def render(  # pylint: disable=too-many-locals,too-many-arguments
     camera_rotation=None,
     left_handed=False,
     path_deg=None,
+    post_in_plane_factor=None,
 ):
     """Frames of one right-handed swing and the resting ball (saved orientation, unmirrored)."""
 
@@ -210,6 +211,11 @@ def render(  # pylint: disable=too-many-locals,too-many-arguments
                 moved = (
                     velocity * elapsed * (1.0 if elapsed <= 0 else il.POST_IMPACT_SPEED_FRACTION)
                 )
+                if elapsed > 0 and post_in_plane_factor is not None:
+                    in_plane = velocity - float(velocity @ normal) * normal
+                    moved += (
+                        in_plane * elapsed * (post_in_plane_factor - il.POST_IMPACT_SPEED_FRACTION)
+                    )
                 centre = face_centre + moved
                 layers.append(("head", camera_point(centre)[2], centre))
             for kind, _depth, where in sorted(layers, key=lambda item: -item[1]):

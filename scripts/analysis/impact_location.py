@@ -145,6 +145,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run the D-plane-constrained club placement (impact_placement) instead",
     )
+    parser.add_argument(
+        "--multiframe-comparison",
+        action="store_true",
+        help="Include conditional model-clock comparison diagnostics (requires --placement)",
+    )
     return parser
 
 
@@ -168,7 +173,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     overlays = None if args.no_overlays else args.out / "overlays"
     route = placement if args.placement else session
-    report = route.analyse_session(root, options, overlays=overlays)
+    if args.multiframe_comparison and not args.placement:
+        raise ValueError("--multiframe-comparison requires --placement")
+    comparison = {"multiframe_comparison": True} if args.multiframe_comparison else {}
+    report = route.analyse_session(root, options, overlays=overlays, **comparison)
     if not report["rows"]:
         print(f"no camera clips (frames.npz) under {root}")
         return 1
