@@ -793,6 +793,7 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
         self.background = np.median(stack, axis=0)
         self.noise = float(np.median(stack.std(axis=0)))
         self.floor = max(MIN_EDGE_CONTRAST_DN, EDGE_CONTRAST_NOISE * self.noise)
+        self.after_background_valid: np.ndarray | None = None
         self.after_background, self.after_background_source = self._post_departure_background()
         self._frames: dict[int, _Frame] = {}
         self.shaft_enabled = True
@@ -809,7 +810,8 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
         return (cols - self.shot.ball.x) ** 2 + (rows - self.shot.ball.y) ** 2 <= radius**2
 
     def _post_departure_background(self) -> tuple[np.ndarray | None, str]:
-        """The resting ball's spot after the ball left, from the clip's last quiet frames."""
+        """One late reference, with locally quiet and compatible pixels admitted."""
+        self.after_background_valid = None
         frames = self.shot.frames
         start = max(
             self.last_rest + 1 + POST_DEPARTURE_GAP_FRAMES, frames.shape[0] - POST_DEPARTURE_FRAMES
@@ -818,15 +820,21 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
             return None, "masked_no_late_frames"
         late = frames[start:].astype(np.float32)
         disk = self._ball_disk()
-        spread = float(np.median(late.std(axis=0)[disk]))
-        if spread > 3.0 * self.noise + 3.0:
-            return None, f"masked_late_frames_not_quiet_{spread:.1f}_dn"
-        return np.median(
-            late, axis=0
-        ), f"post_departure_median_of_frames_{start}_{frames.shape[0] - 1}"
+        reference = np.median(late, axis=0)
+        stable = np.abs(late - reference) <= 3.0 * self.noise + 3.0
+        quiet = np.count_nonzero(stable, axis=0) > len(late) / 2
+        static = quiet & ~disk
+        if not static.any():
+            return None, "masked_no_static_late_reference_pixels"
+        offset = float(np.median((self.background - reference)[static]))
+        compatible = np.abs(self.background - (reference + offset)) <= self.floor
+        self.after_background_valid = quiet & (compatible | disk)
+        if not (self.after_background_valid & ~disk).any():
+            return None, "masked_no_compatible_static_late_reference_pixels"
+        return reference, f"post_departure_median_of_frames_{start}_{frames.shape[0] - 1}"
 
     def frame(self, index: int) -> _Frame:
-        """The background-difference image of one frame, ball spots masked or replaced."""
+        """One consistent difference reference, with unavailable pixels masked."""
         if index in self._frames:
             return self._frames[index]
         image = self.shot.frames[index].astype(np.float32)
@@ -836,14 +844,18 @@ class _Placer:  # pylint: disable=too-many-instance-attributes
         if after:
             disk = self._ball_disk()
             if self.after_background is not None:
-                reference[disk] = self.after_background[disk]
-                masked = self.after_background_source
+                static = self.after_background_valid & ~disk
+                offset = float(np.median((image - self.after_background)[static]))
+                reference = self.after_background + offset
+                masked = self.after_background_source + "_consistent_late_reference"
             else:
                 masked = self.after_background_source
         diff = np.abs(image - reference)
         if after:
             if self.after_background is None:
                 diff[self._ball_disk()] = np.nan
+            else:
+                diff[~self.after_background_valid] = np.nan
             rows, cols = np.mgrid[0 : diff.shape[0], 0 : diff.shape[1]]
             radius = self.shot.ball.diameter_px / 2.0
             corridor = (
