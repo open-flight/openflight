@@ -1798,9 +1798,13 @@ def place_impact(  # pylint: disable=too-many-return-statements,too-many-branche
     if found and model.hosel_foot_uv is not None:
         line_sigma = float(np.median([s["residual_px"] for s in found]))
         terms["shaft_line_mm"] = term("shaft_shift_px", line_sigma, 0.0)
+        detected_frames = [f for f, s in zip(frames, shafts) if s is not None]
+        used_frames = [f for f in frames if fits[f].edges.get("shaft", {}).get("rows_kept", 0) > 0]
         diagnostics["shaft_constraint"] = {
-            "status": "fitted",
-            "frames": [f for f, s in zip(frames, shafts) if s is not None],
+            "status": "fitted" if used_frames else "detected_not_used",
+            "frames": detected_frames,
+            "detected_frames": detected_frames,
+            "used_frames": used_frames,
             "line_residual_px": round(line_sigma, 3),
             "hosel_axis_uv_mm": [round(v, 2) for v in model.hosel_foot_uv],
             "static_lie_deg": model.static_lie_deg,
@@ -2014,10 +2018,11 @@ def render_overlay(  # pylint: disable=too-many-branches
 ) -> np.ndarray:
     """Each bracket frame with the club model drawn at its fitted pose, as the SAVED frame shows.
 
-    Orange: the placed outline; blue: the sole's trailing edge. Edge samples: green toe,
-    cyan sole, yellow topline (reported, not fitted); hollow where refused. Yellow circle:
-    the resting ball. Magenta: the contact point P = B - r n_hat; magenta ring: the face
-    centre at contact. Each frame twice: the picture and the background difference the
+    Orange: the placed outline; blue: the sole's trailing edge. Predicted model samples
+    (not detected edge hits): green toe, cyan sole, yellow topline (unfitted witness);
+    hollow where edge search refused. Yellow circle: the resting ball. Magenta cross/ring:
+    selected contact-time point P = B - r n_hat / face centre, repeated on every frame.
+    Each frame twice: the picture and the background difference the
     fit read (x4; dark red where it read nothing: the ball's spot, its climb, the flying
     ball).
     """
@@ -2054,19 +2059,21 @@ def render_overlay(  # pylint: disable=too-many-branches
             views.append(shown)
         for number, view in enumerate(views):
             tile = cv2.resize(view, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
-            centre = (
-                int(round((shot.ball.x + 0.5) * scale)),
-                int(round((shot.ball.y + 0.5) * scale)),
-            )
+
+            def px(points: np.ndarray) -> np.ndarray:
+                return np.round(((np.asarray(points) + 0.5) * scale - 0.5) * 16).astype(np.int32)
+
+            centre = tuple(int(v) for v in px(np.array([shot.ball.x, shot.ball.y])))
             cv2.circle(
-                tile, centre, int(round(shot.ball.diameter_px * scale / 2)), (0, 220, 220), 1
+                tile,
+                centre,
+                int(round(shot.ball.diameter_px * scale * 16 / 2)),
+                (0, 220, 220),
+                1,
+                shift=4,
             )
             fit = placement.frames.get(frame)
             if fit is not None:
-
-                def px(points: np.ndarray) -> np.ndarray:
-                    return np.round((np.asarray(points) + 0.5) * scale * 16).astype(np.int32)
-
                 cv2.polylines(
                     tile, [px(fit.outline_px)], True, (0, 140, 255), 1, cv2.LINE_AA, shift=4
                 )
@@ -2090,7 +2097,7 @@ def render_overlay(  # pylint: disable=too-many-branches
                     p = px(np.array(fit.contact_point_px))
                     cv2.drawMarker(
                         tile,
-                        (int(p[0]) // 16, int(p[1]) // 16),
+                        tuple(int(round(v / 16)) for v in p),
                         (255, 0, 255),
                         cv2.MARKER_CROSS,
                         10,

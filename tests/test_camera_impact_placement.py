@@ -624,20 +624,22 @@ def test_refused_contact_and_ball_clock_do_not_adopt_a_measured_basis(monkeypatc
     )
 
 
-def test_the_shaft_line_is_a_third_fitted_constraint_with_its_own_budget_term():
-    """C14: the shaft from the hosel cut at the static lie, found on the bracket frames, is
-    fitted with the toe and sole edges (rows weighted by the line's own position error) and
-    has its own budget term; on a clean head the strike comes back as before."""
+def test_the_detected_shaft_line_is_reported_unused_when_robust_rows_are_rejected():
+    """The rendered line is found but does not survive the model correspondence gate."""
     frames, ball = render(strike_u=8.0, strike_v=-11.0, model_shaft=True)
     shot = prepare(frames, ball)
     with_shaft = place(shot)
     without = place(shot, shaft_constraint=False)
 
     assert with_shaft.status == "ok" and with_shaft.height_status == "ok", with_shaft.reason
-    assert with_shaft.diagnostics["shaft_constraint"]["status"] == "fitted"
+    assert with_shaft.diagnostics["shaft_constraint"]["status"] == "detected_not_used"
+    assert with_shaft.diagnostics["shaft_constraint"]["detected_frames"] == [14, 15]
+    assert with_shaft.diagnostics["shaft_constraint"]["used_frames"] == []
     assert without.diagnostics["shaft_constraint"]["status"] == "off"
     for frame in with_shaft.diagnostics["frames"].values():
         assert frame["edges"]["shaft"]["found"] is True and frame["edges"]["shaft"]["rows"] > 0
+        assert frame["edges"]["shaft"]["rows_kept"] == 0
+        assert frame["edges"]["shaft"]["weight"] == 0.0
     assert "shaft_line_mm" in with_shaft.diagnostics["height_uncertainty_budget_mm"]
     assert "shaft_line_mm" in with_shaft.diagnostics["offset_uncertainty_budget_mm"]
     assert abs(with_shaft.impact_height_mm + 11.0) <= 1.0
@@ -666,17 +668,28 @@ def test_a_steep_shaft_barely_moves_a_height_the_sole_edge_misreads():
     shot = prepare(frames, ball)
     with_shaft, without = place(shot), place(shot, shaft_constraint=False)
 
-    assert with_shaft.diagnostics["shaft_constraint"]["status"] == "fitted"
+    assert with_shaft.diagnostics["shaft_constraint"]["status"] == "detected_not_used"
+    assert with_shaft.diagnostics["shaft_constraint"]["used_frames"] == []
+    assert all(
+        frame["edges"]["shaft"]["rows_kept"] == 0
+        for frame in with_shaft.diagnostics["frames"].values()
+    )
     assert abs(with_shaft.impact_height_mm - without.impact_height_mm) < 0.1
     assert 1.0 < abs(without.impact_height_mm + 11.0) < 2.0
 
 
-def test_a_head_with_no_shaft_found_is_placed_as_before_labelled():
+def test_a_head_without_model_shaft_reports_the_detected_line_as_unused():
     frames, ball = render(strike_u=8.0, strike_v=-11.0)
     shot = prepare(frames, ball)
     result = place(shot)
     assert result.status == "ok"
-    assert result.diagnostics["shaft_constraint"]["status"] in ("fitted", "not_found")
+    diagnostic = result.diagnostics["shaft_constraint"]
+    assert diagnostic["status"] == "detected_not_used"
+    assert diagnostic["detected_frames"] == [14, 15]
+    assert diagnostic["used_frames"] == []
+    assert all(
+        frame["edges"]["shaft"]["rows_kept"] == 0 for frame in result.diagnostics["frames"].values()
+    )
 
 
 def test_a_hollow_head_is_placed_from_its_rim():
