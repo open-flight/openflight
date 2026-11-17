@@ -422,6 +422,38 @@ def test_without_a_solve_the_rig_s_lens_height_stands():
         assert source == il.RIG_LENS_HEIGHT
 
 
+def test_a_shot_that_assumed_the_unit_s_ground_never_takes_the_setup_s_solve():
+    """17 Nov 2026: a shot's lens height is its own or assumed, never another solve's."""
+    from openflight.rig_geometry import RigGeometry
+
+    rig = RigGeometry(**_rig_parameters())
+    shot = {
+        "scene_heights": {
+            "in_force": {
+                "source": "assumed_unit_ground",
+                "height_assumed": True,
+                "lens_height_m": 0.095,
+                "surface_height_sigma_m": None,
+            }
+        }
+    }
+    start = {
+        "config": {
+            "scene": {
+                "lens_height_used_m": 0.035,
+                "lens_height_solved_uncertainty_m": 0.01,
+                "lens_height_used_source": "radar_solved",
+            }
+        }
+    }
+
+    value, sigma, source = session.shot_lens_height_mm(shot, start, rig)
+
+    assert value == pytest.approx(95.0)
+    assert sigma == pytest.approx(il.LENS_HEIGHT_SIGMA_MM)
+    assert source == "assumed_unit_ground"
+
+
 def test_a_session_s_setup_solve_stands_when_the_shot_has_none():
     from openflight.rig_geometry import RigGeometry
 

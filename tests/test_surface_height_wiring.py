@@ -1,8 +1,14 @@
-"""The solved hitting-surface height reaches every consumer of a height (owner, 30 Oct).
+"""Each shot's own solved height reaches every consumer of that shot (owner, 17 Nov).
 
 Heights are above the hitting surface: the lens and the radar move down by the solved
 surface height (the radar may go below it) and the ball's centre stays one radius up.
 The IWR's floor bounce is modelled off the lower of the base and the surface.
+
+The ball may be on a mat, a tee or uneven ground and the next ball somewhere else, so a
+shot's heights come from that shot alone and travel on the shot. A shot never takes
+another shot's height or the setup's, and never rewrites anything session-wide. (Until
+17 Nov a session aggregate was put in force for every later shot; the first shot of the
+27 Oct session ran 28 mm and about 0.9 deg of IWR launch wrong.)
 """
 
 from __future__ import annotations
@@ -62,7 +68,7 @@ def test_the_camera_geometry_accepts_a_radar_below_the_hitting_surface():
     assert geometry.camera_height_m == pytest.approx(LENS - 0.068)
 
 
-# --- the kiosk: per-shot solve, session aggregate, every consumer ----------------------
+# --- the kiosk: each shot's own solve, on the shot, for every consumer ------------------
 
 
 @pytest.fixture(name="kiosk")
@@ -145,7 +151,7 @@ def _precise(monkeypatch):
     monkeypatch.setattr(server, "_calibrated_lis3dh_pitch", lambda _inclinometer: 0.0)
 
 
-def test_a_precise_shot_solve_moves_every_height(kiosk, monkeypatch):
+def test_a_shot_s_own_solve_puts_its_heights_on_the_shot(kiosk, monkeypatch):
     _precise(monkeypatch)
     shot, archive = _shot_seen(0.068)
 
@@ -156,10 +162,11 @@ def test_a_precise_shot_solve_moves_every_height(kiosk, monkeypatch):
     assert record["shot_solve"]["status"] == "solved"
     assert record["shot_solve"]["surface_height_m"] == pytest.approx(0.068, abs=0.001)
     assert record["in_force"]["source"] == sh.SOLVED_PER_SHOT
-    # the camera's geometry (fusion, the range chain, the camera fallback)
-    assert server.camera_capture_config["mount_height_m"] == pytest.approx(lens, abs=0.001)
-    # the IWR calibration: radar below the hitting surface, ball one radius up
-    calibration = kiosk.iwr.calibration
+    assert record["in_force"]["height_assumed"] is False
+    # the camera's geometry for this shot (fusion, the range chain, the camera fallback)
+    assert server._shot_camera_config(shot)["mount_height_m"] == pytest.approx(lens, abs=0.001)
+    # this shot's IWR calibration: radar below the hitting surface, ball one radius up
+    calibration = server.shot_iwr_calibration(shot)
     assert calibration.radar_height_m == pytest.approx(radar, abs=0.001)
     assert calibration.radar_height_m < 0.0
     assert calibration.tee_ball_height_m == pytest.approx(RADIUS)
@@ -167,33 +174,39 @@ def test_a_precise_shot_solve_moves_every_height(kiosk, monkeypatch):
     assert calibration.antennas.phase_centre_height_m(calibration.tilt_rad) == pytest.approx(
         radar, abs=0.001
     )
-    assert server.iwr6843_runtime_config["radar_height_m"] == pytest.approx(radar, abs=0.001)
-    # the scene record every later consumer reads
-    scene = server.setup_handoff_config["scene"]
-    assert scene["lens_height_used_m"] == pytest.approx(lens, abs=0.001)
-    assert scene["lens_height_used_source"] == sh.SOLVED_PER_SHOT
-    assert scene["radar_height_m"] == pytest.approx(radar, abs=0.001)
-    assert scene["ball_height_m"] == pytest.approx(RADIUS)
-    assert scene["surface_height"]["n"] == 1
-    assert scene["surface_height"]["source"] == sh.SOLVED_PER_SHOT
-    assert server.rig_geometry_config["solved_camera_height"]["radar_height_m"] == pytest.approx(
-        radar, abs=0.001
-    )
 
 
-def test_the_fusion_geometry_and_the_scene_calibration_read_the_solved_heights(kiosk, monkeypatch):
+def test_a_shot_s_solve_rewrites_nothing_session_wide(kiosk, monkeypatch):
+    _precise(monkeypatch)
+    scene_before = dict(server.setup_handoff_config["scene"])
+    shot, archive = _shot_seen(0.068)
+
+    server._solve_surface_height(shot, archive)
+
+    assert shot.scene_heights["in_force"]["source"] == sh.SOLVED_PER_SHOT
+    assert server.camera_capture_config["mount_height_m"] == pytest.approx(LENS)
+    assert kiosk.iwr.calibration.radar_height_m == pytest.approx(RADAR)
+    assert kiosk.iwr.calibration.reflecting_plane_depth_m == 0.0
+    assert server.setup_handoff_config["scene"] == scene_before
+    assert "solved_camera_height" not in server.rig_geometry_config
+    assert server.surface_height_contributions == []
+
+
+def test_the_fusion_geometry_and_the_scene_calibration_read_the_shot_s_own_heights(
+    kiosk, monkeypatch
+):
     _precise(monkeypatch)
     shot, archive = _shot_seen(0.068)
     server._solve_surface_height(shot, archive)
 
     geometry = EffectiveCameraGeometryInputs.from_live(
-        server.camera_capture_config, server.shot_iwr_calibration(shot)
+        server._shot_camera_config(shot), server.shot_iwr_calibration(shot)
     )
     assert geometry.camera_height_m == pytest.approx(LENS - 0.068, abs=0.001)
     assert geometry.radar_height_m == pytest.approx(RADAR - 0.068, abs=0.001)
     assert geometry.ball_height_m == pytest.approx(RADIUS)
 
-    # a unit with no IWR runtime takes its heights from the scene record
+    # a unit with no IWR runtime takes the same shot's heights
     monkeypatch.setattr(server, "iwr6843_runtime", None)
     scene = server._scene_calibration(shot)
     assert scene.radar_height_m == pytest.approx(RADAR - 0.068, abs=0.001)
@@ -209,21 +222,50 @@ def test_the_shot_record_carries_the_heights_impact_location_uses(kiosk, monkeyp
     assert recorded["in_force"]["lens_height_m"] == pytest.approx(LENS - 0.068, abs=0.001)
 
 
-def test_later_shots_use_the_session_aggregate_and_record_what_the_iwr_used(kiosk, monkeypatch):
+def test_a_later_shot_never_takes_an_earlier_shot_s_height(kiosk, monkeypatch):
     _precise(monkeypatch)
-    first, archive = _shot_seen(0.066, 1)
-    server._solve_surface_height(first, archive)
-    second, archive = _shot_seen(0.070, 2, forward_m=1.9)
+    mat, archive = _shot_seen(0.066, 1)
+    server._solve_surface_height(mat, archive)
+    floor, archive = _shot_seen(0.0, 2, forward_m=1.9)
 
-    server._solve_surface_height(second, archive)
+    server._solve_surface_height(floor, archive)
 
-    record = second.scene_heights
-    assert record["in_force"]["source"] == sh.SOLVED_SESSION
-    assert record["session"]["n"] == 2
-    assert record["in_force"]["surface_height_above_base_m"] == pytest.approx(0.068, abs=0.002)
-    # this shot's LCMF ran on the heights in force before it: shot 1's
+    record = floor.scene_heights
+    assert record["in_force"]["source"] == sh.SOLVED_PER_SHOT
+    assert record["in_force"]["surface_height_above_base_m"] == pytest.approx(0.0, abs=0.001)
+    assert record["session"]["status"] == "not_combined"
+    # this shot's own radar fit takes this shot's own heights
     assert record["iwr_lcmf_used"]["source"] == sh.SOLVED_PER_SHOT
-    assert record["iwr_lcmf_used"]["radar_height_m"] == pytest.approx(RADAR - 0.066, abs=0.001)
+    assert record["iwr_lcmf_used"]["radar_height_m"] == pytest.approx(RADAR, abs=0.001)
+    assert server.shot_iwr_calibration(floor).radar_height_m == pytest.approx(RADAR, abs=0.001)
+    # and the earlier shot keeps its own
+    assert server.shot_iwr_calibration(mat).radar_height_m == pytest.approx(
+        RADAR - 0.066, abs=0.001
+    )
+
+
+@pytest.mark.parametrize(
+    "order",
+    [(0, 1, 2), (2, 1, 0), (1, 2, 0), (1, 0, 2)],
+    ids=lambda order: "-".join(map(str, order)),
+)
+def test_a_floor_a_mat_and_a_tee_in_any_order_each_get_their_own_height(kiosk, monkeypatch, order):
+    _precise(monkeypatch)
+    surfaces = (0.0, 0.0254, 0.045)
+    solved = {}
+
+    for number, index in enumerate(order, 1):
+        shot, archive = _shot_seen(surfaces[index], number, forward_m=1.7 + 0.2 * index)
+        server._solve_surface_height(shot, archive)
+        solved[index] = shot
+
+    for index, surface in enumerate(surfaces):
+        heights = solved[index].scene_heights["in_force"]
+        assert heights["source"] == sh.SOLVED_PER_SHOT
+        assert heights["surface_height_above_base_m"] == pytest.approx(surface, abs=0.001)
+        assert server.shot_iwr_calibration(solved[index]).radar_height_m == pytest.approx(
+            RADAR - surface, abs=0.001
+        )
 
 
 def test_an_estimated_range_solves_with_its_label_and_sigma(kiosk, monkeypatch):
@@ -240,18 +282,20 @@ def test_an_estimated_range_solves_with_its_label_and_sigma(kiosk, monkeypatch):
     assert solve["inputs"]["range_sigma_m"] == 0.12
 
 
-def test_a_partial_dump_range_never_solves_and_the_rig_stands_labelled(kiosk):
+def test_a_shot_that_cannot_solve_assumes_the_unit_s_ground_and_says_so(kiosk):
     shot, archive = _shot_seen(0.068, label="iwr_partial")
 
     server._solve_surface_height(shot, archive)
 
     record = shot.scene_heights
     assert record["shot_solve"]["reason_code"] == "range_label_not_measured"
-    assert record["in_force"]["source"] == sh.RIG_NOMINAL
+    assert record["in_force"]["source"] == sh.ASSUMED_UNIT_GROUND
+    assert record["in_force"]["height_assumed"] is True
     assert "range_label_not_measured" in record["in_force"]["reason"]
-    assert server.camera_capture_config["mount_height_m"] == pytest.approx(LENS)
-    assert kiosk.iwr.calibration.radar_height_m == pytest.approx(RADAR)
-    assert kiosk.iwr.calibration.reflecting_plane_depth_m == 0.0
+    assert server._shot_camera_config(shot)["mount_height_m"] == pytest.approx(LENS)
+    calibration = server.shot_iwr_calibration(shot)
+    assert calibration.radar_height_m == pytest.approx(RADAR)
+    assert calibration.reflecting_plane_depth_m == 0.0
 
 
 def test_a_wrong_object_never_moves_the_heights(kiosk, monkeypatch):
@@ -261,10 +305,11 @@ def test_a_wrong_object_never_moves_the_heights(kiosk, monkeypatch):
     server._solve_surface_height(shot, archive)
 
     assert shot.scene_heights["shot_solve"]["reason_code"] == "ball_size_disagrees_with_range"
-    assert server.camera_capture_config["mount_height_m"] == pytest.approx(LENS)
+    assert shot.scene_heights["in_force"]["source"] == sh.ASSUMED_UNIT_GROUND
+    assert server._shot_camera_config(shot)["mount_height_m"] == pytest.approx(LENS)
 
 
-def test_an_uncalibrated_camera_refuses_the_surface_and_keeps_the_rig(kiosk, monkeypatch):
+def test_an_uncalibrated_camera_cannot_solve_and_assumes_the_unit_s_ground(kiosk, monkeypatch):
     monkeypatch.setattr(server, "camera_calibration_set", None)
     shot, archive = _shot_seen(0.020)
 
@@ -272,8 +317,9 @@ def test_an_uncalibrated_camera_refuses_the_surface_and_keeps_the_rig(kiosk, mon
 
     record = shot.scene_heights
     assert record["shot_solve"]["reason_code"] == "uncalibrated_camera_geometry"
-    assert record["in_force"]["source"] == sh.RIG_NOMINAL
-    assert server.camera_capture_config["mount_height_m"] == pytest.approx(LENS)
+    assert record["in_force"]["source"] == sh.ASSUMED_UNIT_GROUND
+    assert record["in_force"]["height_assumed"] is True
+    assert server._shot_camera_config(shot)["mount_height_m"] == pytest.approx(LENS)
 
 
 def test_a_mock_shot_is_never_solved(kiosk):
@@ -286,8 +332,7 @@ def test_a_mock_shot_is_never_solved(kiosk):
     assert server.surface_height_contributions == []
 
 
-def test_the_setup_s_solve_joins_the_session_and_a_new_setup_starts_it_again(kiosk, monkeypatch):
-    _precise(monkeypatch)
+def _setup_solved_60_mm():
     server.apply_setup_scene(
         {
             "state": "set",
@@ -296,15 +341,22 @@ def test_the_setup_s_solve_joins_the_session_and_a_new_setup_starts_it_again(kio
             "source": "radar_solved",
         }
     )
+
+
+def test_the_setup_s_solve_never_reaches_a_shot_that_solved_its_own(kiosk, monkeypatch):
+    _precise(monkeypatch)
+    _setup_solved_60_mm()
     assert server.setup_handoff_config["scene"]["lens_height_used_source"] == "radar_solved"
-    shot, archive = _shot_seen(0.068, 1)
+    shot, archive = _shot_seen(0.020, 1)
 
     server._solve_surface_height(shot, archive)
 
     record = shot.scene_heights
-    assert record["session"]["n"] == 2
-    assert record["in_force"]["source"] == sh.SOLVED_SESSION
-    assert 0.060 < record["in_force"]["surface_height_above_base_m"] < 0.069
+    assert record["session"]["status"] == "not_combined"
+    assert record["in_force"]["source"] == sh.SOLVED_PER_SHOT
+    assert record["in_force"]["surface_height_above_base_m"] == pytest.approx(0.020, abs=0.001)
+    # the setup's own record is still the setup's
+    assert server.setup_handoff_config["scene"]["lens_height_used_source"] == "radar_solved"
 
     server.apply_setup_scene(None)
 
@@ -313,16 +365,10 @@ def test_the_setup_s_solve_joins_the_session_and_a_new_setup_starts_it_again(kio
     assert kiosk.iwr.calibration.radar_height_m == pytest.approx(RADAR)
 
 
-def test_an_uncalibrated_shot_retains_the_accepted_setup_surface(kiosk, monkeypatch):
+def test_a_shot_that_cannot_solve_does_not_take_the_setup_s_surface_either(kiosk, monkeypatch):
+    # the setup's ball was on something 60 mm up; this shot's ball may be anywhere
     monkeypatch.setattr(server, "camera_calibration_set", None)
-    server.apply_setup_scene(
-        {
-            "state": "set",
-            "lens_height_m": LENS - 0.060,
-            "uncertainty_m": 0.01,
-            "source": "radar_solved",
-        }
-    )
+    _setup_solved_60_mm()
     shot, archive = _shot_seen(0.068)
 
     server._solve_surface_height(shot, archive)
@@ -330,14 +376,13 @@ def test_an_uncalibrated_shot_retains_the_accepted_setup_surface(kiosk, monkeypa
     record = shot.scene_heights
     assert record["shot_solve"]["reason_code"] == "uncalibrated_camera_geometry"
     assert "no camera calibration" in record["shot_solve"]["inputs"]["nominal_reason"]
-    assert record["session"]["n"] == 1
-    assert record["session"]["reasons"][0]["reason_code"] == "uncalibrated_camera_geometry"
-    assert record["in_force"]["source"] == "radar_solved"
-    assert server.camera_capture_config["mount_height_m"] == pytest.approx(LENS - 0.060)
-    assert kiosk.iwr.calibration.radar_height_m == pytest.approx(RADAR - 0.060)
+    assert record["in_force"]["source"] == sh.ASSUMED_UNIT_GROUND
+    assert record["in_force"]["surface_height_above_base_m"] == 0.0
+    assert server._shot_camera_config(shot)["mount_height_m"] == pytest.approx(LENS)
+    assert server.shot_iwr_calibration(shot).radar_height_m == pytest.approx(RADAR)
 
 
-def test_the_surface_is_solved_after_the_iwr_and_before_the_camera_stages(monkeypatch):
+def test_a_shot_s_ball_is_solved_before_its_own_radar_fit_and_camera_stages(monkeypatch):
     order = []
     monkeypatch.setattr(server, "camera_capture_runtime", None)
     monkeypatch.setattr(server, "kld7_vertical", None)
@@ -361,7 +406,7 @@ def test_the_surface_is_solved_after_the_iwr_and_before_the_camera_stages(monkey
 
     server._enrich_shot_from_optional_hardware(shot)
 
-    assert order == ["iwr6843", "surface_height", "camera_fusion"]
+    assert order == ["surface_height", "iwr6843", "camera_fusion"]
 
 
 # --- the calibrated camera for the clip's mode ----------------------------------------
@@ -410,3 +455,126 @@ def test_without_a_calibration_the_kiosk_solve_says_image_centre(kiosk, monkeypa
     assert solve["inputs"]["calibration_pair"] is None
     assert solve["inputs"]["angular_sigma_deg"] == sh.UNCALIBRATED_ANGULAR_SIGMA_DEG
     assert "no camera calibration" in solve["inputs"]["nominal_reason"]
+
+
+# --- edge cases: wherever a shot's ball may be, and whatever a shot may lack -------------
+
+
+@pytest.mark.parametrize(
+    "surface_m", [0.060, 0.0254, 0.0, -0.030], ids=["tee", "mat", "floor", "downhill"]
+)
+def test_the_radar_fit_s_geometry_is_valid_wherever_the_shot_s_ball_rests(
+    kiosk, monkeypatch, surface_m
+):
+    from openflight.iwr6843 import lcmf  # noqa: PLC0415
+
+    _precise(monkeypatch)
+    shot, archive = _shot_seen(surface_m)
+    server._solve_surface_height(shot, archive)
+
+    geometry = lcmf._model_geometry(  # pylint: disable=protected-access
+        server.shot_iwr_calibration(shot), ball_speed_mph=100.0, tx_order="normal", tdm_tau_s=1e-4
+    )
+
+    # heights above the plane the floor bounce comes off: the lower of the ground the
+    # unit stands on and what the ball rests on
+    low = min(0.0, surface_m)
+    assert geometry["phase_centre_height_m"] > 0.0
+    assert geometry["phase_centre_height_m"] == pytest.approx(RADAR - low, abs=0.002)
+    assert geometry["ball_height_m"] == pytest.approx(surface_m + RADIUS - low, abs=0.002)
+
+
+def _expect_assumed(shot, code):
+    record = shot.scene_heights
+    assert record["shot_solve"]["status"] == "refused"
+    assert record["shot_solve"]["reason_code"] == code
+    assert record["in_force"]["source"] == sh.ASSUMED_UNIT_GROUND
+    assert record["in_force"]["height_assumed"] is True
+    assert code in record["in_force"]["reason"]
+    assert server.shot_iwr_calibration(shot).radar_height_m == pytest.approx(RADAR)
+    assert server._shot_camera_config(shot)["mount_height_m"] == pytest.approx(LENS)
+
+
+def test_a_shot_with_no_resting_ball_assumes_the_unit_s_ground(kiosk, monkeypatch):
+    _precise(monkeypatch)
+    shot, archive = _shot_seen(0.0254)
+    monkeypatch.setattr(server, "_shot_resting_ball", lambda _archive: None)
+
+    server._solve_surface_height(shot, archive)
+
+    _expect_assumed(shot, "no_resting_ball")
+
+
+def test_a_shot_with_no_gravity_reading_assumes_the_unit_s_ground(kiosk, monkeypatch):
+    _precise(monkeypatch)
+    monkeypatch.setattr(server, "_calibrated_lis3dh_pitch", lambda _inclinometer: None)
+    shot, archive = _shot_seen(0.0254)
+
+    server._solve_surface_height(shot, archive)
+
+    _expect_assumed(shot, "no_camera_pitch")
+
+
+def test_a_shot_with_no_range_of_its_own_assumes_the_unit_s_ground(kiosk, monkeypatch):
+    _precise(monkeypatch)
+    shot, archive = _shot_seen(0.0254)
+    shot.ball_range_m = shot.ball_range_source = shot.ball_range_label = None
+
+    server._solve_surface_height(shot, archive)
+
+    _expect_assumed(shot, "no_iwr_range")
+
+
+def test_a_ball_whose_size_has_no_rim_support_assumes_the_unit_s_ground(kiosk, monkeypatch):
+    _precise(monkeypatch)
+    shot, archive = _shot_seen(0.0254)
+    archive[server.SURFACE_RESTING_BALL_KEY]["diameter_support"] = "no_rim"
+
+    server._solve_surface_height(shot, archive)
+
+    _expect_assumed(shot, "resting_ball_size_without_rim_support")
+
+
+def test_the_tee_the_camera_located_before_the_iwr_solves_the_shot_s_own_ball(kiosk, monkeypatch):
+    # the live order: the camera locates the tee, the ball is solved, then the IWR fits
+    _precise(monkeypatch)
+    shot, archive = _shot_seen(0.0254)
+    shot.input_sources = {
+        "camera_launch_range": {
+            "status": "measured_from_size",
+            "range_m": shot.ball_range_m,
+            "uncertainty_m": 0.05,
+            "source": "camera_resting_ball",
+            "camera_source": "calibrated_model",
+        }
+    }
+    shot.ball_range_m = shot.ball_range_source = shot.ball_range_label = None
+    shot.ball_range_uncertainty_m = None
+
+    server._solve_surface_height(shot, archive)
+
+    solve = shot.scene_heights["shot_solve"]
+    assert solve["status"] == "solved"
+    assert solve["surface_height_m"] == pytest.approx(0.0254, abs=0.002)
+    assert solve["inputs"]["range_source"] == "camera_resting_ball"
+    assert solve["inputs"]["range_label"] == "estimated"
+    assert solve["inputs"]["range_sigma_m"] == 0.05
+    assert shot.scene_heights["in_force"]["source"] == sh.SOLVED_PER_SHOT
+
+
+def test_a_half_hidden_ball_still_solves_with_a_wider_sigma(kiosk, monkeypatch):
+    # a one-sided rim widens the located tee's range, never the answer it centres on
+    _precise(monkeypatch)
+    clear, archive = _shot_seen(0.0254, 1)
+    server._solve_surface_height(clear, archive)
+    hidden, archive = _shot_seen(0.0254, 2)
+    hidden.ball_range_uncertainty_m = 0.36
+    hidden.ball_range_label = "estimated"
+    archive[server.SURFACE_RESTING_BALL_KEY]["diameter_support"] = "one_sided"
+
+    server._solve_surface_height(hidden, archive)
+
+    wide, tight = hidden.scene_heights["in_force"], clear.scene_heights["in_force"]
+    assert wide["source"] == sh.SOLVED_PER_SHOT
+    assert wide["surface_height_above_base_m"] == pytest.approx(0.0254, abs=0.002)
+    assert wide["surface_height_sigma_m"] > tight["surface_height_sigma_m"]

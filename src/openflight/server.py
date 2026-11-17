@@ -1537,9 +1537,60 @@ class SceneCalibration:
     tee_ball_height_m: float | None
 
 
+def _shot_heights(shot) -> dict | None:
+    """The lens, radar and ball heights this shot's own solve put on it, else None.
+
+    ``_solve_surface_height`` writes them (``surface_height.shot_heights``) before any
+    estimator runs. They come from this shot alone: the ball may be on a mat, a tee or
+    uneven ground and the next ball somewhere else (owner, 17 Nov 2026).
+    """
+    scene = getattr(shot, "scene_heights", None)
+    heights = scene.get("in_force") if isinstance(scene, dict) else None
+    if not isinstance(heights, dict):
+        return None
+    wanted = ("lens_height_m", "radar_height_m", "ball_height_m", "reflecting_plane_depth_m")
+    return heights if all(_finite(heights.get(key)) for key in wanted) else None
+
+
+def _shot_camera_config(shot) -> dict:
+    """The camera's config with the lens at this shot's own height above what its ball
+    rests on. The session's config is never rewritten by a shot."""
+    heights = _shot_heights(shot)
+    if heights is None:
+        return camera_capture_config
+    return {**camera_capture_config, "mount_height_m": heights["lens_height_m"]}
+
+
+def _with_shot_heights(calibration, shot):
+    """An IWR calibration with this shot's own radar and ball heights (the session's
+    calibration is copied, never rewritten); unchanged for a shot that has none."""
+    heights = _shot_heights(shot)
+    if calibration is None or heights is None:
+        return calibration
+    enclosure = rig_geometry.enclosure_setup() if rig_geometry is not None else None
+    radar = float(heights["radar_height_m"])
+    try:
+        return replace(
+            calibration,
+            meta={**calibration.meta, "radar_height_m": radar},
+            antennas=_antenna_layout(
+                radar,
+                getattr(enclosure, "iwr_board_rotation_deg", None),
+                math.degrees(calibration.tilt_rad),
+            ),
+            tee_ball_height_m=float(heights["ball_height_m"]),
+            reflecting_plane_depth_m=float(heights["reflecting_plane_depth_m"]),
+        )
+    except (AttributeError, TypeError):
+        # not the IWR's own calibration (a stand-in without these fields)
+        return calibration
+
+
 def _scene_calibration(shot) -> SceneCalibration | None:
-    """The scene's radar and ball heights with this shot's own range (no IWR runtime)."""
-    scene = setup_handoff_config.get("scene") or {}
+    """The scene's radar and ball heights with this shot's own range (no IWR runtime).
+
+    The shot's own heights when it has them (``_shot_heights``)."""
+    scene = {**(setup_handoff_config.get("scene") or {}), **(_shot_heights(shot) or {})}
     radar = scene.get("radar_height_m")
     if radar is None and rig_geometry is not None:
         radar = getattr(rig_geometry.enclosure_setup(), "radar_height_m", None)
@@ -1563,8 +1614,10 @@ def shot_iwr_calibration(shot):
     Without an IWR runtime, a shot whose range another route gave (the camera prior, the
     resting ball's own size) gets the scene's heights with that range, so the camera's
     geometry and the full speed still have one (25 Oct audit, gap 1).
+
+    The radar and ball heights are this shot's own (``_with_shot_heights``).
     """
-    calibration = getattr(iwr6843_runtime, "calibration", None)
+    calibration = _with_shot_heights(getattr(iwr6843_runtime, "calibration", None), shot)
     if calibration is None:
         if getattr(shot, "ball_range_m", None) is None:
             return None
@@ -5250,7 +5303,10 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             if callable(snapshotter)
             else None
         )
-        fit_calibration = getattr(iwr6843_runtime, "calibration", None)
+        # the fit takes this shot's own radar and ball heights (where its own ball was
+        # found, ``_solve_surface_height``); a shot that has none takes the session's
+        own_heights = _shot_heights(shot) is not None
+        fit_calibration = _with_shot_heights(getattr(iwr6843_runtime, "calibration", None), shot)
         fit_geometry = {
             "radar_height_m": (getattr(fit_calibration, "meta", None) or {}).get("radar_height_m"),
             "ball_height_m": getattr(fit_calibration, "tee_ball_height_m", None),
@@ -5264,6 +5320,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             tilt_deg=effective_tilt_deg,
             **roll_inputs,
             **prior_inputs,
+            **({"calibration": fit_calibration} if own_heights else {}),
         )
         capture = shot_result.capture
         if strike_required(shot):
@@ -5289,6 +5346,12 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                 **(shot.scene_heights or {}),
                 "iwr_fit": {"geometry": fit_geometry, "outputs": []},
             }
+            if own_heights:
+                # the fit and everything after it share this shot's heights
+                shot.scene_heights["iwr_model_age"] = _iwr_model_age(
+                    shot,
+                    applied=(shot.scene_heights.get("shot_solve") or {}).get("status") == "solved",
+                )
         _attach_ball_range(shot, shot_result)
         if measurement is not None:
             shot.iwr6843_ball_range_evidence = getattr(measurement, "range_evidence", None)
@@ -5646,20 +5709,6 @@ def _measure_resting_ball_early(shot: Shot, camera_archive) -> float | None:
     return (time.monotonic() - started) * 1000.0
 
 
-def _surface_in_force_m() -> float | None:
-    """The hitting surface's height above the base the session has in force, or None
-    while the rig's heights stand (nothing solved)."""
-    from . import surface_height  # noqa: PLC0415
-
-    combined = surface_height.aggregate(surface_height_contributions)
-    if combined.get("status") != "solved":
-        return None
-    used, _why = surface_height.use_solved(
-        float(combined["surface_height_m"]), float(combined["sigma_m"])
-    )
-    return float(combined["surface_height_m"]) if used else None
-
-
 def _camera_launch_range(shot: Shot, camera_archive) -> dict:
     """The tee as the camera locates it (C8a): the setup box's resting ball through the
     mode's calibrated model (else the nominal camera, labelled), at the rig's lens and
@@ -5706,7 +5755,6 @@ def _camera_launch_range(shot: Shot, camera_archive) -> dict:
             angular_uncertainty_deg=1.0,
             focal_relative_uncertainty=float(focal_rel),
         )
-    surface = _surface_in_force_m()
     # the diameter's sigma follows the rim it rests on (C26b): a one-sided, cap-only or unfitted
     # rim widens the range, never a confident wrong one
     support = ball.get("diameter_support")
@@ -5718,7 +5766,9 @@ def _camera_launch_range(shot: Shot, camera_archive) -> dict:
         diameter_sigma_px=float(
             ball.get("diameter_sigma_px") or resting_ball_range.DIAMETER_FIT_SIGMA_PX
         ),
-        surface_ball_height_m=(surface + BALL_RADIUS_M) if surface is not None else None,
+        # no surface cross-check: the only surface a shot may use is the one it solves from
+        # this very tee (``_solve_surface_height``), so there is nothing independent to check
+        surface_ball_height_m=None,
     )
     record["diameter_support"] = support
     if support not in (None, "supported"):
@@ -5809,7 +5859,7 @@ def _fuse_camera_club_delivery(
                         else:
                             try:
                                 geometry_inputs = EffectiveCameraGeometryInputs.from_live(
-                                    camera_capture_config, calibration
+                                    _shot_camera_config(shot), calibration
                                 )
                                 geometry_inputs.validate_archive_dimensions(
                                     archive["frames"].shape[-1], archive["frames"].shape[-2]
@@ -5879,7 +5929,7 @@ def _camera_only_calibration(shot: Shot):
         return None
     return SimpleNamespace(
         tee_range_m=float(range_m),
-        radar_height_m=camera_capture_config.get("mount_height_m"),
+        radar_height_m=_shot_camera_config(shot).get("mount_height_m"),
         tee_ball_height_m=BALL_RADIUS_M,
     )
 
@@ -6057,7 +6107,7 @@ def _fuse_camera_ball_flight(
                         trigger_ns = int(archive["trigger_host_timestamp_ns"])
                         try:
                             geometry_inputs = EffectiveCameraGeometryInputs.from_live(
-                                camera_capture_config, calibration
+                                _shot_camera_config(shot), calibration
                             )
                             geometry_inputs.validate_archive_dimensions(
                                 archive["frames"].shape[-1], archive["frames"].shape[-2]
@@ -6237,6 +6287,34 @@ def _surface_angular_sigma_deg() -> float:
     return UNCALIBRATED_ANGULAR_SIGMA_DEG
 
 
+def _shot_solve_range(shot: Shot) -> tuple:
+    """(range, sigma, source, label) for this shot's own solve.
+
+    The solve runs before the IWR fit, so the range is the one the camera found before
+    it: the located tee (the resting ball's size through the camera model). A range
+    already on the shot (a replayed or re-solved shot) is used as it stands.
+    """
+    if getattr(shot, "ball_range_m", None) is not None:
+        return (
+            shot.ball_range_m,
+            getattr(shot, "ball_range_uncertainty_m", None),
+            getattr(shot, "ball_range_source", None),
+            getattr(shot, "ball_range_label", None),
+        )
+    located = (getattr(shot, "input_sources", None) or {}).get("camera_launch_range") or {}
+    if located.get("status") != "measured_from_size":
+        return None, None, None, None
+    from .camera.fallback_chain import located_tee_label  # noqa: PLC0415
+
+    # the IWR has not run: its cross-check cannot have confirmed the tee yet
+    return (
+        float(located["range_m"]),
+        float(located["uncertainty_m"]),
+        located.get("source"),
+        located_tee_label(located, {}),
+    )
+
+
 def _shot_surface_solve(shot: Shot, camera_archive) -> dict:
     """This shot's hitting-surface height above the base, or why it has none."""
     from . import surface_height  # noqa: PLC0415
@@ -6257,11 +6335,12 @@ def _shot_surface_solve(shot: Shot, camera_archive) -> dict:
         _shot_calibrated_camera(shot, width, height) if width else (None, None, None)
     )
     lens, radar = _rig_sensor_origins_lfu()
+    range_m, range_sigma_m, range_source, range_label = _shot_solve_range(shot)
     solve = surface_height.solve_shot(
-        range_m=getattr(shot, "ball_range_m", None),
-        range_sigma_m=getattr(shot, "ball_range_uncertainty_m", None),
-        range_source=getattr(shot, "ball_range_source", None),
-        range_label=getattr(shot, "ball_range_label", None),
+        range_m=range_m,
+        range_sigma_m=range_sigma_m,
+        range_source=range_source,
+        range_label=range_label,
         ball_px=(ball["x_px"], ball["y_px"]) if ball else None,
         ball_diameter_px=ball.get("diameter_px") if ball else None,
         ball_diameter_support=ball.get("diameter_support") if ball else None,
@@ -6319,7 +6398,8 @@ def _iwr_height_geometry(scene: dict) -> dict:
 def _iwr_model_age(shot: Shot, *, applied: bool) -> dict:
     fit = (shot.scene_heights or {}).get("iwr_fit") or {}
     before = _iwr_height_geometry(fit.get("geometry") or {})
-    after = _iwr_height_geometry(_scene_heights_now())
+    # downstream of the fit, this shot's own heights (the session's for a shot with none)
+    after = _iwr_height_geometry(_shot_heights(shot) or _scene_heights_now())
     if not applied:
         status = "not_applied"
     elif not all(_finite(value) for geometry in (before, after) for value in geometry.values()):
@@ -6330,17 +6410,22 @@ def _iwr_model_age(shot: Shot, *, applied: bool) -> dict:
 
 
 def _solve_surface_height(shot: Shot, camera_archive) -> None:
-    """Solve the hitting surface from this shot, combine it with the setup's, apply it.
+    """Solve where THIS shot's ball rests, from this shot alone, and put its heights on it.
 
-    The camera stages after this one use the new heights; this shot's IWR fit ran on
-    the heights in force before it (``iwr_lcmf_used``), which the next shot's will use.
+    Runs before the shot's own IWR fit, so the fit, the camera stages and the speed
+    correction all take this shot's heights (``_shot_heights``, ``shot_iwr_calibration``,
+    ``_shot_camera_config``). No other shot's solve, no session aggregate and no setup
+    solve enters, and nothing session-wide is rewritten: the ball may be on a mat, a tee
+    or uneven ground, and the next ball somewhere else (owner, 17 Nov 2026). A shot that
+    cannot solve assumes the ball rests on the ground the unit stands on, labelled.
     """
     from . import surface_height  # noqa: PLC0415
 
     if shot.mode == "mock":
         return
     enclosure = rig_geometry.enclosure_setup() if rig_geometry is not None else None
-    if _rig_scene_heights(enclosure) is None or rig_geometry.lens_height_above_floor_mm is None:
+    rig = _rig_scene_heights(enclosure)
+    if rig is None or rig_geometry.lens_height_above_floor_mm is None:
         shot.scene_heights = {
             **(shot.scene_heights or {}),
             "schema": surface_height.SCHEMA,
@@ -6349,25 +6434,42 @@ def _solve_surface_height(shot: Shot, camera_archive) -> None:
             "iwr_model_age": _iwr_model_age(shot, applied=False),
         }
         return
-    used = _scene_heights_now()
     number = getattr(shot, "shot_number", None)
     solve = {
         **_shot_surface_solve(shot, camera_archive),
         "shot_number": number,
         "source": surface_height.PER_SHOT_SOURCE,
     }
-    surface_height_contributions.append(solve)
-    combined, in_force = _apply_surface_heights(enclosure, shot_number=number)
+    ball = (setup_handoff_config.get("scene") or {}).get("ball_height_m")
+    in_force = surface_height.shot_heights(
+        solve,
+        rig_lens_height_m=rig[0],
+        rig_radar_height_m=rig[1],
+        ball_radius_m=float(ball) if _finite(ball) else BALL_RADIUS_M,
+    )
     shot.scene_heights = {
         **(shot.scene_heights or {}),
         "schema": surface_height.SCHEMA,
         "status": "run",
         "shot_solve": solve,
-        "session": combined,
+        "session": {
+            "status": "not_combined",
+            "reason": "each shot uses only its own solve",
+        },
         "in_force": in_force,
-        "iwr_lcmf_used": used,
-        "iwr_model_age": _iwr_model_age(shot, applied=solve["status"] == "solved"),
+        # what this shot's own IWR fit takes: this shot's heights
+        "iwr_lcmf_used": {
+            key: in_force[key]
+            for key in (
+                "source",
+                "lens_height_m",
+                "radar_height_m",
+                "ball_height_m",
+                "reflecting_plane_depth_m",
+            )
+        },
     }
+    shot.scene_heights["iwr_model_age"] = _iwr_model_age(shot, applied=solve["status"] == "solved")
     logger.info(
         "[SERVER] Surface solve for shot %s: %s",
         number,
@@ -6479,12 +6581,14 @@ def _calibrate_camera_tilt_from_swing(shot: Shot, camera_archive) -> None:
     )
 
 
-def _camera_origin_lfu() -> tuple[float, float, float]:
-    """The lens in the radar-centred frame (lateral, forward, up), from the camera config."""
+def _camera_origin_lfu(shot=None) -> tuple[float, float, float]:
+    """The lens in the radar-centred frame (lateral, forward, up), from the camera config;
+    for a shot, at that shot's own height above what its ball rests on."""
+    config = _shot_camera_config(shot)
     return (
-        float(camera_capture_config.get("lateral_offset_m") or 0.0),
-        float(camera_capture_config.get("forward_offset_m") or 0.0),
-        float(camera_capture_config.get("mount_height_m") or 0.0),
+        float(config.get("lateral_offset_m") or 0.0),
+        float(config.get("forward_offset_m") or 0.0),
+        float(config.get("mount_height_m") or 0.0),
     )
 
 
@@ -6536,8 +6640,9 @@ def _resolve_shot_ball_range(shot: Shot, camera_archive) -> None:
         ) or context["range_prior_rejection"]
         # the shot's own look only when it agrees with the setup prior
         prior = None if prior_rejection else _shot_range_prior_choice(shot).prior
-        scene = setup_handoff_config.get("scene") or {}
-        calibration = getattr(iwr6843_runtime, "calibration", None)
+        # this shot's own heights (``_shot_heights``), the session's for a shot with none
+        scene = {**(setup_handoff_config.get("scene") or {}), **(_shot_heights(shot) or {})}
+        calibration = _with_shot_heights(getattr(iwr6843_runtime, "calibration", None), shot)
         radar_height = getattr(calibration, "radar_height_m", None) if calibration else None
         if radar_height is None:
             radar_height = scene.get("radar_height_m")
@@ -6553,8 +6658,8 @@ def _resolve_shot_ball_range(shot: Shot, camera_archive) -> None:
             seed=context["seed"],
             lens_focal_px=None if calibrated else focal,
             calibrated_focal_px=focal if calibrated else None,
-            camera_origin_lfu=_camera_origin_lfu(),
-            radar_origin_lfu=(0.0, 0.0, float(radar_height or _camera_origin_lfu()[2])),
+            camera_origin_lfu=_camera_origin_lfu(shot),
+            radar_origin_lfu=(0.0, 0.0, float(radar_height or _camera_origin_lfu(shot)[2])),
             ball_height_m=ball_height,
             roll_correction_deg=_swing_roll_correction_deg(shot),
             horizontal_pixel_sign=-1.0 if camera_capture_config.get("mirror_horizontal") else 1.0,
@@ -6599,7 +6704,7 @@ def _camera_fallback_inputs(shot: Shot, camera_archive) -> dict:
     return fallback_inputs(
         focal=_mode_focal(int(np.shape(camera_archive["frames"])[-1])),
         ops_offset_mm=getattr(rig_geometry, "ops_offset_mm", None) if rig_geometry else None,
-        camera_origin_lfu=_camera_origin_lfu(),
+        camera_origin_lfu=_camera_origin_lfu(shot),
         target_line=setup_handoff_config.get("target_line"),
         lis3dh_camera_pitch_deg=_lis3dh_camera_pitch(getattr(shot, "inclinometer", None)),
     )
@@ -6782,7 +6887,9 @@ def _fuse_camera_measurements(
                     "missing effective camera geometry: tee_slant_range_m "
                     f"({shot.ball_range_reason or 'no ball range'})"
                 )
-            geometry = EffectiveCameraGeometryInputs.from_live(camera_capture_config, calibration)
+            geometry = EffectiveCameraGeometryInputs.from_live(
+                _shot_camera_config(shot), calibration
+            )
             if pair is not None:
                 from openflight.camera.calibrated_projection import (  # noqa: PLC0415
                     inspect_capture_compatibility,
@@ -7106,12 +7213,13 @@ def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
                 camera_executor.shutdown(wait=True, cancel_futures=False)
 
     _isolated_stage(shot, "ball_reference", _record_ball_reference_check, shot, camera_archive)
+    # where this shot's own ball rests, from its own resting ball and the range the camera
+    # located it at: solved before the shot's IWR fit, so the fit and the camera's geometry
+    # below use this shot's heights and no other shot's (owner, 17 Nov 2026)
+    _isolated_stage(shot, "surface_height", _solve_surface_height, shot, camera_archive)
     iwr6843_ms = _isolated_stage(shot, "iwr6843", _process_iwr6843_angle, shot)
     if iwr6843_ms is _STAGE_FAILED:
         iwr6843_ms = None
-    # this shot's launch range and resting ball solve the hitting surface's height,
-    # which the camera's geometry below (and every later shot) then uses
-    _isolated_stage(shot, "surface_height", _solve_surface_height, shot, camera_archive)
     # Process K-LD7 angle radars (vertical = launch angle, horizontal = club path)
     try:
         if shot.mode != "mock":

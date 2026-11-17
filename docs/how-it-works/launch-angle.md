@@ -170,7 +170,7 @@ When those inputs are right, the same LCMF-v1 estimator produces a centered resu
 | --- | --- | --- |
 | Mount tilt | Defines how the antenna frame maps into the golfer's launch frame. | Measured setting first; later add an on-rig level sensor. |
 | Tee distance | Changes the expected direct/reflected path geometry during the first few feet of flight. | Support measured distance and radar-assisted setup warnings. |
-| Mat and ball height | An elevated mat changes the ball height relative to the radar and the floor reflection. | Store ball height and mat/surface height separately. |
+| Mat and ball height | An elevated mat changes the ball height relative to the radar and the floor reflection. | Solved for each shot from that shot's own resting ball (calibrated camera + level sensor), before its radar fit. A shot never takes another shot's height: the next ball may be on a tee or other ground. A shot that cannot locate its ball assumes the unit's own ground and labels the result "ball height assumed". |
 | Net or screen distance | Defines how much clean late flight exists before impact with the screen or net. | Log it per session and use it when selecting late frames. |
 
 ### What remains true

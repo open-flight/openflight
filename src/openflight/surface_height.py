@@ -85,6 +85,8 @@ PER_SHOT_SOURCE = "per_shot"
 SOLVED_PER_SHOT = "solved_per_shot"
 SOLVED_SESSION = "solved_session"
 RIG_NOMINAL = "rig_nominal"
+# a shot with no solve of its own: the ball assumed on the ground the unit stands on
+ASSUMED_UNIT_GROUND = "assumed_unit_ground"
 REFERENCE = "hitting_surface"
 
 
@@ -106,6 +108,7 @@ def policy() -> dict[str, Any]:
             f"{ESTIMATED_LABEL}_with_sigma"
         ),
         "aggregate": "median_mad_outliers_then_inverse_variance_shared_sigma_not_averaged",
+        "per_shot": "each_shot_uses_only_its_own_solve_else_assumes_the_unit_s_ground",
         "reflecting_plane": "lower_of_base_and_hitting_surface",
     }
 
@@ -494,7 +497,59 @@ def heights_in_force(
     }
 
 
+def shot_heights(
+    solve: Mapping | None,
+    *,
+    rig_lens_height_m: float,
+    rig_radar_height_m: float,
+    ball_radius_m: float,
+) -> dict:
+    """The lens, radar and ball heights ONE shot's calculations use, from its own solve alone.
+
+    The ball may rest on a mat, a tee or uneven ground, and the next ball somewhere else
+    (owner, 17 Nov 2026), so no other shot's solve and no session aggregate enters. A shot
+    that solved is always used: its sigma (10 to 15 mm through the calibrated model) is
+    smaller than what assuming the unit's ground can be wrong by, so the session rule's
+    ``use_solved`` gate does not apply. A shot with no solve assumes the ball rests on the
+    ground the unit stands on, labelled ``assumed_unit_ground`` with ``height_assumed``.
+
+    The surface is what the ball rests on (one radius under its centre: a tee's top for a
+    teed ball), so ``ball_height_m`` stays one radius. The IWR's floor bounce comes off the
+    lower of the unit's ground and that surface (``reflecting_plane_depth_m``).
+    """
+    solved = bool(solve) and solve.get("status") == "solved"
+    if solved:
+        surface = float(solve["surface_height_m"])
+        sigma = float(solve["sigma_m"]) if _finite(solve.get("sigma_m")) else None
+        source = SOLVED_PER_SHOT
+        reason = "this shot's own solve"
+    else:
+        surface, sigma, source = 0.0, None, ASSUMED_UNIT_GROUND
+        code = (solve or {}).get("reason_code")
+        reason = (
+            "this shot has no solve of its own"
+            + (f" ({code})" if code else "")
+            + ": the ball is assumed to rest on the ground the unit stands on"
+        )
+    return {
+        "schema": SCHEMA,
+        "reference": REFERENCE,
+        "source": source,
+        "reason": reason,
+        "height_assumed": not solved,
+        "surface_height_above_base_m": surface,
+        "surface_height_sigma_m": sigma,
+        "lens_height_m": float(rig_lens_height_m) - surface,
+        "radar_height_m": float(rig_radar_height_m) - surface,
+        "ball_height_m": float(ball_radius_m),
+        "ball_height_basis": "one_radius_above_the_hitting_surface",
+        "reflecting_plane_depth_m": max(surface, 0.0),
+        "n": 1 if solved else 0,
+    }
+
+
 __all__ = [
+    "ASSUMED_UNIT_GROUND",
     "CALIBRATED_ANGULAR_SIGMA_DEG",
     "ESTIMATED_LABEL",
     "LOCATED_TEE_SOURCE",
@@ -511,6 +566,7 @@ __all__ = [
     "UNCALIBRATED_ANGULAR_SIGMA_DEG",
     "aggregate",
     "heights_in_force",
+    "shot_heights",
     "policy",
     "solve_shot",
     "use_solved",

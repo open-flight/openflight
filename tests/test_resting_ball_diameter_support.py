@@ -134,7 +134,6 @@ def test_the_located_tee_carries_the_ball_s_diameter_sigma_and_support(monkeypat
     monkeypatch.setattr(server, "_lis3dh_camera_pitch", lambda inclinometer: 1.0)
     monkeypatch.setattr(server, "_mode_focal", lambda width: (1005.7, "test", 0.01))
     monkeypatch.setattr(server, "_swing_roll_correction_deg", lambda shot: 0.0)
-    monkeypatch.setattr(server, "_surface_in_force_m", lambda: None)
     shot = SimpleNamespace(inclinometer=None)
 
     record = server._camera_launch_range(  # pylint: disable=protected-access

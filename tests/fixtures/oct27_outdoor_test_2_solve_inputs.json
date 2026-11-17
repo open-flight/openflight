@@ -1,0 +1,90 @@
+{
+  "session": "harjot-outdoor-test-2, arm6 (640x400), 27 Oct 2026 17:06",
+  "note": "The inputs the application recorded for each shot's surface solve (stages.full_shot.scene_heights.shot_solve.inputs of the unmodified replay at 0fa9870b), with the shot's zeroed LIS3DH roll. The session predates the lens calibration, so the recorded solves were refused (uncalibrated_camera_geometry); the tests put the installed 640x400 calibration under them. The session's rig file had the lens 95 mm up. All four shots were hit off the same 1.0 inch (25.4 mm) mat (owner, 17 Nov 2026).",
+  "shots": {
+    "1": {
+      "range_m": 1.8122775359577858,
+      "range_sigma_m": 0.14417709225018324,
+      "range_source": "camera_resting_ball",
+      "range_label": "experimental",
+      "ball_px": [
+        283.32824502712697,
+        202.720415624348
+      ],
+      "ball_diameter_px": 24.01428425448051,
+      "ball_diameter_support": "supported",
+      "lis3dh_pitch_deg": -0.054,
+      "lis3dh_zeroed_roll_deg": 0.14896790272570493,
+      "roll_correction_deg": -0.14896790272570493,
+      "rig_lens_height_m": 0.095,
+      "radar_offset_lfu_m": [
+        -0.0018574999999999987,
+        -0.031383845739872185,
+        -0.04275182081430746
+      ]
+    },
+    "2": {
+      "range_m": 2.0128196428814644,
+      "range_sigma_m": 0.2866377338668588,
+      "range_source": "camera_resting_ball",
+      "range_label": "experimental",
+      "ball_px": [
+        408.7052717606196,
+        198.43815501279454
+      ],
+      "ball_diameter_px": 21.727762585832732,
+      "ball_diameter_support": "one_sided",
+      "lis3dh_pitch_deg": 0.081,
+      "lis3dh_zeroed_roll_deg": 0.13000384352047245,
+      "roll_correction_deg": -0.13000384352047245,
+      "rig_lens_height_m": 0.095,
+      "radar_offset_lfu_m": [
+        -0.0018574999999999987,
+        -0.031383845739872185,
+        -0.04275182081430746
+      ]
+    },
+    "3": {
+      "range_m": 2.301455726495519,
+      "range_sigma_m": 0.3615125348724356,
+      "range_source": "camera_resting_ball",
+      "range_label": "experimental",
+      "ball_px": [
+        424.85316536049413,
+        195.84765729059274
+      ],
+      "ball_diameter_px": 19.02170650402458,
+      "ball_diameter_support": "one_sided",
+      "lis3dh_pitch_deg": -0.162,
+      "lis3dh_zeroed_roll_deg": -0.06538907100667357,
+      "roll_correction_deg": 0.06538907100667357,
+      "rig_lens_height_m": 0.095,
+      "radar_offset_lfu_m": [
+        -0.0018574999999999987,
+        -0.031383845739872185,
+        -0.04275182081430746
+      ]
+    },
+    "4": {
+      "range_m": 2.142794809319225,
+      "range_sigma_m": 0.31981211791825587,
+      "range_source": "camera_resting_ball",
+      "range_label": "experimental",
+      "ball_px": [
+        402.1084858287726,
+        197.52927882283439
+      ],
+      "ball_diameter_px": 20.36484057936259,
+      "ball_diameter_support": "one_sided",
+      "lis3dh_pitch_deg": -0.217,
+      "lis3dh_zeroed_roll_deg": -0.11758432998227608,
+      "roll_correction_deg": 0.11758432998227608,
+      "rig_lens_height_m": 0.095,
+      "radar_offset_lfu_m": [
+        -0.0018574999999999987,
+        -0.031383845739872185,
+        -0.04275182081430746
+      ]
+    }
+  }
+}

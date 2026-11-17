@@ -346,3 +346,80 @@ def test_the_lcmf_takes_the_located_tee_even_when_the_iwr_measured_another_range
     assert seen["calibration"].tee_range_m == 1.81
     assert seen["calibration"].tee_range_uncertainty_m == 0.03
     assert result.ball_range.source == "camera_resting_ball"
+
+
+# --- a shot's own heights: the fit takes the calibration the shot brings (17 Nov) ----------
+# Each shot's ball is located from that shot alone, so its radar and ball heights travel
+# with the shot; the session's calibration is never rewritten by a shot.
+
+
+def _own_calibration(runtime, *, radar_m, depth_m):
+    from dataclasses import replace
+
+    session = runtime.calibration
+    return replace(
+        session,
+        meta={**session.meta, "radar_height_m": radar_m},
+        tee_ball_height_m=0.02135,
+        reflecting_plane_depth_m=depth_m,
+    )
+
+
+def _session_runtime():
+    runtime = _runtime()
+    runtime.calibration.meta["radar_height_m"] = 0.0503
+    runtime.calibration.tee_ball_height_m = 0.02135
+    return runtime
+
+
+def test_the_fit_uses_the_calibration_a_shot_brings(seen):
+    runtime = _session_runtime()
+    own = _own_calibration(runtime, radar_m=0.0249, depth_m=0.0254)
+
+    with patch("openflight.iwr6843.runtime.estimate_launch_range", return_value=_measured()):
+        runtime.process_shot(**SHOT, calibration=own)
+
+    used = seen["calibration"]
+    assert used.radar_height_m == pytest.approx(0.0249)
+    assert used.reflecting_plane_depth_m == pytest.approx(0.0254)
+    # the shot's own range is still the one every estimator uses
+    assert used.tee_range_m == 2.08
+
+
+def test_a_shot_s_calibration_never_rewrites_the_session_s(seen):
+    runtime = _session_runtime()
+    session = runtime.calibration
+    own = _own_calibration(runtime, radar_m=0.0249, depth_m=0.0254)
+
+    with patch("openflight.iwr6843.runtime.estimate_launch_range", return_value=_measured()):
+        runtime.process_shot(**SHOT, calibration=own)
+
+    assert runtime.calibration is session
+    assert runtime.calibration.radar_height_m == pytest.approx(0.0503)
+    assert runtime.calibration.reflecting_plane_depth_m == 0.0
+    assert runtime.calibration.tee_range_m is None
+
+
+def test_a_shot_s_tilt_and_roll_turn_the_calibration_it_brings(seen):
+    import math
+
+    runtime = _session_runtime()
+    own = _own_calibration(runtime, radar_m=0.0249, depth_m=0.0254)
+
+    with patch("openflight.iwr6843.runtime.estimate_launch_range", return_value=_measured()):
+        runtime.process_shot(**SHOT, calibration=own, tilt_deg=9.5, roll_deg=-0.4)
+
+    used = seen["calibration"]
+    assert used.tilt_rad == pytest.approx(math.radians(9.5))
+    assert used.roll_rad == pytest.approx(math.radians(-0.4))
+    assert used.radar_height_m == pytest.approx(0.0249)
+
+
+def test_without_a_calibration_of_its_own_a_shot_takes_the_session_s(seen):
+    runtime = _session_runtime()
+
+    with patch("openflight.iwr6843.runtime.estimate_launch_range", return_value=_measured()):
+        runtime.process_shot(**SHOT)
+
+    assert seen["calibration"].radar_height_m == pytest.approx(0.0503)
+    assert seen["calibration"].reflecting_plane_depth_m == 0.0

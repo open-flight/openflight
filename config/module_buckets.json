@@ -1733,6 +1733,7 @@
   "docs/camera/camera-fallback.md": "DOCS-USER",
   "scripts/analysis/camera_fallback_fixtures.py": "RESEARCH",
   "tests/fixtures/camera_fallback/outdoor-test-1-shot-28-launch.npz": "RESEARCH",
+  "tests/fixtures/oct27_outdoor_test_2_solve_inputs.json": "FUSION",
   "tests/test_camera_fallback_field.py": "RESEARCH",
   "tests/test_attack_angle_chain.py": "FUSION",
   "tests/test_head_track_feeds_on.py": "FUSION",
@@ -1745,6 +1746,8 @@
   "ui/src/components/panel/MetricGroupPanel.shotModels.test.tsx": "PRODUCT",
   "ui/tests/metricPanelFixtures.ts": "PRODUCT",
   "src/openflight/camera/iwr_capture_plan.py": "TESTER",
-  "tests/test_iwr_capture_plan.py": "TESTER"
+  "tests/test_iwr_capture_plan.py": "TESTER",
+  "tests/test_oct27_shots_solve_alone.py": "FUSION",
+  "tests/test_per_shot_heights.py": "FUSION"
  }
 }

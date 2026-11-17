@@ -1,4 +1,11 @@
-"""A surface solve discloses the earlier IWR model only on its selected outputs."""
+"""A shot whose IWR fit ran on other heights than its own says so on the fit's outputs.
+
+Since 17 Nov 2026 a shot's ball is solved before its own fit, which takes that shot's
+heights, so a live shot's fit and its downstream geometry never differ (first test).
+Sessions recorded before then ran the fit first, on the heights the shots before had put
+in force; the rest of this file keeps that disclosure working for them by running the
+two stages in the old order.
+"""
 
 from copy import deepcopy
 from types import SimpleNamespace
@@ -19,7 +26,7 @@ from openflight.iwr6843.runtime import IWR6843ShotResult
 kiosk = _kiosk
 
 
-def _fit(kiosk, monkeypatch, shot):
+def _fit(kiosk, monkeypatch, shot, seen=None):
     measurement = LCMFResult(
         status="accepted",
         angle_deg=15.0,
@@ -50,12 +57,53 @@ def _fit(kiosk, monkeypatch, shot):
             reason=None,
         ),
     )
-    monkeypatch.setattr(kiosk.iwr, "process_shot", lambda **_kwargs: result)
+
+    def process_shot(**kwargs):
+        if seen is not None:
+            seen.update(kwargs)
+        return result
+
+    monkeypatch.setattr(kiosk.iwr, "process_shot", process_shot)
     monkeypatch.setattr(server, "strike_required", lambda _shot: False)
     monkeypatch.setattr(server, "_emit_iwr6843_trigger_status", lambda *_args, **_kwargs: None)
     server._process_iwr6843_angle(shot)
     assert shot.launch_angle_vertical == 15.0
     assert shot.launch_angle_horizontal == 2.0
+
+
+def test_in_the_live_order_the_fit_takes_the_shot_s_own_heights_and_nothing_changes_after(
+    kiosk, monkeypatch
+):
+    _precise(monkeypatch)
+    shot, archive = _shot_seen(0.04)
+    seen = {}
+    server._solve_surface_height(shot, archive)
+    _fit(kiosk, monkeypatch, shot, seen)
+    assert seen["calibration"].radar_height_m == pytest.approx(RADAR - 0.04, abs=0.001)
+    assert seen["calibration"].reflecting_plane_depth_m == pytest.approx(0.04, abs=0.001)
+    # the session's own calibration is not what a shot's solve rewrites
+    assert kiosk.iwr.calibration.radar_height_m == pytest.approx(RADAR)
+    fit = shot.scene_heights["iwr_fit"]["geometry"]
+    assert fit["radar_height_m"] == pytest.approx(RADAR - 0.04, abs=0.001)
+    age = shot.scene_heights["iwr_model_age"]
+    assert age["status"] == "unchanged"
+    assert age["fit_geometry"] == age["downstream_geometry"]
+    metrics = shot_metrics.from_record(shot.to_dict())
+    for name in ("launch_vertical", "launch_horizontal"):
+        assert "surface update" not in (metrics[name]["note"] or "")
+
+
+def test_a_shot_without_a_solve_runs_its_fit_on_the_unit_s_ground_and_says_nothing_changed(
+    kiosk, monkeypatch
+):
+    monkeypatch.setattr(server, "camera_calibration_set", None)
+    shot, archive = _shot_seen(0.04)
+    seen = {}
+    server._solve_surface_height(shot, archive)
+    _fit(kiosk, monkeypatch, shot, seen)
+    assert seen["calibration"].radar_height_m == pytest.approx(RADAR)
+    assert shot.scene_heights["in_force"]["height_assumed"] is True
+    assert shot.scene_heights["iwr_model_age"]["status"] == "not_applied"
 
 
 def test_real_iwr_then_surface_stages_preserve_fit_and_disclose_changed_geometry(
@@ -333,3 +381,55 @@ def test_actual_camera_vertical_selection_clears_iwr_ownership(kiosk, monkeypatc
     assert "surface update" not in (
         shot_metrics.from_record(shot.to_dict())["launch_vertical"]["note"] or ""
     )
+
+
+# --- a shot that could not locate its own ball says its height is assumed (17 Nov) --------
+
+
+def test_a_shot_that_assumed_its_height_says_so_on_what_the_iwr_fitted(kiosk, monkeypatch):
+    monkeypatch.setattr(server, "camera_calibration_set", None)
+    shot, archive = _shot_seen(0.04)
+    server._solve_surface_height(shot, archive)
+    _fit(kiosk, monkeypatch, shot)
+    assert shot.scene_heights["in_force"]["height_assumed"] is True
+
+    metrics = shot_metrics.from_record(shot.to_dict())
+
+    for name in ("launch_vertical", "launch_horizontal"):
+        assert "ball height assumed" in metrics[name]["note"]
+    for name in ("ball_speed", "club_speed", "spin_rate"):
+        assert "ball height assumed" not in (metrics[name]["note"] or "")
+
+
+def test_a_shot_that_located_its_own_ball_carries_no_assumed_note(kiosk, monkeypatch):
+    _precise(monkeypatch)
+    shot, archive = _shot_seen(0.04)
+    server._solve_surface_height(shot, archive)
+    _fit(kiosk, monkeypatch, shot)
+
+    metrics = shot_metrics.from_record(shot.to_dict())
+
+    for name in metrics:
+        assert "ball height assumed" not in (metrics[name]["note"] or "")
+
+
+@pytest.mark.parametrize("source", ["iwr", "iwr_candidate", "canonical", "camera_fused_chained"])
+def test_the_assumed_note_reaches_the_club_numbers_only_when_the_iwr_fitted_them(
+    kiosk, monkeypatch, source
+):
+    monkeypatch.setattr(server, "camera_calibration_set", None)
+    shot, archive = _shot_seen(0.04)
+    server._solve_surface_height(shot, archive)
+    _fit(kiosk, monkeypatch, shot)
+    record = shot.to_dict()
+    record["collision_model"] = {
+        "inputs": {
+            "club_path": {"value": 2.0, "source": source, "label": "measured"},
+            "attack_angle": {"value": -4.5, "source": source, "label": "measured"},
+        }
+    }
+
+    metrics = shot_metrics.from_record(record)
+
+    for name in ("club_path", "attack_angle"):
+        assert ("ball height assumed" in (metrics[name]["note"] or "")) == source.startswith("iwr")

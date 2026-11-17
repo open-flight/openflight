@@ -124,7 +124,9 @@ def test_full_replay_exports_fresh_surface_refusal_and_heights_used(tmp_path, mo
     heights = fresh["scene_heights"]
     assert heights["status"] == "run"
     assert heights["shot_solve"]["reason_code"] == "uncalibrated_camera_geometry"
-    assert heights["in_force"]["source"] == "rig_nominal"
+    # this shot could not solve its own ball: it assumes the unit's ground and says so
+    assert heights["in_force"]["source"] == "assumed_unit_ground"
+    assert heights["in_force"]["height_assumed"] is True
     assert heights["in_force"]["lens_height_m"] == pytest.approx(
         rig.enclosure_setup().camera_mount_height_m
     )

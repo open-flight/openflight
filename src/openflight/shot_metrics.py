@@ -31,6 +31,7 @@ from .source_labels import (
     LABEL_MODEL_GEOMETRY as MODEL_GEOMETRY,
     MODEL_LABELS,
     SPIN_AXIS_UNRECORDED_NOTE,
+    assumed_height_note,
     is_calculated_source,
     is_measured_source,
     is_model_geometry_source,
@@ -730,6 +731,7 @@ def with_input_labels(metrics: dict[str, dict[str, Any]], shot) -> dict[str, dic
         entry = metrics.get(metric_id)
         if entry and entry.get("source") in (_PATH_SOURCES["iwr"], _PATH_SOURCES["iwr_candidate"]):
             _add_note(entry, iwr_model_age_note(shot, metric_id))
+            _add_note(entry, assumed_height_note(shot, metric_id))
     _club_anchor_notes(metrics, shot)
     return metrics
 

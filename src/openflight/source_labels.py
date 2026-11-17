@@ -151,6 +151,32 @@ def iwr_model_age_note(shot: Any, metric_id: str) -> Optional[str]:
     return None
 
 
+# A shot that could not locate its own ball (no calibrated camera, no resting ball, no
+# range) assumes the ball rests on the ground the unit stands on (owner, 17 Nov 2026: a
+# shot never takes another shot's height). On a mat or a tee that is wrong by the mat's or
+# the tee's height: about 0.33 deg of IWR vertical launch per 10 mm.
+ASSUMED_HEIGHT_NOTE = (
+    "ball height assumed: this shot's own ball was not located, so it is taken to rest "
+    "on the ground the unit stands on"
+)
+
+
+def assumed_height_note(shot: Any, metric_id: str) -> Optional[str]:
+    """An assumed ball height matters only to an output actually fitted by IWR."""
+    scene = _field(shot, "scene_heights")
+    if not isinstance(scene, Mapping):
+        return None
+    heights, fit = scene.get("in_force"), scene.get("iwr_fit")
+    if (
+        isinstance(heights, Mapping)
+        and heights.get("height_assumed") is True
+        and isinstance(fit, Mapping)
+        and metric_id in (fit.get("outputs") or ())
+    ):
+        return ASSUMED_HEIGHT_NOTE
+    return None
+
+
 def iwr_club_anchor_note(shot: Any) -> str:
     """The selected IWR club result's processor setting, never a sensor latency."""
     scene = _field(shot, "scene_heights")
@@ -523,6 +549,7 @@ def shot_launch_label(
         producers = sources.get("launch_producers") if isinstance(sources, Mapping) else None
         if isinstance(producers, Mapping) and producers.get(axis) == "iwr6843":
             notes.append(iwr_model_age_note(shot, f"launch_{axis}"))
+            notes.append(assumed_height_note(shot, f"launch_{axis}"))
         # a partial dump's estimate carries the suffix on its status (iwr6843.runtime)
         launch_status = str(_field(shot, "iwr6843_launch_status") or "")
         partial_suffix = f"_{LABEL_IWR_PARTIAL}"

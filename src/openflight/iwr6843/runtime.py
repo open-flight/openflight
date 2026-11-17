@@ -525,6 +525,7 @@ class IWR6843Runtime:
         range_prior: LaunchRangePrior | None = None,
         range_prior_rejection: str | None = None,
         roll_deg: float | None = None,
+        calibration: Calibration | None = None,
     ) -> IWR6843ShotResult:
         """Match one OPS shot to TI data, range its launch point, and run LCMF.
 
@@ -532,6 +533,9 @@ class IWR6843Runtime:
         The prior is ``range_prior`` (the shot's own look) only when it agrees with the
         setup's ``self.range_prior`` (``launch_range.choose_range_prior``).
         ``roll_deg`` (the unit's verified roll) turns the board about its boresight.
+        ``calibration`` is the shot's own (its radar and ball heights, from where its own
+        ball was found); the session's stands in when a shot brings none and is never
+        rewritten by a shot.
         """
         process_started_ns = time.monotonic_ns()
         capture = self.capture_monitor.capture_for_shot(
@@ -567,9 +571,9 @@ class IWR6843Runtime:
 
         if raw is None:
             return result(measurement=None)
-        shot_calibration = self.calibration
+        shot_calibration = calibration if calibration is not None else self.calibration
         if tilt_deg is not None:
-            shot_calibration = replace(self.calibration, tilt_rad=math.radians(tilt_deg))
+            shot_calibration = replace(shot_calibration, tilt_rad=math.radians(tilt_deg))
         if roll_deg is not None:
             shot_calibration = replace(shot_calibration, roll_rad=math.radians(roll_deg))
         if tee_range_m is not None:
