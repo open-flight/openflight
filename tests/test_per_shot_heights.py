@@ -123,3 +123,33 @@ def test_the_policy_says_each_shot_stands_alone():
     policy = sh.policy()
 
     assert policy["per_shot"] == "each_shot_uses_only_its_own_solve_else_assumes_the_unit_s_ground"
+
+
+# The ball as a point from the lens rides with the heights (openflight.unit_frame).
+
+
+def test_a_solved_shot_s_record_carries_its_ball_point():
+    solve = {
+        **_solved(0.0254),
+        "ball_from_lens_m": [0.031, 1.948, -0.0463],
+        "ball_frame": {"origin": "lens_front", "axes": ["right", "forward", "up"]},
+    }
+
+    heights = _heights(solve)
+
+    assert heights["ball_from_lens_m"] == [0.031, 1.948, -0.0463]
+    assert heights["ball_frame"] == {"origin": "lens_front", "axes": ["right", "forward", "up"]}
+
+
+def test_a_shot_that_assumes_its_height_has_no_ball_point():
+    heights = _heights(_refused())
+
+    assert heights["ball_from_lens_m"] is None
+    assert heights["ball_frame"] is None
+
+
+def test_a_solve_recorded_before_the_ball_point_gives_none():
+    heights = _heights(_solved(0.0254))
+
+    assert heights["source"] == sh.SOLVED_PER_SHOT
+    assert heights["ball_from_lens_m"] is None

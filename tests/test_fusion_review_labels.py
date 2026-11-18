@@ -42,7 +42,11 @@ def test_full_club_speed_keeps_camera_input_quality(monkeypatch, tier, lens, exp
         camera_fusion_context={
             "geometry": {
                 "parameters": {
-                    "calibrated_model_snapshot": {"origins": {"camera_origin_lfu": [0, 0, 0.093]}}
+                    # where the lens is in the head positions' frame
+                    "camera_lateral_offset_m": 0.0,
+                    "camera_forward_offset_m": 0.0223,
+                    "camera_height_m": 0.093,
+                    "calibrated_model_snapshot": {"origins": {"camera_origin_lfu": [0, 0, 0.093]}},
                 }
             }
         },

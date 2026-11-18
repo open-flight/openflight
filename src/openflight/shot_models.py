@@ -861,8 +861,8 @@ def _club_full_at_contact(shot: Shot) -> dict:
     the head's depth sigma is the shot's range sigma. Labels: the club delivery's path and
     attack as the displayed angles label them (C25a), the range's.
     """
+    from openflight import unit_frame  # noqa: PLC0415
     from openflight.full_speed import evaluate_full_club_speed_at_contact  # noqa: PLC0415
-    from openflight.rig_geometry import camera_rdf_offset_to_target_lfu  # noqa: PLC0415
 
     processing = getattr(shot, "camera_fusion_processing", None) or {}
     stage = processing.get("club_delivery") if isinstance(processing, dict) else None
@@ -880,16 +880,18 @@ def _club_full_at_contact(shot: Shot) -> dict:
     geometry = ((getattr(shot, "camera_fusion_context", None) or {}).get("geometry") or {}).get(
         "parameters"
     ) or {}
-    origins = (geometry.get("calibrated_model_snapshot") or {}).get("origins") or {}
-    lens = origins.get("camera_origin_lfu")
-    if lens is None and geometry.get("camera_height_m") is not None:
+    # The lens where the head positions have it: right and forward of the IWR, above the
+    # hitting surface (geometry_contract.calibrated_model moves the calibrated camera there
+    # too). Never the calibrated model's recorded origins, which start on the floor under
+    # the lens: 22 mm and a mat's thickness away.
+    if geometry.get("camera_height_m") is not None:
         lens = [
             geometry.get("camera_lateral_offset_m") or 0.0,
             geometry.get("camera_forward_offset_m") or 0.0,
             geometry["camera_height_m"],
         ]
-    if lens is not None and getattr(rig, "ops_offset_mm", None) is not None:
-        ops = [a + b for a, b in zip(lens, camera_rdf_offset_to_target_lfu(rig.ops_offset_mm))]
+        if getattr(rig, "ops_offset_mm", None) is not None:
+            ops = [a + float(b) for a, b in zip(lens, unit_frame.from_rig_mm(rig.ops_offset_mm))]
     sigmas = ((payload.get("arc") or {}).get("conditioning") or {}).get("data_only_sigma") or {}
     # each angle's label is the one the displayed angle takes (its own tier through the lens,
     # camera_fused_label), never the intermediate record's "measured" (C25a)

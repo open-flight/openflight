@@ -118,7 +118,10 @@ def test_the_kiosk_reads_oct27_shot1_s_club_stage_at_contact(monkeypatch):
         camera_fusion_context={
             "geometry": {
                 "parameters": {
-                    "calibrated_model_snapshot": {"origins": {"camera_origin_lfu": [0, 0, 0.093]}}
+                    "camera_lateral_offset_m": 0.0,
+                    "camera_forward_offset_m": 0.0223,
+                    "camera_height_m": 0.093,
+                    "calibrated_model_snapshot": {"origins": {"camera_origin_lfu": [0, 0, 0.093]}},
                 }
             }
         },
@@ -143,6 +146,99 @@ def test_the_kiosk_reads_oct27_shot1_s_club_stage_at_contact(monkeypatch):
     path = math.degrees(math.atan2(direction[0], direction[1]))
     assert path == pytest.approx(10.97 - 2.0666, abs=1e-6)  # the measurement frame
     assert result["range_mph"] is not None
+
+
+def _shot_with_geometry(parameters):
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    return SimpleNamespace(
+        club_speed_mph=72.0,
+        ball_range_label="measured",
+        ball_range_uncertainty_m=0.02,
+        experimental_fused_status="approach_high",
+        experimental_fused_club_path_deg=9.0,
+        experimental_fused_attack_angle_deg=-10.0,
+        experimental_fused_club_path_confidence="high",
+        experimental_fused_attack_angle_confidence="high",
+        camera_lens_intrinsics="calibrated",
+        camera_fusion_processing={
+            "club_delivery": {
+                "head_positions": POSITIONS,
+                "contact_t_s": 0.006,
+                "club_path_deg": 9.0,
+                "attack_angle_deg": -10.0,
+            }
+        },
+        camera_fusion_context={"geometry": {"parameters": parameters}},
+        club_delivery={
+            "metrics": {
+                "club_path_deg": {"status": "measured", "source": "camera_iwr_chained"},
+                "attack_angle_deg": {"status": "measured", "source": "camera_iwr_chained"},
+            },
+            "arc": {
+                "conditioning": {"data_only_sigma": {"club_path_deg": 4.7, "attack_angle_deg": 4.6}}
+            },
+        },
+    )
+
+
+def test_the_ops_is_placed_in_the_frame_the_head_positions_are_in(monkeypatch):
+    """A calibrated shot on a 1 inch mat. The club stage's head positions start under the IWR
+    at the hitting surface (geometry_contract.calibrated_model). The calibrated model's
+    recorded origins start on the floor under the lens. Placing the OPS from the latter put
+    it 22 mm back and a mat's thickness up from where the head positions have it."""
+    from pathlib import Path  # noqa: PLC0415
+
+    from openflight import server, shot_models, unit_frame  # noqa: PLC0415
+    from openflight.rig_geometry import RigGeometry  # noqa: PLC0415
+
+    rig = RigGeometry.from_json(
+        Path(__file__).resolve().parents[1] / "config" / "enclosure_v3_rig_geometry.json"
+    )
+    monkeypatch.setattr(server, "rig_geometry", rig)
+    frame = unit_frame.UnitFrame.from_rig(rig)
+    mat = 0.0254
+    lens_above_surface = 0.093 - mat
+    radar_above_surface = lens_above_surface + float(frame.iwr_m[2])
+    shot = _shot_with_geometry(
+        {
+            # where the lens is in the head positions' frame: these three, on every shot
+            "camera_lateral_offset_m": -float(frame.iwr_m[0]),
+            "camera_forward_offset_m": -float(frame.iwr_m[1]),
+            "camera_height_m": lens_above_surface,
+            "radar_height_m": radar_above_surface,
+            # the calibrated model's recorded origins: the floor under the lens
+            "calibrated_model_snapshot": {
+                "origins": {
+                    "camera_origin_lfu": [0.0, 0.0, 0.093],
+                    "radar_origin_lfu": (frame.iwr_m + [0.0, 0.0, 0.093]).tolist(),
+                }
+            },
+        }
+    )
+
+    result = shot_models._club_full_at_contact(shot)  # pylint: disable=protected-access
+
+    expected = unit_frame.to_radar_surface_frame(
+        frame.ops_m, frame, radar_height_m=radar_above_surface
+    )
+    assert result["geometry_m"]["ops"] == pytest.approx(expected.tolist(), abs=1e-12)
+
+
+def test_a_shot_whose_geometry_does_not_place_the_lens_has_no_ops_position(monkeypatch):
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from openflight import server, shot_models  # noqa: PLC0415
+
+    monkeypatch.setattr(server, "rig_geometry", SimpleNamespace(ops_offset_mm=(-40.0, 15.0, 0.0)))
+    shot = _shot_with_geometry(
+        {"calibrated_model_snapshot": {"origins": {"camera_origin_lfu": [0.0, 0.0, 0.093]}}}
+    )
+
+    result = shot_models._club_full_at_contact(shot)  # pylint: disable=protected-access
+
+    assert result["status"] == "not_measured"
+    assert result["reason"] == "the OPS position is not measured"
 
 
 # --- C15b: the OPS reading's own scatter and the angle-noise bias in the sigma ------------

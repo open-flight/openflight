@@ -1749,6 +1749,8 @@
   "tests/test_iwr_capture_plan.py": "TESTER",
   "tests/test_oct27_shots_solve_alone.py": "FUSION",
   "tests/test_per_shot_heights.py": "FUSION",
-  "tests/test_inclinometer_steady.py": "FUSION"
+  "tests/test_inclinometer_steady.py": "FUSION",
+  "src/openflight/unit_frame.py": "FUSION",
+  "tests/test_unit_frame.py": "FUSION"
  }
 }

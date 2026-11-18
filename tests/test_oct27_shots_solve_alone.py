@@ -15,6 +15,7 @@ What the session showed (research audit, 16-17 Nov 2026):
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -39,7 +40,13 @@ MAT_M = 0.0254
 OWN_SURFACE_MM = {"1": 27.9, "2": 30.1, "3": 18.4, "4": 17.9}
 
 
-def _solve(number: str, *, pitch_deg: float | None = None, roll_deg: float | None = None):
+def _solve(
+    number: str,
+    *,
+    pitch_deg: float | None = None,
+    roll_deg: float | None = None,
+    rig_lens_height_m: float | None = None,
+):
     shot = SHOTS[number]
     pitch = shot["lis3dh_pitch_deg"] if pitch_deg is None else pitch_deg
     roll = shot["lis3dh_zeroed_roll_deg"] if roll_deg is None else roll_deg
@@ -58,7 +65,9 @@ def _solve(number: str, *, pitch_deg: float | None = None, roll_deg: float | Non
         image_size_px=(640, 400),
         pitch_deg=pitch,
         roll_correction_deg=shot["roll_correction_deg"],
-        rig_lens_height_m=shot["rig_lens_height_m"],
+        rig_lens_height_m=(
+            shot["rig_lens_height_m"] if rig_lens_height_m is None else rig_lens_height_m
+        ),
         radar_offset_lfu_m=shot["radar_offset_lfu_m"],
         camera_model=model,
     )
@@ -136,3 +145,55 @@ def test_the_lis3dh_s_wander_is_most_of_the_scatter_between_the_four_solves():
     assert max(own) - min(own) > 0.010
     assert max(steady) - min(steady) < 0.006
     assert sum(steady) / len(steady) == pytest.approx(MAT_M, abs=0.003)
+
+
+# The ball as a point from the lens (right, forward, up), with no ground in it: what the
+# unit frame carries from the solve to every consumer (openflight.unit_frame).
+
+
+@pytest.mark.parametrize("number", sorted(SHOTS))
+def test_each_shot_s_ball_is_a_point_from_the_lens(number):
+    shot = SHOTS[number]
+    solved = _solve(number)
+
+    ball = solved["ball_from_lens_m"]
+    radar = shot["radar_offset_lfu_m"]
+
+    # on the IWR's range sphere, at the distance the solve states along its own ray
+    assert math.dist(ball, radar) == pytest.approx(shot["range_m"], abs=1e-9)
+    assert math.hypot(*ball) == pytest.approx(solved["ball_distance_m"], abs=1e-12)
+    # the same fact the height states, without the ground: the ball's centre is below the
+    # lens by the lens's height over the ball's support less one radius
+    assert ball[2] == pytest.approx(-(solved["lens_above_surface_m"] - RADIUS), abs=1e-12)
+    assert 1.5 < ball[1] < 2.5
+    assert abs(ball[0]) < 0.3
+    assert solved["ball_frame"] == {"origin": "lens_front", "axes": ["right", "forward", "up"]}
+
+
+def test_the_four_balls_sit_44_to_56_mm_below_the_lens():
+    below = {n: -1000.0 * _solve(n)["ball_from_lens_m"][2] for n in sorted(SHOTS)}
+
+    assert below == pytest.approx({"1": 45.7, "2": 43.5, "3": 55.2, "4": 55.7}, abs=0.5)
+
+
+@pytest.mark.parametrize("number", sorted(SHOTS))
+def test_the_ball_s_place_from_the_lens_does_not_depend_on_the_lens_s_height(number):
+    # The session recorded the lens 95 mm above the ground; the tape was wrong, it is 93
+    # (rig file, 1 Nov 2026). The surface above the ground moves 2 mm with that number.
+    # The ball from the lens does not move at all.
+    recorded = _solve(number)
+    corrected = _solve(number, rig_lens_height_m=0.093)
+
+    assert SHOTS[number]["rig_lens_height_m"] == 0.095
+    assert corrected["ball_from_lens_m"] == recorded["ball_from_lens_m"]
+    assert recorded["surface_height_m"] - corrected["surface_height_m"] == pytest.approx(0.002)
+
+
+@pytest.mark.parametrize("number", sorted(SHOTS))
+def test_the_shot_s_record_carries_its_ball_point(number):
+    solved = _solve(number)
+
+    heights = _heights(solved, SHOTS[number])
+
+    assert heights["ball_from_lens_m"] == solved["ball_from_lens_m"]
+    assert heights["ball_frame"] == solved["ball_frame"]

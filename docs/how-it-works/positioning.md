@@ -53,6 +53,35 @@ Full procedure: **[mounting, aiming, and measuring](../iwr6843/mounting.md)**.
     Fitting the [LIS3DH inclinometer](../build/inclinometer.md) makes tilt
     self-correcting, which is the main reason to bother with it.
 
+## One frame, at the lens
+
+The ground is not a reference. The ball may sit on a mat, a tee or uneven turf,
+and the next ball somewhere else. What the unit can measure is where things are
+from its own sensors, so `openflight.unit_frame` gives every sensor and every
+measured point one origin and one set of axes:
+
+- **Origin:** the camera's lens front, the point the rig file measures every
+  sensor from.
+- **Axes:** right (target-right), forward (level, toward the target), up
+  (against gravity), in metres.
+- **Sensors:** fixed in the enclosure at the rig file's offsets, turned about
+  the lens by the unit's measured pitch and roll.
+
+Each shot's resting ball is a point in that frame (`ball_from_lens_m` on the
+shot's record): its pixel's ray from the lens, where the ray meets the shot's
+own range from the IWR. Nothing about the ground enters. On the 27 Oct 2026
+session the four balls sat 44 to 56 mm below the lens whether the lens was taken
+as 93 or 95 mm above the ground; the "surface above the ground" figure moved
+2 mm with that number.
+
+Older code still speaks heights above a floor. Those are conversions out of the
+frame (`to_floor_frame`, `to_radar_surface_frame`), each a shift of the origin
+and nothing else. Consumers move to the frame one at a time.
+
+One input does need a surface: the IWR's floor bounce reflects off the ground in
+front of the unit, so its fit takes the radar's height above that plane. That is
+about where the unit stands, not where the ball is.
+
 ## Target line reference
 
 Every horizontal angle (horizontal launch, club path, the D-plane face angle and

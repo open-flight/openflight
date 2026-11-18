@@ -2,9 +2,9 @@
 
 Nothing is typed in: each shot's own range (the camera's located tee, its resting ball's
 angular size through the camera model, or its IWR launch point) and its resting ball's
-pixel give the lens height above the surface the ball rests on (the setup's
-ray-meets-range geometry, ``reference_ball_range.ray_meets_radar_range``), and so the
-surface's height above the base the unit stands on. The session combines the shots
+pixel give the ball as a point from the lens (``unit_frame.point_at_range``: the pixel's
+ray where it meets the range), so the lens height above the surface the ball rests on,
+and so the surface's height above the base the unit stands on. The session combines the shots
 (median and MAD outlier rejection, then inverse variance) with the setup's own solve
 when there is one.
 
@@ -22,11 +22,11 @@ points through its calibrated placement) does not.
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from openflight import unit_frame
 from openflight.camera.ground_patch import SIZE_TOLERANCE
 from openflight.constants import BALL_DIAMETER_M
 
@@ -177,10 +177,7 @@ def solve_shot(  # pylint: disable=too-many-arguments,too-many-locals,too-many-r
     no rim support (the lit blob's own, sigma 14 px) solves no surface (C26e); the other
     classes solve, their range sigma already widened by the diameter's.
     """
-    from openflight.camera.reference_ball_range import (  # noqa: PLC0415
-        BallPlaneCamera,
-        ray_meets_radar_range,
-    )
+    from openflight.camera.reference_ball_range import BallPlaneCamera  # noqa: PLC0415
 
     calibrated = None
     if camera_model is not None:
@@ -270,17 +267,16 @@ def solve_shot(  # pylint: disable=too-many-arguments,too-many-locals,too-many-r
             inputs,
         )
 
-    lens = np.array([0.0, 0.0, float(rig_lens_height_m)])
-    radar = lens + np.asarray(radar_offset_lfu_m, dtype=float)
-    camera = replace(calibrated, camera_origin_lfu=tuple(lens), radar_origin_lfu=tuple(radar))
+    # the ball, from the lens: its pixel's ray where it meets the range's sphere about the
+    # radar. No ground enters until the surface is stated below.
     try:
-        ray, distance = ray_meets_radar_range(camera, ball_px, float(range_m))
+        ray = np.asarray(calibrated.ray_model.rays(np.asarray(ball_px, dtype=float)), dtype=float)
+        ball = unit_frame.point_at_range(
+            ray, float(range_m), np.asarray(radar_offset_lfu_m, dtype=float)
+        )
     except ValueError as error:
         return _refused("range_misses_the_ray", f"the radar range misses the ray: {error}", inputs)
-    if distance <= 0.0:
-        return _refused(
-            "range_misses_the_ray", "the radar range meets the ray behind the lens", inputs
-        )
+    distance = float(np.linalg.norm(ball))
 
     # the wrong object: its size must agree with the size its range implies
     expected = float(focal_px) * BALL_DIAMETER_M / distance
@@ -315,6 +311,8 @@ def solve_shot(  # pylint: disable=too-many-arguments,too-many-locals,too-many-r
     systematic_sigma = distance * math.sin(math.radians(float(angular_sigma_deg)))
     solved = {
         "ball_distance_m": distance,
+        "ball_from_lens_m": [float(value) for value in ball],
+        "ball_frame": {"origin": unit_frame.ORIGIN, "axes": list(unit_frame.AXES)},
         **sizes,
     }
     if lens_above <= 0.0:
@@ -544,6 +542,9 @@ def shot_heights(
         "ball_height_m": float(ball_radius_m),
         "ball_height_basis": "one_radius_above_the_hitting_surface",
         "reflecting_plane_depth_m": max(surface, 0.0),
+        # the measured ball as a point from the lens (unit_frame); None when assumed
+        "ball_from_lens_m": (solve.get("ball_from_lens_m") if solved else None),
+        "ball_frame": (solve.get("ball_frame") if solved else None),
         "n": 1 if solved else 0,
     }
 
