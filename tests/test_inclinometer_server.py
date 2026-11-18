@@ -441,3 +441,104 @@ def test_init_inclinometer_without_a_unit_file_reads_a_turned_board_in_the_rig_s
     assert config["mount_source"] == "rig_file"
     assert config["orientation_check"]["check"] is None
     assert config["roll_calibration"]["applied"] is False
+
+
+# The steady average (tests/test_inclinometer_steady.py) is what the shot's sensors take
+# when the selection carries one; the shot's own eight-sample reading is kept beside it.
+
+
+def _steady_selection(roll_deg=0.0):
+    from openflight.inclinometer import SteadyOrientation
+
+    roll = math.radians(roll_deg)
+    reading = OrientationSnapshot(
+        timestamp=99.0,
+        x_g=math.sin(roll),
+        y_g=0.0558 * math.cos(roll),
+        z_g=0.9984 * math.cos(roll),
+        gravity_g=1.0,
+        raw_pitch_deg=3.2,
+        calibrated_pitch_deg=4.7,
+        pitch_std_deg=0.35,
+        sample_count=2400,
+        window_start_timestamp=-200.0,
+        roll_std_deg=0.35,
+    )
+    steady = SteadyOrientation(
+        reading=reading,
+        pitch_sigma_deg=0.007,
+        roll_sigma_deg=0.007,
+        span_s=299.0,
+        ended_by="five_minute_limit",
+    )
+    return SnapshotSelection(
+        _stable_selection().snapshot, "stable", age_s=0.2, rule="recent_stable", steady=steady
+    )
+
+
+def test_the_shot_s_sensors_take_the_steady_average(monkeypatch):
+    calibration = Calibration.identity()
+    calibration.tilt_rad = math.radians(11.5)
+    monkeypatch.setattr(server, "inclinometer_service", FakeInclinometer(_steady_selection()))
+    monkeypatch.setattr(server, "inclinometer_runtime_config", {"zero_offset_deg": 1.5})
+    monkeypatch.setattr(server, "iwr6843_runtime", SimpleNamespace(calibration=calibration))
+    monkeypatch.setattr(server, "camera_capture_runtime", object())
+    shot = Shot(ball_speed_mph=100.0, timestamp=datetime.now(), impact_timestamp=100.0)
+
+    server._snapshot_inclinometer_for_shot(shot)
+
+    record = shot.inclinometer
+    assert record["gravity_source"] == "steady_average"
+    assert record["calibrated_pitch_deg"] == 4.7
+    assert record["effective_iwr_tilt_deg"] == 16.2
+    assert record["pitch_reading_sigma_deg"] == 0.007
+    assert record["steady"]["sample_count"] == 2400
+    # the shot's own reading, the one the selection rules chose, stays on the record
+    assert record["window_reading"]["calibrated_pitch_deg"] == 4.5
+    assert record["window_reading"]["sample_count"] == 8
+    assert record["age_s"] == 0.2
+    assert record["applied_to"] == ["camera", "iwr6843"]
+
+
+def test_the_iwr_s_roll_comes_from_the_steady_average(monkeypatch):
+    monkeypatch.setattr(
+        server, "inclinometer_service", FakeInclinometer(_steady_selection(roll_deg=2.0))
+    )
+    monkeypatch.setattr(
+        server,
+        "inclinometer_runtime_config",
+        {
+            "zero_offset_deg": 0.0,
+            "roll_calibration": {
+                "verified": True,
+                "zero_deg": 0.5,
+                "residual_deg": 0.2,
+                "applied": True,
+            },
+        },
+    )
+    monkeypatch.setattr(
+        server, "iwr6843_runtime", SimpleNamespace(calibration=Calibration.identity())
+    )
+    monkeypatch.setattr(server, "rig_geometry", None)
+    shot = Shot(ball_speed_mph=100.0, timestamp=datetime.now(), impact_timestamp=100.0)
+
+    server._snapshot_inclinometer_for_shot(shot)
+
+    # the window reading has no roll at all; the average reads 2.0, the unit's zero is 0.5
+    assert shot.inclinometer["effective_iwr_roll_deg"] == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize(
+    ("record", "sigma"),
+    [
+        # the reading's own stated uncertainty (a steady average's or a window median's)
+        ({"pitch_reading_sigma_deg": 0.007, "pitch_std_deg": 0.35}, 0.007),
+        # a record from before the reading stated one: the window's scatter, as it was read
+        ({"pitch_std_deg": 0.35}, 0.35),
+        ({}, None),
+        (None, None),
+    ],
+)
+def test_the_height_solve_takes_the_reading_s_own_uncertainty(record, sigma):
+    assert server._pitch_reading_sigma_deg(record) == sigma

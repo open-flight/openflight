@@ -235,10 +235,64 @@ For each shot, OpenFlight:
    OPS-only kiosk never waits.
 3. Gives no correction when the unit moved (`status: moved`, "the unit moved"),
    when nothing confirms it (`unconfirmed`), or past 60 seconds (`stale`).
-4. Corrects the camera pose and the IWR tilt by the pitch's departure from the
+4. Replaces that one eight-sample reading with the unit's steady average when
+   there is one and the two agree (`gravity_source: steady_average`; otherwise
+   `single_window`). See below.
+5. Corrects the camera pose and the IWR tilt by the pitch's departure from the
    rig's expected pitch, and on a verified, zeroed unit both by the roll.
-5. Uses a per-shot copy of the IWR calibration so shared calibration is never
+6. Uses a per-shot copy of the IWR calibration so shared calibration is never
    mutated.
+
+### The steady average
+
+One eight-sample reading is good to about 0.14° (a LIS3DH sample scatters about
+0.35°), which is 5 mm of ball height at 2 m. A unit that has not moved gives
+thousands of samples, and their mean is good to about 0.01°.
+
+- A sample is kept only when every window that held it was stationary, so a
+  swing's shake never enters the average.
+- Going back from the impact, readings are kept while their pitch and roll
+  agree with the newest half minute kept (within 0.1°, or four standard errors
+  if that is more), for at most five minutes. The first stretch that disagrees
+  ends the average there: the unit moved or drifted (`ended_by:
+  readings_disagree`).
+- The newest second kept, then the newest two, four and so on, are each put
+  against all the older readings kept. Where they disagree, the newest alone
+  are the average. A move with no shake shows soonest this way.
+- A hard shake (a window scattering over twice the stability limit, or off
+  one g) or a second without a sample may have been the unit being moved.
+  Nothing older is kept until there is half a minute of readings since and
+  they agree with the half minute before it (`ended_by: possible_move` until
+  then). With nothing kept since, there is no average at all, unless the shake
+  was in the last two seconds before impact: that is the swing's, and the
+  selection rule above answers for it.
+- The average is not applied when it disagrees with the shot's own reading
+  (`steady_not_applied`), and never when the shot has no reading at all.
+- It describes the unit, not the ball. No shot's ball position enters it.
+
+What to expect, from simulated units with this sensor's noise (0.37° a sample;
+60 units a case, 17 Nov 2026). One reading alone is 0.14° rms in every case.
+
+| The unit | Average's error (rms) |
+| --- | --- |
+| Stood still five minutes | 0.007° |
+| Handled (shaken), shot 8 s later | 0.05° |
+| Handled (shaken), shot 20 s later | 0.03° |
+| Sinking 0.1° a minute, no shake | 0.07° |
+| Moved 0.2° with no shake, 20 s before the shot | 0.05° |
+| Moved 0.2° with no shake, 10 s before the shot | 0.11° |
+| Moved 0.2° with no shake, 5 s before the shot | 0.18° |
+| Moved 0.3° with no shake, 2 s before the shot | 0.29° |
+
+The last two rows are the rule's known limit: a few seconds of samples cannot
+show a move of a few tenths of a degree, with or without the average. Leave
+the unit alone for ten seconds before a shot.
+
+Noise alone ends a still unit's average early on about 1 unit in 100; the
+shorter average is as true as the others. The standard error assumes the
+samples' noise is independent from one sample to the next. The four shots of
+the 27 Oct 2026 session are consistent with that, but it has not been checked
+against a raw LIS3DH log, and none of this has run on the hardware yet.
 
 ## Session Logging
 
@@ -254,6 +308,11 @@ Each `shot_detected` entry records:
 - Raw and calibrated pitch.
 - X, Y, Z, and gravity magnitude.
 - Reading timestamp and age at impact, and the rule that chose it.
+- Whether those are the steady average or one window (`gravity_source`), the
+  applied pitch's and roll's own standard errors (`pitch_reading_sigma_deg`,
+  `roll_reading_sigma_deg`), the average's length and sample count (`steady`),
+  and, beside an average, the shot's own eight-sample reading
+  (`window_reading`).
 - Status, reason, and the sensors it corrected (`applied_to`).
 - The unit's roll direction and zero (`roll_calibration`).
 - Configured and effective IWR tilt, and the effective IWR roll when applied.
@@ -314,7 +373,7 @@ hide a reversed axis.
 - Tighten the sensor mounting.
 - Replace flexible foam tape with thin rigid tape or standoffs.
 - Keep the cable from pulling on the breakout.
-- Wait about one second after repositioning the rig before taking a shot.
+- Wait about ten seconds after repositioning the rig before taking a shot.
 - Check that gravity magnitude is close to `1.0g` in the readout.
 
 ### Shots Report `stale`

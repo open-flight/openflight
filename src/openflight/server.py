@@ -5035,7 +5035,8 @@ def _snapshot_inclinometer_for_shot(shot: Shot) -> None:
     """Attach the enclosure orientation this shot is corrected with and the sensors it corrects.
 
     An older or swing-shaken reading waits up to a second for the reading after impact;
-    a unit that moved gets none.
+    a unit that moved gets none. The sensors take the unit's steady average when the
+    selection carries one (``gravity_source``), else the shot's own reading.
     """
     if inclinometer_service is None or shot.mode == "mock":
         return
@@ -5050,7 +5051,7 @@ def _snapshot_inclinometer_for_shot(shot: Shot) -> None:
     data["zero_offset_deg"] = inclinometer_runtime_config.get("zero_offset_deg", 0.0)
     data["roll_calibration"] = _roll_calibration()
     applied_to: list[str] = []
-    snapshot = selection.snapshot
+    snapshot = selection.applied
     if snapshot is None:
         logger.warning(
             "[SERVER] Inclinometer correction not applied: %s",
@@ -5078,10 +5079,13 @@ def _snapshot_inclinometer_for_shot(shot: Shot) -> None:
                 data["effective_iwr_roll_deg"] = round(iwr_roll["camera_roll_deg"], 3)
             applied_to.append("iwr6843")
         logger.info(
-            "[SERVER] Inclinometer pitch: raw %+.2fdeg, calibrated %+.2fdeg, for %s (age %.0fms)",
+            "[SERVER] Inclinometer pitch: raw %+.2fdeg, calibrated %+.2fdeg, for %s "
+            "(%s of %d samples, age %.0fms)",
             snapshot.raw_pitch_deg,
             snapshot.calibrated_pitch_deg,
             ", ".join(applied_to) or "no sensor",
+            data.get("gravity_source"),
+            snapshot.sample_count,
             (selection.age_s or 0.0) * 1000.0,
         )
     data["applied_to"] = applied_to
@@ -6260,6 +6264,14 @@ def _calibrated_lis3dh_pitch(inclinometer) -> float | None:
     return camera_tilt._stable_pitch(inclinometer)  # pylint: disable=protected-access
 
 
+def _pitch_reading_sigma_deg(inclinometer) -> float | None:
+    """The applied LIS3DH pitch's own standard error; a record from before readings stated
+    one gives its window's scatter, as it was read then."""
+    record = inclinometer or {}
+    sigma = record.get("pitch_reading_sigma_deg")
+    return sigma if sigma is not None else record.get("pitch_std_deg")
+
+
 def _shot_resting_ball(camera_archive) -> dict | None:
     """The resting ball in this clip's own pre-impact frames, in the box; measured once."""
     from .camera import swing_tilt  # noqa: PLC0415
@@ -6360,7 +6372,7 @@ def _shot_surface_solve(shot: Shot, camera_archive) -> dict:
         radar_offset_lfu_m=(radar - lens).tolist(),
         # the calibrated model's own boresight sigma (surface_height.CALIBRATED_...)
         angular_sigma_deg=None if model is not None else _surface_angular_sigma_deg(),
-        pitch_reading_sigma_deg=(inclinometer or {}).get("pitch_std_deg"),
+        pitch_reading_sigma_deg=_pitch_reading_sigma_deg(inclinometer),
         camera_model=model,
     )
     solve["inputs"]["calibration_pair"] = pair.record() if pair is not None else None
