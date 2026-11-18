@@ -15,6 +15,8 @@ SCHEMA = "openflight.camera.effective_geometry"
 # Source of the resting ball's side offset: the setup's pair, or assumed dead ahead.
 TEE_LATERAL_ASSUMED = "assumed_directly_downrange"
 TEE_LATERAL_MEASURED = "setup_patch_pair"
+# this shot's own ball point (unit_frame), not the setup's ball
+TEE_LATERAL_SHOT = "shot_ball_point"
 VERSION = 1
 # The reason on every metric a swing without a tee range cannot have.
 NO_TEE_RANGE = (
@@ -232,9 +234,11 @@ class EffectiveCameraGeometryInputs:
                 camera["tee_side_offset_m"] if camera.get("tee_side_offset_m") is not None else 0.0
             ),
             ball_lateral_offset_source=(
-                TEE_LATERAL_MEASURED
-                if camera.get("tee_side_offset_m") is not None
-                else TEE_LATERAL_ASSUMED
+                TEE_LATERAL_ASSUMED
+                if camera.get("tee_side_offset_m") is None
+                else TEE_LATERAL_SHOT
+                if camera.get("tee_side_offset_source") == TEE_LATERAL_SHOT
+                else TEE_LATERAL_MEASURED
             ),
         )
 
@@ -285,8 +289,8 @@ class EffectiveCameraGeometryInputs:
             if self.calibrated_model_snapshot is not None
             else dict(ASSUMPTIONS)
         )
-        if self.ball_lateral_offset_source == TEE_LATERAL_MEASURED:
-            assumptions["tee_lateral_position"] = TEE_LATERAL_MEASURED
+        if self.ball_lateral_offset_source in (TEE_LATERAL_MEASURED, TEE_LATERAL_SHOT):
+            assumptions["tee_lateral_position"] = self.ball_lateral_offset_source
         return {
             "schema": SCHEMA,
             "version": VERSION,

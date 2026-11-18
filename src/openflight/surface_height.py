@@ -545,6 +545,10 @@ def shot_heights(
         # the measured ball as a point from the lens (unit_frame); None when assumed
         "ball_from_lens_m": (solve.get("ball_from_lens_m") if solved else None),
         "ball_frame": (solve.get("ball_frame") if solved else None),
+        # the label of the range that placed that point
+        "ball_point_range_label": (
+            (solve.get("inputs") or {}).get("range_label") if solved else None
+        ),
         "n": 1 if solved else 0,
     }
 

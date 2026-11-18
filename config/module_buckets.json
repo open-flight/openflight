@@ -17,6 +17,7 @@
   "tests"
  ],
  "part_e": [
+  "tests/test_per_shot_ball_side_full_speed.py",
   "tests/test_full_speed_time_support.py",
   "tests/test_head_contact_handoff.py",
   "tests/test_head_delivery_reference.py",
@@ -1751,6 +1752,8 @@
   "tests/test_per_shot_heights.py": "FUSION",
   "tests/test_inclinometer_steady.py": "FUSION",
   "src/openflight/unit_frame.py": "FUSION",
-  "tests/test_unit_frame.py": "FUSION"
+  "tests/test_unit_frame.py": "FUSION",
+  "tests/test_per_shot_ball_side.py": "FUSION",
+  "tests/test_per_shot_ball_side_full_speed.py": "FUSION"
  }
 }

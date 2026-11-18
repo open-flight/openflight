@@ -74,6 +74,14 @@ session the four balls sat 44 to 56 mm below the lens whether the lens was taken
 as 93 or 95 mm above the ground; the "surface above the ground" figure moved
 2 mm with that number.
 
+The ball's sideways position comes from that point too. Setup measures its own
+ball's side offset once; the next ball may be put somewhere else. A shot that
+placed its ball therefore gives its own side offset (right or left of the IWR's
+range origin) to its IWR fit, its camera geometry and its full ball speed
+(`shot_ball_point`). A shot that placed no ball point keeps the setup's value.
+On the 27 Oct 2026 session the setup's value was 64 mm left and the four shots'
+own balls sat 83 mm left, then 154, 213 and 150 mm right.
+
 Older code still speaks heights above a floor. Those are conversions out of the
 frame (`to_floor_frame`, `to_radar_surface_frame`), each a shift of the origin
 and nothing else. Consumers move to the frame one at a time.

@@ -788,10 +788,17 @@ BALL_SPEED_FULL_ROUTES = ("measured_projection", "ops_total_projection")
 
 
 def _tee_side_offset(shot: Shot) -> tuple:
-    """The resting ball's side offset: the setup's measured one, else this shot's resting
-    ball on its camera bearing (experimental), else none (no ball is assumed dead ahead)."""
-    from openflight.full_speed import CAMERA_SIDE_OFFSET_SOURCE  # noqa: PLC0415
+    """The resting ball's side offset: this shot's own ball point (the ball may not be
+    where the setup's was), else the setup's measured one, else this shot's resting ball
+    on its camera bearing (experimental), else none (no ball is assumed dead ahead)."""
+    from openflight.full_speed import (  # noqa: PLC0415
+        CAMERA_SIDE_OFFSET_SOURCE,
+        SHOT_BALL_POINT_SOURCE,
+    )
 
+    own = server._shot_ball_side_offset_m(shot)  # pylint: disable=protected-access
+    if own is not None:
+        return own, SHOT_BALL_POINT_SOURCE
     scene = server.setup_handoff_config.get("scene") or {}
     if _finite(scene.get("tee_side_offset_m")):
         return float(scene["tee_side_offset_m"]), "setup"
@@ -803,6 +810,22 @@ def _tee_side_offset(shot: Shot) -> tuple:
     if isinstance(ball, list) and len(ball) == 3 and _finite(ball[0]):
         return float(ball[0]), CAMERA_SIDE_OFFSET_SOURCE
     return None, None
+
+
+def _tee_side_offset_label(shot: Shot, source) -> str | None:
+    """The side offset's own label: the setup's is measured; a ball point is as good as
+    the range that placed it; the camera bearing alone is experimental."""
+    from openflight.full_speed import SHOT_BALL_POINT_SOURCE  # noqa: PLC0415
+
+    if source is None:
+        return None
+    if source == "setup":
+        return "measured"
+    if source == SHOT_BALL_POINT_SOURCE:
+        heights = server._shot_heights(shot) or {}  # pylint: disable=protected-access
+        placed_by = heights.get("ball_point_range_label")
+        return placed_by if placed_by in ("measured", "estimated") else "experimental"
+    return "experimental"
 
 
 def _full_ball_speed_chain(shot: Shot, measured_projection, total_projection) -> dict:
@@ -945,11 +968,7 @@ def _attach_full_speeds(shot: Shot) -> None:
     sources["tee_side_offset"] = {
         "value": side_offset,
         "source": side_source,
-        "label": None
-        if side_source is None
-        else "measured"
-        if side_source == "setup"
-        else "experimental",
+        "label": _tee_side_offset_label(shot, side_source),
         "reason": None
         if side_source
         else "the setup measured no side offset and this shot's resting ball gave none",

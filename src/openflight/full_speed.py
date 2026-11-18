@@ -158,6 +158,10 @@ HORIZONTAL_SOURCES = (
 # The side offset from this shot's resting ball (its camera bearing at its range), when
 # the setup measured none: a stand-in, labelled.
 CAMERA_SIDE_OFFSET_SOURCE = "camera_resting_ball"
+# The side offset from this shot's own ball point (unit_frame): its pixel's ray through
+# the calibrated camera, at its own range. As strong as that range, whose own label is
+# already counted (``tee_range_label``), so it adds no weakness of its own.
+SHOT_BALL_POINT_SOURCE = "shot_ball_point"
 # A range that is a stand-in, not the shot's own IWR launch point (13 Oct, 25 Oct).
 WEAK_RANGE_SOURCES = {
     "camera_prior": "the tee range is the camera prior's (coarse)",

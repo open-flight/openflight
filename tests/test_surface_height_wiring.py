@@ -119,12 +119,15 @@ def _focal():
     return server._mode_focal(SIZE[0])[0]
 
 
-def _shot_seen(surface_m, number=1, *, forward_m=1.7, label="measured", diameter_scale=1.0):
-    """A shot whose resting ball and IWR launch range put the surface this high."""
+def _shot_seen(
+    surface_m, number=1, *, forward_m=1.7, label="measured", diameter_scale=1.0, right_m=0.0
+):
+    """A shot whose resting ball and IWR launch range put the surface this high, the ball
+    ``right_m`` to the right of the lens."""
     focal = _focal()
     lens = np.array([0.0, 0.0, LENS])
     radar = lens + np.asarray(camera_rdf_offset_to_target_lfu(RIG.iwr_origin_mm))
-    ball = np.array([0.0, forward_m, surface_m + RADIUS])
+    ball = np.array([right_m, forward_m, surface_m + RADIUS])
     rel = ball - lens
     distance = float(np.linalg.norm(rel))
     shot = Shot(ball_speed_mph=100.0, timestamp=datetime.now(), mode="kiosk")
@@ -136,7 +139,7 @@ def _shot_seen(surface_m, number=1, *, forward_m=1.7, label="measured", diameter
     archive = {
         "frames": np.zeros((1, SIZE[1], SIZE[0]), dtype=np.uint8),
         server.SURFACE_RESTING_BALL_KEY: {
-            "x_px": SIZE[0] / 2.0,
+            "x_px": SIZE[0] / 2.0 + focal * rel[0] / rel[1],
             "y_px": SIZE[1] / 2.0 - focal * rel[2] / rel[1],
             "diameter_px": diameter_scale * focal * 2 * RADIUS / distance,
         },

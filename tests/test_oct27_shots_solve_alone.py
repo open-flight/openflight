@@ -197,3 +197,18 @@ def test_the_shot_s_record_carries_its_ball_point(number):
 
     assert heights["ball_from_lens_m"] == solved["ball_from_lens_m"]
     assert heights["ball_frame"] == solved["ball_frame"]
+
+
+def test_the_four_balls_were_not_where_the_setup_s_ball_was():
+    # The session's setup measured its ball 64 mm left of the IWR's axis and every shot used
+    # that (session log: lateral_tee_offset_m and tee_side_offset_m -0.0635). Each shot's own
+    # ball, right (+) of the IWR's range origin:
+    setup_mm = -63.5
+    own_mm = {
+        n: 1000.0 * (_solve(n)["ball_from_lens_m"][0] - SHOTS[n]["radar_offset_lfu_m"][0])
+        for n in sorted(SHOTS)
+    }
+
+    assert own_mm == pytest.approx({"1": -83.0, "2": 154.0, "3": 213.0, "4": 150.0}, abs=3.0)
+    assert abs(own_mm["1"] - setup_mm) < 25.0
+    assert all(own_mm[n] - setup_mm > 200.0 for n in ("2", "3", "4"))

@@ -1552,21 +1552,50 @@ def _shot_heights(shot) -> dict | None:
     return heights if all(_finite(heights.get(key)) for key in wanted) else None
 
 
+def _shot_ball_side_offset_m(shot) -> float | None:
+    """This shot's own ball, right (+) or left (-) of the IWR's range origin, from its
+    ball point (``unit_frame``); None for a shot that placed none.
+
+    The setup measured its own ball's side offset once. The next ball may be put
+    somewhere else (27 Oct 2026: the setup's -64 mm against +154, +213 and +150 mm),
+    so a shot that placed its ball takes its own."""
+    ball = (_shot_heights(shot) or {}).get("ball_from_lens_m")
+    if (
+        rig_geometry is None
+        or not isinstance(ball, (list, tuple))
+        or len(ball) != 3
+        or not all(_finite(value) for value in ball)
+    ):
+        return None
+    lens, radar = _rig_sensor_origins_lfu()
+    return float(ball[0]) - float(radar[0] - lens[0])
+
+
 def _shot_camera_config(shot) -> dict:
     """The camera's config with the lens at this shot's own height above what its ball
-    rests on. The session's config is never rewritten by a shot."""
+    rests on, and its ball's own side offset. The session's config is never rewritten
+    by a shot."""
+    from .camera.geometry_contract import TEE_LATERAL_SHOT  # noqa: PLC0415
+
     heights = _shot_heights(shot)
     if heights is None:
         return camera_capture_config
-    return {**camera_capture_config, "mount_height_m": heights["lens_height_m"]}
+    config = {**camera_capture_config, "mount_height_m": heights["lens_height_m"]}
+    side = _shot_ball_side_offset_m(shot)
+    if side is not None:
+        config["tee_side_offset_m"] = side
+        config["tee_side_offset_source"] = TEE_LATERAL_SHOT
+    return config
 
 
 def _with_shot_heights(calibration, shot):
-    """An IWR calibration with this shot's own radar and ball heights (the session's
-    calibration is copied, never rewritten); unchanged for a shot that has none."""
+    """An IWR calibration with this shot's own radar and ball heights and its ball's own
+    side offset (the session's calibration is copied, never rewritten); unchanged for a
+    shot that has none."""
     heights = _shot_heights(shot)
     if calibration is None or heights is None:
         return calibration
+    side = _shot_ball_side_offset_m(shot)
     enclosure = rig_geometry.enclosure_setup() if rig_geometry is not None else None
     radar = float(heights["radar_height_m"])
     try:
@@ -1580,6 +1609,7 @@ def _with_shot_heights(calibration, shot):
             ),
             tee_ball_height_m=float(heights["ball_height_m"]),
             reflecting_plane_depth_m=float(heights["reflecting_plane_depth_m"]),
+            **({} if side is None else {"lateral_tee_offset_m": side}),
         )
     except (AttributeError, TypeError):
         # not the IWR's own calibration (a stand-in without these fields)
