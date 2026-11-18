@@ -46,6 +46,8 @@ from .lens_profiles import lens_record_focal_px
 
 IWR_RANGE_SOURCE = "iwr_post_impact"
 LOCATED_TEE_SOURCE = resting_ball_range.LOCATED_TEE_SOURCE
+# the lens-to-ball distance sigma for a range that states none of its own
+DEFAULT_RANGE_SD_M = 0.05
 # The IWR launch point confirms the located tee within this many combined sigma.
 IWR_CONFIRM_SIGMAS = 2.0
 PRIOR_RANGE_SOURCE = "camera_prior"
@@ -625,10 +627,12 @@ def run_ball_fallback(  # pylint: disable=too-many-locals,too-many-statements
     if details.get("status") == "measured_from_size" and located:
         distance = float(details["lens_distance_m"])
         distance_sd = float(details["uncertainty_m"])
+        distance_sd_source = "located_tee_uncertainty"
         distance_source = LOCATED_TEE_SOURCE
     elif details.get("status") == "measured_from_size":
         distance = float(details["camera_distance_m"])
         distance_sd = float(details["size_sd_m"])
+        distance_sd_source = "size_route_uncertainty"
         distance_source = SIZE_RANGE_SOURCE
     else:
         distance, _camera = _camera_distance_from_slant(
@@ -639,7 +643,13 @@ def run_ball_fallback(  # pylint: disable=too-many-locals,too-many-statements
             float(geometry.ball_height_m),
             infer_pitch=not calibrated and model is None,
         )
-        distance_sd = float(ball_range.get("uncertainty_m") or 0.05)
+        # the range's own 1-sigma: the shot's record is Resolution.to_dict(), whose key is
+        # "uncertainty" (this read "uncertainty_m" and so always took the default)
+        own_sd = ball_range.get("uncertainty")
+        if finite(own_sd) and float(own_sd) > 0.0:
+            distance_sd, distance_sd_source = float(own_sd), "range_uncertainty"
+        else:
+            distance_sd, distance_sd_source = DEFAULT_RANGE_SD_M, "default_no_range_uncertainty"
         distance_source = str(ball_range.get("source") or "tee_range")
     if model is not None:
         from ..surface_height import CALIBRATED_ANGULAR_SIGMA_DEG  # noqa: PLC0415
@@ -688,6 +698,8 @@ def run_ball_fallback(  # pylint: disable=too-many-locals,too-many-statements
         "first_post_index": first_post,
         "focal_source": inputs.get("focal_source"),
         "distance_source": distance_source,
+        "distance_sd_m": distance_sd,
+        "distance_sd_source": distance_sd_source,
         "pitch_source": pitch_source,
         "pitch_sd_deg": pitch_sd,
         "lis3dh_camera_pitch_deg": inputs.get("lis3dh_camera_pitch_deg"),

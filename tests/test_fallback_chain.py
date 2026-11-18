@@ -516,3 +516,47 @@ def test_the_nominal_fallback_says_image_centre_and_why():
     assert fallback["inputs"]["principal_point"] == "image_centre"
     assert fallback["inputs"]["calibration_pair"] is None
     assert "no calibrated model" in fallback["inputs"]["nominal_reason"]
+
+
+# The fallback's distance uncertainty is the range's own (fusion input audit, 17 Nov 2026, E2).
+
+
+def _fallback_geometry_given(monkeypatch, range_record):
+    """The FallbackGeometry the chain hands the estimator for a shot ranged by ``range_record``
+    (the shape ``apply_ball_range`` puts on the shot: ``Resolution.to_dict()``)."""
+    from openflight.camera import ball_launch_fallback  # noqa: PLC0415
+
+    scene = render_scene(vertical_deg=17.0, horizontal_deg=-2.0, speed_mph=85.0, pitch_deg=-0.8)
+    context, archive = _scene_context(scene, range_record=range_record)
+    seen = {}
+    estimate = ball_launch_fallback.estimate_camera_ball_launch
+
+    def recorded(*args, **kwargs):
+        seen["geometry"] = kwargs["geometry"]
+        return estimate(*args, **kwargs)
+
+    monkeypatch.setattr(ball_launch_fallback, "estimate_camera_ball_launch", recorded)
+    fallback = fp.process_camera_fusion(context, archive)["ball_fallback"]
+    return seen["geometry"], fallback
+
+
+def test_the_fallback_takes_the_range_s_own_uncertainty(monkeypatch):
+    # a camera-prior range, sigma 0.30 m: the key on the shot's record is "uncertainty"
+    geometry, fallback = _fallback_geometry_given(
+        monkeypatch,
+        {"value": 1.8, "source": "camera_prior", "label": "estimated", "uncertainty": 0.30},
+    )
+
+    assert geometry.distance_source == "camera_prior"
+    assert geometry.ball_distance_sd_m == 0.30
+    assert fallback["inputs"]["distance_sd_m"] == 0.30
+    assert fallback["inputs"]["distance_sd_source"] == "range_uncertainty"
+
+
+def test_a_range_with_no_uncertainty_gets_the_default_and_says_so(monkeypatch):
+    geometry, fallback = _fallback_geometry_given(
+        monkeypatch, {"value": 1.8, "source": "iwr_post_impact", "label": "measured"}
+    )
+
+    assert geometry.ball_distance_sd_m == chain.DEFAULT_RANGE_SD_M == 0.05
+    assert fallback["inputs"]["distance_sd_source"] == "default_no_range_uncertainty"
