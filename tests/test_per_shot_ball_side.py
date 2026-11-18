@@ -230,3 +230,34 @@ def test_the_record_says_when_the_iwr_fit_ran_on_the_rig_file_s_tilt(kiosk, monk
     geometry = shot.scene_heights["iwr_fit"]["geometry"]
     assert geometry["tilt_deg"] == pytest.approx(TILT)
     assert geometry["tilt_source"] == "rig_file"
+
+
+# The OPS speed correction sees the ball where this shot put it (fusion input audit, A5).
+
+
+def test_the_ops_speed_correction_sees_the_shot_s_own_ball_sideways(kiosk, monkeypatch):
+    _setup_side(monkeypatch)
+    shot = _solved(0.154, monkeypatch=monkeypatch)
+    frame = unit_frame.UnitFrame.from_rig(RIG)
+
+    _forward_ft, _above_ft, lateral_ft, source = server._shot_speed_correction_geometry(shot)
+
+    # the ball from the OPS, sideways: both are points from the lens
+    assert source == "ops_rig_offsets"
+    assert lateral_ft / 3.28084 == pytest.approx(0.154 - float(frame.ops_m[0]), abs=1e-3)
+
+
+def test_the_ops_speed_correction_keeps_the_setup_s_side_for_a_shot_with_no_ball_point(
+    kiosk, monkeypatch
+):
+    _setup_side(monkeypatch)
+    _precise(monkeypatch)
+    shot, _archive = _shot_seen(0.0254, right_m=0.154)
+    server._solve_surface_height(shot, None)
+    frame = unit_frame.UnitFrame.from_rig(RIG)
+
+    _forward_ft, _above_ft, lateral_ft, _source = server._shot_speed_correction_geometry(shot)
+
+    assert lateral_ft / 3.28084 == pytest.approx(
+        SETUP_SIDE_M + IWR_RIGHT_M - float(frame.ops_m[0]), abs=1e-3
+    )

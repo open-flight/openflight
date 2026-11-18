@@ -208,21 +208,38 @@ class RigGeometry:
         )
 
     def ops_ball_geometry_m(
-        self, *, tee_slant_range_m: float, ball_height_m: float, radar_height_m: float
+        self,
+        *,
+        tee_slant_range_m: float,
+        ball_height_m: float,
+        radar_height_m: float,
+        ball_lateral_m: float | None = None,
     ) -> tuple[float, float, float] | None:
         """The teed ball seen from the OPS: (forward, lateral, above) in metres, above
-        the hitting surface, for the OPS cosine model; None when an offset is missing."""
+        the hitting surface, for the OPS cosine model; None when an offset is missing.
+
+        ``ball_lateral_m`` is the ball's side offset from the IWR's range origin (+ target-
+        right): this shot's own, where it placed its ball. Without one the ball is taken
+        straight ahead of the RX row. A side offset the range cannot reach is a
+        ValueError."""
         origin_mm = self.iwr_origin_mm
         if self.ops_offset_mm is None or self.iwr_offset_mm is None or origin_mm is None:
             return None
         ops = camera_rdf_offset_to_target_lfu(self.ops_offset_mm)
         origin = camera_rdf_offset_to_target_lfu(origin_mm)
         ops_lateral, ops_forward, ops_up = (a - b for a, b in zip(ops, origin))
-        # the ball stays downrange of the RX row, not of the phase centre
-        ball_lateral = camera_rdf_offset_to_target_lfu(self.iwr_offset_mm)[0] - origin[0]
-        ball_forward = math.sqrt(
-            tee_slant_range_m**2 - (ball_height_m - radar_height_m) ** 2 - ball_lateral**2
-        )
+        if ball_lateral_m is not None and math.isfinite(ball_lateral_m):
+            ball_lateral = float(ball_lateral_m)
+        else:
+            # no side offset known: downrange of the RX row, not of the phase centre
+            ball_lateral = camera_rdf_offset_to_target_lfu(self.iwr_offset_mm)[0] - origin[0]
+        squared = tee_slant_range_m**2 - (ball_height_m - radar_height_m) ** 2 - ball_lateral**2
+        if squared <= 0.0:
+            raise ValueError(
+                f"a {tee_slant_range_m:.3f} m range cannot reach a ball {ball_lateral:.3f} m "
+                "to the side at these heights"
+            )
+        ball_forward = math.sqrt(squared)
         return (
             ball_forward - ops_forward,
             ball_lateral - ops_lateral,

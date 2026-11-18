@@ -2880,6 +2880,9 @@ def _ops_speed_correction_geometry(calibration) -> tuple[float, float, float, st
             tee_slant_range_m=calibration.tee_range_m,
             ball_height_m=calibration.tee_ball_height_m,
             radar_height_m=calibration.radar_height_m,
+            # the shot's own ball's side offset where it placed its ball, else the
+            # setup's (``_with_shot_heights``); a calibration without one: straight ahead
+            ball_lateral_m=getattr(calibration, "lateral_tee_offset_m", None),
         )
         if rig_geometry is not None
         else None

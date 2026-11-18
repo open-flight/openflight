@@ -6223,6 +6223,29 @@ def test_ops_speed_geometry_comes_from_the_rig_ops_offsets(monkeypatch):
     assert distance_ft == pytest.approx((ball_forward - 0.003684) * 3.28084, abs=1e-4)
 
 
+def test_ops_speed_geometry_takes_the_calibration_s_side_offset(monkeypatch):
+    """The shot's IWR calibration carries its ball's side offset (its own ball point, else
+    the setup's); the OPS sees the ball there, not straight ahead (audit A5)."""
+    from openflight.rig_geometry import RigGeometry
+
+    rig = RigGeometry.from_json("config/enclosure_v3_rig_geometry.json")
+    monkeypatch.setattr(server_module, "rig_geometry", rig)
+    radar_height = rig.enclosure_setup().radar_height_m
+    calibration = SimpleNamespace(
+        tee_range_m=2.0,
+        tee_ball_height_m=0.02135,
+        radar_height_m=radar_height,
+        lateral_tee_offset_m=0.154,
+    )
+
+    _distance_ft, _above_ft, lateral_ft, source = server_module._ops_speed_correction_geometry(
+        calibration
+    )
+
+    assert source == "ops_rig_offsets"
+    assert lateral_ft == pytest.approx((0.154 + 0.085 - 0.001858) * 3.28084, abs=1e-4)
+
+
 def test_ops_speed_geometry_without_a_rig_keeps_the_iwr_proxy(monkeypatch):
     monkeypatch.setattr(server_module, "rig_geometry", None)
     calibration = SimpleNamespace(tee_range_m=1.30, tee_ball_height_m=0.02135, radar_height_m=0.051)

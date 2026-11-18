@@ -285,6 +285,54 @@ class TestTheOpsPosition:
             assert lateral == pytest.approx(0.085)
         assert heights == pytest.approx([0.048, 0.048])
 
+    def test_the_ops_sees_the_ball_where_this_shot_put_it_sideways(self):
+        # The ball's side offset is from the IWR's range origin; the OPS is 83 mm left of
+        # that. Until 17 Nov 2026 the ball was always taken straight ahead of the RX row
+        # (fusion input audit, A5).
+        rig_v3 = RigGeometry.from_json(V3)
+        radar_height = rig_v3.enclosure_setup().radar_height_m
+        given = {
+            "tee_slant_range_m": 2.0,
+            "ball_height_m": 0.02135,
+            "radar_height_m": radar_height,
+        }
+        ahead = rig_v3.ops_ball_geometry_m(**given)
+        right = rig_v3.ops_ball_geometry_m(**given, ball_lateral_m=0.154)
+        left = rig_v3.ops_ball_geometry_m(**given, ball_lateral_m=-0.083)
+
+        ops_from_origin = 0.085 - 0.001858
+        assert right[1] == pytest.approx(0.154 + ops_from_origin, abs=1e-5)
+        assert left[1] == pytest.approx(-0.083 + ops_from_origin, abs=1e-5)
+        # the range is this shot's own, so a ball to the side is a little less far forward
+        drop = 0.02135 - radar_height
+        assert right[0] == pytest.approx(
+            math.sqrt(2.0**2 - drop**2 - 0.154**2) - (0.02368 - 0.020), abs=1e-5
+        )
+        assert right[0] < ahead[0]
+        assert right[2] == ahead[2] == left[2]
+
+    def test_with_no_side_offset_the_ball_is_ahead_of_the_rx_row_as_before(self):
+        rig_v3 = RigGeometry.from_json(V3)
+        given = {
+            "tee_slant_range_m": 1.30,
+            "ball_height_m": 0.02135,
+            "radar_height_m": rig_v3.enclosure_setup().radar_height_m,
+        }
+        assert rig_v3.ops_ball_geometry_m(**given, ball_lateral_m=None) == (
+            rig_v3.ops_ball_geometry_m(**given)
+        )
+
+    def test_a_side_offset_the_range_cannot_reach_is_refused(self):
+        # the caller turns the refusal into no correction, never a stand-in geometry
+        rig_v3 = RigGeometry.from_json(V3)
+        with pytest.raises(ValueError, match="cannot reach"):
+            rig_v3.ops_ball_geometry_m(
+                tee_slant_range_m=0.5,
+                ball_height_m=0.02135,
+                radar_height_m=0.0424,
+                ball_lateral_m=0.6,
+            )
+
     def test_without_an_ops_offset_there_is_no_ops_geometry(self):
         assert (
             rig(ops_offset_mm=None).ops_ball_geometry_m(
