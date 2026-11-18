@@ -74,6 +74,9 @@ class BallRangeEvidence:
     geometry: tracking.Geometry
     impact_t_s: float
     status: str = "accepted"
+    # The walk's ranges are apparent (bin times resolution): the true range is less by the
+    # board's range bias. The camera's depth lookup subtracts it (camera/range_query.py).
+    range_bias_m: float = 0.0
 
 
 @dataclass
@@ -221,7 +224,13 @@ def _result_from_track(
         track_span_s=(track.t_last - track.t_first) if track is not None else None,
         impact_t_s=impact_t_s,
         range_evidence=(
-            BallRangeEvidence(track, shot.geometry, impact_t_s, status=evidence_status or status)
+            BallRangeEvidence(
+                track,
+                shot.geometry,
+                impact_t_s,
+                status=evidence_status or status,
+                range_bias_m=float(getattr(cal, "range_bias_m", 0.0) or 0.0),
+            )
             if track is not None and impact_t_s is not None
             else None
         ),

@@ -76,7 +76,11 @@ class CameraRangeQuery:
             resolution = float(evidence.geometry.range_res_m)
             if not math.isfinite(resolution) or resolution <= 0:
                 raise ValueError("invalid range resolution")
-            value = float(evidence.track.range_at(query, resolution))
+            # the walk's own range is apparent; the true range is less by the board's
+            # range bias (a located tee's evidence is true already and carries none)
+            bias = float(getattr(evidence, "range_bias_m", 0.0) or 0.0)
+            row["range_bias_m"] = bias
+            value = float(evidence.track.range_at(query, resolution)) - bias
             if not math.isfinite(value) or value <= 0:
                 raise ValueError("invalid range result")
         except (ValueError, TypeError, AttributeError, ArithmeticError, IndexError) as exc:

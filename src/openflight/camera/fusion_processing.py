@@ -96,6 +96,7 @@ def _range_snapshot(evidence: Any, kind: str) -> dict[str, Any] | None:
             "geometry": asdict(evidence.geometry),
             "impact_t_s": float(evidence.impact_t_s),
             "status": getattr(evidence, "status", "accepted"),
+            "range_bias_m": float(getattr(evidence, "range_bias_m", 0.0) or 0.0),
         }
     )
 
@@ -127,7 +128,12 @@ def _restore_range(snapshot: Any, kind: str):
     geometry = Geometry(**geometry_data)
     evidence_type = BallRangeEvidence if kind == "ball" else ClubRangeEvidence
     return evidence_type(
-        track, geometry, float(snapshot["impact_t_s"]), status=snapshot.get("status", "accepted")
+        track,
+        geometry,
+        float(snapshot["impact_t_s"]),
+        status=snapshot.get("status", "accepted"),
+        # a context frozen before the bias was recorded is read as it was
+        range_bias_m=float(snapshot.get("range_bias_m") or 0.0),
     )
 
 

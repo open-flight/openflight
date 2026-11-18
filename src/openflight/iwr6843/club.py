@@ -155,6 +155,9 @@ class ClubRangeEvidence:
     geometry: tracking.Geometry
     impact_t_s: float
     status: str = "accepted"
+    # The walk's ranges are apparent (bin times resolution): the true range is less by the
+    # board's range bias. The camera's depth lookup subtracts it (camera/range_query.py).
+    range_bias_m: float = 0.0
 
 
 @dataclass
@@ -728,6 +731,7 @@ def estimate_club_path(
             geometry=geo,
             impact_t_s=impact_t_s,
             status=track_status,
+            range_bias_m=float(getattr(cal, "range_bias_m", 0.0) or 0.0),
         ),
     )
     if track.ambiguity is not None:
