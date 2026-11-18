@@ -554,10 +554,9 @@ def replay_full_shot(
                 server._isolated_stage(
                     shot, "camera_resting_ball", server._measure_resting_ball_early, shot, archive
                 )
+            # the live order, through the live function: this shot's own ball, then its IWR fit
+            server._ball_then_radar_stages(shot, archive)
             for name, function, arguments in (
-                ("ball_reference", server._record_ball_reference_check, (shot, archive)),
-                ("iwr6843", server._process_iwr6843_angle, (shot,)),
-                ("surface_height", server._solve_surface_height, (shot, archive)),
                 ("camera_fusion", server._fuse_camera_measurements, (shot, capture, archive)),
                 ("after_enrichment", kiosk_extensions.call_all, ("after_enrichment", shot)),
             ):

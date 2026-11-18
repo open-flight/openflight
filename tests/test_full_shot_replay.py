@@ -87,8 +87,8 @@ def test_raw_benchmark_call_does_not_implicitly_run_full_pipeline(tmp_path):
     assert "full_shot" not in replay_raw_fusion.replay(args)["stages"]
 
 
-def test_full_replay_exports_fresh_surface_refusal_and_heights_used(tmp_path, monkeypatch):
-    root, session = prepared_signals(tmp_path)
+def _with_rig(session):
+    """The session with the v3 rig file's snapshot, as a unit with a rig records it."""
     events = [json.loads(line) for line in session.read_text().splitlines()]
     rig = rig_geometry.RigGeometry.from_json("config/enclosure_v3_rig_geometry.json")
     parameters = asdict(rig)
@@ -102,6 +102,60 @@ def test_full_replay_exports_fresh_surface_refusal_and_heights_used(tmp_path, mo
         if event["type"] == "shot_detected":
             event["scene_heights"] = {"status": "historical_sentinel"}
     session.write_text("".join(json.dumps(event) + "\n" for event in events))
+    return rig
+
+
+def test_the_replay_places_the_shot_s_ball_before_its_iwr_fit_as_live_does(tmp_path, monkeypatch):
+    """Live solves the shot's own ball (heights, ball point, side offset) and then runs the IWR
+    fit with them. The replay ran the fit first, so a replayed fit had the session's heights
+    and the setup's side offset, and its height solve could take a range live never has
+    (fusion input audit, 17 Nov 2026, E1)."""
+    root, session = prepared_signals(tmp_path)
+    _with_rig(session)
+    order, at_fit = [], {}
+    run_stage = server._isolated_stage
+
+    def recorded(shot, name, stage, *args, **kwargs):
+        order.append(name)
+        return run_stage(shot, name, stage, *args, **kwargs)
+
+    def fit(shot):
+        at_fit["heights"] = server._shot_heights(shot)
+        at_fit["range_m"] = getattr(shot, "ball_range_m", None)
+
+    monkeypatch.setattr(server, "_isolated_stage", recorded)
+    monkeypatch.setattr(server, "_process_iwr6843_angle", fit)
+
+    replay_raw_fusion.replay(runner._replay_args(session, 1, root))
+
+    assert order.index("surface_height") < order.index("iwr6843")
+    assert order.index("ball_reference") < order.index("surface_height")
+    # the fit sees this shot's own heights record, as it does live
+    assert at_fit["heights"] is not None
+    assert at_fit["heights"]["source"] in ("solved_per_shot", "assumed_unit_ground")
+
+
+def test_live_and_replay_run_the_ball_and_radar_stages_through_one_function(tmp_path, monkeypatch):
+    root, session = prepared_signals(tmp_path)
+    _with_rig(session)
+    calls = []
+    shared = server._ball_then_radar_stages
+
+    def recorded(shot, archive):
+        calls.append(shot)
+        return shared(shot, archive)
+
+    monkeypatch.setattr(server, "_ball_then_radar_stages", recorded)
+    monkeypatch.setattr(server, "_process_iwr6843_angle", lambda _shot: None)
+
+    replay_raw_fusion.replay(runner._replay_args(session, 1, root))
+
+    assert len(calls) == 1
+
+
+def test_full_replay_exports_fresh_surface_refusal_and_heights_used(tmp_path, monkeypatch):
+    root, session = prepared_signals(tmp_path)
+    rig = _with_rig(session)
     monkeypatch.setattr(server, "_lis3dh_camera_pitch", lambda _pose: 0.0)
     monkeypatch.setattr(
         server,

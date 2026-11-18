@@ -249,3 +249,31 @@ def test_an_enrichment_that_raises_outright_still_closes_the_chains(monkeypatch,
     assert "the enrichment failed" in enrichment.launches[-1]["reason"]
     assert extension.calls == ["after_enrichment"]
     assert final.launch_angle_vertical == 15.0
+
+
+def test_the_live_shot_runs_the_ball_and_radar_stages_through_the_shared_function(
+    enrichment, monkeypatch
+):
+    """The one function the replay runs too, so the two cannot fall out of order again
+    (fusion input audit, 17 Nov 2026, E1)."""
+    order = []
+    shared = server_module._ball_then_radar_stages
+    run_stage = server_module._isolated_stage
+
+    def recorded_stage(shot, name, stage, *args, **kwargs):
+        order.append(name)
+        return run_stage(shot, name, stage, *args, **kwargs)
+
+    def recorded_shared(shot, archive):
+        order.append("shared:start")
+        result = shared(shot, archive)
+        order.append("shared:end")
+        return result
+
+    monkeypatch.setattr(server_module, "_isolated_stage", recorded_stage)
+    monkeypatch.setattr(server_module, "_ball_then_radar_stages", recorded_shared)
+
+    server_module._enrich_shot_from_optional_hardware(_shot())
+
+    start, end = order.index("shared:start"), order.index("shared:end")
+    assert order[start + 1 : end] == ["ball_reference", "surface_height", "iwr6843"]

@@ -26,7 +26,8 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from test_surface_height_wiring import RIG, _kiosk, _precise, _shot_seen
+from test_iwr_model_age import _fit
+from test_surface_height_wiring import RIG, TILT, _kiosk, _precise, _shot_seen
 
 from openflight import server, unit_frame
 from openflight.camera import geometry_contract
@@ -176,3 +177,56 @@ def test_the_shot_s_record_says_which_range_placed_its_ball(kiosk, monkeypatch, 
     shot = _solved(0.154, label=range_label, monkeypatch=monkeypatch)
 
     assert shot.scene_heights["in_force"]["ball_point_range_label"] == range_label
+
+
+# What the IWR fit was given is on the shot's record, so a replay or a reader can check it.
+
+
+def test_the_record_says_the_iwr_fit_was_given_the_shot_s_own_side_offset(kiosk, monkeypatch):
+    _setup_side(monkeypatch)
+    shot = _solved(0.154, monkeypatch=monkeypatch)
+    seen = {}
+
+    _fit(kiosk, monkeypatch, shot, seen)
+
+    geometry = shot.scene_heights["iwr_fit"]["geometry"]
+    assert geometry["lateral_tee_offset_m"] == pytest.approx(0.154 - IWR_RIGHT_M, abs=5e-4)
+    assert geometry["lateral_tee_offset_source"] == "shot_ball_point"
+    # and it is what the fit was handed
+    assert seen["calibration"].lateral_tee_offset_m == geometry["lateral_tee_offset_m"]
+
+
+def test_the_record_says_when_the_iwr_fit_was_given_the_session_s_side_offset(kiosk, monkeypatch):
+    _setup_side(monkeypatch)
+    _precise(monkeypatch)
+    shot, _archive = _shot_seen(0.0254, right_m=0.154)
+    server._solve_surface_height(shot, None)
+
+    _fit(kiosk, monkeypatch, shot)
+
+    geometry = shot.scene_heights["iwr_fit"]["geometry"]
+    assert geometry["lateral_tee_offset_m"] == SETUP_SIDE_M
+    assert geometry["lateral_tee_offset_source"] == "session"
+
+
+def test_the_record_says_which_tilt_the_iwr_fit_was_given(kiosk, monkeypatch):
+    shot = _solved(0.154, monkeypatch=monkeypatch)
+    shot.inclinometer = {"applied_to": ["camera", "iwr6843"], "effective_iwr_tilt_deg": 9.84}
+
+    _fit(kiosk, monkeypatch, shot)
+
+    geometry = shot.scene_heights["iwr_fit"]["geometry"]
+    assert geometry["tilt_deg"] == 9.84
+    assert geometry["tilt_source"] == "lis3dh"
+
+
+def test_the_record_says_when_the_iwr_fit_ran_on_the_rig_file_s_tilt(kiosk, monkeypatch):
+    # no LIS3DH reading applied to the IWR: the fit runs on the rig file's design tilt
+    shot = _solved(0.154, monkeypatch=monkeypatch)
+    shot.inclinometer = {"applied_to": [], "status": "moved"}
+
+    _fit(kiosk, monkeypatch, shot)
+
+    geometry = shot.scene_heights["iwr_fit"]["geometry"]
+    assert geometry["tilt_deg"] == pytest.approx(TILT)
+    assert geometry["tilt_source"] == "rig_file"

@@ -5341,10 +5341,25 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
         # found, ``_solve_surface_height``); a shot that has none takes the session's
         own_heights = _shot_heights(shot) is not None
         fit_calibration = _with_shot_heights(getattr(iwr6843_runtime, "calibration", None), shot)
+        rig_tilt_rad = getattr(fit_calibration, "tilt_rad", None)
         fit_geometry = {
             "radar_height_m": (getattr(fit_calibration, "meta", None) or {}).get("radar_height_m"),
             "ball_height_m": getattr(fit_calibration, "tee_ball_height_m", None),
             "reflecting_plane_depth_m": getattr(fit_calibration, "reflecting_plane_depth_m", None),
+            # which ball position and which tilt the fit was handed, so a replay or a reader
+            # can check them: the shot's own, or what stood in
+            "lateral_tee_offset_m": getattr(fit_calibration, "lateral_tee_offset_m", None),
+            "lateral_tee_offset_source": (
+                "shot_ball_point" if _shot_ball_side_offset_m(shot) is not None else "session"
+            ),
+            "tilt_deg": (
+                effective_tilt_deg
+                if effective_tilt_deg is not None
+                else math.degrees(rig_tilt_rad)
+                if _finite(rig_tilt_rad)
+                else None
+            ),
+            "tilt_source": "lis3dh" if effective_tilt_deg is not None else "rig_file",
         }
         shot_result = iwr6843_runtime.process_shot(
             impact_timestamp=shot.impact_timestamp,
@@ -7206,6 +7221,20 @@ def _close_camera_chains(shot: Shot, camera_archive, reason: str) -> None:
     _apply_camera_fallback_launch(shot, {"status": "not_run", "reason": reason})
 
 
+def _ball_then_radar_stages(shot: Shot, camera_archive):
+    """The stages whose order decides what the IWR fit is given, in the one order the
+    live shot and the full-shot replay share; returns the IWR stage's result.
+
+    Where this shot's own ball rests (its heights, its ball point and so its side offset)
+    is solved from its own resting ball and the range the camera located it at, BEFORE
+    the shot's IWR fit, so the fit and the camera's geometry after it use this shot's
+    ball and no other (owner, 17 Nov 2026). The replay once ran the fit first.
+    """
+    _isolated_stage(shot, "ball_reference", _record_ball_reference_check, shot, camera_archive)
+    _isolated_stage(shot, "surface_height", _solve_surface_height, shot, camera_archive)
+    return _isolated_stage(shot, "iwr6843", _process_iwr6843_angle, shot)
+
+
 def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
     """Mutate a shot with available radar/camera measurements and timings."""
     if shot.mode == "mock" and _mock_enrichment_enabled():
@@ -7254,12 +7283,7 @@ def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
             if camera_executor is not None:
                 camera_executor.shutdown(wait=True, cancel_futures=False)
 
-    _isolated_stage(shot, "ball_reference", _record_ball_reference_check, shot, camera_archive)
-    # where this shot's own ball rests, from its own resting ball and the range the camera
-    # located it at: solved before the shot's IWR fit, so the fit and the camera's geometry
-    # below use this shot's heights and no other shot's (owner, 17 Nov 2026)
-    _isolated_stage(shot, "surface_height", _solve_surface_height, shot, camera_archive)
-    iwr6843_ms = _isolated_stage(shot, "iwr6843", _process_iwr6843_angle, shot)
+    iwr6843_ms = _ball_then_radar_stages(shot, camera_archive)
     if iwr6843_ms is _STAGE_FAILED:
         iwr6843_ms = None
     # Process K-LD7 angle radars (vertical = launch angle, horizontal = club path)
