@@ -45,7 +45,6 @@ import numpy as np
 from ..horizontal_frame import (
     MAX_PLAUSIBLE_LAUNCH_DEG,
     frame_for,
-    to_boresight_deg,
     to_reported_deg,
 )
 from ..source_labels import LABEL_EXPERIMENTAL
@@ -1146,20 +1145,10 @@ def estimate_camera_ball_launch(
         horizontal_terms["aim"] = float(geometry.horizontal_offset_sd_deg)
     vertical_sd = math.sqrt(sum(term * term for term in vertical_terms.values()))
     horizontal_sd = math.sqrt(sum(term * term for term in horizontal_terms.values()))
-    already_target = isinstance(camera, CalibratedFallbackCamera)
-    reported = float(
-        to_reported_deg(
-            base.horizontal_deg, 0.0 if already_target else geometry.horizontal_offset_deg
-        )
-    )
+    # the camera's own angle (the unit's frame, calibrated or not) and, once, the aim
+    # (owner's decision 16D)
     boresight = base.horizontal_deg
-    if already_target:
-        boresight = (
-            float(to_boresight_deg(reported, geometry.horizontal_offset_deg))
-            if geometry.horizontal_offset_deg is not None
-            and math.isfinite(geometry.horizontal_offset_deg)
-            else None
-        )
+    reported = float(to_reported_deg(boresight, geometry.horizontal_offset_deg))
     facts.update(
         speed_mph=base.speed_ms * MPH_PER_MS if ops_radial_mph is not None else None,
         camera_speed_mph=camera_only.speed_ms * MPH_PER_MS if camera_only else None,
@@ -1233,7 +1222,7 @@ def estimate_camera_ball_launch(
         vertical_deg=base.vertical_deg,
         horizontal_deg=reported,
         horizontal_boresight_deg=boresight,
-        horizontal_frame=frame_for(0.0 if already_target else geometry.horizontal_offset_deg),
+        horizontal_frame=frame_for(geometry.horizontal_offset_deg),
         **facts,
     )
 

@@ -114,6 +114,13 @@ horizontal angle is reported against the unit boresight and its record says
 `unit_boresight`; with one (even at `0`), against the target line, `target_line`. A value built from two frames (a face angle or spin
 axis from a target-line launch and a boresight path) says `mixed`.
 
+Positions (the ball, the club head, each sensor) are never turned by the aim: they
+stay in the unit's own frame, and only the reported angles take the offset. The
+calibrated camera takes it exactly as the uncalibrated one does. A calibrated
+lens does not put an angle on the target line; an aim does. The lens placement
+file's `enclosure_to_target_lfu` describes how the camera sits in the housing,
+not the session's target line.
+
 See [horizontal launch and club path](../iwr6843/club-path.md#set-the-target-line-reference).
 
 ## Indoor considerations

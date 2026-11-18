@@ -1118,11 +1118,9 @@ def _path_estimate(
     times_array = np.asarray(times)
     positions_array = np.stack(positions)
     velocity, fit_median = _robust_velocity(times_array, positions_array)
-    output_offset = 0.0 if geometry.calibrated_model is not None else geometry.horizontal_offset_deg
-    horizontal = _apply_horizontal_offset(
-        _horizontal(velocity),
-        output_offset,
-    )
+    # the aim, once, calibrated or not: positions stay in the unit's frame and every
+    # horizontal angle is turned where it is reported (owner's decision 16D)
+    horizontal = _apply_horizontal_offset(_horizontal(velocity), geometry.horizontal_offset_deg)
     vertical = math.degrees(
         math.atan2(float(velocity[2]), math.hypot(float(velocity[0]), float(velocity[1])))
     )
@@ -1131,7 +1129,10 @@ def _path_estimate(
     step_speeds = np.linalg.norm(step_velocity, axis=1) * MPH_PER_MS
     step_speed_mad = float(np.median(np.abs(step_speeds - np.median(step_speeds))))
     step_angles = np.asarray(
-        [_apply_horizontal_offset(_horizontal(step), output_offset) for step in step_velocity]
+        [
+            _apply_horizontal_offset(_horizontal(step), geometry.horizontal_offset_deg)
+            for step in step_velocity
+        ]
     )
     window_mad = float(np.median(np.abs(step_angles - horizontal)))
     shape = np.asarray(
@@ -1405,9 +1406,7 @@ def estimate_camera_ball_flight(
         status="low_consensus" if tier == "low" else "accepted",
         confidence_tier=tier,
         horizontal_deg=median_horizontal,
-        horizontal_frame=frame_for(
-            0.0 if geometry.calibrated_model is not None else geometry.horizontal_offset_deg
-        ),
+        horizontal_frame=frame_for(geometry.horizontal_offset_deg),
         vertical_deg=float(np.median([estimate.vertical_deg for estimate in estimates])),
         support=len(estimates),
         support_pct=100.0 * len(estimates) / PARAMETER_SWEEP_SIZE,

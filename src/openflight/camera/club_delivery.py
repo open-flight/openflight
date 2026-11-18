@@ -426,12 +426,12 @@ def _velocity_angles(velocity: np.ndarray) -> tuple[float, float]:
     )
 
 
-def _in_output_frame(
-    delivery: ChainedDelivery, offset_deg: float, *, already_target: bool = False
-) -> ChainedDelivery:
-    """Publish boresight paths with aim, or retain an already-target reconstruction."""
-    if already_target:
-        offset_deg = 0.0
+def _in_output_frame(delivery: ChainedDelivery, offset_deg: float | None) -> ChainedDelivery:
+    """Publish the paths with the aim added once; with no aim set they stay as they are.
+
+    A calibrated reconstruction is in the unit's frame like any other and takes the aim
+    the same way (owner's decision 16D, 17 Nov 2026). A calibrated camera does not make
+    an angle a target-line angle; an aim does."""
     if offset_deg is None:
         return delivery
 
@@ -1652,12 +1652,9 @@ def _estimate_chained_delivery(
                 }
             ),
             geometry.horizontal_offset_deg,
-            already_target=geometry.calibrated_model is not None,
         )
     return _in_output_frame(
-        ChainedDelivery(**{**vars(result), **common}),
-        geometry.horizontal_offset_deg,
-        already_target=geometry.calibrated_model is not None,
+        ChainedDelivery(**{**vars(result), **common}), geometry.horizontal_offset_deg
     )
 
 

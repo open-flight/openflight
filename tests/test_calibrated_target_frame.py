@@ -1,4 +1,18 @@
-"""Calibrated target rays must not receive the nominal boresight aim twice."""
+"""The aim is one turn, applied once to every camera horizontal angle, calibrated or not.
+
+Positions from every sensor stay in the unit's own frame; the session's aim (the setup's
+target line) is added once to each horizontal angle where it is reported, for the camera
+as for the IWR (owner's decision 16D, 17 Nov 2026).
+
+Until then a calibrated camera's angles were taken to be on the target line already and
+the aim was skipped for them, while the IWR received it: with the installed placement
+(camera boresight declared as the target, the camera's yaw in the housing unmeasured) the
+two sensors' horizontal angles differed by the whole aim, 2.07 deg on a session aimed
+like 27 Oct 2026, both labelled target_line.
+
+A placement's ``enclosure_to_target_lfu`` describes how the camera sits in the housing
+(``YAW_DEG`` here). It is in the camera's rays before the aim, and is not the aim.
+"""
 
 import math
 from types import SimpleNamespace
@@ -49,7 +63,7 @@ def _model_and_expected():
 @pytest.mark.parametrize(
     "calibrated, offset_deg", [(True, AIM_DEG), (False, AIM_DEG), (True, None), (True, 0.0)]
 )
-def test_fallback_actual_publication_respects_the_camera_ray_frame(
+def test_the_fallback_launch_gets_the_aim_once_calibrated_or_not(
     monkeypatch, calibrated, offset_deg
 ):
     model, target, nominal = _model_and_expected()
@@ -101,20 +115,15 @@ def test_fallback_actual_publication_respects_the_camera_ray_frame(
     assert result.status == "accepted", result.reason
     assert result.uncertainty["horizontal_deg"]["aim"] == 2.0
     assert result.horizontal_sd_deg == pytest.approx(math.hypot(0.3, 2.0))
-    assert result.horizontal_deg == pytest.approx(
-        target if calibrated else nominal + (offset_deg or 0)
-    )
-    assert result.horizontal_frame == "target_line"
-    if calibrated and offset_deg is None:
-        assert result.horizontal_boresight_deg is None
-    else:
-        assert result.horizontal_boresight_deg == pytest.approx(
-            target - offset_deg if calibrated else nominal
-        )
+    from_camera = target if calibrated else nominal
+    # the camera's own angle, plus the aim, once; with no aim set, the camera's own angle
+    assert result.horizontal_deg == pytest.approx(from_camera + (offset_deg or 0))
+    assert result.horizontal_frame == ("unit_boresight" if offset_deg is None else "target_line")
+    assert result.horizontal_boresight_deg == pytest.approx(from_camera)
 
 
 @pytest.mark.parametrize("calibrated", [True, False])
-def test_club_actual_publication_respects_reconstruction_frame(monkeypatch, calibrated):
+def test_the_club_path_gets_the_aim_once_calibrated_or_not(monkeypatch, calibrated):
     model, target, nominal = _model_and_expected()
     geometry = club.CameraDeliveryGeometry(
         0.1,
@@ -161,14 +170,14 @@ def test_club_actual_publication_respects_reconstruction_frame(monkeypatch, cali
     assert calls
     assert result.club_path_deg is not None, result.status
     assert result.club_path_deg == pytest.approx(
-        round(target if calibrated else nominal + AIM_DEG, 2)
+        round((target if calibrated else nominal) + AIM_DEG, 2)
     )
     assert result.club_path_frame == "target_line"
     assert result.horizontal_offset_deg == AIM_DEG
 
 
 @pytest.mark.parametrize("calibrated", [True, False])
-def test_primary_path_angle_uses_its_reconstructed_frame(monkeypatch, calibrated):
+def test_the_ball_s_horizontal_launch_gets_the_aim_once_calibrated_or_not(monkeypatch, calibrated):
     model, target, nominal = _model_and_expected()
     angle = target if calibrated else nominal
     direction = np.array([math.sin(math.radians(angle)), math.cos(math.radians(angle)), 0.1])
@@ -208,7 +217,7 @@ def test_primary_path_angle_uses_its_reconstructed_frame(monkeypatch, calibrated
     )
     assert calls == ["stubbed_velocity_no_optimization"]
     assert result is not None
-    assert result[1].horizontal_deg == pytest.approx(target if calibrated else nominal + AIM_DEG)
+    assert result[1].horizontal_deg == pytest.approx((target if calibrated else nominal) + AIM_DEG)
     assert result[1].window_mad_deg == pytest.approx(0, abs=1e-10)
 
 
@@ -289,7 +298,7 @@ def test_legacy_horizontal_only_api_withholds_calibration_before_nominal_project
     assert result.horizontal_deg is None
 
 
-def test_already_target_club_helper_preserves_pre_cross_paths_with_unset_scalar_aim():
+def test_the_club_helper_turns_every_path_by_the_aim_and_leaves_them_without_one():
     delivery = club.ChainedDelivery(
         "accepted",
         club_path_deg=10,
@@ -297,14 +306,17 @@ def test_already_target_club_helper_preserves_pre_cross_paths_with_unset_scalar_
         cross_path_deg=30,
         club_path_frame="unit_boresight",
     )
-    target = club._in_output_frame(delivery, None, already_target=True)
-    assert (target.club_path_deg, target.pre_path_deg, target.cross_path_deg) == (10, 20, 30)
-    assert target.club_path_frame == "target_line"
+    aimed = club._in_output_frame(delivery, AIM_DEG)
+    assert (aimed.club_path_deg, aimed.pre_path_deg, aimed.cross_path_deg) == (13, 23, 33)
+    assert aimed.club_path_frame == "target_line"
     assert club._in_output_frame(delivery, None) is delivery
+    # no way to mark a reconstruction as on the target line already
+    with pytest.raises(TypeError):
+        club._in_output_frame(delivery, None, already_target=True)  # pylint: disable=unexpected-keyword-arg
 
 
 @pytest.mark.parametrize("calibrated", [True, False])
-def test_primary_public_frame_metadata_does_not_depend_on_scalar_aim_presence(
+def test_with_no_aim_set_the_ball_s_horizontal_is_from_the_unit_boresight_calibrated_or_not(
     monkeypatch, calibrated
 ):
     model = centred_calibrated_model(610, 640, 400)
@@ -351,4 +363,5 @@ def test_primary_public_frame_metadata_does_not_depend_on_scalar_aim_presence(
     assert calls == ["stubbed_path_no_optimization"] * 27
     assert result.status == "accepted"
     assert result.horizontal_deg == 10
-    assert result.horizontal_frame == ("target_line" if calibrated else "unit_boresight")
+    # a calibrated camera does not make an angle a target-line angle: an aim does
+    assert result.horizontal_frame == "unit_boresight"
