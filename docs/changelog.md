@@ -32,6 +32,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **Self-triggered shots get the board's launch angles and club path.** The
+  host read `triggerLog result` within milliseconds of the `Triggered`
+  notice, while the post-impact tail was still landing, so the board answered
+  `ready=0` and the shot had no onboard result: vertical launch fell back to
+  the estimate and horizontal launch and club path never showed. After a
+  self-trigger the host now reads the result again until it is ready, for at
+  most twice the cfg's post tail plus 100 ms from the notice (160 ms on the
+  default profile), and logs how long it took or, when it never came, the
+  shot machine's state. A sound-gate edge still reads once. The OPS `S!` is
+  sent before the wait and is not delayed. No firmware change.
 - **IWR6843 `l3dump` now takes a self-trigger's own freeze.** It used to
   request a second freeze, restarting the post-impact tail, and left the
   trigger latched. The next `l3release` then timed out on a board that was

@@ -14,16 +14,19 @@ import pytest
 
 import openflight.iwr6843.monitor as iwr_monitor
 from openflight.iwr6843.board_calibration import BoardCalibration
+from openflight.iwr6843.driver import UnsupportedCommand
 from openflight.iwr6843.dump import pack_dump
 from openflight.iwr6843.firmware_version import FirmwareVersion
 from openflight.iwr6843.monitor import (
     DEFAULT_IWR6843_CONFIG,
+    RESULT_WAIT_FALLBACK_S,
     SELF_TRIGGER_DEFAULT_SNR,
     SELF_TRIGGER_OFF_COMMAND,
     TEE_BAND_DEFAULT_BINS,
     IWR6843CaptureMonitor,
     SelfTriggerConfig,
     measure_trigger_level,
+    onboard_result_wait_s,
     read_capture_config,
     tee_global_bin,
     tx_order_from_config,
@@ -534,6 +537,8 @@ class SelfTriggerRadar(FakeRadar):
 def _self_trigger_monitor(tmp_path, radar, **kwargs) -> IWR6843CaptureMonitor:
     config = tmp_path / "radar.cfg"
     config.write_text("sensorStart\n", encoding="utf-8")
+    # A short RESULT wait: most fakes never have a result ready.
+    kwargs.setdefault("result_wait_s", 0.02)
     return IWR6843CaptureMonitor(
         config_path=config,
         output_dir=tmp_path / "dumps",
@@ -605,6 +610,119 @@ def test_unreadable_firmware_result_never_costs_the_capture(tmp_path, caplog):
     assert capture.onboard_result is None
     assert any("Onboard result unreadable" in r.getMessage() for r in caplog.records)
     monitor.stop()
+
+
+class TailRadar(SelfTriggerRadar):
+    """The board as it is after a self-trigger: ready=0 until the tail has landed."""
+
+    def __init__(self, raw: bytes, *, not_ready_reads: int):
+        super().__init__(raw)
+        self.not_ready_reads = not_ready_reads
+        self.result_read_times: list[float] = []
+        self.shot_line = "shot state=ball_track since=40 impact=40 source=range post=6"
+
+    def shot_result(self):
+        self.result_read_times.append(time.monotonic())
+        self.result_reads += 1
+        if self.result_reads <= self.not_ready_reads:
+            return None
+        return self.result
+
+    def shot_status(self):
+        return f"triggerLog shot\n{self.shot_line}\nDone\n"
+
+    def read_dump(self):
+        assert self.result_read_times, "the result is read before the readback"
+        return super().read_dump()
+
+
+def test_self_trigger_waits_for_the_board_to_reach_result(tmp_path, caplog):
+    """2026-12-01: every self-triggered shot read ``triggerLog result`` within ms of
+    the notice, during the post-impact tail, and got ready=0, so the kiosk had no
+    onboard angles or club path. The read is now repeated until RESULT."""
+    radar = TailRadar(_raw_dump(), not_ready_reads=3)
+    radar.result = SimpleNamespace(shot_id=3, verdict="valid", club_points=4, ball_points=9)
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+
+    with caplog.at_level(logging.INFO):
+        capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture is not None and capture.valid
+    assert capture.onboard_result is radar.result
+    assert radar.result_reads == 4
+    assert radar.read_started_at > radar.result_read_times[-1], "then the readback"
+    assert any("4 reads" in r.getMessage() for r in caplog.records)
+
+
+def test_the_wait_for_result_is_bounded_and_logs_the_machine(tmp_path, caplog):
+    radar = TailRadar(_raw_dump(), not_ready_reads=10**6)
+    monitor = _started(tmp_path, radar, result_wait_s=0.05)
+
+    with caplog.at_level(logging.WARNING):
+        started = time.monotonic()
+        capture = _self_triggered_capture(monitor, radar)
+        elapsed = time.monotonic() - started
+    monitor.stop()
+
+    assert capture is not None and capture.valid, "a missing result never costs the capture"
+    assert capture.onboard_result is None
+    assert radar.result_reads > 1
+    assert elapsed < 0.5
+    warning = next(r.getMessage() for r in caplog.records if "No onboard result" in r.getMessage())
+    assert "after the trigger" in warning and "shot state=ball_track" in warning
+
+
+def test_firmware_without_the_result_command_is_read_once(tmp_path):
+    radar = SelfTriggerRadar(_raw_dump())
+    radar.result_error = UnsupportedCommand("IWR6843 firmware has no triggerLog result")
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+
+    started = time.monotonic()
+    capture = _self_triggered_capture(monitor, radar)
+    elapsed = time.monotonic() - started
+    monitor.stop()
+
+    assert capture is not None and capture.onboard_result is None
+    assert radar.result_reads == 1
+    assert elapsed < 0.5
+
+
+def test_a_gpio_edge_reads_the_result_once_without_waiting(tmp_path):
+    """Without triggerCfg the board's shot machine never runs: nothing to wait for."""
+    radar = TailRadar(_raw_dump(), not_ready_reads=10**6)
+    monitor = _started(tmp_path, radar, self_trigger=False, result_wait_s=1.0)
+    edge = time.time()
+    assert monitor.notify_trigger(edge)
+    capture = monitor.capture_for_shot(edge, timeout_s=2.0)
+    monitor.stop()
+
+    assert capture is not None and capture.onboard_result is None
+    assert radar.result_reads == 1
+
+
+def test_result_wait_covers_the_cfg_post_tail():
+    """Twice the tail plus a margin: 15 post frames at 2 ms on the default profile."""
+    summary = read_capture_config(DEFAULT_IWR6843_CONFIG)
+    assert summary.post_frames == 15
+    assert summary.post_stride == 1
+    assert summary.post_tail_s == pytest.approx(0.030)
+    assert onboard_result_wait_s(DEFAULT_IWR6843_CONFIG) == pytest.approx(0.160)
+    assert onboard_result_wait_s(
+        "config/iwr6843_l3dump_dense_54f2ms_32prebin_iq8.cfg"
+    ) == pytest.approx(2 * 0.092 + 0.1)
+
+
+def test_result_wait_falls_back_without_a_phased_plan(tmp_path):
+    config = tmp_path / "radar.cfg"
+    config.write_text("sensorStart\n", encoding="utf-8")
+    assert onboard_result_wait_s(config) == RESULT_WAIT_FALLBACK_S
+    assert onboard_result_wait_s(tmp_path / "missing.cfg") == RESULT_WAIT_FALLBACK_S
+
+
+def test_result_wait_must_not_be_negative(tmp_path):
+    with pytest.raises(ValueError, match="result_wait_s"):
+        _self_trigger_monitor(tmp_path, SelfTriggerRadar(_raw_dump()), result_wait_s=-1.0)
 
 
 def test_sound_triggered_captures_carry_the_firmware_result(tmp_path):
@@ -1096,7 +1214,6 @@ def test_listener_serial_error_does_not_kill_the_worker(tmp_path):
 
 # --- read order: l3track, then l3sparse, then l3dump ------------------------
 
-from openflight.iwr6843.driver import UnsupportedCommand  # noqa: E402
 from openflight.iwr6843.sparse import OnboardTrack  # noqa: E402
 
 _ONBOARD = OnboardTrack(True, 40, 960.0, 49.0, 0.2, 0.001, 0.03)
@@ -1602,7 +1719,7 @@ def test_onboard_result_is_doubted_only_when_the_board_is_uncalibrated(tmp_path,
     radar.shot_result = _FakePacket
     monitor = _tee_band_monitor(tmp_path, radar)
     monitor.calibration_applied = applied
-    result = monitor._read_onboard_result()  # pylint: disable=protected-access
+    result = monitor._read_onboard_result(time.time())  # pylint: disable=protected-access
     assert result.doubted is doubted
 
 

@@ -40,6 +40,16 @@ _GRACEFUL_DUMP_SHUTDOWN_S = 12.0
 _LISTENER_ERROR_BACKOFF_S = 0.5
 # Between attempts to rearm the board after a capture (l3release, else a restart).
 _REARM_RETRY_BACKOFF_S = 0.5
+# The self-triggered board reaches RESULT only once its post-impact tail has
+# landed and been scored, frames after the Triggered notice a capture starts
+# on, and ``triggerLog result`` answers ready=0 until then. The wait for it
+# runs from the notice: twice the cfg's tail plus this margin, or the fallback
+# when the cfg does not say how long its tail is (onboard_result_wait_s).
+_RESULT_WAIT_MARGIN_S = 0.1
+RESULT_WAIT_FALLBACK_S = 0.5
+# Between ``triggerLog result`` reads while the tail lands (a read is ~1 kB
+# at 1 Mbaud, about 10 ms on the wire).
+_RESULT_POLL_S = 0.005
 # The board's state in a ``stats`` reply: a capture running, the trigger latched.
 _STATS_ACTIVE = re.compile(r"\bactive=(\d+)")
 _STATS_LATCHED = re.compile(r"\blatched=(\d+)")
@@ -58,6 +68,9 @@ class CaptureConfigSummary:
     loops: int | None = None
     frame_period_s: float | None = None
     capture_format: str | None = None
+    # phaseCaptureCfg: impact frames plus ball frames, and the ball stride.
+    post_frames: int | None = None
+    post_stride: int | None = None
 
     @property
     def n_tx(self) -> int:
@@ -71,6 +84,18 @@ class CaptureConfigSummary:
             return None
         return same_tx_loop_period_s(self.n_tx, self.chirp_period_s)
 
+    @property
+    def post_tail_s(self) -> float | None:
+        """How long the post-impact tail takes to land after the fire frame.
+
+        An upper bound: the ball phase keeps its first acquisition, then every
+        ``post_stride``-th, so every post frame is counted at the stride.
+        None when the cfg has no frame period or no phased capture plan.
+        """
+        if self.frame_period_s is None or self.post_frames is None:
+            return None
+        return self.post_frames * (self.post_stride or 1) * self.frame_period_s
+
 
 def read_capture_config(config_path: str | Path) -> CaptureConfigSummary:
     """Parse chirp TX masks, physical timing, storage format and the first saved window."""
@@ -80,6 +105,8 @@ def read_capture_config(config_path: str | Path) -> CaptureConfigSummary:
     loops: int | None = None
     frame_period_s: float | None = None
     capture_format: str | None = None
+    post_frames: int | None = None
+    post_stride: int | None = None
     with Path(config_path).open(encoding="utf-8") as handle:
         for raw_line in handle:
             line = raw_line.strip()
@@ -97,6 +124,13 @@ def read_capture_config(config_path: str | Path) -> CaptureConfigSummary:
                 capture_format = fields[1].lower()
             elif line.startswith("phaseCaptureCfg") and window is None:
                 window = (int(fields[1]), int(fields[2]))
+                # <preStart> <preBins> <preFrames> <impactStart> <impactBins>
+                # <impactFrames> <postStart> <postBins> <lateStart>
+                # <ballFrames> <ballStride>: the firmware's postFrames is
+                # impactFrames + ballFrames (l3_cli_phaseCaptureCfg).
+                if len(fields) >= 12:
+                    post_frames = int(fields[6]) + int(fields[10])
+                    post_stride = int(fields[11])
     return CaptureConfigSummary(
         chirp_tx_masks=tuple(masks),
         first_window_start=window[0] if window else None,
@@ -105,7 +139,25 @@ def read_capture_config(config_path: str | Path) -> CaptureConfigSummary:
         loops=loops,
         frame_period_s=frame_period_s,
         capture_format=capture_format,
+        post_frames=post_frames,
+        post_stride=post_stride,
     )
+
+
+def onboard_result_wait_s(config_path: str | Path) -> float:
+    """How long after a self-trigger to wait for the board's RESULT.
+
+    Twice the cfg's post-impact tail plus a margin: the detect task scores a
+    post frame as it lands, and the result is built on the last one at the
+    latest. The fallback when the cfg is unreadable or has no phased plan.
+    """
+    try:
+        tail_s = read_capture_config(config_path).post_tail_s
+    except (OSError, ValueError, IndexError):
+        tail_s = None
+    if tail_s is None:
+        return RESULT_WAIT_FALLBACK_S
+    return 2.0 * tail_s + _RESULT_WAIT_MARGIN_S
 
 
 def tx_order_from_config(config_path: str | Path) -> str:
@@ -420,6 +472,7 @@ class IWR6843CaptureMonitor:
         veto_no_ball: bool = False,
         readback: bool = True,
         full_capture: bool = False,
+        result_wait_s: float | None = None,
     ):
         if save_dumps and not readback:
             raise ValueError("save_dumps needs the readback: without it there is no dump to save")
@@ -458,6 +511,16 @@ class IWR6843CaptureMonitor:
         self.board_calibration = board_calibration or BoardCalibration.identity()
         self.calibration_applied = False
         self.config_path = Path(config_path)
+        # How long a self-triggered capture waits for the board's RESULT,
+        # from the trigger notice (see onboard_result_wait_s). The GPIO edge waits
+        # for nothing: without triggerCfg the board's shot machine never runs.
+        if result_wait_s is not None and not result_wait_s >= 0.0:
+            raise ValueError(f"result_wait_s must be at least 0, got {result_wait_s}")
+        self.result_wait_s = (
+            onboard_result_wait_s(self.config_path)
+            if result_wait_s is None
+            else float(result_wait_s)
+        )
         # With the tee known, the impact and ball windows are placed on it
         # (tee_relative_config) instead of the cfg's fixed ones.
         self.tee_range_m = tee_range_m
@@ -899,29 +962,71 @@ class IWR6843CaptureMonitor:
                 time.sleep(_LISTENER_ERROR_BACKOFF_S)
         return _STOP
 
-    def _read_onboard_result(self):
+    def _read_onboard_result(self, edge_timestamp: float):
         """The firmware's result packet for this shot, or None.
 
         Read before the readback because l3track/l3sparse rearm the ring at
         the end, which resets the result. A failure here never costs the
         capture: it is logged and the shot goes on without onboard metrics.
+
+        A self-triggered board reaches RESULT only after its post-impact tail
+        has landed, and ``triggerLog result`` answers ready=0 until then, so
+        the read is repeated until the result is ready or ``result_wait_s``
+        has passed since the trigger notice at ``edge_timestamp``. A GPIO edge
+        reads once: without triggerCfg the board's shot machine never runs.
         """
-        try:
-            result = self.radar.shot_result()
-        except Exception as exc:  # pylint: disable=broad-exception-caught
-            logger.warning("[IWR6843] Onboard result unreadable: %s", exc)
+        wait_s = self.result_wait_s if self.watch_self_trigger else 0.0
+        deadline = edge_timestamp + wait_s
+        reads = 0
+        while True:
+            reads += 1
+            try:
+                result = self.radar.shot_result()
+            except UnsupportedCommand as exc:
+                logger.info("[IWR6843] No onboard result: %s", exc)
+                return None
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                logger.warning("[IWR6843] Onboard result unreadable: %s", exc)
+                return None
+            if result is not None or not self._running or time.time() >= deadline:
+                break
+            time.sleep(_RESULT_POLL_S)
+        if result is None:
+            if wait_s > 0.0:
+                logger.warning(
+                    "[IWR6843] No onboard result %.0f ms after the trigger (%d reads); %s",
+                    (time.time() - edge_timestamp) * 1000.0,
+                    reads,
+                    self._shot_machine_line(),
+                )
             return None
-        if result is not None and not self.calibration_applied:
+        if not self.calibration_applied:
             result = result.with_onboard_angles_doubted()
-        if result is not None:
-            logger.info(
-                "[IWR6843] Onboard result: shot %d %s, %d club / %d ball points",
-                result.shot_id,
-                result.verdict,
-                result.club_points,
-                result.ball_points,
-            )
+        logger.info(
+            "[IWR6843] Onboard result: shot %d %s, %d club / %d ball points "
+            "(%.0f ms after the trigger, %d reads)",
+            result.shot_id,
+            result.verdict,
+            result.club_points,
+            result.ball_points,
+            (time.time() - edge_timestamp) * 1000.0,
+            reads,
+        )
         return result
+
+    def _shot_machine_line(self) -> str:
+        """The first line of ``triggerLog shot`` (the machine's state), for a log."""
+        shot_status = getattr(self.radar, "shot_status", None)
+        if shot_status is None:
+            return "shot machine state unknown"
+        try:
+            reply = shot_status()
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            return f"triggerLog shot failed: {exc}"
+        for line in reply.splitlines():
+            if line.startswith("shot "):
+                return line.strip()
+        return "no shot machine line"
 
     def _read_capture(self) -> tuple[bytes, float | None, OnboardTrack | None]:
         """Read one frozen capture, preferring the least serial traffic.
@@ -1003,7 +1108,7 @@ class IWR6843CaptureMonitor:
         noise_power = None
         onboard_track = None
         # Every edge, self-trigger or sound: the result carries the shot's angles.
-        onboard_result = self._read_onboard_result()
+        onboard_result = self._read_onboard_result(edge_timestamp)
         # No result (not ready, unreadable) never vetoes: the capture is kept.
         vetoed = self.veto_no_ball and onboard_result is not None and not onboard_result.ball_flight
         if vetoed:

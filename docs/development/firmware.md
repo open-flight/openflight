@@ -357,9 +357,18 @@ sets the `impact_uncertain` quality bit.
 
 The host reads that packet on every capture, self-triggered or sound-triggered,
 before any readback (`l3track`/`l3sparse` rearm the ring, which resets the
-result). It rides on the capture as `onboard_result`, on the shot as
-`iwr6843_onboard` (the session JSONL keeps it), and the kiosk shows it under
-the Live tiles with each metric's provenance and confidence. The packet is
+result). The machine reaches RESULT only once the post-impact tail has landed
+and been scored (up to `impactFrames + ballFrames` frames after the fire
+frame: 30 ms on the default 2 ms profile), and `triggerLog result` answers at
+once with `ready=0` until then. After a self-trigger the host therefore reads
+it again every few milliseconds until `ready=1`, for at most twice the cfg's
+tail plus 100 ms from the `Triggered` notice (`onboard_result_wait_s`; 0.5 s
+when the cfg has no phased plan), and logs how long it took. A sound-gate edge
+reads it once: without `triggerCfg` the shot machine never runs, so a
+sound-triggered capture has no result to wait for. The packet rides on the
+capture as `onboard_result`, on the shot as `iwr6843_onboard` (the session
+JSONL keeps it), and the kiosk shows it under the Live tiles with each
+metric's provenance and confidence. The packet is
 the shot's only IWR source:
 
 - **Launch angles.** Its vertical and horizontal launch go on the shot with
