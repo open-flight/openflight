@@ -55,7 +55,7 @@ How a capture is initiated and framed.
 | `--trigger-threshold`, `--speed-trigger-threshold`, `--trigger-speed` | float | Internal or host speed-trigger threshold in mph; hardware default `25` |
 | `--trigger-magnitude` | int; default `25` | OPS243 internal trigger magnitude (`SMn`) |
 | `--pre-trigger-segments` | int; default `6` | Hardware-trigger pre-trigger segments (`S#n`) |
-| `--sound-pre-trigger` | int | Pre-trigger segments S#n, 0-32 (default: 16 = 50/50 split, 24 with --iwr6843-self-trigger; each segment ~4.27ms at 30ksps) |
+| `--sound-pre-trigger` | int | Pre-trigger segments S#n, 0-32 (default: 16 = 50/50 split, also with --iwr6843-self-trigger; each segment ~4.27ms at 30ksps) |
 
 ## IWR6843 angle radar
 

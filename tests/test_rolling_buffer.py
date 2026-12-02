@@ -3486,7 +3486,7 @@ class TestSpinDriverDeadZone:
     ("explicit", "self_trigger", "expected"),
     [
         (None, False, 16),
-        (None, True, 24),
+        (None, True, 16),
         (10, True, 10),
         (20, False, 20),
         (0, False, 0),  # explicit 0 is a value, not "unset"

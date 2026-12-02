@@ -35,6 +35,7 @@ from openflight.iwr6843.monitor import (
     DEFAULT_IWR6843_CONFIG,
     SELF_TRIGGER_DEFAULT_OFFSET_M,
     SELF_TRIGGER_DEFAULT_SNR,
+    SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS,
     IWR6843CaptureMonitor,
     SelfTriggerConfig,
     self_trigger_from_flags,
@@ -43,7 +44,6 @@ from openflight.iwr6843.monitor import (
 from openflight.iwr6843.runtime import IWR6843Runtime
 from openflight.iwr6843.shot import process_dump
 from openflight.rolling_buffer.monitor import (
-    SELF_TRIGGER_PRE_TRIGGER_SEGMENTS,
     SOUND_PRE_TRIGGER_SEGMENTS,
     RollingBufferMonitor,
     ops_pre_trigger_segments,
@@ -155,7 +155,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="OPS rolling-buffer pre-trigger segments (default: "
         f"{SOUND_PRE_TRIGGER_SEGMENTS} with the sound trigger, "
-        f"{SELF_TRIGGER_PRE_TRIGGER_SEGMENTS} with --self-trigger, as the kiosk)",
+        f"{SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS} with --self-trigger, as the kiosk)",
     )
     parser.add_argument(
         "--capture-timeout-s",

@@ -6345,7 +6345,7 @@ class TestSelfTriggerCli:
         ("overrides", "expected"),
         [
             ({}, 16),
-            ({"iwr6843_self_trigger": True}, 24),
+            ({"iwr6843_self_trigger": True}, 16),
             ({"iwr6843_self_trigger": True, "sound_pre_trigger": 10}, 10),
             ({"sound_pre_trigger": 20}, 20),
         ],
@@ -6417,7 +6417,8 @@ class TestSelfTriggerLatency:
         assert "80.0 ms" in record.getMessage()
 
     def test_inside_the_window_is_informational(self, monkeypatch, caplog):
-        self._setup(monkeypatch, segments=24)
+        # S#16, the self-trigger default: a 12 ms late S! is inside its 68 ms.
+        self._setup(monkeypatch, segments=16)
         shot = SimpleNamespace(impact_timestamp=100.0)
 
         with caplog.at_level("INFO"):

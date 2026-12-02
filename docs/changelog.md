@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   --self-trigger` triggers on the IWR6843 firmware's club track and sends
   `S!` to the OPS, as the kiosk's `--iwr6843-self-trigger` does, with the
   kiosk's `--self-trigger-offset-m`, `--self-trigger-bin` and
-  `--self-trigger-snr` tuning, its 24-segment OPS pre-trigger and this
+  `--self-trigger-snr` tuning, its 16-segment OPS pre-trigger and this
   board's calibration on the board. It arms the board only once the OPS can
   take `S!`. `--ops-baud` is new too, for an OPS243 wired to the Pi's UART.
   Self-trigger builds can now run the calibration session.
@@ -85,6 +85,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offset is still uncalibrated.
 
 ### Changed
+- **Self-trigger OPS pre-trigger default is S#16 (was 24).** S#24 (102 ms
+  before `S!`, 34 ms after) dates from the old range gate and a 50 ms notice
+  poll; the club-track trigger now fires around impact and the OPS reads only
+  ~34 ms before the ball, so S#16 (68/68 ms) keeps ~27 ms of headroom over the
+  latest fallback fire and doubles the post-impact data for ball speed and
+  spin. A lower split is a later tuning step, once more test sessions are in.
+  The kiosk and the calibration session take it from one constant.
 - **The kiosk's IWR6843 launch angles come from the firmware.** Vertical and
   horizontal launch, club path and attack angle are the board's result packet,
   read after every capture whether it was self-triggered or sound-triggered.

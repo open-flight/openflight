@@ -257,7 +257,7 @@ def test_a_self_trigger_session_arms_the_board_only_once_the_ops_takes_s(monkeyp
     assert recorder.ops_kwargs["source"] == "iwr6843"
     assert recorder.ops_kwargs["ops_baud"] == 230400
     assert (
-        recorder.ops_kwargs["pre_trigger_segments"] == calibrate.SELF_TRIGGER_PRE_TRIGGER_SEGMENTS
+        recorder.ops_kwargs["pre_trigger_segments"] == calibrate.SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS
     )
     start = json.loads((tmp_path / "calibration_session.jsonl").read_text().splitlines()[0])
     assert start["trigger"] == "iwr6843_self_trigger"

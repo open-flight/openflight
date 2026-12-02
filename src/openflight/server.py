@@ -1380,8 +1380,10 @@ def init_camera_capture(
 
 # The self-trigger defaults live with SelfTriggerConfig in iwr6843.monitor so
 # the hardware check suite and the watch script arm the same way.
-# The OPS pre-trigger split lives in rolling_buffer.monitor
-# (ops_pre_trigger_segments), shared with the calibration session.
+# The OPS pre-trigger split (16 = 50/50 for both the sound gate and the
+# self-trigger) comes from rolling_buffer.monitor.ops_pre_trigger_segments,
+# shared with the calibration session; the self-trigger's default and its
+# reasoning are SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS in iwr6843.monitor.
 _OPS_BUFFER_SEGMENTS = 32
 _OPS_BUFFER_SAMPLES = 4096
 
@@ -5839,7 +5841,7 @@ def main():
         default=None,
         help=(
             "Pre-trigger segments S#n, 0-32 "
-            "(default: 16 = 50/50 split, 24 with --iwr6843-self-trigger; "
+            "(default: 16 = 50/50 split, also with --iwr6843-self-trigger; "
             "each segment ~4.27ms at 30ksps)"
         ),
     )
