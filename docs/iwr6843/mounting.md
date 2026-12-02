@@ -54,83 +54,43 @@ OpenFlight needs these physical inputs:
 
 ### Which point to measure from
 
-**The antenna center is the middle of the virtual array, not the middle of
-the board or of the RX row.** TI's IWR6843LEVM User's Guide
-([SWRU585](https://www.ti.com/lit/pdf/SWRU585), section 4, Figures 4-1 and
-4-2) shows four RX patches λ/2 apart in a row and a separate group of three TX
-patches: TX1 and TX3 2λ apart, with TX2 offset λ/2 between them. The twelve
-TX→RX pairs form the virtual array the angles come from. Each pair measures
-range and phase as if from the point halfway between its TX and its RX, so
-the array's center is halfway between the center of the RX row and the center
-of the TX group.
-
-In the validated orientation (TX above RX) that point is **in the gap between
-the top of the RX column and the bottom of the TX group**, about 8 mm above
-the RX column's middle and 1.5 mm to the TX1/TX3 side of its center line. The
-patches are printed on the board's top copper, so the antenna face is the PCB's
-front surface.
+Measure to the **antenna centre**: the middle of the virtual array, halfway
+between the centre of the RX row and the centre of the TX group
+([TI SWRU585](https://www.ti.com/lit/pdf/SWRU585), Fig. 4-1). Mounted TX above
+RX, it sits in the gap between the two groups, on the board's front surface.
 
 ![IWR6843LEVM antennas as mounted, TX above RX: the RX row centre (blue), the TX group centre (orange) and the antenna centre to measure to (green crosshair)](../assets/iwr6843levm-antenna-centre.png)
 
 *TI SWRU585 Figure 4-1 (© 2021 Texas Instruments), turned to the mounted
-orientation and annotated. The patch centres were located from the image; the
-green crosshair is the midpoint of the blue (RX) and orange (TX) centres.*
+orientation; the green crosshair is the antenna centre.*
 
-On the current radar front (`Front-Radar-No-Fill`, the self-tapping/insert
-front in [openflight-enclosure#12](https://github.com/open-flight/openflight-enclosure/pull/12)),
-the enclosure CAD puts that point at:
-
-| What | Value |
-|---|---|
-| Height above the case base (shell bottom, without feet) | 45.3 mm |
-| Height above the surface the printed feet stand on | 50.3 mm (the feet add 5 mm) |
-| From the case's left side, seen from the front | 46.4 mm |
-| Antenna face behind the radar front's face, square to the face | 26.6 mm |
-| Horizontally behind the radar front's face at antenna height | 27.0 mm |
-| Horizontally behind the front's bottom lip | 34.6 mm |
-
-These come from the board model (`reference-models/radars/IWR6843LEVM.step`,
-whose patch outlines match SWRU585) placed on the radar front's four M3
-pockets. Check them with a tape on your own unit; a front from another branch
-or an older print moves the board.
-
-What that means for the tape:
-
-- **`tee-m` and `net-m` start from the same point:** the face of the radar
-  front at antenna height, directly in front of the IWR, not the bottom lip
-  (it sticks out about 8 mm further) and not the board. Run the tape
-  horizontally, along the target line. Do not add the depth yourself:
-  `ARRAY_DEPTH_M` (30 mm) is added for you. On this front the true depth is
-  27 mm, so the 3 mm left over is well under one range bin (47 mm).
-- **`radar-height-m`** is measured to the antenna center above, from the floor
-  the ball sits on. A unit standing on its feet directly on that floor reads
-  about 0.050 m, not the 0.1524 m starting value further up this page, which
-  assumes the unit sits on a stand.
-- **The target line and the azimuth check** run through the same point seen
-  from above: 46.4 mm from the case's left side.
+- **`tee-m` and `net-m`:** tape horizontally from the radar front's face at
+  antenna height, not from the bottom lip (about 8 mm further out). The array
+  depth is added for you.
+- **`radar-height-m`:** to the antenna centre, from the floor the ball sits on.
+  A unit on its feet on that floor reads about 0.050 m.
+- **Target line and azimuth check:** through the antenna centre, seen from
+  above.
 
 ### Which radar front the defaults assume
 
-The 30 mm `ARRAY_DEPTH_M` and the numbers above are for the radar front in
-[openflight-enclosure#12](https://github.com/open-flight/openflight-enclosure/pull/12)
-(Cormac131 `feat/self-tapping`, `stls/radar/experimental/Front-Radar-No-Fill.stl`
-on that branch). That pull request is still a draft, so the enclosure repo's
-`main` does not ship it yet, and a front printed from `main` holds the IWR
-somewhere else:
+The 30 mm default depth (`ARRAY_DEPTH_M`) is measured on the radar front in
+[openflight-enclosure#12](https://github.com/open-flight/openflight-enclosure/pull/12),
+still a draft and not on the enclosure repo's `main`. Other fronts hold the IWR
+elsewhere:
 
-| Radar front | Antenna behind the face | Left over after the 30 mm | Sideways |
+| Radar front | Antenna behind the face | Antenna above the case base | From the case's left side |
 |---|---|---|---|
-| openflight-enclosure#12 (`feat/self-tapping`) | 27 mm (CAD; taped 27 mm on one unit) | 3 mm, under a tenth of a bin | 46.4 mm from the case's left side |
-| `main`, `stls/radar/v1/` | about 16 mm (CAD estimate: the board seats about 11 mm further forward; not taped) | about 14 mm, under a third of a bin | about 19 mm further left |
-| `main`, `stls/radar/experimental/` | not measured (a different file from #12's) | unknown | unknown |
+| #12 (`feat/self-tapping`) | 27 mm | 45.3 mm (50.3 mm on its feet) | 46.4 mm |
+| `main`, `stls/radar/v1/` | about 16 mm (CAD estimate) | not measured | about 19 mm less |
+| `main`, `stls/radar/experimental/` | not measured | not measured | not measured |
 
-The self-trigger's watch bin, the tee band and the ball search are placed by
-the tee's range rounded to a whole bin, so a front that leaves 14 mm over can
-put them one bin off at some tee distances. Print the #12 front for a
-self-trigger build. On any other front, tape the depth yourself: from the
-radar front's face, horizontally at antenna height, to the face of the
-IWR6843LEVM board (the antennas are on its front copper), and check the
-antenna height and the sideways position the same way.
+The #12 numbers are CAD, checked with a tape on one unit. A depth 14 mm off,
+as on the v1 front, can move the self-trigger's bins by one at some tee
+distances.
+
+Print the #12 front for a self-trigger build. On another front, tape the depth
+from the front's face to the board's face.
 
 !!! note "Saved phone calibration"
 
