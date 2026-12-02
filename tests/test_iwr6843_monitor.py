@@ -28,6 +28,8 @@ from openflight.iwr6843.monitor import (
     measure_trigger_level,
     onboard_result_wait_s,
     read_capture_config,
+    self_trigger_bin,
+    self_trigger_from_flags,
     tee_global_bin,
     tx_order_from_config,
 )
@@ -1132,6 +1134,59 @@ def test_self_trigger_config_rejects_values_the_firmware_would_misread(kwargs, m
 
 def test_self_trigger_command_is_the_firmware_triggercfg_line():
     assert SelfTriggerConfig(tee_bin=14, snr=6.0).command == "triggerCfg 14 6.0 1"
+
+
+# --- self_trigger_from_flags: the kiosk's and the calibration session's flags ---
+
+
+def _from_flags(**overrides):
+    values = {
+        "enabled": True,
+        "tee_from_front_m": 1.575,
+        "config_path": DEFAULT_IWR6843_CONFIG,
+        "flag": "--x-self-trigger",
+    }
+    values.update(overrides)
+    return self_trigger_from_flags(**values)
+
+
+def test_from_flags_is_off_without_the_switch():
+    assert _from_flags(enabled=False) is None
+
+
+def test_from_flags_names_every_stray_tuning_flag_with_the_callers_prefix():
+    with pytest.raises(ValueError) as excinfo:
+        _from_flags(enabled=False, bin_index=34, snr=2.0, offset_m=0.1)
+    assert str(excinfo.value) == (
+        "--x-self-trigger-bin, --x-self-trigger-snr, --x-self-trigger-offset-m "
+        "requires --x-self-trigger"
+    )
+
+
+def test_from_flags_defaults_to_the_offset_bin_at_the_default_snr():
+    config = _from_flags()
+    assert config.tee_bin == self_trigger_bin(1.575, DEFAULT_IWR6843_CONFIG, offset_m=0.2)
+    assert config.snr == SELF_TRIGGER_DEFAULT_SNR
+
+
+def test_from_flags_offset_moves_the_default_bin():
+    assert _from_flags(offset_m=0.0).tee_bin == self_trigger_bin(
+        1.575, DEFAULT_IWR6843_CONFIG, offset_m=0.0
+    )
+
+
+def test_from_flags_explicit_bin_and_snr_win():
+    assert (_from_flags(bin_index=34, snr=4.5).tee_bin, _from_flags(snr=4.5).snr) == (34, 4.5)
+
+
+def test_from_flags_refuses_an_offset_with_an_explicit_bin():
+    with pytest.raises(ValueError, match="--x-self-trigger-offset-m.*--x-self-trigger-bin"):
+        _from_flags(bin_index=34, offset_m=0.2)
+
+
+def test_from_flags_refuses_an_explicit_bin_outside_the_first_window():
+    with pytest.raises(ValueError, match="outside the first capture window"):
+        _from_flags(bin_index=9)
     # Zero is the firmware's "off"; the on-line never sends it.
     assert SELF_TRIGGER_OFF_COMMAND == "triggerCfg 0 0 0"
 

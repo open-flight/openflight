@@ -61,7 +61,8 @@ uv run python scripts/iwr6843/calibrate.py \
 
 `--self-trigger-offset-m`, `--self-trigger-bin` and `--self-trigger-snr` tune
 it as their `--iwr6843-` counterparts tune the kiosk, and the OPS pre-trigger
-defaults to the kiosk's 24 segments. If a sound detector is still fitted,
+defaults to the kiosk's 24 segments (16 with the sound detector, also as the
+kiosk). If a sound detector is still fitted,
 disconnect its GATE from OPS HOST_INT, or both will trigger the OPS.
 
 Add `--debug` when you want raw dumps for offline replay. Calibration output is

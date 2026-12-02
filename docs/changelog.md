@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **The calibration session keeps the kiosk's OPS pre-trigger.** With the
+  sound detector `calibrate.py` kept 12 of the OPS buffer's 32 segments before
+  the trigger while the kiosk keeps 16, so a calibration captured the ball
+  differently from the shots it calibrated. Both now take the split (16 for
+  the sound gate, 24 for the self-trigger) and the self-trigger flags from the
+  same code.
 - **The calibration session uses the kiosk's geometry.** `calibrate.py` took
   `--tee-m` and `--net-m` as range from the array, while the kiosk takes the
   same numbers as tapes from the enclosure front and adds the array's 30 mm

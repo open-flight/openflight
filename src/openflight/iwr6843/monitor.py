@@ -349,6 +349,54 @@ class SelfTriggerConfig:
         return f"triggerCfg {self.tee_bin} {self.snr} 1"
 
 
+def self_trigger_from_flags(
+    *,
+    enabled: bool,
+    tee_from_front_m: float,
+    config_path: str | Path,
+    bin_index: int | None = None,
+    offset_m: float | None = None,
+    snr: float | None = None,
+    flag: str = "--self-trigger",
+) -> SelfTriggerConfig | None:
+    """The firmware trigger a command line asks for, or None when it is off.
+
+    One switch turns it on; ``bin_index``, ``offset_m`` and ``snr`` only tune
+    it, and are named in errors as ``<flag>-bin``, ``<flag>-offset-m`` and
+    ``<flag>-snr``. The kiosk and the calibration session both build their
+    trigger here, so the same flags arm the same ``triggerCfg``.
+
+    Raises ValueError for tuning without the switch (a partial command line
+    must not silently change which trigger drives the shot), for an offset
+    combined with an explicit bin, and for a bin outside the first window.
+    """
+    tuning = [
+        f"{flag}{suffix}"
+        for suffix, value in (("-bin", bin_index), ("-snr", snr), ("-offset-m", offset_m))
+        if value is not None
+    ]
+    if not enabled:
+        if tuning:
+            raise ValueError(f"{', '.join(tuning)} requires {flag}")
+        return None
+    if bin_index is None:
+        bin_index = self_trigger_bin(
+            tee_from_front_m,
+            config_path,
+            offset_m=SELF_TRIGGER_DEFAULT_OFFSET_M if offset_m is None else offset_m,
+        )
+    elif offset_m is not None:
+        raise ValueError(
+            f"{flag}-offset-m moves the default bin; it cannot be combined with {flag}-bin"
+        )
+    else:
+        check_first_window_bin(bin_index, config_path, f"self-trigger bin {bin_index}")
+    return SelfTriggerConfig(
+        tee_bin=bin_index,
+        snr=SELF_TRIGGER_DEFAULT_SNR if snr is None else snr,
+    )
+
+
 # on=0 disables the firmware trigger (see l3_cli_triggerCfg).
 SELF_TRIGGER_OFF_COMMAND = "triggerCfg 0 0 0"
 

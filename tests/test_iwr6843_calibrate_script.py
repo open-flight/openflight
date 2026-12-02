@@ -102,6 +102,19 @@ def test_the_self_trigger_is_the_kiosks_for_the_same_flags(extra):
     )
 
 
+@pytest.mark.parametrize("self_trigger", [False, True])
+def test_the_ops_pre_trigger_is_the_kiosks_for_either_trigger(self_trigger):
+    """The sound session used 12 segments while the kiosk used 16: a calibration
+    captured the OPS buffer differently from the shots it calibrated."""
+    from openflight import server as server_module  # pylint: disable=import-outside-toplevel
+
+    kiosk_args = argparse.Namespace(iwr6843_self_trigger=self_trigger, sound_pre_trigger=None)
+    ours = _args("--self-trigger") if self_trigger else _args()
+    assert calibrate._pre_trigger_segments(ours) == (  # pylint: disable=protected-access
+        server_module._ops_pre_trigger_segments(kiosk_args)  # pylint: disable=protected-access
+    )
+
+
 def test_an_explicit_pre_trigger_wins():
     args = _args("--self-trigger", "--sound-pre-trigger", "8")
     assert calibrate._pre_trigger_segments(args) == 8  # pylint: disable=protected-access

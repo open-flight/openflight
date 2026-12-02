@@ -37,20 +37,19 @@ from openflight.iwr6843.monitor import (
     SELF_TRIGGER_DEFAULT_SNR,
     IWR6843CaptureMonitor,
     SelfTriggerConfig,
-    check_first_window_bin,
-    self_trigger_bin,
+    self_trigger_from_flags,
     tx_order_from_config,
 )
 from openflight.iwr6843.runtime import IWR6843Runtime
 from openflight.iwr6843.shot import process_dump
-from openflight.rolling_buffer.monitor import RollingBufferMonitor
+from openflight.rolling_buffer.monitor import (
+    SELF_TRIGGER_PRE_TRIGGER_SEGMENTS,
+    SOUND_PRE_TRIGGER_SEGMENTS,
+    RollingBufferMonitor,
+    ops_pre_trigger_segments,
+)
 
 LOGGER = logging.getLogger("openflight.iwr6843.calibrate")
-# OPS rolling-buffer pre-trigger segments when --sound-pre-trigger is not
-# given: the sound gate's (this tool's long-standing value), or the kiosk's
-# for the self-trigger, whose S! reaches the OPS a little after impact.
-SOUND_PRE_TRIGGER_SEGMENTS = 12
-SELF_TRIGGER_PRE_TRIGGER_SEGMENTS = 24
 
 
 def _default_outdir() -> Path:
@@ -201,55 +200,29 @@ def _ranges_from_tape(args: argparse.Namespace) -> tuple[float, float | None]:
 def _self_trigger_config(args: argparse.Namespace) -> SelfTriggerConfig | None:
     """The firmware trigger the kiosk would arm for the same flags, or None.
 
-    Raises ValueError for tuning flags without --self-trigger, so a partial
-    command line cannot silently change which trigger drives the session.
+    Built by the same self_trigger_from_flags as the kiosk's. Raises
+    ValueError for tuning flags without --self-trigger, so a partial command
+    line cannot silently change which trigger drives the session.
     """
-    tuning = [
-        flag
-        for flag, value in (
-            ("--self-trigger-bin", args.self_trigger_bin),
-            ("--self-trigger-offset-m", args.self_trigger_offset_m),
-            ("--self-trigger-snr", args.self_trigger_snr),
-        )
-        if value is not None
-    ]
-    if not args.self_trigger:
-        if tuning:
-            raise ValueError(f"{', '.join(tuning)} requires --self-trigger")
-        return None
     # The kiosk's rule: a closer tee puts the watch region among the
     # golfer's hands and body.
-    if not args.tee_m >= MIN_TEE_RANGE_M:
+    if args.self_trigger and not args.tee_m >= MIN_TEE_RANGE_M:
         raise ValueError(f"--tee-m must be at least {MIN_TEE_RANGE_M:g} m, got {args.tee_m}")
-    bin_index = args.self_trigger_bin
-    if bin_index is None:
-        offset_m = args.self_trigger_offset_m
-        bin_index = self_trigger_bin(
-            args.tee_m,
-            args.cfg,
-            offset_m=SELF_TRIGGER_DEFAULT_OFFSET_M if offset_m is None else offset_m,
-        )
-    elif args.self_trigger_offset_m is not None:
-        raise ValueError(
-            "--self-trigger-offset-m moves the default bin; "
-            "it cannot be combined with --self-trigger-bin"
-        )
-    else:
-        check_first_window_bin(bin_index, args.cfg, f"self-trigger bin {bin_index}")
-    snr = args.self_trigger_snr
-    return SelfTriggerConfig(
-        tee_bin=bin_index,
-        snr=SELF_TRIGGER_DEFAULT_SNR if snr is None else snr,
+    return self_trigger_from_flags(
+        enabled=args.self_trigger,
+        tee_from_front_m=args.tee_m,
+        config_path=args.cfg,
+        bin_index=args.self_trigger_bin,
+        offset_m=args.self_trigger_offset_m,
+        snr=args.self_trigger_snr,
+        flag="--self-trigger",
     )
 
 
 def _pre_trigger_segments(args: argparse.Namespace) -> int:
-    """Explicit --sound-pre-trigger wins; otherwise the trigger source decides."""
-    if args.sound_pre_trigger is not None:
-        return args.sound_pre_trigger
-    if args.self_trigger:
-        return SELF_TRIGGER_PRE_TRIGGER_SEGMENTS
-    return SOUND_PRE_TRIGGER_SEGMENTS
+    """Explicit --sound-pre-trigger wins; otherwise the trigger source decides,
+    with the kiosk's split (ops_pre_trigger_segments)."""
+    return ops_pre_trigger_segments(args.sound_pre_trigger, self_trigger=args.self_trigger)
 
 
 def _print_record(summary: CalibrationSummary) -> None:
