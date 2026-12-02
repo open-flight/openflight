@@ -46,7 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   impact, so the line was S! -> OPS freeze with its sign flipped (about
   -2 ms on every shot) and its late-trigger warning could never fire. It now
   logs `[SERVER] S! -> OPS freeze: X ms` (positive: the OPS froze after S!)
-  and warns when the freeze lands past the OPS pre-trigger window.
+  and warns when the freeze lands past the OPS pre-trigger window. The value
+  is timestamp noise (0.3 +/- 3.6 ms, n=44, against 0.17 +/- 0.01 ms on the
+  OPS pin in the 2026-11-01 studio session), so it catches gross failures,
+  not latency.
 - **The calibration session keeps the kiosk's OPS pre-trigger.** With the
   sound detector `calibrate.py` kept 12 of the OPS buffer's 32 segments before
   the trigger while the kiosk keeps 16, so a calibration captured the ball
@@ -95,9 +98,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Self-trigger OPS pre-trigger default is S#16 (was 24).** S#24 (102 ms
   before `S!`, 34 ms after) dates from the old range gate and a 50 ms notice
   poll. The OPS needs ~34 ms before the ball, and the latest fire chain (the
-  ball-leave fallback up to ~15 ms after launch, plus the notice and the OPS
-  freeze) is ~18 ms, so S#16 (68/68 ms) keeps ~16 ms of margin and doubles the
-  post-impact data for ball speed and spin; S#12 would leave none. A lower
+  ball-leave fallback up to ~15 ms after launch, ~1 ms notice, and a measured
+  0.17 ms S! -> OPS freeze) is ~16 ms, so S#16 (68/68 ms) keeps ~18 ms of
+  margin and doubles the post-impact data for ball speed and spin; S#12 would
+  leave about none. Its 68 ms post window also covers more of the triggers
+  that fire 60-70 ms early, which S#24's 34 ms window missed. A lower
   split is a later tuning step, once more test sessions are in.
   The kiosk and the calibration session take it from one constant.
 - **The kiosk's IWR6843 launch angles come from the firmware.** Vertical and

@@ -3089,6 +3089,11 @@ def _check_self_trigger_latency(shot: Shot, capture) -> None:
     first byte), not impact, so their difference is S! -> OPS freeze (positive:
     the OPS froze after S!), not impact -> S!. A freeze later than the
     pre-trigger window after S! leaves the impact outside the buffer.
+
+    The number is timestamp noise, not a latency measurement: in the
+    2026-11-01 studio session this line read 0.3 +/- 3.6 ms (n=44) while the
+    OPS J3 pin showed 0.17 +/- 0.01 ms. The pin is the measurement; this line
+    only catches a gross failure (a freeze tens of ms late).
     """
     if (
         iwr6843_runtime is None

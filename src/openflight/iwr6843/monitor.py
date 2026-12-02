@@ -300,11 +300,17 @@ SELF_TRIGGER_MAX_OFFSET_M = 1.0
 # Late chain: replaying the committed firmware at kiosk settings over the 71
 # labelled swings fires -12..+15 ms from the labelled launch (median ~+4 ms;
 # 14 never fired). The late tail (+6..+15 ms) is the ball-leave fallback, 2-5
-# frames after launch. The Pi's notice takes ~1 ms, S! 0.13 ms at 230400
-# baud, and S! -> OPS freeze was 2.2 ms on one range shot (2026-12-01). The
-# worst chain is ~15 + 1 + 2.2 = ~18 ms, so the pre-trigger must hold
-# ~34 + 18 = ~52 ms: S#16 leaves ~16 ms of margin, S#12 (51 ms) none, and S#8
-# (34 ms) cuts the club history on ball-leave fires. S#24 dates from
+# frames after launch. IWR fire -> Pi notice is ~1 ms (an estimate, not yet
+# measured). S! -> OPS freeze, measured in hardware: 0.17 +/- 0.01 ms over
+# 107 triggers (OPS J3 pin 1 -> Pi GPIO18 via gpiomon, studio session
+# 2026-11-01, HuggeK/OpenFlight-Radar-Workbench
+# docs/reports/studio-session-2026-11-01); real-time scheduling made no
+# difference. The worst chain is ~15 + 1 + 0.17 = ~16 ms, so the pre-trigger
+# must hold ~34 + 16 = ~50 ms: S#16 (68 ms) leaves ~18 ms of margin, S#12
+# (51 ms) about none, and S#8 (34 ms) cuts the club history on ball-leave
+# fires. The other side: in the same session 3 triggers fired 60-70 ms early,
+# and S#24's 34 ms post window closed before impact; S#16's 68 ms post window
+# covers more of those. S#24 dates from
 # bf875361 (2026-09-25), with the old range gate (removed 2026-09-30) and a
 # 50 ms notice poll.
 # A lower split (S#12 or less) gives more ball and spin data, but only once
