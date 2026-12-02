@@ -109,6 +109,29 @@ What that means for the tape:
 - **The target line and the azimuth check** run through the same point seen
   from above: 46.4 mm from the case's left side.
 
+### Which radar front the defaults assume
+
+The 30 mm `ARRAY_DEPTH_M` and the numbers above are for the radar front in
+[openflight-enclosure#12](https://github.com/open-flight/openflight-enclosure/pull/12)
+(Cormac131 `feat/self-tapping`, `stls/radar/experimental/Front-Radar-No-Fill.stl`
+on that branch). That pull request is still a draft, so the enclosure repo's
+`main` does not ship it yet, and a front printed from `main` holds the IWR
+somewhere else:
+
+| Radar front | Antenna behind the face | Left over after the 30 mm | Sideways |
+|---|---|---|---|
+| openflight-enclosure#12 (`feat/self-tapping`) | 27 mm (CAD; taped 27 mm on one unit) | 3 mm, under a tenth of a bin | 46.4 mm from the case's left side |
+| `main`, `stls/radar/v1/` | about 16 mm (CAD estimate: the board seats about 11 mm further forward; not taped) | about 14 mm, under a third of a bin | about 19 mm further left |
+| `main`, `stls/radar/experimental/` | not measured (a different file from #12's) | unknown | unknown |
+
+The self-trigger's watch bin, the tee band and the ball search are placed by
+the tee's range rounded to a whole bin, so a front that leaves 14 mm over can
+put them one bin off at some tee distances. Print the #12 front for a
+self-trigger build. On any other front, tape the depth yourself: from the
+radar front's face, horizontally at antenna height, to the face of the
+IWR6843LEVM board (the antennas are on its front copper), and check the
+antenna height and the sideways position the same way.
+
 !!! note "Saved phone calibration"
 
     A phone app can measure and save the TI tilt instead; see
