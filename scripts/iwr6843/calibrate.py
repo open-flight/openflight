@@ -19,8 +19,10 @@ from pathlib import Path
 from openflight.iwr6843 import Calibration
 from openflight.iwr6843.board_calibration import BoardCalibration
 from openflight.iwr6843.calibration import (
+    ARRAY_DEPTH_M,
     MIN_TEE_RANGE_M,
     antenna_range_m,
+    resolve_array_depth_m,
     resolve_calibration_path,
 )
 from openflight.iwr6843.calibration_session import (
@@ -127,13 +129,22 @@ def _build_parser() -> argparse.ArgumentParser:
         type=float,
         required=True,
         help="Distance from the enclosure front to the ball centre, as the kiosk's "
-        "--iwr6843-tee-m (the array's 30 mm depth is added)",
+        "--iwr6843-tee-m (the array's depth, --array-depth-m, is added)",
     )
     parser.add_argument(
         "--net-m",
         type=float,
         default=None,
         help="Distance from the enclosure front to the net, as the kiosk's --iwr6843-net-m",
+    )
+    parser.add_argument(
+        "--array-depth-m",
+        type=float,
+        default=None,
+        help="Depth of the antenna array behind the enclosure front, added to --tee-m and "
+        "--net-m, as the kiosk's --iwr6843-array-depth-m (default: the calibration's "
+        f"array_depth_m, else {ARRAY_DEPTH_M:g}, measured on the openflight-enclosure#12 "
+        "radar front)",
     )
     parser.add_argument("--tilt-deg", type=float, default=None, help="Measured mount tilt")
     parser.add_argument("--radar-height-m", type=float, default=None, help="Antenna center height")
@@ -185,19 +196,24 @@ def _resolve_tx_order(config_path: str, requested: str) -> str:
     return requested
 
 
-def _ranges_from_tape(args: argparse.Namespace) -> tuple[float, float | None]:
+def _ranges_from_tape(
+    args: argparse.Namespace, array_depth_m: float = ARRAY_DEPTH_M
+) -> tuple[float, float | None]:
     """Tee and net range from the array, from tapes read off the enclosure front.
 
     The kiosk takes --iwr6843-tee-m and --iwr6843-net-m the same way, so the
     same numbers give the calibration, the capture windows and the ball-track
-    clamp the kiosk's geometry.
+    clamp the kiosk's geometry. ``array_depth_m`` is the array's depth behind
+    the front (resolve_array_depth_m: --array-depth-m, the calibration, 30 mm).
     """
-    tee_range_m = antenna_range_m(args.tee_m)
-    net_range_m = None if args.net_m is None else antenna_range_m(args.net_m)
+    tee_range_m = antenna_range_m(args.tee_m, array_depth_m)
+    net_range_m = None if args.net_m is None else antenna_range_m(args.net_m, array_depth_m)
     return tee_range_m, net_range_m
 
 
-def _self_trigger_config(args: argparse.Namespace) -> SelfTriggerConfig | None:
+def _self_trigger_config(
+    args: argparse.Namespace, array_depth_m: float = ARRAY_DEPTH_M
+) -> SelfTriggerConfig | None:
     """The firmware trigger the kiosk would arm for the same flags, or None.
 
     Built by the same self_trigger_from_flags as the kiosk's. Raises
@@ -216,6 +232,7 @@ def _self_trigger_config(args: argparse.Namespace) -> SelfTriggerConfig | None:
         offset_m=args.self_trigger_offset_m,
         snr=args.self_trigger_snr,
         flag="--self-trigger",
+        array_depth_m=array_depth_m,
     )
 
 
@@ -260,7 +277,10 @@ def main() -> int:
         raise SystemExit("--shots must be positive")
 
     try:
-        self_trigger = _self_trigger_config(args)
+        array_depth_m, array_depth_source = resolve_array_depth_m(
+            args.array_depth_m, resolve_calibration_path(args.cal)
+        )
+        self_trigger = _self_trigger_config(args, array_depth_m)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
@@ -269,7 +289,7 @@ def main() -> int:
     writer = JsonlWriter(outdir / "calibration_session.jsonl")
     tx_order = _resolve_tx_order(args.cfg, args.tx_order)
     club = parse_club(args.club)
-    tee_range_m, net_range_m = _ranges_from_tape(args)
+    tee_range_m, net_range_m = _ranges_from_tape(args, array_depth_m)
 
     calibration = clone_calibration(
         Calibration.load(str(resolve_calibration_path(args.cal))),
@@ -293,6 +313,8 @@ def main() -> int:
             "tee_m": args.tee_m,
             "net_m": args.net_m,
             "tee_range_m": tee_range_m,
+            "array_depth_m": array_depth_m,
+            "array_depth_source": array_depth_source,
             "net_range_m": net_range_m,
             "tilt_deg": center_tilt_deg,
             "radar_height_m": calibration.radar_height_m,

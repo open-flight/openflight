@@ -197,6 +197,9 @@ class Context:
     # How long "swing now" waits for Triggered. A swing takes a few seconds;
     # sixty of silence after one taught nothing that ten do not.
     swing_wait_s: float = 10.0
+    # The antenna array's depth behind the enclosure front that tee_m is taped
+    # from (None: ARRAY_DEPTH_M, the openflight-enclosure#12 radar front's).
+    array_depth_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -256,16 +259,17 @@ def stats_snapshot(ctx: Context) -> StatsSnapshot:
 
 def expected_tee_bin(ctx: Context) -> int:
     """The ball's global range bin for a tee tape from the enclosure front."""
-    from openflight.iwr6843.calibration import antenna_range_m
+    from openflight.iwr6843.calibration import ARRAY_DEPTH_M, antenna_range_m
 
-    return tee_global_bin(antenna_range_m(ctx.tee_m), ctx.config)
+    depth_m = ARRAY_DEPTH_M if ctx.array_depth_m is None else ctx.array_depth_m
+    return tee_global_bin(antenna_range_m(ctx.tee_m, depth_m), ctx.config)
 
 
 def _tee_bin(ctx: Context) -> int:
     """Bin ``triggerCfg`` watches: the locked ball if known, else two short of the tee."""
     if ctx.observed_tee_bin is not None:
         return ctx.observed_tee_bin
-    return self_trigger_bin(ctx.tee_m, ctx.config)
+    return self_trigger_bin(ctx.tee_m, ctx.config, array_depth_m=ctx.array_depth_m)
 
 
 def _disarm(ctx: Context) -> str:

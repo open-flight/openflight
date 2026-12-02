@@ -35,6 +35,15 @@ def test_tee_and_net_are_tapes_from_the_enclosure_front_as_on_the_kiosk():
     assert net == pytest.approx(4.6 + ARRAY_DEPTH_M)
 
 
+def test_the_tapes_take_another_fronts_array_depth():
+    """The enclosure repo's v1 radar front: the array about 16 mm behind the face."""
+    tee, net = calibrate._ranges_from_tape(  # pylint: disable=protected-access
+        _args("--net-m", "4.6"), 0.016
+    )
+    assert tee == pytest.approx(1.9 + 0.016)
+    assert net == pytest.approx(4.6 + 0.016)
+
+
 def test_without_a_net_there_is_no_net_range():
     _, net = calibrate._ranges_from_tape(_args())  # pylint: disable=protected-access
     assert net is None
@@ -273,3 +282,27 @@ def test_a_sound_session_starts_as_it_always_did(monkeypatch, tmp_path):
     assert recorder.iwr_kwargs["board_calibration"] is None
     assert recorder.ops_kwargs["source"] == "sound"
     assert recorder.ops_kwargs["pre_trigger_segments"] == calibrate.SOUND_PRE_TRIGGER_SEGMENTS
+
+
+def test_the_array_depth_flag_reaches_the_monitor_and_the_session_log(monkeypatch, tmp_path):
+    recorder = _run(monkeypatch, tmp_path, "--array-depth-m", "0.016")
+
+    assert recorder.iwr_kwargs["tee_range_m"] == pytest.approx(1.9 + 0.016)
+    start = json.loads((tmp_path / "calibration_session.jsonl").read_text().splitlines()[0])
+    assert (start["array_depth_m"], start["array_depth_source"]) == (0.016, "flag")
+
+
+def test_a_session_without_the_flag_logs_where_its_depth_came_from(monkeypatch, tmp_path):
+    _run(monkeypatch, tmp_path)
+
+    start = json.loads((tmp_path / "calibration_session.jsonl").read_text().splitlines()[0])
+    assert start["array_depth_source"] in {"calibration", "default"}
+    assert 0.0 <= start["array_depth_m"] <= 0.1
+
+
+def test_a_bad_array_depth_stops_the_session(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys, "argv", ["calibrate.py", "--tee-m", "1.9", "--outdir", str(tmp_path), "--array-depth-m", "16"]
+    )
+    with pytest.raises(SystemExit, match="array depth"):
+        calibrate.main()

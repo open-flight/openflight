@@ -15,6 +15,7 @@ changes, and measure installation geometry whenever the mount moves.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -59,12 +60,50 @@ MIN_TEE_RANGE_M = 1.4
 
 # Enclosure face to the antenna array, 30 mm. A tape measured from the face
 # reads this much less than the radar's range, which is measured from the array.
+# Measured on the openflight-enclosure#12 radar front (27 mm in CAD); a front
+# that holds the board elsewhere (the enclosure repo's v1 front: about 16 mm)
+# sets its own in the calibration JSON (``array_depth_m``) or per run
+# (--iwr6843-array-depth-m, --array-depth-m). See resolve_array_depth_m.
 ARRAY_DEPTH_M = 0.030
+# Deepest array a front can hold. Larger is a tape in cm or mm typed as metres.
+MAX_ARRAY_DEPTH_M = 0.100
 
 
-def antenna_range_m(face_range_m: float) -> float:
+def check_array_depth_m(depth_m: float) -> float:
+    """``depth_m`` when it is a real depth behind the face, else ValueError."""
+    if not (math.isfinite(depth_m) and 0.0 <= depth_m <= MAX_ARRAY_DEPTH_M):
+        raise ValueError(
+            f"array depth must be 0 to {MAX_ARRAY_DEPTH_M:g} m behind the enclosure front, "
+            f"got {depth_m}"
+        )
+    return depth_m
+
+
+def antenna_range_m(face_range_m: float, array_depth_m: float = ARRAY_DEPTH_M) -> float:
     """Range from the antenna array for a distance measured from the enclosure face."""
-    return face_range_m + ARRAY_DEPTH_M
+    return face_range_m + check_array_depth_m(array_depth_m)
+
+
+def resolve_array_depth_m(
+    explicit: float | None, calibration_path: str | Path
+) -> tuple[float, str]:
+    """The array depth for this run, and where it came from.
+
+    An explicit value (the command line) wins, then this board's calibration
+    JSON (``array_depth_m``), then ARRAY_DEPTH_M. A calibration that cannot be
+    read falls back to the default: loading it reports its own error. Raises
+    ValueError for a depth outside 0 to MAX_ARRAY_DEPTH_M from either source.
+    """
+    if explicit is not None:
+        return check_array_depth_m(float(explicit)), "flag"
+    try:
+        with open(calibration_path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return ARRAY_DEPTH_M, "default"
+    if isinstance(raw, dict) and raw.get("array_depth_m") is not None:
+        return check_array_depth_m(float(raw["array_depth_m"])), "calibration"
+    return ARRAY_DEPTH_M, "default"
 
 
 @dataclass
@@ -87,6 +126,11 @@ class Calibration:
     def radar_height_m(self) -> float:
         """Antenna center height above the floor (from the cal solve)."""
         return float(self.meta.get("radar_height_m", 0.152))
+
+    @property
+    def array_depth_m(self) -> float:
+        """This board's antenna array depth behind the enclosure front."""
+        return check_array_depth_m(float(self.meta.get("array_depth_m", ARRAY_DEPTH_M)))
 
     @property
     def tee_anchor_h_m(self) -> float:

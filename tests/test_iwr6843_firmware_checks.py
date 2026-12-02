@@ -1313,6 +1313,16 @@ def test_arm_command_sends_the_snr_not_a_power_level():
     assert fc.arm_command(ctx) == f"triggerCfg {fc._tee_bin(ctx)} 6.0 1 1 0"  # pylint: disable=protected-access
 
 
+def test_the_expected_bins_follow_the_array_depth():
+    """1.55 m tape: 30 mm deep the ball is bin 34; on the enclosure repo's v1 radar
+    front (about 16 mm deep) bin 33, and the trigger's watch bin moves with it."""
+    default = _ctx(_trigger_radar(), tee_m=1.55)
+    v1 = _ctx(_trigger_radar(), tee_m=1.55, array_depth_m=0.016)
+
+    assert fc.expected_tee_bin(default) - fc.expected_tee_bin(v1) == 1
+    assert fc._tee_bin(default) - fc._tee_bin(v1) == 1  # pylint: disable=protected-access
+
+
 def test_trigger_watch_starts_at_the_configured_tee_not_short_of_the_ball():
     """A ball past the configured tee arms a watch from the tee out to the ball."""
     assert fc.trigger_watch(42, 40) == (2, 1)

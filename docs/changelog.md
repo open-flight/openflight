@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **The IWR6843 antenna depth for another radar front.** The tee and net tapes
+  were turned into range with a fixed 30 mm array depth, measured on the
+  openflight-enclosure#12 radar front. On the enclosure repo's v1 front the
+  array sits about 16 mm deep, which on a 1.55 m tape moves the ball, the
+  self-trigger's watch bin, the tee band and the ball search one bin. Set
+  `array_depth_m` in this board's calibration JSON, or pass
+  `--iwr6843-array-depth-m` (kiosk) or `--array-depth-m` (`calibrate.py`,
+  `test_iwr_firmware.py`). The kiosk logs the depth and its source at startup
+  and in the session log, and the dump viewer reads it back.
 - **Calibration sessions without a sound detector.** `calibrate.py
   --self-trigger` triggers on the IWR6843 firmware's club track and sends
   `S!` to the OPS, as the kiosk's `--iwr6843-self-trigger` does, with the

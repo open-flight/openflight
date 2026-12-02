@@ -90,7 +90,15 @@ as on the v1 front, can move the self-trigger's bins by one at some tee
 distances.
 
 Print the #12 front for a self-trigger build. On another front, tape the depth
-from the front's face to the board's face.
+from the front's face to the board's face and set it in metres:
+
+- **Every run:** `"array_depth_m": 0.016` in
+  `~/.config/openflight/iwr6843_calibration.json` (copy
+  `config/iwr6843_calibration_reference.json` there first if it is missing).
+- **One run:** `--iwr6843-array-depth-m` on the kiosk, `--array-depth-m` on
+  `calibrate.py` and `test_iwr_firmware.py`. The flag wins over the file.
+
+The kiosk logs the depth and its source at startup.
 
 !!! note "Saved phone calibration"
 

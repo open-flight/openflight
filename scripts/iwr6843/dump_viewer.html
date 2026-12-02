@@ -97,6 +97,7 @@
       <label>post from frame <input type="number" id="post_from_frame" placeholder="gate"></label>
       <label>pitch (deg) <input type="number" id="pitch_deg" step="0.1"></label>
       <label>tee range (m) <input type="number" id="tee_range_m" step="0.01"></label>
+      <label title="Antenna array depth behind the enclosure front the tee is taped from">array depth (m) <input type="number" id="array_depth_m" step="0.001" min="0" max="0.1"></label>
       <label>band bins <input type="number" id="band_bins" step="0.5" min="0" placeholder="0 = off"></label>
       <label>ball search <select id="ball_hypotheses"><option value="">firmware default</option><option value="true">hypotheses</option><option value="false">legacy</option></select></label>
       <label class="chk"><input type="checkbox" id="stop_at_fire"> stop at fire</label>
@@ -220,7 +221,7 @@ const C = {};
   "club-out"]
   .forEach((k) => (C[k] = css("--" + k)));
 const OPTS = ["tee_bin", "dest_bin", "snr", "ball_snr", "stat", "subbin",
-  "post_from_frame", "pitch_deg", "band_bins", "stop_at_fire", "tee_range_m",
+  "post_from_frame", "pitch_deg", "band_bins", "stop_at_fire", "tee_range_m", "array_depth_m",
   "ball_hypotheses", "board_calibration", "ball_height_m", "zone_short_m", "zone_past_m",
   "zone_half_width_m", "zone_lateral_m", "zone_min_height_m", "zone_max_height_m"];
 // The form's defaults are ViewerOptions' (GET /api/defaults): one place for them.

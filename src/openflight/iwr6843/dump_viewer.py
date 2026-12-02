@@ -28,6 +28,7 @@ import numpy as np
 from openflight.iwr6843 import firmware_replay as fr, self_trigger as st
 from openflight.iwr6843.board_calibration import BoardCalibration
 from openflight.iwr6843.calibration import (
+    ARRAY_DEPTH_M,
     DEFAULT_PITCH_DEG,
     antenna_range_m,
     resolve_calibration_path,
@@ -61,6 +62,9 @@ class ViewerOptions:  # pylint: disable=too-many-instance-attributes
     stop_at_fire: bool = False
     pitch_deg: float = DEFAULT_PITCH_DEG
     tee_range_m: float = st.DEFAULT_TEE_RANGE_M
+    # The array's depth behind the enclosure front tee_range_m is taped from:
+    # the session log's when it has one, else the openflight-enclosure#12 front's.
+    array_depth_m: float = ARRAY_DEPTH_M
     ball_hypotheses: bool | None = None  # the ball search; None: the firmware default
     # The tee band's width, placed automatically; 0 turns it off.
     band_bins: float | None = st.TEE_BAND_DEFAULT_BINS
@@ -143,7 +147,9 @@ def tee_bin_for(options: ViewerOptions, fft_size: int = fr.DEFAULT_FFT_SIZE) -> 
     holds it) rounded to a bin."""
     if options.tee_bin is not None:
         return options.tee_bin
-    return int(round(antenna_range_m(options.tee_range_m) / bin_width_m(fft_size)))
+    return int(
+        round(antenna_range_m(options.tee_range_m, options.array_depth_m) / bin_width_m(fft_size))
+    )
 
 
 def _finite(value: float | None) -> float | None:
@@ -480,6 +486,8 @@ def _session_entry(dump_path: Path, search_dirs: list[Path] | None) -> dict | No
             defaults = parse_trigger_cfg(iwr.get("self_trigger"))
             if iwr.get("tee_slant_range_m") is not None:
                 defaults["tee_range_m"] = float(iwr["tee_slant_range_m"])
+            if iwr.get("array_depth_m") is not None:
+                defaults["array_depth_m"] = float(iwr["array_depth_m"])
             if iwr.get("tilt_deg") is not None:
                 defaults["pitch_deg"] = float(iwr["tilt_deg"])
             shot = next(
