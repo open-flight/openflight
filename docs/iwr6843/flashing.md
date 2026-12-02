@@ -81,7 +81,7 @@ command will ask for another RESET after it opens the UART.
 
 ```bash
 uv run python firmware/flash_iwr6843.py \
-  firmware/releases/l3_dump_configurable_capture_20260818.bin \
+  firmware/releases/openflight_iwr6843_v1.0.4.bin \
   --port /dev/ttyUSB0
 ```
 
@@ -115,3 +115,21 @@ S1.1 OFF, S1.2 OFF, S1.3 ON, S1.4 ON, S1.5 OFF
 
 Press and release RESET. The custom firmware is now ready for OpenFlight.
 
+### 6. Check The Flashed Version
+
+With OpenFlight still stopped, ask the board which image it runs:
+
+```bash
+uv run openflight-firmware query --port /dev/ttyUSB0
+```
+
+It should print `Flashed firmware: 1.0.4 (git ..., built ...)`. The kiosk logs
+the same version (`[IWR6843] Firmware 1.0.4 ...`) at startup.
+
+!!! warning "Flashed before December 2026?"
+
+    Until December 2026 this guide pointed at
+    `l3_dump_configurable_capture_20260818.bin`, an older unversioned image.
+    If the query says the image "predates stats version", reflash with the
+    command in step 4. The older image predates the 1.0.3 fix for
+    self-triggers firing on the backswing and the 1.0.4 `l3release` fix.

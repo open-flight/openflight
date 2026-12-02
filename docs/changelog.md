@@ -56,6 +56,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default profile), and logs how long it took or, when it never came, the
   shot machine's state. A sound-gate edge still reads once. The OPS `S!` is
   sent before the wait and is not delayed. No firmware change.
+- **The IWR6843 guides flash the current firmware.** The flashing guide, the
+  operator guide and the firmware developer guide pointed at
+  `l3_dump_configurable_capture_20260818.bin`, an unversioned image whose
+  documented SHA-256 no longer matched the file. They now flash
+  `openflight_iwr6843_v1.0.4.bin` with its size and SHA-256, and the flashing
+  guide ends by checking the version with `openflight-firmware query`.
 - **IWR6843 `l3dump` now takes a self-trigger's own freeze.** It used to
   request a second freeze, restarting the post-impact tail, and left the
   trigger latched. The next `l3release` then timed out on a board that was
