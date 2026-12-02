@@ -46,11 +46,51 @@ OpenFlight needs these physical inputs:
 
 | Argument | Measurement |
 |---|---|
-| `--iwr6843-tee-m` | Distance from the enclosure front to the ball center (the array's depth is added for you) |
-| `--iwr6843-net-m` | Distance from the enclosure front to the net or screen (the array's depth is added for you) |
+| `--iwr6843-tee-m` | Horizontal distance from the enclosure front, at antenna height, to the ball center (the array's depth is added for you) |
+| `--iwr6843-net-m` | Horizontal distance from the same point on the enclosure front to the net or screen (the array's depth is added for you) |
 | `--iwr6843-tilt-deg` | Antenna-face mount tilt from an inclinometer |
-| `--iwr6843-radar-height-m` | Antenna-center height above the floor reference |
+| `--iwr6843-radar-height-m` | Antenna-center height above the floor reference (see [Which point to measure from](#which-point-to-measure-from)) |
 | `--iwr6843-ball-height-m` | Ball-center height above the same floor reference |
+
+### Which point to measure from
+
+Measure to the **antenna centre**: the middle of the virtual array, halfway
+between the centre of the RX row and the centre of the TX group
+([TI SWRU585](https://www.ti.com/lit/pdf/SWRU585), Fig. 4-1). Mounted TX above
+RX, it sits in the gap between the two groups, on the board's front surface.
+
+![IWR6843LEVM antennas as mounted, TX above RX: the RX row centre (blue), the TX group centre (orange) and the antenna centre to measure to (green crosshair)](../assets/iwr6843levm-antenna-centre.png)
+
+*TI SWRU585 Figure 4-1 (© 2021 Texas Instruments), turned to the mounted
+orientation; the green crosshair is the antenna centre.*
+
+- **`tee-m` and `net-m`:** tape horizontally from the radar front's face at
+  antenna height, not from the bottom lip (about 8 mm further out). The array
+  depth is added for you.
+- **`radar-height-m`:** to the antenna centre, from the floor the ball sits on.
+  A unit on its feet on that floor reads about 0.050 m.
+- **Target line and azimuth check:** through the antenna centre, seen from
+  above.
+
+### Which radar front the defaults assume
+
+The 30 mm default depth (`ARRAY_DEPTH_M`) is measured on the radar front in
+[openflight-enclosure#12](https://github.com/open-flight/openflight-enclosure/pull/12),
+still a draft and not on the enclosure repo's `main`. Other fronts hold the IWR
+elsewhere:
+
+| Radar front | Antenna behind the face | Antenna above the case base | From the case's left side |
+|---|---|---|---|
+| #12 (`feat/self-tapping`) | 27 mm | 45.3 mm (50.3 mm on its feet) | 46.4 mm |
+| `main`, `stls/radar/v1/` | about 16 mm (CAD estimate) | not measured | about 19 mm less |
+| `main`, `stls/radar/experimental/` | not measured | not measured | not measured |
+
+The #12 numbers are CAD, checked with a tape on one unit. A depth 14 mm off,
+as on the v1 front, can move the self-trigger's bins by one at some tee
+distances.
+
+Print the #12 front for a self-trigger build. On another front, tape the depth
+from the front's face to the board's face.
 
 !!! note "Saved phone calibration"
 
@@ -63,9 +103,9 @@ OpenFlight needs these physical inputs:
 
 Measurement guidance:
 
-- Measure `tee-m` from the enclosure front to the centre of the ball, along the line the radar looks down. The array sits 30 mm behind the front (`ARRAY_DEPTH_M` in `iwr6843/calibration.py`) and the software adds that itself, so do not add it to the tape reading. Measure to the ball, not the golfer's feet: the golfer stands beside the ball and is a strong standing return of their own, and their feet are not where the club meets the ball.
-- Measure `net-m` from the enclosure front too. It only matters when hitting into a net (`--iwr6843-flight net`, the default), where ball tracks stop 0.25 m short of it; in `range` and `course` flight it is ignored.
-- Measure the radar height and the tilt from the antenna center, not the enclosure edge or mounting feet.
+- Measure `tee-m` from the enclosure front (the radar front's face at antenna height) to the centre of the ball, along the line the radar looks down. The array sits 30 mm behind the front (`ARRAY_DEPTH_M` in `iwr6843/calibration.py`) and the software adds that itself, so do not add it to the tape reading. Measure to the ball, not the golfer's feet: the golfer stands beside the ball and is a strong standing return of their own, and their feet are not where the club meets the ball.
+- Measure `net-m` from the same point on the enclosure front. It only matters when hitting into a net (`--iwr6843-flight net`, the default), where ball tracks stop 0.25 m short of it; in `range` and `course` flight it is ignored.
+- Measure the radar height and the tilt from the antenna center (the virtual-array center above), not the enclosure edge or mounting feet.
 - The horizontal distance to the ball is fine for `tee-m`: at 2 m the ball's height above the radar changes the slant range by under a centimetre.
 - Keep `net-m` honest so late net reflections can be excluded.
 - Measure radar and ball height from the same floor reference. If the radar and
