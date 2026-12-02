@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Calibration sessions without a sound detector.** `calibrate.py
+  --self-trigger` triggers on the IWR6843 firmware's club track and sends
+  `S!` to the OPS, as the kiosk's `--iwr6843-self-trigger` does, with the
+  kiosk's `--self-trigger-offset-m`, `--self-trigger-bin` and
+  `--self-trigger-snr` tuning, its 24-segment OPS pre-trigger and this
+  board's calibration on the board. It arms the board only once the OPS can
+  take `S!`. `--ops-baud` is new too, for an OPS243 wired to the Pi's UART.
+  Self-trigger builds can now run the calibration session.
 - **IWR6843 swing zone, in replay only.** `firmware/iwr6843/l3_zone.c`
   judges a club point against a corridor around the tee (along the target
   line, either side of it, between two heights) and names every limit it
