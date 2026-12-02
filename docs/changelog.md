@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **The self-trigger latency line measures what it says.** It logged
+  `Self-trigger impact -> S!` as the S! time minus the shot's
+  `impact_timestamp`, but that timestamp is the OPS capture's freeze, not
+  impact, so the line was S! -> OPS freeze with its sign flipped (about
+  -2 ms on every shot) and its late-trigger warning could never fire. It now
+  logs `[SERVER] S! -> OPS freeze: X ms` (positive: the OPS froze after S!)
+  and warns when the freeze lands past the OPS pre-trigger window.
 - **The calibration session keeps the kiosk's OPS pre-trigger.** With the
   sound detector `calibrate.py` kept 12 of the OPS buffer's 32 segments before
   the trigger while the kiosk keeps 16, so a calibration captured the ball

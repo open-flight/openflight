@@ -6403,31 +6403,68 @@ class TestSelfTriggerLatency:
             ),
         )
 
-    def test_warns_when_s_bang_lands_after_the_pre_trigger_window(self, monkeypatch, caplog):
+    @staticmethod
+    def _latency_records(caplog):
+        return [r for r in caplog.records if "S! -> OPS freeze" in r.getMessage()]
+
+    def test_logs_the_ops_freeze_after_s_bang_not_impact(self, monkeypatch, caplog):
+        """2026-12-01 (Max): the line read "impact -> S!: -2.2 ms". The shot's
+        impact_timestamp is the OPS capture's freeze time, not impact, so the
+        number was S! -> OPS freeze with its sign flipped: the OPS froze 2.2 ms
+        after the Pi sent S!."""
         self._setup(monkeypatch, segments=16)
-        shot = SimpleNamespace(impact_timestamp=100.0)
+        shot = SimpleNamespace(impact_timestamp=100.0022)  # OPS froze
 
         with caplog.at_level("INFO"):
             server_module._check_self_trigger_latency(
-                shot, SimpleNamespace(trigger_timestamp=100.080)
+                shot, SimpleNamespace(trigger_timestamp=100.0)  # Pi sent S!
             )
 
-        record = next(r for r in caplog.records if "impact -> S!" in r.getMessage())
+        (record,) = self._latency_records(caplog)
+        assert record.levelname == "INFO"
+        assert "S! -> OPS freeze: 2.2 ms" in record.getMessage()
+        assert not [r for r in caplog.records if "impact -> S!" in r.getMessage()]
+
+    def test_warns_when_the_ops_froze_past_the_pre_trigger_window(self, monkeypatch, caplog):
+        """A freeze later than the pre-trigger window after S! has lost impact."""
+        self._setup(monkeypatch, segments=16)
+        shot = SimpleNamespace(impact_timestamp=100.080)
+
+        with caplog.at_level("INFO"):
+            server_module._check_self_trigger_latency(
+                shot, SimpleNamespace(trigger_timestamp=100.0)
+            )
+
+        (record,) = self._latency_records(caplog)
         assert record.levelname == "WARNING"
-        assert "80.0 ms" in record.getMessage()
+        assert "80.0 ms" in record.getMessage() and "68.3 ms" in record.getMessage()
 
     def test_inside_the_window_is_informational(self, monkeypatch, caplog):
-        # S#16, the self-trigger default: a 12 ms late S! is inside its 68 ms.
+        # S#16, the self-trigger default: a 12 ms late freeze is inside its 68 ms.
         self._setup(monkeypatch, segments=16)
-        shot = SimpleNamespace(impact_timestamp=100.0)
+        shot = SimpleNamespace(impact_timestamp=100.012)
 
         with caplog.at_level("INFO"):
             server_module._check_self_trigger_latency(
-                shot, SimpleNamespace(trigger_timestamp=100.012)
+                shot, SimpleNamespace(trigger_timestamp=100.0)
             )
 
-        record = next(r for r in caplog.records if "impact -> S!" in r.getMessage())
+        (record,) = self._latency_records(caplog)
         assert record.levelname == "INFO"
+
+    def test_without_the_ops_split_it_still_logs_the_freeze(self, monkeypatch, caplog):
+        runtime = FakeIWRRuntime()
+        runtime.self_trigger_enabled = True
+        monkeypatch.setattr(server_module, "iwr6843_runtime", runtime)
+        monkeypatch.setattr(server_module, "monitor", SimpleNamespace())
+
+        with caplog.at_level("INFO"):
+            server_module._check_self_trigger_latency(
+                SimpleNamespace(impact_timestamp=100.003), SimpleNamespace(trigger_timestamp=100.0)
+            )
+
+        (record,) = self._latency_records(caplog)
+        assert "S! -> OPS freeze: 3.0 ms" in record.getMessage()
 
     def test_sound_gate_mode_logs_nothing(self, monkeypatch, caplog):
         monkeypatch.setattr(server_module, "iwr6843_runtime", FakeIWRRuntime())
@@ -6437,7 +6474,7 @@ class TestSelfTriggerLatency:
                 SimpleNamespace(impact_timestamp=1.0), SimpleNamespace(trigger_timestamp=1.5)
             )
 
-        assert not [r for r in caplog.records if "impact -> S!" in r.getMessage()]
+        assert not self._latency_records(caplog)
 
 
 class _OpenFlightRuntime(FakeIWRRuntime):

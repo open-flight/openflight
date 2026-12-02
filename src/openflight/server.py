@@ -3081,10 +3081,14 @@ def _snapshot_inclinometer_for_shot(shot: Shot) -> None:
 
 
 def _check_self_trigger_latency(shot: Shot, capture) -> None:
-    """Warn when the self-trigger S! lands after the OPS pre-trigger window.
+    """Log how long after S! the OPS froze its buffer; warn past the pre-trigger.
 
     In self-trigger mode the capture's trigger time is when the host read
-    the firmware notice and sent S!, so impact -> S! is the OPS budget used.
+    the firmware notice and sent S!. The shot's ``impact_timestamp`` is the
+    OPS capture's trigger time (its clock-synced freeze, or inferred from the
+    first byte), not impact, so their difference is S! -> OPS freeze (positive:
+    the OPS froze after S!), not impact -> S!. A freeze later than the
+    pre-trigger window after S! leaves the impact outside the buffer.
     """
     if (
         iwr6843_runtime is None
@@ -3095,16 +3099,16 @@ def _check_self_trigger_latency(shot: Shot, capture) -> None:
         return
     segments = getattr(getattr(monitor, "trigger", None), "pre_trigger_segments", None)
     sample_rate_ksps = getattr(monitor, "sample_rate_ksps", None)
-    latency_ms = (capture.trigger_timestamp - shot.impact_timestamp) * 1000.0
+    freeze_ms = (shot.impact_timestamp - capture.trigger_timestamp) * 1000.0
     if segments is None or not sample_rate_ksps:
-        logger.info("[SERVER] Self-trigger impact -> S!: %.1f ms", latency_ms)
+        logger.info("[SERVER] S! -> OPS freeze: %.1f ms", freeze_ms)
         return
     buffer_ms = _OPS_BUFFER_SAMPLES / sample_rate_ksps
     budget_ms = segments / _OPS_BUFFER_SEGMENTS * buffer_ms
-    log = logger.warning if latency_ms > budget_ms else logger.info
+    log = logger.warning if freeze_ms > budget_ms else logger.info
     log(
-        "[SERVER] Self-trigger impact -> S!: %.1f ms (OPS pre-trigger %.1f ms)",
-        latency_ms,
+        "[SERVER] S! -> OPS freeze: %.1f ms (OPS pre-trigger %.1f ms)",
+        freeze_ms,
         budget_ms,
     )
 
