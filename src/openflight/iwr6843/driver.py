@@ -720,9 +720,15 @@ class IWR6843Radar:
 
         Reads ``triggerLog result``; the packet lines are always printed (the
         last shot's, or all invalid), so ``ready=0`` on the first line is what
-        says there is no result yet.
+        says there is no result yet. The CLI answers at once: it does not wait
+        for the machine, so a read during the post-impact tail is ``ready=0``.
+
+        Raises UnsupportedCommand on an image whose CLI has no ``triggerLog``,
+        so a caller waiting for RESULT can stop instead of polling.
         """
         reply = self.cmd("triggerLog result", 3.0)
+        if "not recognized" in reply:
+            raise UnsupportedCommand("IWR6843 firmware has no triggerLog result")
         if " ready=1" not in reply:
             return None
         return parse_result_reply(reply)

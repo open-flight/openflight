@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Run an OPS+IWR6843 calibration session from the terminal."""
+"""Run an OPS+IWR6843 calibration session from the terminal.
+
+The shot trigger is the sound detector on ``--trigger-pin``, or with
+``--self-trigger`` the IWR6843 firmware's club track, as the kiosk's
+``--iwr6843-self-trigger``: the board freezes its ring and the Pi sends
+``S!`` to the OPS over its UART, so no sound detector is needed.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +17,12 @@ from datetime import datetime
 from pathlib import Path
 
 from openflight.iwr6843 import Calibration
-from openflight.iwr6843.calibration import resolve_calibration_path
+from openflight.iwr6843.board_calibration import BoardCalibration
+from openflight.iwr6843.calibration import (
+    MIN_TEE_RANGE_M,
+    antenna_range_m,
+    resolve_calibration_path,
+)
 from openflight.iwr6843.calibration_session import (
     CalibrationSummary,
     JsonlWriter,
@@ -22,12 +33,21 @@ from openflight.iwr6843.calibration_session import (
 )
 from openflight.iwr6843.monitor import (
     DEFAULT_IWR6843_CONFIG,
+    SELF_TRIGGER_DEFAULT_OFFSET_M,
+    SELF_TRIGGER_DEFAULT_SNR,
+    SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS,
     IWR6843CaptureMonitor,
+    SelfTriggerConfig,
+    self_trigger_from_flags,
     tx_order_from_config,
 )
 from openflight.iwr6843.runtime import IWR6843Runtime
 from openflight.iwr6843.shot import process_dump
-from openflight.rolling_buffer.monitor import RollingBufferMonitor
+from openflight.rolling_buffer.monitor import (
+    SOUND_PRE_TRIGGER_SEGMENTS,
+    RollingBufferMonitor,
+    ops_pre_trigger_segments,
+)
 
 LOGGER = logging.getLogger("openflight.iwr6843.calibrate")
 
@@ -40,14 +60,56 @@ def _default_outdir() -> Path:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Run a production-shaped calibration session: OPS sound trigger/speed "
-            "plus matched IWR6843 L3 capture and LCMF-v1 diagnostics."
+            "Run a production-shaped calibration session: OPS speed, triggered by "
+            "the sound detector or (--self-trigger) the IWR6843 firmware, plus "
+            "matched IWR6843 L3 capture and LCMF-v1 diagnostics."
         )
     )
     parser.add_argument("--shots", type=int, default=20, help="Accepted OPS shots to record")
     parser.add_argument("--ops-port", default=None, help="OPS243 serial port (auto if omitted)")
+    parser.add_argument(
+        "--ops-baud",
+        type=int,
+        default=None,
+        help="OPS243 UART baud to negotiate, as the kiosk's --ops-baud (UART-wired OPS only)",
+    )
     parser.add_argument("--iwr6843-port", default=None, help="IWR6843 CLI serial port")
-    parser.add_argument("--trigger-pin", type=int, default=17, help="BCM GPIO for sound trigger")
+    parser.add_argument(
+        "--trigger-pin",
+        type=int,
+        default=17,
+        help="BCM GPIO for the sound trigger (not used with --self-trigger)",
+    )
+    parser.add_argument(
+        "--self-trigger",
+        action="store_true",
+        help="Trigger on the IWR6843 firmware's club track instead of the sound detector, "
+        "as the kiosk's --iwr6843-self-trigger: the board freezes its ring and the Pi "
+        "sends S! to the OPS. Disconnect the sound detector GATE from OPS HOST_INT",
+    )
+    parser.add_argument(
+        "--self-trigger-bin",
+        type=int,
+        default=None,
+        help="Global range-FFT bin the trigger watches (default: from --tee-m and "
+        "--self-trigger-offset-m, as the kiosk). Requires --self-trigger",
+    )
+    parser.add_argument(
+        "--self-trigger-offset-m",
+        type=float,
+        default=None,
+        help="Move the default trigger bin this far downrange (default: "
+        f"{SELF_TRIGGER_DEFAULT_OFFSET_M:g}), as the kiosk's "
+        "--iwr6843-self-trigger-offset-m. Requires --self-trigger",
+    )
+    parser.add_argument(
+        "--self-trigger-snr",
+        type=float,
+        default=None,
+        help="Club target threshold over the firmware's noise floor, at least 1 (default: "
+        f"{SELF_TRIGGER_DEFAULT_SNR:g}), as the kiosk's --iwr6843-self-trigger-snr. "
+        "Requires --self-trigger",
+    )
     parser.add_argument(
         "--cfg",
         default=DEFAULT_IWR6843_CONFIG,
@@ -60,8 +122,19 @@ def _build_parser() -> argparse.ArgumentParser:
         "~/.config/openflight/iwr6843_calibration.json, when measured; else the reference)",
     )
     parser.add_argument("--outdir", type=Path, default=None, help="Directory for dumps/logs")
-    parser.add_argument("--tee-m", type=float, required=True, help="Radar-to-ball slant range")
-    parser.add_argument("--net-m", type=float, default=None, help="Radar-to-net range")
+    parser.add_argument(
+        "--tee-m",
+        type=float,
+        required=True,
+        help="Distance from the enclosure front to the ball centre, as the kiosk's "
+        "--iwr6843-tee-m (the array's 30 mm depth is added)",
+    )
+    parser.add_argument(
+        "--net-m",
+        type=float,
+        default=None,
+        help="Distance from the enclosure front to the net, as the kiosk's --iwr6843-net-m",
+    )
     parser.add_argument("--tilt-deg", type=float, default=None, help="Measured mount tilt")
     parser.add_argument("--radar-height-m", type=float, default=None, help="Antenna center height")
     parser.add_argument("--ball-height-m", type=float, default=0.040, help="Ball center height")
@@ -79,8 +152,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--sound-pre-trigger",
         type=int,
-        default=12,
-        help="OPS rolling-buffer pre-trigger segments, matching server default",
+        default=None,
+        help="OPS rolling-buffer pre-trigger segments (default: "
+        f"{SOUND_PRE_TRIGGER_SEGMENTS} with the sound trigger, "
+        f"{SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS} with --self-trigger, as the kiosk)",
     )
     parser.add_argument(
         "--capture-timeout-s",
@@ -108,6 +183,46 @@ def _resolve_tx_order(config_path: str, requested: str) -> str:
             f"--tx-order {requested} conflicts with {Path(config_path).name} ({configured})"
         )
     return requested
+
+
+def _ranges_from_tape(args: argparse.Namespace) -> tuple[float, float | None]:
+    """Tee and net range from the array, from tapes read off the enclosure front.
+
+    The kiosk takes --iwr6843-tee-m and --iwr6843-net-m the same way, so the
+    same numbers give the calibration, the capture windows and the ball-track
+    clamp the kiosk's geometry.
+    """
+    tee_range_m = antenna_range_m(args.tee_m)
+    net_range_m = None if args.net_m is None else antenna_range_m(args.net_m)
+    return tee_range_m, net_range_m
+
+
+def _self_trigger_config(args: argparse.Namespace) -> SelfTriggerConfig | None:
+    """The firmware trigger the kiosk would arm for the same flags, or None.
+
+    Built by the same self_trigger_from_flags as the kiosk's. Raises
+    ValueError for tuning flags without --self-trigger, so a partial command
+    line cannot silently change which trigger drives the session.
+    """
+    # The kiosk's rule: a closer tee puts the watch region among the
+    # golfer's hands and body.
+    if args.self_trigger and not args.tee_m >= MIN_TEE_RANGE_M:
+        raise ValueError(f"--tee-m must be at least {MIN_TEE_RANGE_M:g} m, got {args.tee_m}")
+    return self_trigger_from_flags(
+        enabled=args.self_trigger,
+        tee_from_front_m=args.tee_m,
+        config_path=args.cfg,
+        bin_index=args.self_trigger_bin,
+        offset_m=args.self_trigger_offset_m,
+        snr=args.self_trigger_snr,
+        flag="--self-trigger",
+    )
+
+
+def _pre_trigger_segments(args: argparse.Namespace) -> int:
+    """Explicit --sound-pre-trigger wins; otherwise the trigger source decides,
+    with the kiosk's split (ops_pre_trigger_segments)."""
+    return ops_pre_trigger_segments(args.sound_pre_trigger, self_trigger=args.self_trigger)
 
 
 def _print_record(summary: CalibrationSummary) -> None:
@@ -144,15 +259,21 @@ def main() -> int:
     if args.shots <= 0:
         raise SystemExit("--shots must be positive")
 
+    try:
+        self_trigger = _self_trigger_config(args)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
     outdir = (args.outdir or _default_outdir()).expanduser()
     outdir.mkdir(parents=True, exist_ok=True)
     writer = JsonlWriter(outdir / "calibration_session.jsonl")
     tx_order = _resolve_tx_order(args.cfg, args.tx_order)
     club = parse_club(args.club)
+    tee_range_m, net_range_m = _ranges_from_tape(args)
 
     calibration = clone_calibration(
         Calibration.load(str(resolve_calibration_path(args.cal))),
-        tee_range_m=args.tee_m,
+        tee_range_m=tee_range_m,
         tilt_deg=args.tilt_deg,
         radar_height_m=args.radar_height_m,
         ball_height_m=args.ball_height_m,
@@ -171,10 +292,15 @@ def main() -> int:
             "cal": str(resolve_calibration_path(args.cal)),
             "tee_m": args.tee_m,
             "net_m": args.net_m,
+            "tee_range_m": tee_range_m,
+            "net_range_m": net_range_m,
             "tilt_deg": center_tilt_deg,
             "radar_height_m": calibration.radar_height_m,
             "ball_height_m": calibration.tee_ball_height_m,
             "tx_order": tx_order,
+            "trigger": "iwr6843_self_trigger" if self_trigger is not None else "sound",
+            "self_trigger": self_trigger.command if self_trigger is not None else None,
+            "ops_pre_trigger_segments": _pre_trigger_segments(args),
             "tilt_sweep": not args.no_tilt_sweep,
             "raw_dump_saved": args.debug,
         }
@@ -186,18 +312,30 @@ def main() -> int:
         port=args.iwr6843_port,
         gpio_pin=args.trigger_pin,
         save_dumps=args.debug,
+        # The kiosk's capture windows: placed on the tee, not the cfg's fixed ones.
+        tee_range_m=tee_range_m,
+        self_trigger=self_trigger,
+        # The self-trigger's club track runs on the board, which gets this
+        # board's calibration as on the kiosk.
+        board_calibration=(
+            BoardCalibration.from_calibration(calibration) if self_trigger is not None else None
+        ),
     )
     runtime = IWR6843Runtime(
         capture_monitor=iwr_monitor,
         calibration=calibration,
-        net_range_m=args.net_m,
+        net_range_m=net_range_m,
         tx_order=tx_order,
         capture_timeout_s=args.capture_timeout_s,
     )
+    # Sound mode either way: with the self-trigger the OPS rolling buffer is
+    # dumped by S! over its UART instead of the HOST_INT edge, as on the kiosk.
     ops_monitor = RollingBufferMonitor(
         port=args.ops_port,
         trigger_type="sound",
-        pre_trigger_segments=args.sound_pre_trigger,
+        ops_baud=args.ops_baud,
+        pre_trigger_segments=_pre_trigger_segments(args),
+        source="iwr6843" if self_trigger is not None else "sound",
     )
 
     done = threading.Event()
@@ -219,7 +357,7 @@ def main() -> int:
                 capture.raw,
                 calibration,
                 club=shot.club.value,
-                net_range_m=args.net_m,
+                net_range_m=net_range_m,
                 tx_order=tx_order,
                 tdm_sign_policy="positive",
             )
@@ -229,7 +367,7 @@ def main() -> int:
                     base_calibration=calibration,
                     ball_speed_mph=shot.ball_speed_mph,
                     club=shot.club.value,
-                    net_range_m=args.net_m,
+                    net_range_m=net_range_m,
                     tx_order=tx_order,
                     center_tilt_deg=center_tilt_deg,
                     half_width_deg=args.tilt_sweep_half_width_deg,
@@ -266,13 +404,27 @@ def main() -> int:
     print(f"Output: {outdir}")
     print(f"Raw .l3dump files: {'enabled' if args.debug else 'disabled'}")
     print(f"Club: {club.value}; TX order: {tx_order}; target shots: {args.shots}")
+    if self_trigger is not None:
+        print(
+            f"Trigger: IWR6843 self-trigger ({self_trigger.command}) -> S! to the OPS. "
+            "Disconnect the sound detector GATE from OPS HOST_INT, or both will trigger it."
+        )
+    else:
+        print(f"Trigger: sound detector on BCM{args.trigger_pin}")
     print("Hit shots when ready. Press Ctrl+C to stop early.")
 
     try:
-        iwr_monitor.start()
+        # The self-trigger arms only once the OPS can take S!, as on the kiosk.
+        iwr_monitor.start(armed=self_trigger is None)
         ops_monitor.connect()
         ops_monitor.set_club(club)
         ops_monitor.start(shot_callback=on_shot)
+        if self_trigger is not None:
+            ops_radar = ops_monitor.radar
+            iwr_monitor.add_trigger_observer(
+                lambda _timestamp, radar=ops_radar: radar.request_capture()
+            )
+            iwr_monitor.arm()
         done.wait()
     finally:
         LOGGER.info("Stopping calibration session")

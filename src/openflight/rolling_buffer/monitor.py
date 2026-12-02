@@ -22,6 +22,30 @@ from .types import ProcessedCapture, SpeedTimeline
 
 logger = logging.getLogger("openflight.rolling_buffer.monitor")
 
+# OPS rolling-buffer split (S#n of 32 segments, ~4.27 ms each at 30 ksps): the
+# segments kept before the sound gate's trigger, a 50/50 split. The IWR
+# self-trigger's default is SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS in
+# iwr6843.monitor, with its reasoning.
+SOUND_PRE_TRIGGER_SEGMENTS = 16
+
+
+def ops_pre_trigger_segments(explicit: Optional[int], *, self_trigger: bool) -> int:
+    """An explicit pre-trigger wins; otherwise the trigger source decides.
+
+    The kiosk and the calibration session both take it from here, so a
+    calibration captures the OPS buffer the way the kiosk does.
+    """
+    if explicit is not None:
+        return explicit
+    if not self_trigger:
+        return SOUND_PRE_TRIGGER_SEGMENTS
+    # Only self-trigger builds load the IWR modules.
+    from ..iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
+        SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS,
+    )
+
+    return SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS
+
 
 def get_optimal_spin_for_ball_speed(
     ball_speed_mph: float, club: ClubType = ClubType.DRIVER

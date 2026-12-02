@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Calibration sessions without a sound detector.** `calibrate.py
+  --self-trigger` triggers on the IWR6843 firmware's club track and sends
+  `S!` to the OPS, as the kiosk's `--iwr6843-self-trigger` does, with the
+  kiosk's `--self-trigger-offset-m`, `--self-trigger-bin` and
+  `--self-trigger-snr` tuning, its 16-segment OPS pre-trigger and this
+  board's calibration on the board. It arms the board only once the OPS can
+  take `S!`. `--ops-baud` is new too, for an OPS243 wired to the Pi's UART.
+  Self-trigger builds can now run the calibration session.
 - **IWR6843 swing zone, in replay only.** `firmware/iwr6843/l3_zone.c`
   judges a club point against a corridor around the tee (along the target
   line, either side of it, between two heights) and names every limit it
@@ -32,6 +40,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **The self-trigger latency line measures what it says.** It logged
+  `Self-trigger impact -> S!` as the S! time minus the shot's
+  `impact_timestamp`, but that timestamp is the OPS capture's freeze, not
+  impact, so the line was S! -> OPS freeze with its sign flipped (about
+  -2 ms on every shot) and its late-trigger warning could never fire. It now
+  logs `[SERVER] S! -> OPS freeze: X ms` (positive: the OPS froze after S!)
+  and warns when the freeze lands past the OPS pre-trigger window. The value
+  is timestamp noise (0.3 +/- 3.6 ms, n=44, against 0.17 +/- 0.01 ms on the
+  OPS pin in the 2026-11-01 studio session), so it catches gross failures,
+  not latency.
+- **The calibration session keeps the kiosk's OPS pre-trigger.** With the
+  sound detector `calibrate.py` kept 12 of the OPS buffer's 32 segments before
+  the trigger while the kiosk keeps 16, so a calibration captured the ball
+  differently from the shots it calibrated. Both now take the split (16 for
+  the sound gate, 24 for the self-trigger) and the self-trigger flags from the
+  same code.
+- **The calibration session uses the kiosk's geometry.** `calibrate.py` took
+  `--tee-m` and `--net-m` as range from the array, while the kiosk takes the
+  same numbers as tapes from the enclosure front and adds the array's 30 mm
+  depth, so a calibration with the kiosk's numbers sat 30 mm short. It now
+  takes them as the kiosk does, and places the capture windows on the tee as
+  the kiosk does instead of using the cfg's fixed ones.
+- **Self-triggered shots get the board's launch angles and club path.** The
+  host read `triggerLog result` within milliseconds of the `Triggered`
+  notice, while the post-impact tail was still landing, so the board answered
+  `ready=0` and the shot had no onboard result: vertical launch fell back to
+  the estimate and horizontal launch and club path never showed. After a
+  self-trigger the host now reads the result again until it is ready, for at
+  most twice the cfg's post tail plus 100 ms from the notice (160 ms on the
+  default profile), and logs how long it took or, when it never came, the
+  shot machine's state. A sound-gate edge still reads once. The OPS `S!` is
+  sent before the wait and is not delayed. No firmware change.
+- **The IWR6843 guides flash the current firmware.** The flashing guide, the
+  operator guide and the firmware developer guide pointed at
+  `l3_dump_configurable_capture_20260818.bin`, an unversioned image whose
+  documented SHA-256 no longer matched the file. They now flash
+  `openflight_iwr6843_v1.0.4.bin` with its size and SHA-256, and the flashing
+  guide ends by checking the version with `openflight-firmware query`.
 - **IWR6843 `l3dump` now takes a self-trigger's own freeze.** It used to
   request a second freeze, restarting the post-impact tail, and left the
   trigger latched. The next `l3release` then timed out on a board that was
@@ -49,6 +95,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offset is still uncalibrated.
 
 ### Changed
+- **Self-trigger OPS pre-trigger default is S#16 (was 24).** S#24 (102 ms
+  before `S!`, 34 ms after) dates from the old range gate and a 50 ms notice
+  poll. The OPS needs ~34 ms before the ball, and the latest fire chain (the
+  ball-leave fallback up to ~15 ms after launch, ~1 ms notice, and a measured
+  0.17 ms S! -> OPS freeze) is ~16 ms, so S#16 (68/68 ms) keeps ~18 ms of
+  margin and doubles the post-impact data for ball speed and spin; S#12 would
+  leave about none. Its 68 ms post window also covers more of the triggers
+  that fire 60-70 ms early, which S#24's 34 ms window missed. A lower
+  split is a later tuning step, once more test sessions are in.
+  The kiosk and the calibration session take it from one constant.
 - **The kiosk's IWR6843 launch angles come from the firmware.** Vertical and
   horizontal launch, club path and attack angle are the board's result packet,
   read after every capture whether it was self-triggered or sound-triggered.

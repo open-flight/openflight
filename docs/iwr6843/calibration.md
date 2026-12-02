@@ -12,7 +12,9 @@ swinging a club.
 
 Stop the kiosk before running calibration so it releases BCM17 and both serial
 ports. The calibration command uses the same OPS trigger, OPS processing, TI
-capture, and LCMF estimator as the server.
+capture, and LCMF estimator as the server. It triggers on the sound detector
+unless you pass `--self-trigger` (see
+[Builds Without A Sound Detector](#builds-without-a-sound-detector)).
 
 ```bash
 uv run \
@@ -30,6 +32,37 @@ uv run \
   --radar-height-m 0.1524 \
   --ball-height-m 0.040
 ```
+
+`--tee-m` and `--net-m` are the same tape readings from the enclosure front
+that the kiosk takes as `--iwr6843-tee-m` and `--iwr6843-net-m`; the array's
+30 mm depth is added, and the capture windows are placed on the tee as the
+kiosk places them.
+
+### Builds Without A Sound Detector
+
+With `--self-trigger` the session triggers the way the kiosk's
+`--iwr6843-self-trigger` does: the IWR6843 firmware's club track freezes its
+ring and the Pi sends `S!` to the OPS over its UART, so no sound detector or
+trigger GPIO is needed. Pass the same tee tape, cfg and self-trigger tuning as
+your kiosk command, and `--ops-baud` if your OPS243 is wired to the Pi's UART:
+
+```bash
+uv run python scripts/iwr6843/calibrate.py \
+  --self-trigger \
+  --shots 20 \
+  --club 7i \
+  --ops-port /dev/ttyAMA0 \
+  --ops-baud 230400 \
+  --iwr6843-port /dev/ttyUSB0 \
+  --cfg config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
+  --tee-m 1.9 \
+  --tilt-deg 10.4
+```
+
+`--self-trigger-offset-m`, `--self-trigger-bin` and `--self-trigger-snr` tune
+it as their `--iwr6843-` counterparts tune the kiosk, and the OPS pre-trigger
+defaults to the kiosk's 16 segments, as with the sound detector. If a sound detector is still fitted,
+disconnect its GATE from OPS HOST_INT, or both will trigger the OPS.
 
 Add `--debug` when you want raw dumps for offline replay. Calibration output is
 written under `~/openflight_sessions/iwr6843_calibration/<timestamp>/` unless

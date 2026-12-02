@@ -60,7 +60,11 @@ from .phone_orientation import (
 )
 from .power import SUPPORTED_BATTERY_PROVIDERS, PowerMonitor, PowerStatus
 from .profiles import ProfileStore
-from .rolling_buffer.monitor import estimate_carry_with_spin, get_optimal_spin_for_ball_speed
+from .rolling_buffer.monitor import (
+    estimate_carry_with_spin,
+    get_optimal_spin_for_ball_speed,
+    ops_pre_trigger_segments,
+)
 from .session_logger import get_session_logger, init_session_logger, log_session_error
 from .shot_stream import SSE_MIMETYPE, ShotStreamBroker, ShotStreamFull
 from .sim import (
@@ -1376,11 +1380,10 @@ def init_camera_capture(
 
 # The self-trigger defaults live with SelfTriggerConfig in iwr6843.monitor so
 # the hardware check suite and the watch script arm the same way.
-# OPS rolling-buffer split (S#n of 32 segments, ~4.27 ms each at 30 ksps).
-# The self-trigger reaches the OPS as S! a few ms to tens of ms after impact,
-# so keep more of the buffer before the request than the sound gate needs.
-_DEFAULT_OPS_PRE_TRIGGER_SEGMENTS = 16
-_SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS = 24
+# The OPS pre-trigger split (16 = 50/50 for both the sound gate and the
+# self-trigger) comes from rolling_buffer.monitor.ops_pre_trigger_segments,
+# shared with the calibration session; the self-trigger's default and its
+# reasoning are SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS in iwr6843.monitor.
 _OPS_BUFFER_SEGMENTS = 32
 _OPS_BUFFER_SAMPLES = 4096
 
@@ -1411,56 +1414,26 @@ def _self_trigger_config(args) -> "SelfTriggerConfig | None":
     Raises ValueError for tuning flags without the switch, so a partial
     command line cannot silently change which trigger drives the shot.
     """
-    from .iwr6843.monitor import (
-        SELF_TRIGGER_DEFAULT_OFFSET_M,
-        SELF_TRIGGER_DEFAULT_SNR,
-        SelfTriggerConfig,
-        check_first_window_bin,
-        self_trigger_bin,
+    from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
+        self_trigger_from_flags,
     )
 
-    tuning = [
-        flag
-        for flag, value in (
-            ("--iwr6843-self-trigger-bin", args.iwr6843_self_trigger_bin),
-            ("--iwr6843-self-trigger-snr", args.iwr6843_self_trigger_snr),
-            ("--iwr6843-self-trigger-offset-m", args.iwr6843_self_trigger_offset_m),
-        )
-        if value is not None
-    ]
-    if not args.iwr6843_self_trigger:
-        if tuning:
-            raise ValueError(f"{', '.join(tuning)} requires --iwr6843-self-trigger")
-        return None
-    offset_m = args.iwr6843_self_trigger_offset_m
-    bin_index = args.iwr6843_self_trigger_bin
-    if bin_index is None:
-        bin_index = self_trigger_bin(
-            args.iwr6843_tee_m,
-            args.iwr6843_config,
-            offset_m=SELF_TRIGGER_DEFAULT_OFFSET_M if offset_m is None else offset_m,
-        )
-    elif offset_m is not None:
-        raise ValueError(
-            "--iwr6843-self-trigger-offset-m moves the default bin; "
-            "it cannot be combined with --iwr6843-self-trigger-bin"
-        )
-    else:
-        check_first_window_bin(bin_index, args.iwr6843_config, f"self-trigger bin {bin_index}")
-    snr = args.iwr6843_self_trigger_snr
-    return SelfTriggerConfig(
-        tee_bin=bin_index,
-        snr=SELF_TRIGGER_DEFAULT_SNR if snr is None else snr,
+    return self_trigger_from_flags(
+        enabled=args.iwr6843_self_trigger,
+        tee_from_front_m=args.iwr6843_tee_m,
+        config_path=args.iwr6843_config,
+        bin_index=args.iwr6843_self_trigger_bin,
+        offset_m=args.iwr6843_self_trigger_offset_m,
+        snr=args.iwr6843_self_trigger_snr,
+        flag="--iwr6843-self-trigger",
     )
 
 
 def _ops_pre_trigger_segments(args) -> int:
     """Explicit --sound-pre-trigger wins; otherwise the trigger source decides."""
-    if args.sound_pre_trigger is not None:
-        return args.sound_pre_trigger
-    if args.iwr6843_self_trigger:
-        return _SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS
-    return _DEFAULT_OPS_PRE_TRIGGER_SEGMENTS
+    return ops_pre_trigger_segments(
+        args.sound_pre_trigger, self_trigger=args.iwr6843_self_trigger
+    )
 
 
 def _ops_trigger_kwargs(args) -> dict:
@@ -3108,10 +3081,19 @@ def _snapshot_inclinometer_for_shot(shot: Shot) -> None:
 
 
 def _check_self_trigger_latency(shot: Shot, capture) -> None:
-    """Warn when the self-trigger S! lands after the OPS pre-trigger window.
+    """Log how long after S! the OPS froze its buffer; warn past the pre-trigger.
 
     In self-trigger mode the capture's trigger time is when the host read
-    the firmware notice and sent S!, so impact -> S! is the OPS budget used.
+    the firmware notice and sent S!. The shot's ``impact_timestamp`` is the
+    OPS capture's trigger time (its clock-synced freeze, or inferred from the
+    first byte), not impact, so their difference is S! -> OPS freeze (positive:
+    the OPS froze after S!), not impact -> S!. A freeze later than the
+    pre-trigger window after S! leaves the impact outside the buffer.
+
+    The number is timestamp noise, not a latency measurement: in the
+    2026-11-01 studio session this line read 0.3 +/- 3.6 ms (n=44) while the
+    OPS J3 pin showed 0.17 +/- 0.01 ms. The pin is the measurement; this line
+    only catches a gross failure (a freeze tens of ms late).
     """
     if (
         iwr6843_runtime is None
@@ -3122,16 +3104,16 @@ def _check_self_trigger_latency(shot: Shot, capture) -> None:
         return
     segments = getattr(getattr(monitor, "trigger", None), "pre_trigger_segments", None)
     sample_rate_ksps = getattr(monitor, "sample_rate_ksps", None)
-    latency_ms = (capture.trigger_timestamp - shot.impact_timestamp) * 1000.0
+    freeze_ms = (shot.impact_timestamp - capture.trigger_timestamp) * 1000.0
     if segments is None or not sample_rate_ksps:
-        logger.info("[SERVER] Self-trigger impact -> S!: %.1f ms", latency_ms)
+        logger.info("[SERVER] S! -> OPS freeze: %.1f ms", freeze_ms)
         return
     buffer_ms = _OPS_BUFFER_SAMPLES / sample_rate_ksps
     budget_ms = segments / _OPS_BUFFER_SEGMENTS * buffer_ms
-    log = logger.warning if latency_ms > budget_ms else logger.info
+    log = logger.warning if freeze_ms > budget_ms else logger.info
     log(
-        "[SERVER] Self-trigger impact -> S!: %.1f ms (OPS pre-trigger %.1f ms)",
-        latency_ms,
+        "[SERVER] S! -> OPS freeze: %.1f ms (OPS pre-trigger %.1f ms)",
+        freeze_ms,
         budget_ms,
     )
 
@@ -5868,7 +5850,7 @@ def main():
         default=None,
         help=(
             "Pre-trigger segments S#n, 0-32 "
-            "(default: 16 = 50/50 split, 24 with --iwr6843-self-trigger; "
+            "(default: 16 = 50/50 split, also with --iwr6843-self-trigger; "
             "each segment ~4.27ms at 30ksps)"
         ),
     )

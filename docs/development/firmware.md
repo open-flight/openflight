@@ -20,21 +20,21 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 
 | Component | Current value |
 |---|---|
-| Flash image | `firmware/releases/l3_dump_configurable_capture_20260818.bin` |
+| Flash image | `firmware/releases/openflight_iwr6843_v1.0.4.bin` |
 | Runtime configs | See [Choose A Profile](../iwr6843/index.md#choose-a-profile) |
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 430,916 bytes |
-| Flash SHA-256 | `664b2360dc7d6f8e7300eb53f980faf5294d25d7c1e8c93692f8756a62ea8dde` |
+| Flash image size | 518,596 bytes |
+| Flash SHA-256 | `e401a9bfe4d3f884ed507e3b19f7831e6650f9693c0bb93973a746a25de2cf61` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
-| Release version | `firmware/VERSION` (semver); the image above predates versioning |
+| Release version | 1.0.4 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
 
 Verify the checked-in image before flashing:
 
 ```bash
-sha256sum firmware/releases/l3_dump_configurable_capture_20260818.bin
+sha256sum firmware/releases/openflight_iwr6843_v1.0.4.bin
 ```
 
 After flashing, run the firmware CLI test suite on the Pi. It covers every
@@ -357,9 +357,18 @@ sets the `impact_uncertain` quality bit.
 
 The host reads that packet on every capture, self-triggered or sound-triggered,
 before any readback (`l3track`/`l3sparse` rearm the ring, which resets the
-result). It rides on the capture as `onboard_result`, on the shot as
-`iwr6843_onboard` (the session JSONL keeps it), and the kiosk shows it under
-the Live tiles with each metric's provenance and confidence. The packet is
+result). The machine reaches RESULT only once the post-impact tail has landed
+and been scored (up to `impactFrames + ballFrames` frames after the fire
+frame: 30 ms on the default 2 ms profile), and `triggerLog result` answers at
+once with `ready=0` until then. After a self-trigger the host therefore reads
+it again every few milliseconds until `ready=1`, for at most twice the cfg's
+tail plus 100 ms from the `Triggered` notice (`onboard_result_wait_s`; 0.5 s
+when the cfg has no phased plan), and logs how long it took. A sound-gate edge
+reads it once: without `triggerCfg` the shot machine never runs, so a
+sound-triggered capture has no result to wait for. The packet rides on the
+capture as `onboard_result`, on the shot as `iwr6843_onboard` (the session
+JSONL keeps it), and the kiosk shows it under the Live tiles with each
+metric's provenance and confidence. The packet is
 the shot's only IWR source:
 
 - **Launch angles.** Its vertical and horizontal launch go on the shot with
@@ -1357,7 +1366,7 @@ Leave the board in flash mode and run:
 
 ```bash
 uv run python firmware/flash_iwr6843.py \
-  firmware/releases/l3_dump_configurable_capture_20260818.bin \
+  firmware/releases/openflight_iwr6843_v1.0.4.bin \
   --port /dev/ttyUSB0
 ```
 
@@ -1535,10 +1544,10 @@ Also check:
 | Probe receives no ROM response | Wrong CP2105 interface or RESET timing | Use Enhanced/UARTA, type `READY`, then RESET only when prompted |
 | Flash fails after erase | Image transfer was interrupted | Leave flash mode enabled and rerun the full flash command; the ROM bootloader remains available |
 | No CLI after flashing | Board remains in flash mode or was not reset | Restore functional switches and press RESET |
-| Server rejects `captureFormat`, `iq8Scale`, or `phaseCaptureCfg` | Older firmware is flashed | Flash `l3_dump_configurable_capture_20260818.bin`, reset in functional mode, and retry |
+| Server rejects `captureFormat`, `iq8Scale`, or `phaseCaptureCfg` | Older firmware is flashed | Flash `openflight_iwr6843_v1.0.4.bin`, reset in functional mode, and retry |
 | Dump length differs from the selected profile | Wrong config, interrupted UART transfer, or stale process | Verify firmware SHA-256, use Enhanced/UARTA, stop serial owners, reset, and retry |
 | Dense profile reports sustained `hwa_missed`, `iq8_overrun`, or `iq8_edma_err` | The requested cadence exceeds processing time or EDMA packing failed | Return to the wide profile and inspect `stats`; do not trust descriptor cadence from a missed-frame run |
-| `openflight-firmware query` reports an unversioned image | The flashed image predates `stats version` | Build and flash a versioned release |
+| `openflight-firmware query` reports an unversioned image | The flashed image predates `stats version` | Flash `firmware/releases/openflight_iwr6843_v1.0.4.bin` (or build a versioned release) |
 | Build stops with `... already exists` | `firmware/VERSION` was not bumped since the last release | `make -C firmware bump-version PART=patch`, then rebuild |
 | First run works but restart hangs | Retired v1 image or incomplete shutdown | Flash the current release image and reset in functional mode |
 

@@ -3477,3 +3477,24 @@ class TestSpinDriverDeadZone:
         assert result.spin_rpm == 0 or result.quality == "low", (
             f"Decay ramp faked spin: {result.spin_rpm} RPM quality={result.quality}"
         )
+
+
+# --- ops_pre_trigger_segments: the kiosk's and the calibration session's split ---
+
+
+@pytest.mark.parametrize(
+    ("explicit", "self_trigger", "expected"),
+    [
+        (None, False, 16),
+        (None, True, 16),
+        (10, True, 10),
+        (20, False, 20),
+        (0, False, 0),  # explicit 0 is a value, not "unset"
+    ],
+)
+def test_ops_pre_trigger_segments_follow_the_trigger_source(explicit, self_trigger, expected):
+    from openflight.rolling_buffer.monitor import (  # pylint: disable=import-outside-toplevel
+        ops_pre_trigger_segments,
+    )
+
+    assert ops_pre_trigger_segments(explicit, self_trigger=self_trigger) == expected
