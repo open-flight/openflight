@@ -134,7 +134,8 @@ You need:
   [openflight-enclosure#12](https://github.com/open-flight/openflight-enclosure/pull/12)
   (still a draft, not on the enclosure repo's `main`). The software's 30 mm
   antenna depth is measured on that front; on another front, tape your own
-  (see [Which radar front the defaults assume](mounting.md#which-radar-front-the-defaults-assume)).
+  and set it as `array_depth_m` (see
+  [Which radar front the defaults assume](mounting.md#which-radar-front-the-defaults-assume)).
 
 Run all commands from the OpenFlight repository root unless a section says
 otherwise.
