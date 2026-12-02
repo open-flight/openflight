@@ -7,6 +7,8 @@
 #   - OPS243-A rolling buffer flash config
 #   - K-LD7 device naming + FTDI low-latency rules
 #   - Optional battery-provider telemetry
+#   - Optional charging for a RECHARGEABLE Pi 5 RTC backup battery
+#   - Optional LIS3DH inclinometer: I2C, and a check that +Y points at the ball
 #   - BlueZ config for the BLE phone app (no pairing prompts)
 #   - Auto-start on boot (systemd service)
 #   - Desktop shortcut
@@ -294,6 +296,41 @@ if [ "$PLATFORM" == "pi" ] && [ "$DEPS_ONLY" == "false" ] && [ "$INTERACTIVE" ==
         fi
     else
         info "Skipped. Run later with: ./scripts/battery/geekworm/setup.sh"
+    fi
+
+    # --- RTC backup battery charging (Pi 5) ---
+    echo ""
+    info "An RTC battery keeps log times correct offline. RECHARGEABLE only — never a CR2032."
+    if confirm "Do you have a RECHARGEABLE RTC battery (e.g. the official one) fitted?" "N"; then
+        "$SCRIPT_DIR/enable_rtc_battery_charging.sh" \
+            || warn "RTC battery charging was not enabled. Run later with: ./scripts/setup/enable_rtc_battery_charging.sh"
+    else
+        info "Skipped. If you fit a rechargeable RTC battery later, run:"
+        info "    ./scripts/setup/enable_rtc_battery_charging.sh"
+    fi
+
+    # --- LIS3DH inclinometer (optional) ---
+    echo ""
+    if confirm "Do you have an LIS3DH inclinometer to set up?" "N"; then
+        info "Mount it flat in the LEFT floor bay (looking downrange) on M2.5 inserts."
+        info "Point the board's Y arrow at the ball: the I2 / A1-A3 / SDO / CS pin row"
+        info "faces downrange. Then positive Y is tilt-back, the sign OpenFlight uses,"
+        info "so nothing needs flipping. Picture: docs/build/inclinometer.md"
+        if command -v raspi-config > /dev/null && [ "$(sudo raspi-config nonint get_i2c)" != "0" ]; then
+            log "Enabling I2C..."
+            sudo raspi-config nonint do_i2c 0
+        fi
+        if [ ! -e /dev/i2c-1 ]; then
+            warn "/dev/i2c-1 is not there yet. Reboot, then check the mounting with:"
+            warn "    uv run python scripts/hardware-test/check_lis3dh_orientation.py"
+        elif python scripts/hardware-test/check_lis3dh_orientation.py; then
+            log "LIS3DH mounted with +Y toward the ball ✓"
+        else
+            warn "The LIS3DH check did not pass. Fix the mounting, then re-run:"
+            warn "    uv run python scripts/hardware-test/check_lis3dh_orientation.py"
+        fi
+    else
+        info "Skipped. See docs/build/inclinometer.md."
     fi
 
     # --- Bluetooth (BLE phone app) ---
