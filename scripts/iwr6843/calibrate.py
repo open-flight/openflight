@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from openflight.iwr6843 import Calibration
-from openflight.iwr6843.calibration import resolve_calibration_path
+from openflight.iwr6843.calibration import antenna_range_m, resolve_calibration_path
 from openflight.iwr6843.calibration_session import (
     CalibrationSummary,
     JsonlWriter,
@@ -60,8 +60,19 @@ def _build_parser() -> argparse.ArgumentParser:
         "~/.config/openflight/iwr6843_calibration.json, when measured; else the reference)",
     )
     parser.add_argument("--outdir", type=Path, default=None, help="Directory for dumps/logs")
-    parser.add_argument("--tee-m", type=float, required=True, help="Radar-to-ball slant range")
-    parser.add_argument("--net-m", type=float, default=None, help="Radar-to-net range")
+    parser.add_argument(
+        "--tee-m",
+        type=float,
+        required=True,
+        help="Distance from the enclosure front to the ball centre, as the kiosk's "
+        "--iwr6843-tee-m (the array's 30 mm depth is added)",
+    )
+    parser.add_argument(
+        "--net-m",
+        type=float,
+        default=None,
+        help="Distance from the enclosure front to the net, as the kiosk's --iwr6843-net-m",
+    )
     parser.add_argument("--tilt-deg", type=float, default=None, help="Measured mount tilt")
     parser.add_argument("--radar-height-m", type=float, default=None, help="Antenna center height")
     parser.add_argument("--ball-height-m", type=float, default=0.040, help="Ball center height")
@@ -110,6 +121,18 @@ def _resolve_tx_order(config_path: str, requested: str) -> str:
     return requested
 
 
+def _ranges_from_tape(args: argparse.Namespace) -> tuple[float, float | None]:
+    """Tee and net range from the array, from tapes read off the enclosure front.
+
+    The kiosk takes --iwr6843-tee-m and --iwr6843-net-m the same way, so the
+    same numbers give the calibration, the capture windows and the ball-track
+    clamp the kiosk's geometry.
+    """
+    tee_range_m = antenna_range_m(args.tee_m)
+    net_range_m = None if args.net_m is None else antenna_range_m(args.net_m)
+    return tee_range_m, net_range_m
+
+
 def _print_record(summary: CalibrationSummary) -> None:
     record = summary.shots[-1]
     if record.accepted:
@@ -149,10 +172,11 @@ def main() -> int:
     writer = JsonlWriter(outdir / "calibration_session.jsonl")
     tx_order = _resolve_tx_order(args.cfg, args.tx_order)
     club = parse_club(args.club)
+    tee_range_m, net_range_m = _ranges_from_tape(args)
 
     calibration = clone_calibration(
         Calibration.load(str(resolve_calibration_path(args.cal))),
-        tee_range_m=args.tee_m,
+        tee_range_m=tee_range_m,
         tilt_deg=args.tilt_deg,
         radar_height_m=args.radar_height_m,
         ball_height_m=args.ball_height_m,
@@ -171,6 +195,8 @@ def main() -> int:
             "cal": str(resolve_calibration_path(args.cal)),
             "tee_m": args.tee_m,
             "net_m": args.net_m,
+            "tee_range_m": tee_range_m,
+            "net_range_m": net_range_m,
             "tilt_deg": center_tilt_deg,
             "radar_height_m": calibration.radar_height_m,
             "ball_height_m": calibration.tee_ball_height_m,
@@ -186,11 +212,13 @@ def main() -> int:
         port=args.iwr6843_port,
         gpio_pin=args.trigger_pin,
         save_dumps=args.debug,
+        # The kiosk's capture windows: placed on the tee, not the cfg's fixed ones.
+        tee_range_m=tee_range_m,
     )
     runtime = IWR6843Runtime(
         capture_monitor=iwr_monitor,
         calibration=calibration,
-        net_range_m=args.net_m,
+        net_range_m=net_range_m,
         tx_order=tx_order,
         capture_timeout_s=args.capture_timeout_s,
     )
@@ -219,7 +247,7 @@ def main() -> int:
                 capture.raw,
                 calibration,
                 club=shot.club.value,
-                net_range_m=args.net_m,
+                net_range_m=net_range_m,
                 tx_order=tx_order,
                 tdm_sign_policy="positive",
             )
@@ -229,7 +257,7 @@ def main() -> int:
                     base_calibration=calibration,
                     ball_speed_mph=shot.ball_speed_mph,
                     club=shot.club.value,
-                    net_range_m=args.net_m,
+                    net_range_m=net_range_m,
                     tx_order=tx_order,
                     center_tilt_deg=center_tilt_deg,
                     half_width_deg=args.tilt_sweep_half_width_deg,

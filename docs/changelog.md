@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **The calibration session uses the kiosk's geometry.** `calibrate.py` took
+  `--tee-m` and `--net-m` as range from the array, while the kiosk takes the
+  same numbers as tapes from the enclosure front and adds the array's 30 mm
+  depth, so a calibration with the kiosk's numbers sat 30 mm short. It now
+  takes them as the kiosk does, and places the capture windows on the tee as
+  the kiosk does instead of using the cfg's fixed ones.
 - **Self-triggered shots get the board's launch angles and club path.** The
   host read `triggerLog result` within milliseconds of the `Triggered`
   notice, while the post-impact tail was still landing, so the board answered

@@ -31,6 +31,11 @@ uv run \
   --ball-height-m 0.040
 ```
 
+`--tee-m` and `--net-m` are the same tape readings from the enclosure front
+that the kiosk takes as `--iwr6843-tee-m` and `--iwr6843-net-m`; the array's
+30 mm depth is added, and the capture windows are placed on the tee as the
+kiosk places them.
+
 Add `--debug` when you want raw dumps for offline replay. Calibration output is
 written under `~/openflight_sessions/iwr6843_calibration/<timestamp>/` unless
 `--outdir` is supplied.
