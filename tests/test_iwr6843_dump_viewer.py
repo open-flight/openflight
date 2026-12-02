@@ -551,8 +551,8 @@ def test_server_serves_the_default_options(client):
     body = client.get("/api/defaults").get_json()
     assert body == dataclasses.asdict(dv.ViewerOptions())
     assert (body["tee_bin"], body["dest_bin"], body["snr"], body["stat"], body["band_bins"]) == (
-        38,
-        38,
+        32,
+        32,
         1.0,
         "peak",
         6.0,
