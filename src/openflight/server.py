@@ -1388,13 +1388,18 @@ _OPS_BUFFER_SEGMENTS = 32
 _OPS_BUFFER_SAMPLES = 4096
 
 
-def _iwr6843_tee_range_m(args) -> float:
+def _iwr6843_tee_range_m(args, array_depth_m: float | None = None) -> float:
     """Antenna-to-tee range: the tape reading from the enclosure face plus the
-    array's depth behind it. The firmware, the capture windows and the shot
-    geometry all work in range from the antenna."""
-    from .iwr6843.calibration import antenna_range_m  # pylint: disable=import-outside-toplevel
+    array's depth behind it (None: ARRAY_DEPTH_M). The firmware, the capture
+    windows and the shot geometry all work in range from the antenna."""
+    from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+        ARRAY_DEPTH_M,
+        antenna_range_m,
+    )
 
-    return antenna_range_m(args.iwr6843_tee_m)
+    return antenna_range_m(
+        args.iwr6843_tee_m, ARRAY_DEPTH_M if array_depth_m is None else array_depth_m
+    )
 
 
 def _iwr6843_calibration_path(args) -> str:
@@ -1408,7 +1413,9 @@ def _iwr6843_calibration_path(args) -> str:
     return str(resolve_calibration_path(args.iwr6843_cal))
 
 
-def _self_trigger_config(args) -> "SelfTriggerConfig | None":
+def _self_trigger_config(
+    args, array_depth_m: float | None = None
+) -> "SelfTriggerConfig | None":
     """--iwr6843-self-trigger turns the firmware trigger on; the rest only tunes it.
 
     Raises ValueError for tuning flags without the switch, so a partial
@@ -1426,6 +1433,7 @@ def _self_trigger_config(args) -> "SelfTriggerConfig | None":
         offset_m=args.iwr6843_self_trigger_offset_m,
         snr=args.iwr6843_self_trigger_snr,
         flag="--iwr6843-self-trigger",
+        array_depth_m=array_depth_m,
     )
 
 
@@ -1491,8 +1499,15 @@ def init_iwr6843(
     tee_band_bins: float | None = None,
     ball_snr: float | None = None,
     veto_no_ball: bool = False,
+    array_depth_m: float | None = None,
+    array_depth_source: str = "default",
 ) -> bool:
     """Initialize GPIO-triggered TI capture and the frozen LCMF-v1 estimator.
+
+    ``array_depth_m`` is the antenna array's depth behind the enclosure front
+    that turns the tee and net tapes into ranges (None: ARRAY_DEPTH_M, the
+    openflight-enclosure#12 radar front's); ``array_depth_source`` says where
+    it came from (flag, calibration or default) for the log.
 
     ``full_capture`` transfers every stored sample instead of selected cells:
     a diagnostic mode, about 7 s per shot on the default profile.
@@ -1527,10 +1542,19 @@ def init_iwr6843(
         antenna_range_m,
     )
 
+    if array_depth_m is None:
+        array_depth_m = ARRAY_DEPTH_M
     tee_from_front_m = tee_range_m
-    tee_range_m = antenna_range_m(tee_from_front_m)
+    tee_range_m = antenna_range_m(tee_from_front_m, array_depth_m)
     net_from_front_m = net_range_m
-    net_range_m = None if net_from_front_m is None else antenna_range_m(net_from_front_m)
+    net_range_m = (
+        None if net_from_front_m is None else antenna_range_m(net_from_front_m, array_depth_m)
+    )
+    logger.info(
+        "[IWR6843] Antenna array %.1f mm behind the enclosure front (%s)",
+        array_depth_m * 1000.0,
+        array_depth_source,
+    )
     try:
         from .iwr6843 import Calibration
         from .iwr6843.board_calibration import BoardCalibration
@@ -1633,7 +1657,8 @@ def init_iwr6843(
             "calibration": str(calibration_path),
             "trigger_pin_bcm": trigger_pin,
             "tee_slant_range_m": tee_from_front_m,
-            "array_depth_m": ARRAY_DEPTH_M,
+            "array_depth_m": array_depth_m,
+            "array_depth_source": array_depth_source,
             "tee_band_bins": tee_band_bins,
             "ball_snr": ball_snr,
             "veto_no_ball": veto_no_ball,
@@ -5982,6 +6007,15 @@ def main():
         "The array's depth behind the front is added internally "
         f"(default: {DEFAULT_TEE_RANGE_M}, minimum: {MIN_TEE_RANGE_M})",
     )
+    parser.add_argument(
+        "--iwr6843-array-depth-m",
+        type=float,
+        default=None,
+        help="Depth in metres of the IWR6843 antenna array behind the enclosure front, "
+        "added to --iwr6843-tee-m and --iwr6843-net-m (default: this board's calibration "
+        "array_depth_m, else 0.030, measured on the openflight-enclosure#12 radar front; "
+        "about 0.016 on the enclosure repo's v1 front)",
+    )
     _add_iwr6843_tee_band_argument(parser)
     _add_iwr6843_ball_snr_argument(parser)
     parser.add_argument(
@@ -6219,8 +6253,24 @@ def main():
                 check_ball_snr(args.iwr6843_ball_snr)
             except ValueError as error:
                 parser.error(f"--iwr6843-ball-snr must be {str(error).split('must be ', 1)[1]}")
+    iwr6843_array_depth_m, iwr6843_array_depth_source = None, "default"
+    if args.iwr6843_array_depth_m is not None and not args.iwr6843:
+        parser.error("--iwr6843-array-depth-m requires --iwr6843")
+    if args.iwr6843:
+        from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+            resolve_array_depth_m,
+        )
+
+        try:
+            iwr6843_array_depth_m, iwr6843_array_depth_source = resolve_array_depth_m(
+                args.iwr6843_array_depth_m, _iwr6843_calibration_path(args)
+            )
+        except ValueError as error:
+            parser.error(f"--iwr6843-array-depth-m or the calibration's array_depth_m: {error}")
     try:
-        self_trigger_config = _self_trigger_config(args) if args.iwr6843 else None
+        self_trigger_config = (
+            _self_trigger_config(args, iwr6843_array_depth_m) if args.iwr6843 else None
+        )
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if args.iwr6843_self_trigger and not args.iwr6843:
@@ -6446,9 +6496,13 @@ def main():
             tee_band_bins=args.iwr6843_tee_band_bins,
             ball_snr=args.iwr6843_ball_snr,
             veto_no_ball=args.iwr6843_veto_no_ball,
+            array_depth_m=iwr6843_array_depth_m,
+            array_depth_source=iwr6843_array_depth_source,
         ):
             calibration = iwr6843_runtime.calibration
-            ball_speed_correction_distance_ft = _iwr6843_tee_range_m(args) * 3.28084
+            ball_speed_correction_distance_ft = (
+                _iwr6843_tee_range_m(args, iwr6843_array_depth_m) * 3.28084
+            )
             ball_speed_correction_ball_above_radar_ft = (
                 calibration.tee_ball_height_m - calibration.radar_height_m
             ) * 3.28084

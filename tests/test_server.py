@@ -608,6 +608,31 @@ class TestIWR6843ShotIntegration:
         assert server_module.iwr6843_runtime_config["net_range_m"] == 4.6
         server_module.iwr6843_runtime = None
 
+    def test_init_iwr6843_takes_another_fronts_array_depth(self, monkeypatch, tmp_path):
+        """The enclosure repo's v1 radar front holds the array about 16 mm behind the
+        face, not 30: the tee and the net move with it, and the log says which."""
+        captured = self._init_capturing_monitor_kwargs(
+            monkeypatch, tmp_path, array_depth_m=0.016, array_depth_source="calibration"
+        )
+
+        assert captured["tee_range_m"] == pytest.approx(1.575 + 0.016)
+        assert server_module.iwr6843_runtime.calibration.tee_range_m == pytest.approx(1.591)
+        assert server_module.iwr6843_runtime.net_range_m == pytest.approx(4.6 + 0.016)
+        config = server_module.iwr6843_runtime_config
+        assert config["tee_slant_range_m"] == 1.575
+        assert (config["array_depth_m"], config["array_depth_source"]) == (0.016, "calibration")
+        server_module.iwr6843_runtime = None
+
+    def test_init_iwr6843_defaults_to_the_30_mm_depth(self, monkeypatch, tmp_path):
+        self._init_capturing_monitor_kwargs(monkeypatch, tmp_path)
+
+        config = server_module.iwr6843_runtime_config
+        assert (config["array_depth_m"], config["array_depth_source"]) == (
+            ARRAY_DEPTH_M,
+            "default",
+        )
+        server_module.iwr6843_runtime = None
+
     def test_a_missing_net_stays_missing(self, monkeypatch, tmp_path):
         """No net (None) is not a net at the array depth."""
         calibration = Calibration.load("config/iwr6843_calibration_reference.json")
@@ -6305,6 +6330,75 @@ class TestSelfTriggerCli:
             server_module.main()
 
         assert captured["self_trigger"].tee_bin == 34
+
+    def test_the_self_trigger_bin_follows_the_array_depth(self):
+        """1.55 m tape: 30 mm deep the ball is bin 34, 16 mm deep (v1 front) bin 33."""
+        args = _self_trigger_args(iwr6843_self_trigger=True, iwr6843_tee_m=1.55)
+        default = server_module._self_trigger_config(args)
+        v1 = server_module._self_trigger_config(args, array_depth_m=0.016)
+
+        assert default.tee_bin - v1.tee_bin == 1
+
+    def _main_init_kwargs(self, monkeypatch, *argv):
+        captured = {}
+
+        def fake_init(**kwargs):
+            captured.update(kwargs)
+            raise SystemExit(99)
+
+        monkeypatch.setattr(server_module, "init_iwr6843", fake_init)
+        monkeypatch.setattr(sys, "argv", ["openflight-server", *argv])
+        with pytest.raises(SystemExit):
+            server_module.main()
+        return captured
+
+    def test_cli_array_depth_flag_reaches_the_monitor_and_the_trigger(self, monkeypatch):
+        captured = self._main_init_kwargs(
+            monkeypatch,
+            "--iwr6843",
+            "--iwr6843-self-trigger",
+            "--iwr6843-tee-m",
+            "1.55",
+            "--iwr6843-array-depth-m",
+            "0.016",
+        )
+        default = self._main_init_kwargs(
+            monkeypatch, "--iwr6843", "--iwr6843-self-trigger", "--iwr6843-tee-m", "1.55"
+        )
+
+        assert (captured["array_depth_m"], captured["array_depth_source"]) == (0.016, "flag")
+        assert default["self_trigger"].tee_bin - captured["self_trigger"].tee_bin == 1
+
+    def test_cli_takes_the_depth_from_this_boards_calibration(self, monkeypatch, tmp_path):
+        reference = json.loads(
+            Path("config/iwr6843_calibration_reference.json").read_text(encoding="utf-8")
+        )
+        cal = tmp_path / "iwr6843_calibration.json"
+        cal.write_text(json.dumps({**reference, "array_depth_m": 0.016}), encoding="utf-8")
+
+        captured = self._main_init_kwargs(monkeypatch, "--iwr6843", "--iwr6843-cal", str(cal))
+
+        assert (captured["array_depth_m"], captured["array_depth_source"]) == (
+            0.016,
+            "calibration",
+        )
+
+    @pytest.mark.parametrize(
+        ("argv", "message"),
+        [
+            (["--iwr6843", "--iwr6843-array-depth-m", "16"], "array depth"),
+            (["--iwr6843", "--iwr6843-array-depth-m", "-0.01"], "array depth"),
+            (["--iwr6843-array-depth-m", "0.016"], "--iwr6843-array-depth-m requires --iwr6843"),
+        ],
+    )
+    def test_cli_refuses_a_bad_array_depth(self, monkeypatch, capsys, argv, message):
+        monkeypatch.setattr(sys, "argv", ["openflight-server", *argv])
+
+        with pytest.raises(SystemExit) as exc_info:
+            server_module.main()
+
+        assert exc_info.value.code == 2
+        assert message in capsys.readouterr().err
 
     def test_the_tee_is_measured_from_the_face_and_the_array_sits_behind_it(self):
         args = _self_trigger_args(iwr6843_tee_m=1.575)

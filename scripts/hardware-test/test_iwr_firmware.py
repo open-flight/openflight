@@ -26,7 +26,11 @@ import serial
 sys.path.insert(0, "src")
 
 from openflight.iwr6843 import firmware_checks as fc  # noqa: E402
-from openflight.iwr6843.calibration import DEFAULT_TEE_RANGE_M  # noqa: E402
+from openflight.iwr6843.calibration import (  # noqa: E402
+    DEFAULT_TEE_RANGE_M,
+    resolve_array_depth_m,
+    resolve_calibration_path,
+)
 from openflight.iwr6843.driver import IWR6843Radar  # noqa: E402
 from openflight.iwr6843.monitor import DEFAULT_IWR6843_CONFIG, SELF_TRIGGER_DEFAULT_SNR  # noqa: E402
 
@@ -63,6 +67,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--shots", type=int, default=2, help="swings to validate with --swing")
     parser.add_argument("--tee-m", type=float, default=DEFAULT_TEE_RANGE_M)
+    parser.add_argument(
+        "--array-depth-m",
+        type=float,
+        default=None,
+        help="antenna array depth behind the enclosure front, as the kiosk's "
+        "--iwr6843-array-depth-m (default: this board's calibration, else 0.030)",
+    )
     parser.add_argument(
         "--snr",
         type=float,
@@ -123,6 +134,14 @@ def main(argv: list[str] | None = None) -> int:
     if problem:
         print(f"error: {problem}", file=sys.stderr)
         return 2
+    try:
+        # The kiosk's order: the flag, this board's calibration, then 30 mm.
+        array_depth_m, _source = resolve_array_depth_m(
+            args.array_depth_m, resolve_calibration_path(None)
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
     try:
         radar = IWR6843Radar(args.port)
@@ -133,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
         radar=radar,
         config=args.config,
         tee_m=args.tee_m,
+        array_depth_m=array_depth_m,
         snr=args.snr,
         wait_s=args.wait_s,
         swing_wait_s=args.swing_wait_s,

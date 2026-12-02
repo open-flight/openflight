@@ -133,6 +133,16 @@ def test_tee_bin_is_explicit_or_the_rounded_slant_range_when_cleared():
     # the array sits ARRAY_DEPTH_M behind it, and the bin is range from the array.
     assert dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.845)) == 40
     assert dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.524)) == 33
+
+
+def test_the_tee_bin_takes_the_array_depth():
+    """1.55 m tape: 30 mm deep is bin 34, the enclosure repo's v1 front (16 mm) bin 33."""
+    assert dv.ViewerOptions().array_depth_m == pytest.approx(0.030)
+    assert dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.55)) == 34
+    assert (
+        dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.55, array_depth_m=0.016))
+        == 33
+    )
     assert dv.bin_width_m() == pytest.approx(6.0 / 128)
 
 
@@ -458,7 +468,9 @@ def test_impact_fit_json_stays_json_safe_when_a_track_speed_is_non_finite():
 # --- session context ---------------------------------------------------------
 
 
-def _write_session(path: Path, capture_name: str, *, torn: bool = False) -> None:
+def _write_session(
+    path: Path, capture_name: str, *, torn: bool = False, **iwr_extra
+) -> None:
     rows = [
         {
             "type": "session_start",
@@ -469,6 +481,7 @@ def _write_session(path: Path, capture_name: str, *, torn: bool = False) -> None
                     "self_trigger": "triggerCfg 41 6.0 2",
                     "tee_slant_range_m": 1.845,
                     "tilt_deg": 10.4,
+                    **iwr_extra,
                 }
             },
         },
@@ -510,6 +523,20 @@ def test_session_context_finds_the_log_in_the_parent_folder(tmp_path):
         "pitch_deg": 10.4,
     }
     dv.ViewerOptions.from_mapping(context["defaults"])  # the page can post them back
+
+
+def test_session_context_offers_the_array_depth_the_kiosk_logged(tmp_path):
+    """A session on another radar front logged its depth: the tee bin uses it."""
+    dumps = tmp_path / "iwr6843"
+    dumps.mkdir()
+    dump = dumps / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    _write_session(tmp_path / "session_a.jsonl", dump.name, array_depth_m=0.016)
+
+    defaults = dv.session_context(dump)["defaults"]
+
+    assert defaults["array_depth_m"] == 0.016
+    assert dv.ViewerOptions.from_mapping(defaults).array_depth_m == 0.016
 
 
 def test_session_context_is_none_without_a_matching_capture(tmp_path):

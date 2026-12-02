@@ -120,3 +120,35 @@ def test_interrupt_writes_the_results_so_far_and_exits_130(tmp_path, monkeypatch
     assert [entry["name"] for entry in json.loads(path.read_text())] == [
         "lifecycle/config accepted"
     ]
+
+
+def test_a_bad_array_depth_is_refused_before_opening_a_port(capsys, monkeypatch):
+    script = _load()
+    monkeypatch.setattr(script, "IWR6843Radar", None)
+
+    code = script.main(["--array-depth-m", "16"])
+
+    assert code == 2
+    assert "array depth" in capsys.readouterr().err
+
+
+def test_the_array_depth_reaches_the_checks(monkeypatch):
+    """The enclosure repo's v1 radar front: the expected tee bin is taped from it."""
+    script = _load()
+    monkeypatch.setattr(script, "IWR6843Radar", _StubRadar)
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def context(**kwargs):
+        seen.update(kwargs)
+        raise Stop
+
+    monkeypatch.setattr(script.fc, "Context", context)
+    try:
+        script.main(["--array-depth-m", "0.016"])
+    except Stop:
+        pass
+
+    assert seen["array_depth_m"] == 0.016

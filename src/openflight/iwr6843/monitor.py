@@ -325,21 +325,23 @@ def self_trigger_bin(
     config_path: str | Path,
     fft_size: int = 128,
     offset_m: float = 0.0,
+    array_depth_m: float | None = None,
 ) -> int:
     """``triggerCfg`` bin for a tee tape from the enclosure front.
 
-    Adds the array depth, aims ``SELF_TRIGGER_TEE_LEAD_BINS`` short of the
+    Adds the array depth (``array_depth_m``; None: ARRAY_DEPTH_M), aims ``SELF_TRIGGER_TEE_LEAD_BINS`` short of the
     ball, then moves ``offset_m`` downrange in whole bins (negative: toward
     the radar). The board's every use of the bin moves with it: the impact,
     the tee band, the ball search and the retained cells.
     """
-    from openflight.iwr6843.calibration import antenna_range_m
+    from openflight.iwr6843.calibration import ARRAY_DEPTH_M, antenna_range_m
 
     if not math.isfinite(offset_m) or abs(offset_m) > SELF_TRIGGER_MAX_OFFSET_M:
         raise ValueError(
             f"self-trigger offset must be within +/-{SELF_TRIGGER_MAX_OFFSET_M:g} m, got {offset_m}"
         )
-    ball = tee_global_bin(antenna_range_m(tee_from_front_m), config_path, fft_size)
+    depth_m = ARRAY_DEPTH_M if array_depth_m is None else array_depth_m
+    ball = tee_global_bin(antenna_range_m(tee_from_front_m, depth_m), config_path, fft_size)
     shift = int(round(offset_m / (RANGE_SPAN_M / fft_size)))
     watched = ball - SELF_TRIGGER_TEE_LEAD_BINS + shift
     return check_first_window_bin(
@@ -385,6 +387,7 @@ def self_trigger_from_flags(
     offset_m: float | None = None,
     snr: float | None = None,
     flag: str = "--self-trigger",
+    array_depth_m: float | None = None,
 ) -> SelfTriggerConfig | None:
     """The firmware trigger a command line asks for, or None when it is off.
 
@@ -392,6 +395,8 @@ def self_trigger_from_flags(
     it, and are named in errors as ``<flag>-bin``, ``<flag>-offset-m`` and
     ``<flag>-snr``. The kiosk and the calibration session both build their
     trigger here, so the same flags arm the same ``triggerCfg``.
+    ``array_depth_m`` is the array's depth behind the enclosure front (None:
+    ARRAY_DEPTH_M), which turns the tee tape into the range the bin is from.
 
     Raises ValueError for tuning without the switch (a partial command line
     must not silently change which trigger drives the shot), for an offset
@@ -411,6 +416,7 @@ def self_trigger_from_flags(
             tee_from_front_m,
             config_path,
             offset_m=SELF_TRIGGER_DEFAULT_OFFSET_M if offset_m is None else offset_m,
+            array_depth_m=array_depth_m,
         )
     elif offset_m is not None:
         raise ValueError(
