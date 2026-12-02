@@ -291,20 +291,26 @@ SELF_TRIGGER_TEE_LEAD_BINS = 2
 # and waggles stopped firing. The ball search moves with it (above): on trial.
 SELF_TRIGGER_DEFAULT_OFFSET_M = 0.2
 SELF_TRIGGER_MAX_OFFSET_M = 1.0
-# OPS rolling-buffer pre-trigger split (S#n of 32 segments, ~4.27 ms each at
-# 30 ksps) when the self-trigger's S! dumps the OPS: 16 keeps 68 ms before S!
-# and 68 ms after. S#24 (102/34 ms) dates from 2026-09-25, when the old range
-# gate (removed 2026-09-30) and a 50 ms notice poll could put S! tens of ms
-# after impact. The club-track rule now fires around impact (a range log:
-# impact -> S! -2.2 ms), the "end"/ball-leave fallbacks about 2 frames after
-# launch, and the notice takes ~1 ms. The OPS processor reads only ~34 ms
-# before the first ball reading (CLUB_BRANCH_HISTORY_MS = 30 plus one 4.27 ms
-# FFT window), and ball speed and spin read after impact, so S#16 keeps ~27 ms
-# of headroom over the worst late fire and doubles the post-impact data.
-# Lower (S#12, maybe S#10 or S#8) gives more ball and spin data but needs
-# session data first: S#8 leaves no margin when a fallback fires late. Decide
-# it with the trigger-algorithm tuning, from the `Club speed: ... at X ms
-# before ball` and `Self-trigger impact -> S!` log lines.
+# OPS rolling-buffer pre-trigger split when the self-trigger's S! dumps the
+# OPS. The buffer is 4096 samples at 30 ksps (~137 ms) in 32 segments of
+# ~4.27 ms: S#16 keeps 68 ms before S! and 68 ms after (S#24: 102/34 ms).
+# The OPS needs ~34 ms before the first ball reading (rolling_buffer
+# processor CLUB_BRANCH_HISTORY_MS = 30 plus one 128-sample FFT window);
+# ball speed and spin only read after impact.
+# Late chain: replaying the committed firmware at kiosk settings over the 71
+# labelled swings fires -12..+15 ms from the labelled launch (median ~+4 ms;
+# 14 never fired). The late tail (+6..+15 ms) is the ball-leave fallback, 2-5
+# frames after launch. The Pi's notice takes ~1 ms, S! 0.13 ms at 230400
+# baud, and S! -> OPS freeze was 2.2 ms on one range shot (2026-12-01). The
+# worst chain is ~15 + 1 + 2.2 = ~18 ms, so the pre-trigger must hold
+# ~34 + 18 = ~52 ms: S#16 leaves ~16 ms of margin, S#12 (51 ms) none, and S#8
+# (34 ms) cuts the club history on ball-leave fires. S#24 dates from
+# bf875361 (2026-09-25), with the old range gate (removed 2026-09-30) and a
+# 50 ms notice poll.
+# A lower split (S#12 or less) gives more ball and spin data, but only once
+# the trigger is tuned (ball-leave firing earlier, or the club-track rule
+# catching those swings) and range sessions confirm club speed survives it.
+# Decide it then, from data.
 SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS = 16
 
 

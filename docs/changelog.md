@@ -87,10 +87,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Self-trigger OPS pre-trigger default is S#16 (was 24).** S#24 (102 ms
   before `S!`, 34 ms after) dates from the old range gate and a 50 ms notice
-  poll; the club-track trigger now fires around impact and the OPS reads only
-  ~34 ms before the ball, so S#16 (68/68 ms) keeps ~27 ms of headroom over the
-  latest fallback fire and doubles the post-impact data for ball speed and
-  spin. A lower split is a later tuning step, once more test sessions are in.
+  poll. The OPS needs ~34 ms before the ball, and the latest fire chain (the
+  ball-leave fallback up to ~15 ms after launch, plus the notice and the OPS
+  freeze) is ~18 ms, so S#16 (68/68 ms) keeps ~16 ms of margin and doubles the
+  post-impact data for ball speed and spin; S#12 would leave none. A lower
+  split is a later tuning step, once more test sessions are in.
   The kiosk and the calibration session take it from one constant.
 - **The kiosk's IWR6843 launch angles come from the firmware.** Vertical and
   horizontal launch, club path and attack angle are the board's result packet,
