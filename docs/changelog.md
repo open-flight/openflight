@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `triggerLog fire` prints it. The replay starts its trigger floor from it
   instead of cold, so false triggers can be replayed. The host reads versions
   up to 11; older dumps are unchanged.
+- **A setup manifest next to the IWR6843 dumps (#383).** Each session that
+  saves dumps writes `manifest_<session id>.json` into the dump folder: the
+  tee and net ranges, the array depth, the radar and ball heights, the tilt
+  and its source, the IWR6843 and OPS243 firmware, the trigger settings, the
+  command line and the OpenFlight commit, plus copies of the calibration JSON
+  and the cfg. `not_measured` lists the values that were defaults, and the
+  kiosk warns about them at startup. The IWR6843 firmware version is now in
+  `session_start` too.
 - **IWR6843 firmware 1.0.5: the ball fit uses the measured mount heights.**
   The board's ball-direction fit anchored the tee and mirrored the floor
   reflection at a fixed 0.152 m antenna and 0.04 m ball, whatever the mount.
@@ -75,6 +83,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **The IWR6843 mount tilt from the phone or the calibration file is used
+  again (#397).** `--iwr6843-tilt-deg` defaulted to 10°, and a value on the
+  flag always wins, so the saved phone tilt and the calibration JSON's
+  `tilt_deg` were never applied. Tilt moves the launch angle 1:1: a unit
+  mounted at 12° read 2° off. The flag now has no default; unset, the kiosk
+  uses the phone's saved tilt, else the calibration file's.
 - **The self-trigger latency line measures what it says.** It logged
   `Self-trigger impact -> S!` as the S! time minus the shot's
   `impact_timestamp`, but that timestamp is the OPS capture's freeze, not
