@@ -83,7 +83,7 @@ The supported angle radar.
 | `--iwr6843-self-trigger-snr` | float | Club target threshold as a multiple of the firmware's running noise floor, at least 1 (default: 1). Requires --iwr6843-self-trigger |
 | `--iwr6843-veto-no-ball` | flag | Skip the IWR readback when the firmware's shot result shows no ball flight (raking a ball over, a waggle), and rearm at once. Off by default: the firmware's ball tracker still misses real balls. Requires --iwr6843-self-trigger |
 | `--iwr6843-ball-snr` | float | The firmware ball tracker's target threshold as a multiple of its noise floor, 1..1e6, set apart from the trigger's (`trackCfg ballSnr`; default: the firmware's, 1). The Pi sends it at every start (0 on the wire restores the firmware default) |
-| `--iwr6843-tilt-deg` | float; default `10` | Mount tilt in degrees; overrides the TI calibration JSON. Because it has a default, the kiosk always uses this value, so measure your tilt and pass it |
+| `--iwr6843-tilt-deg` | float | Mount tilt in degrees. Overrides the saved phone calibration, which overrides the calibration JSON's `tilt_deg` |
 | `--iwr6843-radar-height-m` | float | Override antenna-center height from the TI calibration JSON |
 | `--iwr6843-ball-height-m` | float; default `0.04` | Ball-center height above the floor/mat (default: 0.040) |
 | `--iwr6843-tx-order` | choices: `auto`, `normal`, `reversed`; default `auto` | TI TDM chirp order; auto reads the chirp masks from the cfg |
