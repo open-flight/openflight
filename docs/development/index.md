@@ -40,9 +40,12 @@ is not part of the production path.
 See [`CONTRIBUTING.md`](https://github.com/open-flight/openflight/blob/main/CONTRIBUTING.md)
 in the repository for development setup, code quality standards, and the pull
 request process. Open work is tracked on the
-[OpenFlight Kanban board](https://github.com/orgs/open-flight/projects/1): pick a card
-from Ready (Backlog is not ready yet), say you are on it in the issue, and
-move it to In progress.
+[OpenFlight Kanban board](https://github.com/orgs/open-flight/projects/1). Every
+card is open, Ready or Backlog: say you are on it in the issue and move it to
+In progress. Unsure where to start, or how? Ask on
+[Discord](https://discord.gg/w8hhG4WVMN) or in
+[Discussions](https://github.com/open-flight/openflight/discussions). All help
+is good help.
 
 !!! info "Help needed"
 
