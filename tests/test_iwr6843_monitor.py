@@ -2037,3 +2037,99 @@ def test_the_veto_needs_the_self_trigger(tmp_path):
             button_factory=FakeButton,
             veto_no_ball=True,
         )
+
+
+
+# --- the fire log (#399) ---------------------------------------------------------------
+
+
+class FireLogMonitorRadar(SelfTriggerRadar):
+    """Answers the four triggerLog reads and notes when they ran."""
+
+    def __init__(self, raw: bytes):
+        super().__init__(raw)
+        self.fire_log_reads: list[tuple[str, float]] = []
+
+    def _log(self, name, text):
+        self.fire_log_reads.append((name, time.monotonic()))
+        return text
+
+    def trigger_log(self):
+        return self._log("trigger_log", "trig frames=9 floor=40.00 thr=240.00 traced=1\nDone\n")
+
+    def club_track(self):
+        return self._log(
+            "club_track",
+            "clubtrack count=6 dest=36\nrange impact fired=1 cause=end offsetms=0.50 t=99\nDone\n",
+        )
+
+    def shot_status(self):
+        return self._log("shot_status", "shot state=result\nDone\n")
+
+    def trigger_trace(self):
+        return self._log("trigger_trace", "trigtrace floor=40\nDone\n")
+
+    def read_dump(self):
+        self.read_started_mono = time.monotonic()
+        return super().read_dump()
+
+
+def test_a_debug_self_trigger_capture_carries_the_board_fire_log(tmp_path):
+    """#399: why the board fired is read before the readback rearms it."""
+    radar = FireLogMonitorRadar(_raw_dump())
+    monitor = _started(tmp_path, radar, save_dumps=True)
+
+    capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture is not None and capture.valid
+    assert capture.fire_log is not None
+    assert capture.fire_log.summary["cause"] == "end"
+    assert capture.fire_log.summary["destination_bin"] == 36
+    # (shot_status is also read once earlier, when no result is ready, for a log line.)
+    names = [name for name, _ in radar.fire_log_reads]
+    assert names[-4:] == ["trigger_log", "club_track", "shot_status", "trigger_trace"]
+    assert radar.fire_log_reads[-1][1] <= radar.read_started_mono, "before the readback"
+
+
+def test_no_fire_log_without_saved_dumps(tmp_path):
+    """Off without --debug: the reads cost serial time between shots."""
+    radar = FireLogMonitorRadar(_raw_dump())
+    monitor = _started(tmp_path, radar, save_dumps=False)
+
+    capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture is not None and capture.fire_log is None
+    assert "trigger_log" not in [name for name, _ in radar.fire_log_reads]
+
+
+def test_no_fire_log_for_a_gpio_edge(tmp_path):
+    """Without the self-trigger the board did not fire: nothing to explain."""
+    radar = FireLogMonitorRadar(_raw_dump())
+    monitor = _started(tmp_path, radar, self_trigger=False, save_dumps=True)
+    edge = time.time()
+    assert monitor.notify_trigger(edge)
+
+    capture = monitor.capture_for_shot(edge, timeout_s=1.0)
+    monitor.stop()
+
+    assert capture is not None and capture.fire_log is None
+    assert "trigger_log" not in [name for name, _ in radar.fire_log_reads]
+
+
+def test_a_failing_fire_log_never_costs_the_capture(tmp_path):
+    radar = FireLogMonitorRadar(_raw_dump())
+
+    def broken():
+        raise RuntimeError("serial hiccup")
+
+    radar.club_track = broken
+    monitor = _started(tmp_path, radar, save_dumps=True)
+
+    capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture is not None and capture.valid
+    assert capture.fire_log.errors == {"club_track": "serial hiccup"}
+    assert capture.fire_log.summary["floor"] == 40.0

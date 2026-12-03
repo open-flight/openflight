@@ -497,6 +497,34 @@ class TestLogIWR6843Capture:
 
         entry = json.loads(logger.session_path.read_text().strip().split("\n")[-1])
         assert entry["club_path"] is None
+        assert entry["fire_log"] is None
+
+    def test_iwr6843_capture_logs_the_fire_log_with_the_shot(self, tmp_path):
+        """#399: why the board fired sits next to the capture it explains."""
+        logger = SessionLogger(log_dir=tmp_path, enabled=True)
+        logger.start_session(mode="rolling-buffer", trigger_type="sound")
+        fire_log = {
+            "summary": {"cause": "crossing", "offset_ms": 1.75, "destination_bin": 36},
+            "texts": {"trigger_log": "trig frames=9 floor=40.00 thr=240.00"},
+            "errors": {},
+            "read_s": 0.21,
+        }
+
+        logger.log_iwr6843_capture(
+            shot_number=4,
+            shot_timestamp=100.0,
+            trigger_timestamp=100.002,
+            capture_path="/tmp/x.l3dump",
+            capture_bytes=549566,
+            dump_duration_s=5.33,
+            capture_error=None,
+            ball_speed_mph=94.5,
+            fire_log=fire_log,
+        )
+
+        entry = json.loads(logger.session_path.read_text().strip().split("\n")[-1])
+        assert entry["shot_number"] == 4
+        assert entry["fire_log"] == fire_log
 
 
 class TestLogClockSync:
