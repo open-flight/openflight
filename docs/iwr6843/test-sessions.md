@@ -38,6 +38,10 @@ capture, and LCMF estimator as the server. It triggers on the sound detector
 unless you pass `--self-trigger` (see
 [Builds Without A Sound Detector](#builds-without-a-sound-detector)).
 
+Test sessions need IWR6843 firmware 1.0.5 or later. Older firmware still
+runs, but its dumps carry no fire record and its ball fit keeps the default
+mount heights; the kiosk warns at startup with the file to flash.
+
 A test session is the first step of the loop every change goes through:
 record with `--debug`, label the swings in the dump viewer, replay them
 through the firmware, change one thing, then soak and test in the field.
@@ -248,4 +252,15 @@ dump folder, so the setup travels with the captures. It holds:
 
 Share the manifest with the dumps: two sessions are only comparable when their
 manifests match.
+
+### Why Did It Fire?
+
+On firmware 1.0.5 every dump carries the board's fire record: what the
+self-trigger fired from. The rule (`source` range or leave, `cause` crossing
+or end), the frame, the destination and tee bins, the noise floor and
+threshold at the fire, the band, and the club points. The session log's
+`iwr6843_capture` entry repeats it as `fire_record` (null when the board did
+not fire since its rearm, or on older firmware), and `triggerLog fire` prints
+it on the board. The replay starts its trigger noise floor from it, so a false
+trigger replays as it fired.
 

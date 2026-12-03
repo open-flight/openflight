@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   points. Dumps become version 11 and carry it after the clutter map;
   `triggerLog fire` prints it. The replay starts its trigger floor from it
   instead of cold, so false triggers can be replayed. The host reads versions
-  up to 11; older dumps are unchanged.
+  up to 11; older dumps are unchanged. The session log's `iwr6843_capture`
+  entry keeps the record as `fire_record`, and the kiosk warns at startup when
+  the board runs firmware older than 1.0.5.
 - **A setup manifest next to the IWR6843 dumps (#383).** Each session that
   saves dumps writes `manifest_<session id>.json` into the dump folder: the
   tee and net ranges, the array depth, the radar and ball heights, the tilt
