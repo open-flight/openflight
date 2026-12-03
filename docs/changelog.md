@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Why the IWR6843 self-trigger fired, saved with each shot (#399).** With
+  `--iwr6843-self-trigger` and `--debug`, the kiosk reads the board's
+  `triggerLog`, `track`, `shot` and `trace` after each fire, before the
+  readback rearms it. It stores them in the shot's `iwr6843_capture` entry as
+  `fire_log`: the cause (`crossing` or `end`), the offset, the floor and
+  threshold, the tee and destination bins, the club points and the shot state,
+  plus the raw replies. A reply the board refuses is noted and never costs the
+  capture. Firmware 1.0.5's fire record (#387) puts the same state in the dump.
 - **The IWR6843 antenna depth for another radar front.** The tee and net tapes
   were turned into range with a fixed 30 mm array depth, measured on the
   openflight-enclosure#12 radar front. On the enclosure repo's v1 front the

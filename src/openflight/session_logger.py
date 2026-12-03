@@ -380,8 +380,13 @@ class SessionLogger:
         measurement: Optional[Dict] = None,
         club_path: Optional[Dict] = None,
         temperature_report: Optional[Dict[str, Any]] = None,
+        fire_log: Optional[Dict[str, Any]] = None,
     ):
-        """Log the TI raw-dump reference and complete LCMF evidence."""
+        """Log the TI raw-dump reference and complete LCMF evidence.
+
+        ``fire_log`` is why the board's self-trigger fired (fire_log.FireLog.to_dict),
+        read only with dumps saved.
+        """
         if not self.enabled:
             return
         self._write_entry(
@@ -404,6 +409,7 @@ class SessionLogger:
                 "measurement": measurement,
                 "club_path": club_path,
                 "temperature_report": temperature_report,
+                "fire_log": fire_log,
             },
         )
 

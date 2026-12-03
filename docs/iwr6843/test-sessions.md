@@ -148,6 +148,28 @@ checked so far, is what it returns.
 Use `--no-tilt-sweep` when you only need capture diagnostics and faster shot
 turnaround.
 
+## Why Did It Fire?
+
+With `--iwr6843-self-trigger` and `--debug`, the kiosk reads the board's
+`triggerLog` after every fire, before the readback rearms it, and stores it in
+the shot's `iwr6843_capture` entry as `fire_log`. Reading it adds a fraction of
+a second to the 7-9 s offload. `fire_log.summary` has the values that explain
+a fire:
+
+| Field | Meaning |
+| --- | --- |
+| `cause` | The rule that fired: `crossing` (the club's incoming line crossed the ball's range) or `end` (the approach ended near the ball) |
+| `offset_ms` | The predicted crossing time relative to the frame that fired (+ ahead) |
+| `floor`, `threshold`, `snr` | The detector's running noise floor, the bar a target had to clear, and the multiple used |
+| `tee_bin`, `destination_bin` | Where the board thought the tee and the club's destination were |
+| `club_points` | How many club points the track held when it fired |
+| `leave_fired`, `shot_state` | Whether the ball was seen leaving, and where the shot machine stood |
+
+`fire_log.texts` keeps the four replies word for word (`triggerLog`, `track`,
+`shot` and `trace`), and `fire_log.errors` names any the board did not answer.
+A false trigger with `club_points` near zero and a low `floor` points at noise.
+A `destination_bin` away from `tee_bin` points at the tee setting.
+
 ## Launch-Angle Estimator Limitations
 
 The vertical launch angle comes from two channel models, `two8` and

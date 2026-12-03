@@ -18,6 +18,7 @@ from openflight.gpio_factory import ensure_lgpio_pin_factory
 from openflight.iwr6843.board_calibration import BoardCalibration
 from openflight.iwr6843.driver import IWR6843Radar, UnsupportedCommand
 from openflight.iwr6843.dump import HEADER, parse_header, payload_nbytes
+from openflight.iwr6843.fire_log import FireLog, read_fire_log
 from openflight.iwr6843.firmware_version import FirmwareVersion
 from openflight.iwr6843.self_trigger import (
     FIRMWARE_TRIGGER_DEFAULT_BIN,
@@ -511,6 +512,9 @@ class IWR6843Capture:
     # The monitor runs without readback (IWR6843CaptureMonitor.readback):
     # onboard_result is all this capture has, by design rather than failure.
     onboard_only: bool = False
+    # Why the board fired (triggerLog, read before the readback rearms it);
+    # only for a self-trigger fire with dumps saved (--debug), else None.
+    fire_log: FireLog | None = None
 
     @property
     def valid(self) -> bool:
@@ -1095,6 +1099,33 @@ class IWR6843CaptureMonitor:
         )
         return result
 
+    @property
+    def records_fire_log(self) -> bool:
+        """Read the board's fire log after each fire: self-trigger with dumps
+        saved (--debug), which already waits 7-9 s per shot for the offload."""
+        return self.watch_self_trigger and self.save_dumps
+
+    def _read_fire_log(self, sequence: int) -> FireLog | None:
+        """Why the board fired (#399), read before the readback rearms it."""
+        if not self.records_fire_log:
+            return None
+        fire_log = read_fire_log(self.radar)
+        summary = fire_log.summary
+        logger.info(
+            "[IWR6843] Fire log #%d: cause=%s offset=%s ms floor=%s thr=%s dest=%s "
+            "club points=%s (%.0f ms%s)",
+            sequence,
+            summary["cause"],
+            summary["offset_ms"],
+            summary["floor"],
+            summary["threshold"],
+            summary["destination_bin"],
+            summary["club_points"],
+            fire_log.read_s * 1000.0,
+            f"; unread: {', '.join(fire_log.errors)}" if fire_log.errors else "",
+        )
+        return fire_log
+
     def _shot_machine_line(self) -> str:
         """The first line of ``triggerLog shot`` (the machine's state), for a log."""
         shot_status = getattr(self.radar, "shot_status", None)
@@ -1190,6 +1221,7 @@ class IWR6843CaptureMonitor:
         onboard_track = None
         # Every edge, self-trigger or sound: the result carries the shot's angles.
         onboard_result = self._read_onboard_result(edge_timestamp)
+        fire_log = self._read_fire_log(sequence)
         # No result (not ready, unreadable) never vetoes: the capture is kept.
         vetoed = self.veto_no_ball and onboard_result is not None and not onboard_result.ball_flight
         if vetoed:
@@ -1226,6 +1258,7 @@ class IWR6843CaptureMonitor:
             onboard_result=onboard_result,
             vetoed=vetoed,
             onboard_only=not self.readback,
+            fire_log=fire_log,
         )
         with self._condition:
             self._capture_active = False
