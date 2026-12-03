@@ -49,25 +49,30 @@ Flash one configurable firmware image, then select a runtime profile:
 
 ### Choose A Profile
 
-| Profile | Wide 2 ms Hann (default) | Wide 3 ms (fallback) | Adaptive IQ16 (needs the compact-format firmware) | Dense/advanced | Dense/wide-late experimental | Dense/51-frame experimental | Dense/54-frame narrowed-pre experimental |
+| Profile | Wide 2 ms Hann (default) | Wide 3 ms (fallback) | Adaptive 2 ms Hann (experimental, needs the compact-format firmware) | Dense/advanced | Dense/wide-late experimental | Dense/51-frame experimental | Dense/54-frame narrowed-pre experimental |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Frames and spacing | 24 at 2 ms | 24 at 3 ms | 47 at 3 ms | 45 at 2 ms | 36 at 2 ms | 51 at 2 ms | 54 at 2 ms |
+| Frames and spacing | 24 at 2 ms | 24 at 3 ms | 64 at 2 ms: 24 pre, 7 impact, 33 ball | 45 at 2 ms | 36 at 2 ms | 51 at 2 ms | 54 at 2 ms |
 | Saved window | 53 bins, Hann range window | 53 bins | 53 bins processed; 16 (pre) / 24 (impact) / 16 (ball) bins stored where the trackers say | 53 bins | 53 bins | 53 bins | 32 bins (pre) / 53 bins (impact, ball) |
 | Storage | IQ16 | IQ16 | Retained IQ16 | Fixed-scale IQ8 | Fixed-scale IQ8 | Fixed-scale IQ8 | Fixed-scale IQ8 |
-| Complete dump | about 733,000 bytes | about 733,000 bytes | about 476,000 bytes | 687,194 bytes | 549,764 bytes | 778,814 bytes | 776,240 bytes |
-| Choose it for | Start here: the self-trigger was proven on it | Boards whose firmware lacks `captureCfg window`, or a longer 72 ms movie | Full-precision onboard processing with a 141 ms movie; the onboard result is the product, the dump is diagnostic | 54 ms ball phase at 2 ms | Testing slower-shot late-flight coverage | 66 ms ball phase at 2 ms | 72 ms ball phase at 2 ms, if trigger reliability is separately validated |
+| Complete dump | about 733,000 bytes | about 733,000 bytes | 622,080 bytes of retained bins in L3 | 687,194 bytes | 549,764 bytes | 778,814 bytes | 776,240 bytes |
+| Choose it for | Start here: the self-trigger was proven on it | Boards whose firmware lacks `captureCfg window`, or a longer 72 ms movie | Full-precision onboard processing with a 128 ms movie (66 ms of ball); the onboard result is the product, the dump is diagnostic | 54 ms ball phase at 2 ms | Testing slower-shot late-flight coverage | 66 ms ball phase at 2 ms | 72 ms ball phase at 2 ms, if trigger reliability is separately validated |
 
-The **adaptive IQ16** profile
-(`config/iwr6843_l3dump_adaptive_47f3ms_53bin_a16.cfg`, `captureFormat
-adaptive16`) keeps the wide profile's 53-bin processing windows and 3 ms
-frames, and the onboard trigger, trackers and angle estimator read them at
-full IQ16 precision from the accelerator's scratch. L3 stores only the bins
-the retention policy places around the club, the impact and the ball (16,
-24 and 16 per frame), so the same memory holds 24 pre, 7 impact and 16 ball
-frames: a 141 ms movie. It needs firmware built with the compact formats
-(older firmware answers "Error" to `captureFormat adaptive16` and the config
-is refused before `sensorStart`); its numbers are unvalidated until the rig
-work in the firmware guide's hardware-gated list has been done.
+The **adaptive 2 ms Hann** profile
+(`config/iwr6843_l3dump_adaptive_64f2ms_53bin_a16_window_hann.cfg`,
+`captureFormat adaptive16`) is the default's RF with a compact store. The
+onboard trigger, trackers and angle estimator still read the 53-bin windows at
+full IQ16 precision; L3 keeps only the bins the retention policy places around
+the club, the impact and the ball (16, 24 and 16 per frame). That buys the
+firmware's 64-frame maximum: 24 pre, 7 impact and 33 ball frames, 128 ms in
+all, using 622,080 of the 786,432 bytes of L3. It is **experimental**: before
+relying on it, run the [cadence soak](verify.md#cadence-acceptance-soak) until
+`scratch_stale` stays 0 and `hwa_missed` matches the wide profile's rate. It
+needs firmware built with the compact formats (older firmware answers "Error"
+to `captureFormat adaptive16` and the config is refused before `sensorStart`).
+
+`adaptive_47f3ms_53bin_a16` is the same idea at 3 ms (24 pre, 7 impact, 16
+ball frames, 141 ms). `adaptive_36f2ms_iq16` is superseded: its +2-bin window
+shift is one board's range-bias correction, not a general setting.
 
 Start with the **wide 2 ms Hann default**. Its wide range window is tolerant
 of tee placement, ball speed, and setup geometry, while IQ16 retains full

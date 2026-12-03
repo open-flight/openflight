@@ -66,12 +66,15 @@ firmware. Selected with `--iwr6843-config`.
 | --- | --- |
 | `iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg` | Wide, 24 frames × 2 ms, 53 bins, IQ16, Hann range window. **Default** (`DEFAULT_IWR6843_CONFIG`). |
 | `iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg` | Wide, 24 frames × 3 ms, 53 bins, IQ16. Fallback to the 2 ms Hann default. |
+| `iwr6843_l3dump_adaptive_64f2ms_53bin_a16_window_hann.cfg` | Adaptive IQ16 at 2 ms, Hann: 64 frames (24 pre, 7 impact, 33 ball), 128 ms, 622,080 B of retained bins. Experimental; soak first. Needs the compact-format firmware. |
+| `iwr6843_l3dump_adaptive_47f3ms_53bin_a16.cfg` | Adaptive IQ16 at 3 ms: 47 frames, 141 ms. Needs the compact-format firmware. |
+| `iwr6843_l3dump_adaptive_36f2ms_iq16.cfg` | Superseded. Its +2-bin window shift is one board's range-bias correction. |
 | `iwr6843_l3dump_dense_45f2ms_53bin_iq8.cfg` | Dense, 45 frames × 2 ms, 53 bins, IQ8, 54 ms ball phase |
 | `iwr6843_l3dump_dense_36f2ms_53bin_iq8_wide_late.cfg` | Experimental dense IQ8 profile that keeps the wide profile's late-flight window |
 | `iwr6843_l3dump_dense_51f2ms_53bin_iq8.cfg` | Experimental dense IQ8 profile, 51 frames × 2 ms, 53 bins, 66 ms ball phase. Not validated against TrackMan. |
 | `iwr6843_l3dump_dense_54f2ms_32prebin_iq8.cfg` | Experimental dense IQ8 profile, 54 frames × 2 ms, 32-bin pre window (53-bin impact/ball), 72 ms ball phase. Opt-in only: narrows the pre-impact leave-detector range coverage and may reduce trigger reliability. Not validated against TrackMan; not promoted to default until a range session confirms trigger reliability. |
 
-All five work with the same flashed image — the profile is selected at runtime, not
+All of them run on the same flashed image (the adaptive ones need it built with the compact formats) — the profile is selected at runtime, not
 at flash time. See
 [choosing a profile](../iwr6843/index.md#choose-a-profile).
 
