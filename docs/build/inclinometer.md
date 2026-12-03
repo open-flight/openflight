@@ -39,13 +39,12 @@ calibrated enclosure pitch = raw LIS3DH pitch + inclinometer zero offset
 effective IWR tilt = configured IWR tilt + calibrated enclosure pitch
 ```
 
-The IWR6843 board is sent the effective tilt as its `trackCfg cal` pitch: at
-startup, from the first stable reading, and after a shot when the enclosure
-has moved by 0.25 degrees or more. The board's own ball fit places the tee
-and the floor reflection with that pitch, so it must be the tilt the radar
-actually sits at. Each change rearms the self-trigger, which is why small
-changes are not sent. A shot's launch angle and attack angle then get only the
-part of its effective tilt that the board's pitch missed.
+The IWR6843 board is given the effective tilt at startup as its `trackCfg cal`
+pitch, from the inclinometer's stable reading. The board's own ball fit places
+the tee and the floor reflection with that pitch, so it must be the tilt the
+radar actually sits at. Like every other board setting it is set once: restart
+the kiosk after moving the rig. Each shot's launch angle and attack angle get
+only what the enclosure has moved since startup.
 
 For the prototype installation:
 

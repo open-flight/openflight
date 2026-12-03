@@ -70,10 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   configured tilt at startup. With an inclinometer, the phone calibration
   saves that tilt relative to the enclosure, so the board's own ball fit
   placed the tee and the floor reflection with the enclosure's pitch missing.
-  The kiosk now sends the board the effective tilt (configured tilt plus the
-  inclinometer's pitch) at startup and after a shot when it has moved by
-  0.25 degrees or more, and each shot is corrected from the pitch its capture
-  recorded.
+  The inclinometer now starts before the IWR6843, and the board is given the
+  effective tilt (configured tilt plus the inclinometer's stable startup
+  pitch). It is set once, like every board setting: restart the kiosk after
+  moving the rig. Each shot is corrected by what the enclosure moved since.
 - **The self-trigger latency line measures what it says.** It logged
   `Self-trigger impact -> S!` as the S! time minus the shot's
   `impact_timestamp`, but that timestamp is the OPS capture's freeze, not
