@@ -8,6 +8,16 @@ Tune the estimator against known shots, understand where it stops being
 trustworthy, and replay saved captures offline to test changes without
 swinging a club.
 
+## What Calibration Does
+
+Nothing on this page writes a calibration. The trigger uses none; after the
+fire, the array elements set the vertical launch, `azimuth_offset_rad` the
+horizontal launch and club path, tilt the launch angle 1:1, the range bias the
+board's positions and the radar height the ball fit's tee anchor. The
+[azimuth calibration](azimuth-check.md) is the only step that writes this
+board's file. The full table and load order are in
+[What Calibration Does](index.md#what-calibration-does).
+
 ## Run A Calibration Session
 
 Stop the kiosk before running calibration so it releases BCM17 and both serial

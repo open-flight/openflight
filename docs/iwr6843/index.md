@@ -115,6 +115,38 @@ On the Pi, verify the checked-in image with:
 sha256sum firmware/releases/openflight_iwr6843_v1.0.4.bin
 ```
 
+## What Calibration Does
+
+The self-trigger uses none of the calibration. It fires on a range-only fit
+of the club's impact (raw range, `l3_impact_fit.c`), with the ball leaving the
+tee as a fallback. Calibration changes only the numbers measured after the
+fire:
+
+| Calibration value | What it changes |
+|---|---|
+| `elem_phase_rad`, `elem_gain` | Vertical launch angle (the 8 elevation elements) |
+| `azimuth_offset_rad` | Horizontal launch and club path |
+| `tilt_deg` | Launch angle, 1:1 (`--iwr6843-tilt-deg` and the phone app override it) |
+| `range_bias_const_m` | The positions the board reports |
+| `radar_height_m` | The ball fit's tee anchor |
+| `range_scale`, `range_offset_m` | Nothing: never read |
+
+`array_depth_m`, when the file has one, is geometry rather than calibration:
+it moves the tee, and with it the trigger bin (see
+[Which radar front the defaults assume](mounting.md#which-radar-front-the-defaults-assume)).
+
+The kiosk, `calibrate.py`, `azimuth_check.py`, `zone_report.py`,
+`test_iwr_firmware.py` and the dump viewer load the first of these
+(`replay.py` uses only `--cal`, which defaults to the reference):
+
+1. `--iwr6843-cal` (kiosk) or `--cal` (scripts).
+2. `~/.config/openflight/iwr6843_calibration.json`, this board's own file,
+   written by the [azimuth calibration](azimuth-check.md).
+3. `config/iwr6843_calibration_reference.json`, the shipped reference. It is
+   enough to start.
+
+The kiosk logs which file it loaded at startup.
+
 ## Before You Start
 
 You need:
