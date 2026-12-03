@@ -11,10 +11,17 @@ from pathlib import Path
 import serial
 
 from openflight.iwr6843.bootloader import BootloaderError, IWR6843Bootloader
+from openflight.iwr6843.firmware_version import read_release_version
 
 BAUD = 115_200
 FLASH_SWITCH = "S1.1 ON, S1.2 OFF, S1.3 ON, S1.4 ON, S1.5 OFF"
 RUN_SWITCH = "S1.1 OFF, S1.2 OFF, S1.3 ON, S1.4 ON, S1.5 OFF"
+RELEASES_DIR = Path(__file__).resolve().parent / "releases"
+
+
+def default_image() -> Path:
+    """The release firmware/VERSION names: what the kiosk expects on the board."""
+    return RELEASES_DIR / f"openflight_iwr6843_v{read_release_version()}.bin"
 
 
 def open_serial(port: str) -> serial.Serial:
@@ -53,7 +60,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Flash an IWR6843 .bin from the Pi without UniFlash."
     )
-    parser.add_argument("image", type=Path, nargs="?", help="TI MSTR meta-image .bin")
+    parser.add_argument(
+        "image",
+        type=Path,
+        nargs="?",
+        help="TI MSTR meta-image .bin (default: the release firmware/VERSION names)",
+    )
     parser.add_argument(
         "--port",
         required=True,
@@ -96,7 +108,9 @@ def main() -> int:
         return 0
 
     if args.image is None:
-        parser.error("image is required unless --probe is used")
+        args.image = default_image()
+        if not args.image.is_file():
+            parser.error(f"no image given and the default {args.image} does not exist")
     try:
         image = args.image.read_bytes()
     except OSError as error:
