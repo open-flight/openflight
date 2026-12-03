@@ -37,7 +37,7 @@ Flash one configurable firmware image, then select a runtime profile:
 |---|---|
 | Firmware | `firmware/releases/openflight_iwr6843_v1.0.4.bin` (version 1.0.4, `firmware/VERSION`) |
 | Default config | `config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg` (wide IQ16, 2 ms frames, Hann range window; the self-trigger was proven on it at the rig, 2026-10-01) |
-| Wide 3 ms config | `config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg` |
+| Wide 3 ms config (fallback) | `config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg` |
 | Dense/advanced config | `config/iwr6843_l3dump_dense_45f2ms_53bin_iq8.cfg` |
 | Dense/wide-late experimental config | `config/iwr6843_l3dump_dense_36f2ms_53bin_iq8_wide_late.cfg` |
 | Reference array calibration | `config/iwr6843_calibration_reference.json` |
@@ -45,17 +45,17 @@ Flash one configurable firmware image, then select a runtime profile:
 | Firmware SHA-256 | `e401a9bfe4d3f884ed507e3b19f7831e6650f9693c0bb93973a746a25de2cf61` |
 | Transmitters / receivers | 3 TX / 4 RX |
 | Loops | 12 per frame |
-| Movie duration | 72 ms wide; 90 ms dense |
+| Movie duration | 48 ms wide 2 ms (default); 72 ms wide 3 ms; 90 ms dense |
 
 ### Choose A Profile
 
-| Profile | Wide/default | Adaptive IQ16 (needs the compact-format firmware) | Dense/advanced | Dense/wide-late experimental | Dense/51-frame experimental | Dense/54-frame narrowed-pre experimental |
-|---|---:|---:|---:|---:|---:|---:|
-| Frames and spacing | 24 at 3 ms | 47 at 3 ms | 45 at 2 ms | 36 at 2 ms | 51 at 2 ms | 54 at 2 ms |
-| Saved window | 53 bins | 53 bins processed; 16 (pre) / 24 (impact) / 16 (ball) bins stored where the trackers say | 53 bins | 53 bins | 53 bins | 32 bins (pre) / 53 bins (impact, ball) |
-| Storage | IQ16 | Retained IQ16 | Fixed-scale IQ8 | Fixed-scale IQ8 | Fixed-scale IQ8 | Fixed-scale IQ8 |
-| Complete dump | 732,812 bytes | about 476,000 bytes | 687,194 bytes | 549,764 bytes | 778,814 bytes | 776,240 bytes |
-| Choose it for | Ball flight and setup tolerance | Full-precision onboard processing with a 141 ms movie; the onboard result is the product, the dump is diagnostic | 54 ms ball phase at 2 ms | Testing slower-shot late-flight coverage | 66 ms ball phase at 2 ms | 72 ms ball phase at 2 ms, if trigger reliability is separately validated |
+| Profile | Wide 2 ms Hann (default) | Wide 3 ms (fallback) | Adaptive IQ16 (needs the compact-format firmware) | Dense/advanced | Dense/wide-late experimental | Dense/51-frame experimental | Dense/54-frame narrowed-pre experimental |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Frames and spacing | 24 at 2 ms | 24 at 3 ms | 47 at 3 ms | 45 at 2 ms | 36 at 2 ms | 51 at 2 ms | 54 at 2 ms |
+| Saved window | 53 bins, Hann range window | 53 bins | 53 bins processed; 16 (pre) / 24 (impact) / 16 (ball) bins stored where the trackers say | 53 bins | 53 bins | 53 bins | 32 bins (pre) / 53 bins (impact, ball) |
+| Storage | IQ16 | IQ16 | Retained IQ16 | Fixed-scale IQ8 | Fixed-scale IQ8 | Fixed-scale IQ8 | Fixed-scale IQ8 |
+| Complete dump | about 733,000 bytes | about 733,000 bytes | about 476,000 bytes | 687,194 bytes | 549,764 bytes | 778,814 bytes | 776,240 bytes |
+| Choose it for | Start here: the self-trigger was proven on it | Boards whose firmware lacks `captureCfg window`, or a longer 72 ms movie | Full-precision onboard processing with a 141 ms movie; the onboard result is the product, the dump is diagnostic | 54 ms ball phase at 2 ms | Testing slower-shot late-flight coverage | 66 ms ball phase at 2 ms | 72 ms ball phase at 2 ms, if trigger reliability is separately validated |
 
 The **adaptive IQ16** profile
 (`config/iwr6843_l3dump_adaptive_47f3ms_53bin_a16.cfg`, `captureFormat
@@ -69,11 +69,14 @@ frames: a 141 ms movie. It needs firmware built with the compact formats
 is refused before `sensorStart`); its numbers are unvalidated until the rig
 work in the firmware guide's hardware-gated list has been done.
 
-Start with **wide/default**. Its wider range window is more tolerant of tee
-placement, ball speed, and setup geometry, while IQ16 retains full signal
-fidelity. Its live inclinometer-adjusted LCMF output measured 0.86 degree MAE
-across all 59 matched 9-iron and 7-iron shots in an August 9 TrackMan session,
-with 0.70 degree P50 and 1.75 degree P90 absolute error. Select
+Start with the **wide 2 ms Hann default**. Its wide range window is tolerant
+of tee placement, ball speed, and setup geometry, while IQ16 retains full
+signal fidelity. Keep **wide 3 ms** as the fallback: the same capture at 3 ms
+frames, without the Hann window. Its live inclinometer-adjusted LCMF output
+measured 0.86 degree MAE across all 59 matched 9-iron and 7-iron shots in an
+August 9 TrackMan session, with 0.70 degree P50 and 1.75 degree P90 absolute
+error. No reference session has compared 2 ms with 3 ms yet
+([#390](https://github.com/open-flight/openflight/issues/390)). Select
 **dense/advanced** when the ball echo needs a longer post-impact record. It
 keeps 2 ms frames and the 53-bin range span, leaves 16 ms of club approach, and
 uses the remaining IQ8 capacity for a 54 ms ball phase. The 2 ms IQ8 transport

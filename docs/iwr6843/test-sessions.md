@@ -39,7 +39,7 @@ uv run \
   --club 7i \
   --ops-port /dev/ttyAMA0 \
   --iwr6843-port /dev/ttyUSB0 \
-  --cfg config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg \
+  --cfg config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
   --tee-m 1.575 \
   --net-m 4.6 \
   --tilt-deg 10.4 \
@@ -151,7 +151,7 @@ Replay a debug session JSONL:
 ```bash
 uv run python scripts/iwr6843/replay.py \
   --input ~/openflight_sessions/session_YYYYMMDD_HHMMSS_home.jsonl \
-  --cfg config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg \
+  --cfg config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
   --tee-m 1.575 \
   --net-m 4.6 \
   --tilt-deg 10.4 \
@@ -167,7 +167,7 @@ Replay one dump:
 uv run python scripts/iwr6843/replay.py \
   --input ~/openflight_sessions/iwr6843/shot.l3dump \
   --ball-speed-mph 105.9 \
-  --cfg config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg \
+  --cfg config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
   --club 9i \
   --tee-m 1.575 \
   --net-m 4.6 \

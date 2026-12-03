@@ -18,7 +18,7 @@ scripts/start-kiosk.sh --debug \
   --radar-port /dev/ttyAMA0 \
   --iwr6843 \
   --iwr6843-port /dev/ttyUSB0 \
-  --iwr6843-config config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg \
+  --iwr6843-config config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
   --iwr6843-tee-m 1.575 \
   --iwr6843-net-m 4.6 \
   --iwr6843-tilt-deg 10.4 \
@@ -62,8 +62,15 @@ The startup log then arms on the firmware instead of BCM17:
 [CLI reference](../reference/cli.md). Disconnect a fitted sound detector's
 GATE from OPS `HOST_INT` first.
 
-The example uses the recommended wide profile. To test the 2 ms profile with
-the 54 ms ball phase, change only the config argument to:
+The example uses the default wide 2 ms Hann profile. If your firmware refuses
+`captureCfg window`, use the wide 3 ms fallback:
+
+```text
+--iwr6843-config config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg
+```
+
+To test the dense profile with the 54 ms ball phase, change only the config
+argument to:
 
 ```text
 --iwr6843-config config/iwr6843_l3dump_dense_45f2ms_53bin_iq8.cfg
@@ -108,7 +115,7 @@ complete capture:
 
 ```text
 [IWR6843] Trigger #1: dumping firmware-frozen L3 ring
-[IWR6843] Capture #1 complete: 732812 bytes
+[IWR6843] Capture #1 complete: 733... bytes
 ```
 
 Firmware health should show an active sensor, increasing frame/wrap counters,
@@ -282,15 +289,16 @@ the firmware could not keep up with the inter-frame budget:
 
 ```bash
 uv run python scripts/hardware-test/iwr6843_cadence_soak.py \
-    --config config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg --frames 50000
+    --config config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg --frames 50000
 uv run python scripts/hardware-test/iwr6843_cadence_soak.py \
     --config config/iwr6843_l3dump_dense_51f2ms_53bin_iq8.cfg --frames 50000
 ```
 
-Run it against **both** shipped profiles — the wide/iq16 default and the
-dense/iq8 profile — since they run the same firmware image at different
-frame periods (3 ms and 2 ms respectively, read automatically from each
-`.cfg`'s `frameCfg` line).
+Run it against **both** profile families — the wide IQ16 default and the
+dense IQ8 profile — since they run the same firmware image with different
+capture formats (the frame period is read automatically from each `.cfg`'s
+`frameCfg` line). The 0.0089% baseline below was recorded at 3 ms; soak the
+wide 3 ms fallback too if you use it.
 
 The script reads the firmware's `stats` CLI response
 (`firmware/iwr6843/l3_dump.c`, `l3_cli_stats`) and checks:
