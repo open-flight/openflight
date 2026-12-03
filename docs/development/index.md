@@ -9,6 +9,11 @@ is not part of the production path.
 
 <div class="grid cards" markdown>
 
+- :material-view-column: **[Kanban board](https://github.com/orgs/open-flight/projects/1)**
+
+    What is being worked on, what is next, and what is free to pick up.
+    Start here when looking for something to do.
+
 - :material-hand-heart: **[Help needed](help-needed.md)**
 
     Testing and development work that would help most right now.
@@ -34,7 +39,10 @@ is not part of the production path.
 
 See [`CONTRIBUTING.md`](https://github.com/open-flight/openflight/blob/main/CONTRIBUTING.md)
 in the repository for development setup, code quality standards, and the pull
-request process.
+request process. Open work is tracked on the
+[OpenFlight Kanban board](https://github.com/orgs/open-flight/projects/1): pick a card
+from Ready (Backlog is not ready yet), say you are on it in the issue, and
+move it to In progress.
 
 !!! info "Help needed"
 

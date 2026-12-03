@@ -105,6 +105,10 @@ uv run pytest tests/ --cov=src/openflight --cov-report=html
 
 ## Submitting Changes
 
+### Finding Something To Work On
+
+Open work is tracked on the [OpenFlight Kanban board](https://github.com/orgs/open-flight/projects/1). Pick a card from **Ready** (Backlog cards are not ready yet), comment on its issue so others know you have it, move it to In progress, and link your pull request to the issue.
+
 ### Reporting Issues
 
 Use the [issue templates](https://github.com/open-flight/openflight/issues/new/choose) to file bugs, request features, or get help with hardware setup. Check existing issues before creating new ones.
