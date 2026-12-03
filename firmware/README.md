@@ -3,7 +3,7 @@
 The firmware developer guide now lives in the documentation site:
 
 **→ [docs/development/firmware.md](../docs/development/firmware.md)**
-(published at <https://openflight.dev/docs/development/firmware/>)
+(published at <https://open-flight.github.io/openflight/development/firmware/>)
 
 It covers building the configurable image from source, the Docker toolchain,
 the L3 raw-dump format, and the flashing procedure.

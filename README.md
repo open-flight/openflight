@@ -327,7 +327,7 @@ uv run pytest tests/ -v
 
 ## Documentation
 
-📖 **Full documentation site: <https://openflight.dev/docs/>**
+📖 **Full documentation site: <https://open-flight.github.io/openflight/>**
 
 Build it locally with `make docs` (serves at `localhost:8000`).
 
