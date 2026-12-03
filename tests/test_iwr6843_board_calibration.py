@@ -167,3 +167,15 @@ def test_heights_do_not_make_a_calibration_non_identity():
 
     board = replace(BoardCalibration.identity(), radar_height_m=0.0525, tee_ball_height_m=0.061)
     assert board.is_identity
+
+
+@pytest.mark.parametrize(
+    "radar,ball,defaults",
+    [(0.152, 0.04, True), (0.0525, 0.04, False), (0.152, 0.061, False), (1.5, 0.04, True)],
+)
+def test_the_firmware_defaults_are_recognised(radar, ball, defaults):
+    """(1.5 m is out of the limits, so it is sent as 0: the firmware's default.)"""
+    from dataclasses import replace
+
+    board = replace(BoardCalibration.identity(), radar_height_m=radar, tee_ball_height_m=ball)
+    assert board.ball_fit_heights_are_the_firmware_defaults is defaults

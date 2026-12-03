@@ -49,8 +49,10 @@ class BoardCalibration:  # pylint: disable=too-many-instance-attributes
     range_bias_m: float
     elem_phase_rad: tuple[float, ...]
     elem_gain: tuple[float, ...]
-    radar_height_m: float = 0.152  # antenna height above the floor, for the ball fit
-    tee_ball_height_m: float = 0.04  # resting ball centre above the floor, for the ball fit
+    # The ball fit's heights above the floor; the defaults are the firmware's
+    # own (l3_ball_fit_cfg_defaults), which a board without trackCfg fitGeom keeps.
+    radar_height_m: float = 0.152  # antenna centre
+    tee_ball_height_m: float = 0.04  # resting ball centre
 
     def __post_init__(self) -> None:
         if len(self.elem_phase_rad) != N_ELEMENTS or len(self.elem_gain) != N_ELEMENTS:
@@ -93,6 +95,15 @@ class BoardCalibration:  # pylint: disable=too-many-instance-attributes
             self.cal_args == identity.cal_args
             and self.elem_phase_rad == identity.elem_phase_rad
             and self.elem_gain == identity.elem_gain
+        )
+
+    @property
+    def ball_fit_heights_are_the_firmware_defaults(self) -> bool:
+        """True when firmware without ``trackCfg fitGeom`` loses nothing by refusing
+        it: each height is the firmware's default, or 0 (keep the default)."""
+        defaults = (BoardCalibration.radar_height_m, BoardCalibration.tee_ball_height_m)
+        return all(
+            value in (0.0, default) for value, default in zip(self.ball_fit_heights, defaults)
         )
 
     @property

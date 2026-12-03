@@ -791,7 +791,10 @@ class IWR6843CaptureMonitor:
                 tee_ball_height_m,
             )
         else:
-            logger.warning(
+            # Old firmware already runs the defaults: refusing them loses nothing.
+            quiet = board.ball_fit_heights_are_the_firmware_defaults
+            log = logger.info if quiet else logger.warning
+            log(
                 "[IWR6843] Firmware has no trackCfg fitGeom (older than 1.0.5): the board's "
                 "ball fit assumes a 0.152 m antenna and a 0.04 m ball, not %.3f / %.3f m",
                 radar_height_m,
