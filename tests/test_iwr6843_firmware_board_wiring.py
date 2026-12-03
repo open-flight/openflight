@@ -563,3 +563,39 @@ def test_the_clubs_claim_reaches_the_ball_history_after_the_club_follow():
     assert "gClubTrack.lastTargetIndex" in ball_track[note : note + 120]
     between = ball_track[club:note]
     assert "l3_ball_track_update_joint" not in between and between.count(";") == 1
+
+
+def test_ball_fit_heights_are_a_track_cfg_sub_mode():
+    """firmware 1.0.5: the board's ball fit takes the measured antenna and ball
+    heights instead of its 0.152 m / 0.04 m defaults."""
+    track_cfg = body("l3_cli_trackCfg")
+    assert 'strcmp(argv[1], "fitGeom") == 0' in track_cfg
+    assert "return l3_cli_trackCfgFitGeom(argc, argv);" in track_cfg
+    handler = body("l3_cli_trackCfgFitGeom")
+    assert "l3_parseFloats(argc, argv, 2, 2U, values) != 0" in handler
+    # 0 keeps a value's default; otherwise inside the limits. NaN refused.
+    assert "!(values[i] == 0.0F ||" in handler
+    assert "gFitRadarHeightM = values[0];" in handler
+    assert "gFitTeeBallHeightM = values[1];" in handler
+    assert "static float               gFitRadarHeightM;" in SOURCE
+    assert "static float               gFitTeeBallHeightM;" in SOURCE
+
+
+def test_the_ball_fit_heights_survive_the_ball_track_reset():
+    """The ball track config is reset to its defaults on every triggerCfg: the
+    kept heights go on top of the reset and before the track copies it."""
+    reset = SOURCE.index("l3_ball_track_cfg_defaults(&gBallTrackCfg);")
+    init = SOURCE.index("l3_ball_track_init(&gBallTrack, &gBallTrackCfg);", reset)
+    between = SOURCE[reset:init]
+    assert "gBallTrackCfg.fit.radarHeightM = gFitRadarHeightM;" in between
+    assert "gBallTrackCfg.fit.teeBallHeightM = gFitTeeBallHeightM;" in between
+
+
+def test_the_firmware_height_limits_are_the_tunables_bounds():
+    from openflight.iwr6843 import tunables
+
+    low = float(re.search(r"#define L3_FIT_GEOM_MIN_M ([0-9.]+)F", SOURCE).group(1))
+    high = float(re.search(r"#define L3_FIT_GEOM_MAX_M ([0-9.]+)F", SOURCE).group(1))
+    for name in ("ball.fit.radarHeightM", "ball.fit.teeBallHeightM"):
+        tunable = tunables.BY_NAME[name]
+        assert (tunable.low, tunable.high) == (low, high), name

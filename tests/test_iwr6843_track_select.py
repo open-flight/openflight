@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ctypes
 import inspect
-import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from openflight.iwr6843 import firmware_host as fw
 from openflight.iwr6843 import sparse, tracking
 from openflight.iwr6843.sparse import PowerSummary, parse_power, plan_cells
 from openflight.iwr6843.tracking import Geometry, find_ball_from_power
@@ -117,13 +117,13 @@ PAIR_FN = ctypes.CFUNCTYPE(
 
 @pytest.fixture(scope="module")
 def lib(tmp_path_factory):
-    compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    compiler = fw.host_compiler_command()
     if compiler is None:
         pytest.skip("no host C compiler to build track_select.c")
     out = tmp_path_factory.mktemp("track_select") / "libtrack_select.so"
     subprocess.run(
         [
-            compiler,
+            *compiler,
             "-std=c99",
             "-O2",
             "-Wall",

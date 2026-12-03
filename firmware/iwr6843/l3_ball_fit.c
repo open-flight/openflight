@@ -1,5 +1,6 @@
 /* IWR6843 ball direction fit. See l3_ball_fit.h. */
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "l3_ball_fit.h"
@@ -75,6 +76,53 @@ void l3_ball_fit_cfg_defaults(l3_ball_fit_cfg_t *cfg)
     cfg->gridSteps = 10U;
     cfg->gridLevels = 3U;
     cfg->maxAngleSigmaRad = 3.0F * L3_BALL_FIT_DEG;
+}
+
+uint8_t l3_ball_fit_edges(const l3_ball_fit_cfg_t *cfg, float hlaRad, float vlaRad)
+{
+    uint8_t edges = 0U;
+
+    if (hlaRad <= cfg->hlaMinRad + L3_BALL_FIT_EDGE_RAD) {
+        edges |= (uint8_t)L3_BALL_FIT_EDGE_HLA_MIN;
+    }
+    if (hlaRad >= cfg->hlaMaxRad - L3_BALL_FIT_EDGE_RAD) {
+        edges |= (uint8_t)L3_BALL_FIT_EDGE_HLA_MAX;
+    }
+    if (vlaRad <= cfg->vlaMinRad + L3_BALL_FIT_EDGE_RAD) {
+        edges |= (uint8_t)L3_BALL_FIT_EDGE_VLA_MIN;
+    }
+    if (vlaRad >= cfg->vlaMaxRad - L3_BALL_FIT_EDGE_RAD) {
+        edges |= (uint8_t)L3_BALL_FIT_EDGE_VLA_MAX;
+    }
+    return edges;
+}
+
+int32_t l3_ball_fit_edge_text(uint8_t edges, char *out, uint32_t cap)
+{
+    static const char *const kEdgeNames[4] = {"hla_min", "hla_max", "vla_min", "vla_max"};
+    uint32_t used = 0U;
+    uint32_t bit;
+    int32_t n;
+
+    if (cap == 0U) {
+        return 0;
+    }
+    out[0] = '\0';
+    if ((edges & 0x0FU) == 0U) {
+        return (int32_t)snprintf(out, cap, "none");
+    }
+    for (bit = 0U; bit < 4U; bit++) {
+        if ((edges & (1U << bit)) == 0U) {
+            continue;
+        }
+        n = (int32_t)snprintf(out + used, cap - used, "%s%s", (used > 0U) ? "+" : "",
+                              kEdgeNames[bit]);
+        if (n < 0 || (uint32_t)n >= cap - used) {
+            return (int32_t)used;
+        }
+        used += (uint32_t)n;
+    }
+    return (int32_t)used;
 }
 
 uint32_t l3_ball_fit_max_evaluations(const l3_ball_fit_cfg_t *cfg)
@@ -396,10 +444,8 @@ uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
     curved = l3_ball_fit_sigmas(cfg, &out->tee, obs, n, out->rmsRad, out->accepted, out->hlaRad, out->vlaRad,
                                 &out->hlaSigmaRad, &out->vlaSigmaRad);
     out->evaluations += L3_BALL_FIT_CURV_EVALS;
-    if (out->hlaRad <= cfg->hlaMinRad + L3_BALL_FIT_EDGE_RAD ||
-        out->hlaRad >= cfg->hlaMaxRad - L3_BALL_FIT_EDGE_RAD ||
-        out->vlaRad <= cfg->vlaMinRad + L3_BALL_FIT_EDGE_RAD ||
-        out->vlaRad >= cfg->vlaMaxRad - L3_BALL_FIT_EDGE_RAD) {
+    out->edges = l3_ball_fit_edges(cfg, out->hlaRad, out->vlaRad);
+    if (out->edges != 0U) {
         return l3_ball_fit_fail(core, out, L3_BALL_FIT_WHY_GRID_EDGE);
     }
     if (out->rmsRad > cfg->maxRmsRad) {

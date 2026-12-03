@@ -1250,3 +1250,14 @@ def test_noting_the_club_with_recovery_off_does_nothing(lib):
     before = bytes(ball.track)
     lib.l3_ball_track_note_club(ctypes.byref(ball.track), 1, 0)
     assert bytes(ball.track) == before
+
+
+def test_the_launch_line_names_the_search_limit_on_a_grid_edge(lib):
+    launch = fw.Launch()
+    launch.angleWhy = fw.BALL_FIT_WHY_NAMES.index("grid_edge")
+    launch.angleEdges = 1 << fw.BALL_FIT_EDGE_NAMES.index("vla_max")
+    text = fw.c_text(lib.l3_launch_format, ctypes.byref(launch))
+    assert text.endswith(" why=grid_edge edge=vla_max valid=none")
+    launch.angleWhy = fw.BALL_FIT_WHY_NAMES.index("scatter")
+    launch.angleEdges = 0
+    assert " edge=" not in fw.c_text(lib.l3_launch_format, ctypes.byref(launch))

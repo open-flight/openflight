@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843 firmware 1.0.5: the ball fit uses the measured mount heights.**
+  The board's ball-direction fit anchored the tee and mirrored the floor
+  reflection at a fixed 0.152 m antenna and 0.04 m ball, whatever the mount.
+  A new `trackCfg fitGeom <radarHeightM> <teeBallHeightM>` sets both (0 keeps
+  a value's default; 0.02-0.6 m otherwise). The kiosk sends the calibration's
+  radar height (or `--iwr6843-radar-height-m`) and `--iwr6843-ball-height-m`
+  at every start next to `trackCfg cal`, and logs them. Firmware before 1.0.5
+  refuses it; the kiosk then warns that the board keeps the defaults. The
+  replay's height tunables now start at 0.02 m, so a recessed 0.0525 m mount
+  is no longer skipped.
+- **IWR6843 firmware 1.0.5: which search limit a `grid_edge` ball fit hit.**
+  `triggerLog shot` now prints `why=grid_edge edge=vla_max` (or `vla_min`,
+  `hla_max`, `hla_min`, two at a corner). The limit points at the cause:
+  `vla_max` floor or net reflections, `vla_min` the tilt or mount heights,
+  `hla_*` walls, the azimuth calibration or the aim. The host replay's launch
+  summary and `evaluate_trajectory_reconstruction.py` report it too, so old
+  dumps can be sorted by limit. The result packet is unchanged.
 - **The IWR6843 antenna depth for another radar front.** The tee and net tapes
   were turned into range with a fixed 30 mm array depth, measured on the
   openflight-enclosure#12 radar front. On the enclosure repo's v1 front the

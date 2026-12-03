@@ -25,6 +25,7 @@ typedef struct {
     uint8_t   vlaValid;
     uint8_t   anglesAccepted;     /* ball points whose angles the direction fit kept */
     uint8_t   angleWhy;           /* L3_BALL_FIT_WHY_*: none until l3_ball_track_reconstruct */
+    uint8_t   angleEdges;         /* L3_BALL_FIT_EDGE_*: which search limit a grid_edge fit hit */
 } l3_launch_t;
 
 /* The launch from a delivery fit over the ball's points: the fitted line is

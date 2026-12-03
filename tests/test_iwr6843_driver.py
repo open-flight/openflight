@@ -871,3 +871,30 @@ def test_calibration_on_a_silent_board_fails(monkeypatch):
         radar.set_elements((0.28,) + (0.0,) * 7, (0.95,) + (1.0,) * 7)
     with pytest.raises(RuntimeError, match="did not acknowledge"):
         radar.set_radar_cal((10.4, 0, 0, 0, 0, 0.066))
+
+
+def test_set_ball_fit_heights_sends_the_track_cfg_sub_mode(monkeypatch):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    calls = []
+    monkeypatch.setattr(radar, "cmd", lambda command, window: calls.append(command) or "Done\n")
+
+    assert radar.set_ball_fit_heights(0.0525, 0.061) is True
+
+    assert calls == ["trackCfg fitGeom 0.0525 0.061"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["Error: trackCfg <loopPeriodS> ...\n", "'trackCfg' is not recognized as a CLI command\n"],
+)
+def test_ball_fit_heights_refused_by_firmware_before_1_0_5_return_false(monkeypatch, reply):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    monkeypatch.setattr(radar, "cmd", lambda *_a, **_k: reply)
+    assert radar.set_ball_fit_heights(0.0525, 0.061) is False
+
+
+def test_ball_fit_heights_on_a_silent_board_fail(monkeypatch):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    monkeypatch.setattr(radar, "cmd", lambda *_a, **_k: "")
+    with pytest.raises(RuntimeError, match="did not acknowledge"):
+        radar.set_ball_fit_heights(0.0525, 0.061)

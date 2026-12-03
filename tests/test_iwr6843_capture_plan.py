@@ -8,12 +8,13 @@ the TI toolchain, mirroring tests/test_iwr6843_detect_queue.py.
 from __future__ import annotations
 
 import ctypes
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from openflight.iwr6843 import firmware_host as fw
 
 SOURCE = Path(__file__).parents[1] / "firmware" / "iwr6843" / "capture_plan.c"
 MAX_FRAMES = 64
@@ -75,13 +76,13 @@ class Tables(ctypes.Structure):
 
 @pytest.fixture(scope="module")
 def lib(tmp_path_factory):
-    compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    compiler = fw.host_compiler_command()
     if compiler is None:
         pytest.skip("no host C compiler to build capture_plan.c")
     suffix = ".dll" if sys.platform == "win32" else ".so"
     out = tmp_path_factory.mktemp("capture_plan") / f"libcapture_plan{suffix}"
     cmd = [
-        compiler,
+        *compiler,
         "-std=c99",
         "-O2",
         "-Wall",
