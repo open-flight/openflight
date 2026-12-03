@@ -382,12 +382,12 @@ def test_club_track_rides_the_trigger_pass_and_prints_from_trigger_log():
     assert "l3_track_format_status(&gClubTrack, gClubTrackDest, line, sizeof(line));" in log
     assert "l3_track_format_point(&point, gClubTrackDest, line, sizeof(line));" in log
     assert (
-        'CLI_write("Error: triggerLog [trace|track|shot|result|perf|timing|frames|cal|clear]\\n");'
+        'CLI_write("Error: triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]\\n");'
         in log
     )
     assert (
-        "triggerLog [trace|track|shot|result|perf|timing|frames|cal|clear]: floor, trace, club, "
-        "shot, result, perf, detect timing, stored frames, calibration" in source
+        "triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]: floor, trace, club, "
+        "shot, fire record, result, perf, detect timing, stored frames, calibration" in source
     )
 
 
@@ -684,12 +684,12 @@ def test_trigger_log_shot_prints_the_machine_the_ball_track_and_the_launch():
     assert "l3_launch_format(&gLaunch, line, sizeof(line));" in log
     assert "l3_track_point(&gBallTrack.core, index, &point)" in log
     assert (
-        'CLI_write("Error: triggerLog [trace|track|shot|result|perf|timing|frames|cal|clear]\\n");'
+        'CLI_write("Error: triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]\\n");'
         in log
     )
     assert (
-        "triggerLog [trace|track|shot|result|perf|timing|frames|cal|clear]: floor, trace, club, "
-        "shot, result, perf, detect timing, stored frames, calibration" in source
+        "triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]: floor, trace, club, "
+        "shot, fire record, result, perf, detect timing, stored frames, calibration" in source
     )
 
 
@@ -740,7 +740,7 @@ def test_every_stage_is_profiled_with_the_cpu_clock_and_printed_by_perf():
     assert "l3_profile_format_summary(&gProfile, line, sizeof(line));" in log
     assert "l3_profile_format(&gProfile, index, line, sizeof(line));" in log
     assert (
-        'CLI_write("Error: triggerLog [trace|track|shot|result|perf|timing|frames|cal|clear]\\n");'
+        'CLI_write("Error: triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]\\n");'
         in log
     )
 
