@@ -149,7 +149,7 @@ def test_a_modern_session_with_a_slant_range_but_no_triggercfg_is_still_a_case(e
     )
     cases = list(ev.iter_cases([tmp_path]))
     # The log holds the tape reading from the enclosure front: 1.372 m plus the array's
-    # 30 mm is 1.402 m from the antenna, bin 30.
+    # 27 mm is 1.399 m from the antenna, bin 30.
     assert len(cases) == 1 and cases[0].config.tee_bin == 30
 
 

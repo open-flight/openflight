@@ -1,7 +1,7 @@
 """The antenna array's depth behind the enclosure front: default, calibration, override.
 
 Tapes are read from the enclosure front; the radar measures range from its
-antenna array, which sits ARRAY_DEPTH_M (30 mm) behind it on the
+antenna array, which sits ARRAY_DEPTH_M (27 mm) behind it on the
 openflight-enclosure#12 radar front. On the enclosure repo's v1 front the board
 seats about 11 mm further forward (about 16 mm deep), so a builder needs to say
 so: per board in the calibration JSON, or per run on the command line.
@@ -30,7 +30,7 @@ from openflight.iwr6843.monitor import (
 )
 
 # The v1 front's depth (a CAD estimate) and a tee tape where it changes the bin:
-# 1.55 + 0.030 = 1.580 m -> bin 33.7 -> 34; 1.55 + 0.016 = 1.566 m -> 33.4 -> 33.
+# 1.55 + 0.027 = 1.577 m -> bin 33.7 -> 34; 1.55 + 0.016 = 1.566 m -> 33.4 -> 33.
 V1_DEPTH_M = 0.016
 TEE_TAPE_M = 1.55
 
@@ -48,9 +48,9 @@ def _cal_file(tmp_path, **extra) -> str:
     return str(path)
 
 
-def test_the_default_depth_is_the_30_mm_of_the_pr12_front():
-    assert ARRAY_DEPTH_M == pytest.approx(0.030)
-    assert antenna_range_m(1.575) == pytest.approx(1.605)
+def test_the_default_depth_is_the_27_mm_of_the_pr12_front_cad():
+    assert ARRAY_DEPTH_M == pytest.approx(0.027)
+    assert antenna_range_m(1.575) == pytest.approx(1.602)
 
 
 def test_antenna_range_takes_another_depth():

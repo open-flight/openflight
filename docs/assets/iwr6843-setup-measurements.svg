@@ -23,7 +23,7 @@
   <!-- radar front face -->
   <line x1="190" y1="160" x2="190" y2="264" stroke="#111827" stroke-width="4"/>
   <!-- tilted antenna board -->
-  <line x1="156" y1="236" x2="170" y2="176" stroke="#2563eb" stroke-width="4"/>
+  <line x1="170" y1="236" x2="156" y2="176" stroke="#2563eb" stroke-width="4"/>
   <!-- antenna centre crosshair -->
   <circle cx="163" cy="206" r="6" fill="none" stroke="#16a34a" stroke-width="2.5"/>
   <line x1="153" y1="206" x2="173" y2="206" stroke="#16a34a" stroke-width="2"/>
@@ -31,10 +31,10 @@
 
   <!-- tilt angle -->
   <line x1="163" y1="206" x2="163" y2="166" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="4 3"/>
-  <path d="M163,180 A26,26 0 0 1 169,180.7" fill="none" stroke="#b45309" stroke-width="2"/>
+  <path d="M163,180 A26,26 0 0 0 157.2,180.7" fill="none" stroke="#b45309" stroke-width="2"/>
   <text x="214" y="182" fill="#b45309" font-weight="600">--iwr6843-tilt-deg</text>
   <text x="214" y="198" fill="#b45309">antenna face from vertical</text>
-  <line x1="211" y1="184" x2="174" y2="180" stroke="#b45309" stroke-width="1"/>
+  <line x1="211" y1="184" x2="161" y2="181" stroke="#b45309" stroke-width="1"/>
 
   <!-- depth behind face -->
   <line x1="163" y1="300" x2="190" y2="300" stroke="#1f2937" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>

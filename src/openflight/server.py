@@ -6020,7 +6020,7 @@ def main():
         default=None,
         help="Depth in metres of the IWR6843 antenna array behind the enclosure front, "
         "added to --iwr6843-tee-m and --iwr6843-net-m (default: this board's calibration "
-        "array_depth_m, else 0.030, measured on the openflight-enclosure#12 radar front; "
+        "array_depth_m, else 0.027, the openflight-enclosure#12 radar front's CAD; "
         "about 0.016 on the enclosure repo's v1 front)",
     )
     _add_iwr6843_tee_band_argument(parser)

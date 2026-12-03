@@ -55,7 +55,7 @@ uv run \
 `--tee-m` and `--net-m` are the same tape readings from the enclosure front
 that the kiosk takes as `--iwr6843-tee-m` and `--iwr6843-net-m`; the array's
 depth is added as the kiosk adds it (`--array-depth-m`, else the calibration's
-`array_depth_m`, else 30 mm; see
+`array_depth_m`, else 27 mm; see
 [Which radar front the defaults assume](mounting.md#which-radar-front-the-defaults-assume)),
 and the capture windows are placed on the tee as the kiosk places them.
 

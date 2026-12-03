@@ -72,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="antenna array depth behind the enclosure front, as the kiosk's "
-        "--iwr6843-array-depth-m (default: this board's calibration, else 0.030)",
+        "--iwr6843-array-depth-m (default: this board's calibration, else 0.027)",
     )
     parser.add_argument(
         "--snr",
@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {problem}", file=sys.stderr)
         return 2
     try:
-        # The kiosk's order: the flag, this board's calibration, then 30 mm.
+        # The kiosk's order: the flag, this board's calibration, then 27 mm.
         array_depth_m, _source = resolve_array_depth_m(
             args.array_depth_m, resolve_calibration_path(None)
         )

@@ -143,8 +143,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Depth of the antenna array behind the enclosure front, added to --tee-m and "
         "--net-m, as the kiosk's --iwr6843-array-depth-m (default: the calibration's "
-        f"array_depth_m, else {ARRAY_DEPTH_M:g}, measured on the openflight-enclosure#12 "
-        "radar front)",
+        f"array_depth_m, else {ARRAY_DEPTH_M:g}, the openflight-enclosure#12 radar front's "
+        "CAD)",
     )
     parser.add_argument("--tilt-deg", type=float, default=None, help="Measured mount tilt")
     parser.add_argument("--radar-height-m", type=float, default=None, help="Antenna center height")
@@ -204,7 +204,7 @@ def _ranges_from_tape(
     The kiosk takes --iwr6843-tee-m and --iwr6843-net-m the same way, so the
     same numbers give the calibration, the capture windows and the ball-track
     clamp the kiosk's geometry. ``array_depth_m`` is the array's depth behind
-    the front (resolve_array_depth_m: --array-depth-m, the calibration, 30 mm).
+    the front (resolve_array_depth_m: --array-depth-m, the calibration, 27 mm).
     """
     tee_range_m = antenna_range_m(args.tee_m, array_depth_m)
     net_range_m = None if args.net_m is None else antenna_range_m(args.net_m, array_depth_m)

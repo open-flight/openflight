@@ -58,13 +58,13 @@ DEFAULT_TEE_RANGE_M = 1.575
 # where the golfer's hands and body stand (and a desk test fires it).
 MIN_TEE_RANGE_M = 1.4
 
-# Enclosure face to the antenna array, 30 mm. A tape measured from the face
+# Enclosure face to the antenna array, 27 mm. A tape measured from the face
 # reads this much less than the radar's range, which is measured from the array.
-# Measured on the openflight-enclosure#12 radar front (27 mm in CAD); a front
+# The openflight-enclosure#12 radar front's CAD (a tape on one unit read 30 mm); a front
 # that holds the board elsewhere (the enclosure repo's v1 front: about 16 mm)
 # sets its own in the calibration JSON (``array_depth_m``) or per run
 # (--iwr6843-array-depth-m, --array-depth-m). See resolve_array_depth_m.
-ARRAY_DEPTH_M = 0.030
+ARRAY_DEPTH_M = 0.027
 # Deepest array a front can hold. Larger is a tape in cm or mm typed as metres.
 MAX_ARRAY_DEPTH_M = 0.100
 

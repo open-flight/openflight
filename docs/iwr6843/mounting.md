@@ -101,7 +101,7 @@ orientation. The green crosshair is the midpoint of the RX (blue) and TX
 
 ### Which radar front the defaults assume
 
-The 30 mm default depth (`ARRAY_DEPTH_M`) is measured on the radar front in
+The 27 mm default depth (`ARRAY_DEPTH_M`) is the CAD depth of the radar front in
 [openflight-enclosure#12](https://github.com/open-flight/openflight-enclosure/pull/12),
 still a draft and not on the enclosure repo's `main`. Other fronts hold the IWR
 elsewhere:
@@ -112,7 +112,7 @@ elsewhere:
 | `main`, `stls/radar/v1/` | about 16 mm (CAD estimate) | not measured | about 19 mm less |
 | `main`, `stls/radar/experimental/` | not measured | not measured | not measured |
 
-The #12 numbers are CAD, checked with a tape on one unit. A depth 14 mm off,
+The #12 numbers are CAD; a tape on one unit read about 30 mm. A depth 11 mm off,
 as on the v1 front, can move the self-trigger's bins by one at some tee
 distances.
 

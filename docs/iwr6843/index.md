@@ -183,8 +183,8 @@ You need:
   ball height, and radar tilt.
 - The IWR held by the radar front from
   [openflight-enclosure#12](https://github.com/open-flight/openflight-enclosure/pull/12)
-  (still a draft, not on the enclosure repo's `main`). The software's 30 mm
-  antenna depth is measured on that front; on another front, tape your own
+  (still a draft, not on the enclosure repo's `main`). The software's 27 mm
+  antenna depth is that front's CAD; on another front, tape your own
   and set it as `array_depth_m` (see
   [Which radar front the defaults assume](mounting.md#which-radar-front-the-defaults-assume)).
 
