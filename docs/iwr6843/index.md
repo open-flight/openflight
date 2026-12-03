@@ -9,13 +9,20 @@ The production system uses two radars:
 
 | Device | Responsibility |
 |---|---|
-| OPS243 | Sound-triggered shot detection, ball speed, and club speed |
+| OPS243 | Ball speed and club speed from its frozen rolling buffer |
 | IWR6843 | Short-window radar capture, vertical launch angle, and experimental horizontal direction |
 
-The sound detector sends the same impact edge to both systems. The OPS243
-freezes its rolling buffer directly. The Raspberry Pi receives that edge on
-BCM17 and immediately asks the IWR6843 firmware to finish and dump its rolling
-frame ring.
+Two ways to trigger a shot:
+
+- **Sound detector.** The detector sends the same impact edge to both
+  systems. The OPS243 freezes its rolling buffer directly. The Raspberry Pi
+  receives that edge on BCM17 and immediately asks the IWR6843 firmware to
+  finish and dump its rolling frame ring.
+- **Self-trigger, no sound detector** (`--iwr6843-self-trigger`,
+  experimental). The IWR6843 firmware sees the club reach the ball and freezes
+  its own ring; the Pi then sends `S!` to the OPS243 over the OPS serial link,
+  which freezes the OPS buffer. See
+  [Help needed](../development/help-needed.md#test-the-iwr6843-self-trigger).
 
 For firmware development, architecture, and build instructions, see
 [firmware developer guide](../development/firmware.md).
@@ -155,9 +162,13 @@ You need:
 - A TI IWR6843LEVM and a data-capable USB cable.
 - An OPS243 radar connected through either the Pi GPIO UART or a separately
   powered USB hub.
-- A configured SparkFun SEN-14262 sound detector or the equivalent supported
-  trigger. Complete the [sound-trigger wiring guide](../build/sound-trigger.md)
-  first.
+- A trigger, one of:
+    - a configured SparkFun SEN-14262 sound detector or the equivalent
+      supported trigger: complete the
+      [sound-trigger wiring guide](../build/sound-trigger.md) first; or
+    - nothing extra, for the self-trigger: the OPS243's serial link (UART or
+      USB) carries `S!`. If a sound detector is fitted, disconnect its GATE
+      from OPS `HOST_INT`, or both will trigger the OPS.
 - A stable Pi power supply and stable power for every USB-connected radar.
 - Access to the IWR6843 boot-mode switch and RESET button.
 - Measurements for radar-to-ball distance, radar-to-net distance, radar height,

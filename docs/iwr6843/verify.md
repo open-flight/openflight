@@ -30,6 +30,38 @@ scripts/start-kiosk.sh --debug \
 For Option B, replace `/dev/ttyAMA0` after `--radar-port` with the OPS USB serial
 device, preferably its stable `/dev/serial/by-id/...` path.
 
+### Without A Sound Detector
+
+Add `--iwr6843-self-trigger`. The firmware fires on the club reaching the
+tee, so the tee tape matters more here: the trigger's bin comes from it.
+
+```bash
+scripts/start-kiosk.sh --debug \
+  --radar-port /dev/ttyAMA0 \
+  --iwr6843 \
+  --iwr6843-port /dev/ttyUSB0 \
+  --iwr6843-config config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
+  --iwr6843-self-trigger \
+  --iwr6843-tee-m 2.00 \
+  --iwr6843-net-m 4.6 \
+  --iwr6843-tilt-deg 10.4 \
+  --iwr6843-radar-height-m 0.050 \
+  --iwr6843-ball-height-m 0.061 \
+  --session-location home
+```
+
+The startup log then arms on the firmware instead of BCM17:
+
+```text
+[IWR6843] Configured on BCM17 using /dev/ttyUSB0 (..., self-trigger '...')
+[IWR6843] Armed on firmware self-trigger
+```
+
+`--iwr6843-self-trigger-offset-m` (default 0.2 m) and
+`--iwr6843-self-trigger-snr` tune it; see the
+[CLI reference](../reference/cli.md). Disconnect a fitted sound detector's
+GATE from OPS `HOST_INT` first.
+
 The example uses the recommended wide profile. To test the 2 ms profile with
 the 54 ms ball phase, change only the config argument to:
 
