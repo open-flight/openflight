@@ -27,6 +27,8 @@ board's positions and the radar height the ball fit's tee anchor. The
 board's file. The full table and load order are in
 [What Calibration Does](index.md#what-calibration-does).
 
+![What each calibration value changes](../assets/calibration-effects.svg)
+
 ## Run A Test Session
 
 `calibrate.py` logs a diagnostic session and writes no calibration (the name
@@ -35,6 +37,21 @@ it releases BCM17 and both serial ports. The command uses the same OPS trigger, 
 capture, and LCMF estimator as the server. It triggers on the sound detector
 unless you pass `--self-trigger` (see
 [Builds Without A Sound Detector](#builds-without-a-sound-detector)).
+
+A test session is the first step of the loop every change goes through:
+record with `--debug`, label the swings in the dump viewer, replay them
+through the firmware, change one thing, then soak and test in the field.
+
+![The improvement loop](../assets/improvement-loop.svg)
+
+Record what no dataset has yet: the 2 ms default with a reference monitor,
+non-shots (waggles, practice swings, someone walking past), and a fire
+record. To compare two settings, plan on about 50 shots of each (same club,
+same setup) to trust a 0.25° difference.
+
+![What the data we have covers](../assets/data-coverage.svg)
+
+![Shots needed to compare two profiles](../assets/shots-needed.svg)
 
 ```bash
 uv run \
@@ -61,6 +78,19 @@ depth is added as the kiosk adds it (`--array-depth-m`, else the calibration's
 and the capture windows are placed on the tee as the kiosk places them.
 
 ### Builds Without A Sound Detector
+
+The self-trigger watches a few bins around the tee. The trigger bin comes from
+the tee tape plus the array depth, 2 bins short of the ball, then moves by the
+offset (default +0.2 m, about 4 bins). Inside the 6-bin tee band the club,
+ball and hands merge, so targets there are dropped.
+
+![Where the self-trigger looks, in range](../assets/self-trigger-range-layout.svg)
+
+It fires on the first of three rules: the club's line crosses the trigger
+range (`crossing`), the club's approach ends just short of it (`end`), or,
+when the club was not seen, the ball leaves the tee (`leave`).
+
+![The three fire rules](../assets/self-trigger-rules.svg)
 
 With `--self-trigger` the session triggers the way the kiosk's
 `--iwr6843-self-trigger` does: the IWR6843 firmware's club track freezes its
@@ -147,10 +177,30 @@ single session, club, geometry and mount tilt. Nothing establishes that the
 gap sits in the same place at another tilt, with another club, or on another
 board.
 
+**The board's own ball fit often gives no angle.** It needs at least 4 ball
+points with valid angles and marks the result `uncertain` above 3°. With about
+12° of noise per point, it needs about 16 clean points to get under 3°; wide
+2 ms gives at most about 11 ball frames.
+
+![Angled ball points needed](../assets/angle-points-needed.svg)
+
 ## Replay Saved Captures
 
 Offline replay reruns LCMF without hardware and is the safest way to compare
 estimator changes against identical radar data.
+
+A replayed swing, through the firmware's own C code: the club approaches the
+ball, the trigger fires when the club's line meets the ball's range, and the
+ball leaves the tee.
+
+![A labelled swing: range over time](../assets/real-swing-range-time.svg)
+
+Replays also test trigger settings, one change at a time. On 159 live
+self-trigger dumps, the +0.2 m offset kept the most real shots; moving the
+bin onto the tee fired early, and moving it out lost shots
+([trigger replay 2026-11-30](https://github.com/HuggeK/OpenFlight-Radar-Workbench/blob/main/docs/reports/trigger-replay-2026-11-30/README.md)).
+
+![Trigger settings replayed on live dumps](../assets/self-trigger-settings-replay.svg)
 
 Replay a debug session JSONL:
 
