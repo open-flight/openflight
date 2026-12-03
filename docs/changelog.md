@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843 firmware 1.0.5 ships in `firmware/releases/`.**
+  `openflight_iwr6843_v1.0.5.bin` (520,452 bytes, SHA-256 `0a2c9157...7d1d`)
+  carries the fire record, `trackCfg fitGeom` and the `grid_edge` limit report.
+  `flash_iwr6843.py` without an image now flashes the release
+  `firmware/VERSION` names, so it flashes 1.0.5 by default.
 - **IWR6843 firmware 1.0.5: a fire record with each self-trigger (#387).** At
   the fire the board copies what it fired from: the rule (`range` or `leave`,
   `crossing` or `end`), the frame, the destination and tee bins, the running
