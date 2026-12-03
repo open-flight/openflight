@@ -41,8 +41,9 @@ See [`CONTRIBUTING.md`](https://github.com/open-flight/openflight/blob/main/CONT
 in the repository for development setup, code quality standards, and the pull
 request process. Open work is tracked on the
 [OpenFlight Kanban board](https://github.com/orgs/open-flight/projects/1). Every
-card is open, Ready or Backlog: say you are on it in the issue and move it to
-In progress. Unsure where to start, or how? Ask on
+card is open to pick up. **Ready** cards are confirmed as work the project
+wants; **Backlog** cards are welcome too, they just are not confirmed yet. Say
+you are on it in the issue and move it to In progress. Unsure where to start, or how? Ask on
 [Discord](https://discord.gg/w8hhG4WVMN) or in
 [Discussions](https://github.com/open-flight/openflight/discussions). All help
 is good help.
