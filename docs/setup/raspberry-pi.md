@@ -12,7 +12,7 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
 - MicroSD Card (32GB+)
 - 27W USB-C Power Supply (official Pi 5 PSU recommended)
 - OPS243-A Doppler Radar + USB cable
-- SparkFun SEN-14262 sound detector (wired per the [Sound Trigger Wiring Guide](../build/sound-trigger.md))
+- SparkFun SEN-14262 sound detector (wired per the [Sound Trigger Wiring Guide](../build/sound-trigger.md)); optional with an IWR6843 running the experimental [self-trigger](../iwr6843/wiring.md#without-a-sound-detector-self-trigger)
 
 **Optional:**
 - TI IWR6843LEVM (its micro-USB cable comes in the kit) — measured launch angle and experimental club path; see the [IWR6843 Operator Guide](../iwr6843/index.md)
