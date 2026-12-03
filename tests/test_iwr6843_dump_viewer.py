@@ -136,8 +136,8 @@ def test_tee_bin_is_explicit_or_the_rounded_slant_range_when_cleared():
 
 
 def test_the_tee_bin_takes_the_array_depth():
-    """1.55 m tape: 30 mm deep is bin 34, the enclosure repo's v1 front (16 mm) bin 33."""
-    assert dv.ViewerOptions().array_depth_m == pytest.approx(0.030)
+    """1.55 m tape: 27 mm deep is bin 34, the enclosure repo's v1 front (16 mm) bin 33."""
+    assert dv.ViewerOptions().array_depth_m == pytest.approx(0.027)
     assert dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.55)) == 34
     assert (
         dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.55, array_depth_m=0.016))

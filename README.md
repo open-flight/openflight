@@ -214,13 +214,13 @@ The OPS243-A transmits a 24 GHz signal. When it bounces off a moving object (the
 
 ### Positioning
 
-Place the OPS243-A **3-5 feet behind the tee**, pointing down the target line:
+Place the unit so the ball sits **about 1.8-2.0 m (6-6.5 ft) in front of the enclosure front**, pointing down the target line; closer, the OPS can saturate on woods and driver. The exact standard is still being benchmarked ([#385](https://github.com/open-flight/openflight/issues/385)):
 
 ```
                 Ball Flight Direction
                 ======================>
 
-[Tee]  ←--- 3-5 ft ---→  [OPS243-A]
+[Tee]  ←--- ~1.8-2.0 m ---→  [OPS243-A]
 ```
 
 The IWR6843 has stricter mounting and measurement requirements; use the
@@ -327,7 +327,7 @@ uv run pytest tests/ -v
 
 ## Documentation
 
-📖 **Full documentation site: <https://openflight.dev/docs/>**
+📖 **Full documentation site: <https://open-flight.github.io/openflight/>**
 
 Build it locally with `make docs` (serves at `localhost:8000`).
 

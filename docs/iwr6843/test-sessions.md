@@ -1,0 +1,238 @@
+---
+icon: lucide/sliders-horizontal
+---
+
+# Test Sessions and Replay
+
+Optional. Log diagnostic sessions against known shots, understand where the
+estimator stops being trustworthy, and replay saved captures offline to test
+changes without swinging a club.
+
+To calibrate this board, run the [azimuth calibration](azimuth-check.md)
+instead: it is the only step that writes the board's calibration file.
+
+!!! tip "Testing? Run with `--debug`"
+
+    Without it no `.l3dump` is saved, so nothing from the session can be
+    replayed or shared. With it, wait 7-9 seconds between shots while the
+    IWR6843 offloads each dump. See [Keep `--debug` on while testing](verify.md#keep-debug-on-while-testing).
+
+## What Calibration Does
+
+Nothing on this page writes a calibration. The trigger uses none; after the
+fire, the array elements set the vertical launch, `azimuth_offset_rad` the
+horizontal launch and club path, tilt the launch angle 1:1, the range bias the
+board's positions and the radar height the ball fit's tee anchor. The
+[azimuth calibration](azimuth-check.md) is the only step that writes this
+board's file. The full table and load order are in
+[What Calibration Does](index.md#what-calibration-does).
+
+![What each calibration value changes](../assets/calibration-effects.svg)
+
+## Run A Test Session
+
+`calibrate.py` logs a diagnostic session and writes no calibration (the name
+predates the [azimuth calibration](azimuth-check.md)). Stop the kiosk first so
+it releases BCM17 and both serial ports. The command uses the same OPS trigger, OPS processing, TI
+capture, and LCMF estimator as the server. It triggers on the sound detector
+unless you pass `--self-trigger` (see
+[Builds Without A Sound Detector](#builds-without-a-sound-detector)).
+
+A test session is the first step of the loop every change goes through:
+record with `--debug`, label the swings in the dump viewer, replay them
+through the firmware, change one thing, then soak and test in the field.
+
+![The improvement loop](../assets/improvement-loop.svg)
+
+Record what no dataset has yet: the 2 ms default with a reference monitor,
+non-shots (waggles, practice swings, someone walking past), and a fire
+record. To compare two settings, plan on about 50 shots of each (same club,
+same setup) to trust a 0.25° difference.
+
+![What the data we have covers](../assets/data-coverage.svg)
+
+![Shots needed to compare two profiles](../assets/shots-needed.svg)
+
+```bash
+uv run \
+  --with gpiozero \
+  --with lgpio \
+  python scripts/iwr6843/calibrate.py \
+  --shots 20 \
+  --club 7i \
+  --ops-port /dev/ttyAMA0 \
+  --iwr6843-port /dev/ttyUSB0 \
+  --cfg config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
+  --tee-m 1.575 \
+  --net-m 4.6 \
+  --tilt-deg 10.4 \
+  --radar-height-m 0.1524 \
+  --ball-height-m 0.040
+```
+
+`--tee-m` and `--net-m` are the same tape readings from the enclosure front
+that the kiosk takes as `--iwr6843-tee-m` and `--iwr6843-net-m`; the array's
+depth is added as the kiosk adds it (`--array-depth-m`, else the calibration's
+`array_depth_m`, else 27 mm; see
+[Which radar front the defaults assume](mounting.md#which-radar-front-the-defaults-assume)),
+and the capture windows are placed on the tee as the kiosk places them.
+
+### Builds Without A Sound Detector
+
+The self-trigger watches a few bins around the tee. The trigger bin comes from
+the tee tape plus the array depth, 2 bins short of the ball, then moves by the
+offset (default +0.2 m, about 4 bins). Inside the 6-bin tee band the club,
+ball and hands merge, so targets there are dropped.
+
+![Where the self-trigger looks, in range](../assets/self-trigger-range-layout.svg)
+
+It fires on the first of three rules: the club's line crosses the trigger
+range (`crossing`), the club's approach ends just short of it (`end`), or,
+when the club was not seen, the ball leaves the tee (`leave`).
+
+![The three fire rules](../assets/self-trigger-rules.svg)
+
+With `--self-trigger` the session triggers the way the kiosk's
+`--iwr6843-self-trigger` does: the IWR6843 firmware's club track freezes its
+ring and the Pi sends `S!` to the OPS over its UART, so no sound detector or
+trigger GPIO is needed. Pass the same tee tape, cfg and self-trigger tuning as
+your kiosk command, and `--ops-baud` if your OPS243 is wired to the Pi's UART.
+The trigger needs no calibration, but club path does: run the
+[azimuth calibration](azimuth-check.md) once before trusting it. A
+self-triggered session:
+
+```bash
+uv run python scripts/iwr6843/calibrate.py \
+  --self-trigger \
+  --shots 20 \
+  --club 7i \
+  --ops-port /dev/ttyAMA0 \
+  --ops-baud 230400 \
+  --iwr6843-port /dev/ttyUSB0 \
+  --cfg config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
+  --tee-m 1.9 \
+  --tilt-deg 10.4
+```
+
+`--self-trigger-offset-m`, `--self-trigger-bin` and `--self-trigger-snr` tune
+it as their `--iwr6843-` counterparts tune the kiosk, and the OPS pre-trigger
+defaults to the kiosk's 16 segments, as with the sound detector. If a sound detector is still fitted,
+disconnect its GATE from OPS HOST_INT, or both will trigger the OPS.
+
+Add `--debug` when you want raw dumps for offline replay. Calibration output is
+written under `~/openflight_sessions/iwr6843_calibration/<timestamp>/` unless
+`--outdir` is supplied.
+
+The terminal reports:
+
+- OPS ball and club speed.
+- TI launch angle or rejection reason.
+- Track RMS and inlier count.
+- Estimated ball-start range.
+- A radar-consistency tilt candidate.
+
+The tilt candidate is not source-of-truth launch-angle calibration, and on
+current data it cannot recommend a tilt at all. It reports the tilt where the
+LCMF component models agree best — it minimises `component_std_deg` — but that
+score is monotonic in tilt across the swept window, so the minimum lands on
+whichever end of the window the trend runs toward rather than on the real
+mount angle. On the 2026-07-25 range session, with the mount physically set
+and measured at 5.5°, a ±3° sweep recommended 2.5° on shots 1 and 4 and 8.5°
+on shots 2 and 3: both edges of the window, never the truth, disagreeing with
+itself by the full 6° width across four shots of one session.
+
+**Set tilt by physical measurement.** Treat a candidate sitting on the edge of
+the sweep as no answer rather than a recommendation — which, on every shot
+checked so far, is what it returns.
+
+Use `--no-tilt-sweep` when you only need capture diagnostics and faster shot
+turnaround.
+
+## Launch-Angle Estimator Limitations
+
+The vertical launch angle comes from two channel models, `two8` and
+`four4_path_tdm`. When they agree within 8° the estimate is their mean; when
+they disagree the estimator selects the one whose objective has the sharper
+minimum (its curvature) and reports the result at reduced confidence. Three
+limits of that scheme are known and unresolved. They are deferred pending a
+session paired with a reference instrument, which this repo does not have.
+
+**The curvature criterion is not scale-normalised.** `four4_path_tdm`'s
+objective spans a range 2–4× larger than `two8`'s, so most of the reported
+"3.7–10.7× sharper" margin is model scale, not evidence quality — on one shot
+the true margin is 1.14×. It is validated as a *degeneracy detector*: it
+reliably catches the collapsed `two8` channel seen on the 2026-07-25 mount. It
+is not validated as an accuracy ranker, and it is one-sided — a collapsed
+`four4_path_tdm` would likely win the comparison anyway.
+
+**Selecting is worse than averaging when both channels are healthy but
+disagree.** Monte Carlo at 6° of noise: 4.26° RMS averaging against 5.79°
+selecting, and 7.93° on the disagreeing subset alone. Selection pays off only
+when one channel is genuinely broken, which is the case the 8° gate was cut
+for.
+
+**The 8° gate rests on one session.** Its justification is a gap between one
+shot whose channels agreed to 4.59° and six that spread 15.9–20.2°, all from a
+single session, club, geometry and mount tilt. Nothing establishes that the
+gap sits in the same place at another tilt, with another club, or on another
+board.
+
+**The board's own ball fit often gives no angle.** It needs at least 4 ball
+points with valid angles and marks the result `uncertain` above 3°. With about
+12° of noise per point, it needs about 16 clean points to get under 3°; wide
+2 ms gives at most about 11 ball frames.
+
+![Angled ball points needed](../assets/angle-points-needed.svg)
+
+## Replay Saved Captures
+
+Offline replay reruns LCMF without hardware and is the safest way to compare
+estimator changes against identical radar data.
+
+A replayed swing, through the firmware's own C code: the club approaches the
+ball, the trigger fires when the club's line meets the ball's range, and the
+ball leaves the tee.
+
+![A labelled swing: range over time](../assets/real-swing-range-time.svg)
+
+Replays also test trigger settings, one change at a time. On 159 live
+self-trigger dumps, the +0.2 m offset kept the most real shots; moving the
+bin onto the tee fired early, and moving it out lost shots
+([trigger replay 2026-11-30](https://github.com/HuggeK/OpenFlight-Radar-Workbench/blob/main/docs/reports/trigger-replay-2026-11-30/README.md)).
+
+![Trigger settings replayed on live dumps](../assets/self-trigger-settings-replay.svg)
+
+Replay a debug session JSONL:
+
+```bash
+uv run python scripts/iwr6843/replay.py \
+  --input ~/openflight_sessions/session_YYYYMMDD_HHMMSS_home.jsonl \
+  --cfg config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
+  --tee-m 1.575 \
+  --net-m 4.6 \
+  --tilt-deg 10.4 \
+  --radar-height-m 0.1524 \
+  --ball-height-m 0.040 \
+  --club 9i \
+  --out replay.csv
+```
+
+Replay one dump:
+
+```bash
+uv run python scripts/iwr6843/replay.py \
+  --input ~/openflight_sessions/iwr6843/shot.l3dump \
+  --ball-speed-mph 105.9 \
+  --cfg config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
+  --club 9i \
+  --tee-m 1.575 \
+  --net-m 4.6 \
+  --tilt-deg 10.4 \
+  --radar-height-m 0.1524 \
+  --ball-height-m 0.040
+```
+
+A session JSONL can only replay TI captures saved while `--debug` was active. A
+standalone dump needs `--ball-speed-mph` because OPS speed is not stored in the
+TI binary dump.
+

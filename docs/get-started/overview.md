@@ -51,6 +51,12 @@ asks the IWR6843 firmware to finish and dump its frame ring. Both captures
 therefore describe the same strike, and the OPS impact timestamp is what
 correlates them.
 
+A build without the sound detector uses the experimental
+[self-trigger](../iwr6843/wiring.md#without-a-sound-detector-self-trigger)
+instead: the IWR6843 firmware sees the club reach the ball and freezes its own
+ring, and the Pi sends `S!` to the OPS243 over its serial link, which freezes
+the OPS buffer. The rest of the chain is the same.
+
 ## Why Doppler
 
 The OPS243-A transmits at 24.125 GHz. A moving object reflects that signal back

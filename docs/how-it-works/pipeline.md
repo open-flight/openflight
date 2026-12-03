@@ -12,6 +12,7 @@ flowchart LR
     S --> RB[RollingBufferMonitor]
     RB --> OPS[OPS243Radar]
     RB --> ST[SoundTrigger<br/>SEN-14262 → HOST_INT]
+    TI -.->|self-trigger: S!| OPS
     S --> TI[IWR6843Runtime]
     S --> KLD[KLD7Tracker<br/>deprecated]
     S --> BAL[Ballistics simulator]

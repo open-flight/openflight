@@ -20,6 +20,7 @@ For the complete flag list, see the [CLI reference](../reference/cli.md).
 | --- | --- | --- |
 | **Standard** | `scripts/start-kiosk.sh` | OPS243 + sound trigger |
 | **With angle radar** | `… --iwr6843 --radar-port /dev/ttyAMA0` | + IWR6843 on USB, OPS243 on UART |
+| **Self-trigger** (experimental) | `… --iwr6843 --iwr6843-self-trigger` | IWR6843 + OPS243, no sound detector |
 | **Swing speed** | `… --swing-speed` | OPS243 only — no ball, no trigger |
 | **Mock** | `… --mock` | Nothing |
 | **Mock swing speed** | `… --mock-swing-speed` | Nothing |
@@ -94,7 +95,7 @@ simulated battery. See
 | `--no-logging` | Disable session logging entirely |
 | `--sim` | Enable simulator connectors from `config/sim.json` |
 | `--battery <provider>` | Show battery and external-power status |
-| `--debug` | Verbose FFT/CFAR output |
+| `--debug` | Verbose FFT/CFAR output; with `--iwr6843` also saves each shot's radar dump, so wait 7-9 s between shots while it offloads ([keep it on while testing](../iwr6843/verify.md#keep-debug-on-while-testing)) |
 | `--no-ballistics` | Use the legacy carry table instead of the RK4 simulator |
 | `--dry-run` | Print the command the script would run, then exit |
 
@@ -111,6 +112,11 @@ name.
 | `sound` | ~10 µs | Hardware: SEN-14262 `GATE` → `HOST_INT`. What production uses. |
 | `speed` | ~5–6 ms | Radar speed detection initiates the capture. Min ball speed rises to 35 mph. |
 | `hardware` | — | Opt-in: the OPS243's internal speed trigger starts the capture. Needs firmware v1.3.2+; see the [internal hardware trigger guide](../hardware-trigger.md). |
+
+With `--iwr6843-self-trigger` (on top of `--trigger sound`, the default) the
+IWR6843 firmware decides when the shot happened and the Pi sends `S!` to the
+OPS243, so no sound detector is needed. It is experimental; see
+[Builds without a sound detector](../iwr6843/wiring.md#without-a-sound-detector-self-trigger).
 
 ## Running as a service
 

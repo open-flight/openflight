@@ -18,7 +18,7 @@ scripts/start-kiosk.sh --debug \
   --radar-port /dev/ttyAMA0 \
   --iwr6843 \
   --iwr6843-port /dev/ttyUSB0 \
-  --iwr6843-config config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg \
+  --iwr6843-config config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
   --iwr6843-tee-m 1.575 \
   --iwr6843-net-m 4.6 \
   --iwr6843-tilt-deg 10.4 \
@@ -30,8 +30,47 @@ scripts/start-kiosk.sh --debug \
 For Option B, replace `/dev/ttyAMA0` after `--radar-port` with the OPS USB serial
 device, preferably its stable `/dev/serial/by-id/...` path.
 
-The example uses the recommended wide profile. To test the 2 ms profile with
-the 54 ms ball phase, change only the config argument to:
+### Without A Sound Detector
+
+Add `--iwr6843-self-trigger`. The firmware fires on the club reaching the
+tee, so the tee tape matters more here: the trigger's bin comes from it.
+
+```bash
+scripts/start-kiosk.sh --debug \
+  --radar-port /dev/ttyAMA0 \
+  --iwr6843 \
+  --iwr6843-port /dev/ttyUSB0 \
+  --iwr6843-config config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
+  --iwr6843-self-trigger \
+  --iwr6843-tee-m 1.90 \
+  --iwr6843-net-m 4.6 \
+  --iwr6843-tilt-deg 10.4 \
+  --iwr6843-radar-height-m 0.050 \
+  --iwr6843-ball-height-m 0.061 \
+  --session-location home
+```
+
+The startup log then arms on the firmware instead of BCM17:
+
+```text
+[IWR6843] Configured on BCM17 using /dev/ttyUSB0 (..., self-trigger '...')
+[IWR6843] Armed on firmware self-trigger
+```
+
+`--iwr6843-self-trigger-offset-m` (default 0.2 m) and
+`--iwr6843-self-trigger-snr` tune it; see the
+[CLI reference](../reference/cli.md). Disconnect a fitted sound detector's
+GATE from OPS `HOST_INT` first.
+
+The example uses the default wide 2 ms Hann profile. If your firmware refuses
+`captureCfg window`, use the wide 3 ms fallback:
+
+```text
+--iwr6843-config config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg
+```
+
+To test the dense profile with the 54 ms ball phase, change only the config
+argument to:
 
 ```text
 --iwr6843-config config/iwr6843_l3dump_dense_45f2ms_53bin_iq8.cfg
@@ -55,10 +94,26 @@ probes available USB serial ports for the expected CLI. Supplying
 `--iwr6843-port` is clearer during initial setup and avoids ambiguity when
 multiple USB serial devices are connected.
 
-Once the setup is stable, remove `--debug` for normal operation. The server
-still processes TI captures in memory, but it does not write a dump for
-every shot. Session JSONL entries only contain a dump path when debug capture
-is enabled.
+### Keep `--debug` On While Testing { #keep-debug-on-while-testing }
+
+Keep `--debug` on while you test or share sessions. Each shot then saves one
+`.l3dump`, about 0.5-0.8 MB depending on the profile, under
+`~/openflight_sessions/iwr6843/` (or `--iwr6843-output-dir`), and the session
+JSONL points to it. Without `--debug` the server still processes every capture
+in memory, but writes no dump, so the session cannot be replayed.
+
+The cost is time. The IWR6843 needs about 7-9 seconds to offload each dump
+before it rearms, so **wait 7-9 seconds between shots** with `--debug` on. A
+shot hit sooner is missed.
+Drop it only for play once you are no longer testing.
+
+Nothing deletes old dumps. Copy what you want to keep off the Pi, then remove
+dumps older than, for example, 30 days:
+
+```bash
+du -sh ~/openflight_sessions/iwr6843
+find ~/openflight_sessions/iwr6843 -name '*.l3dump' -mtime +30 -print -delete
+```
 
 ## Verify The First Capture
 
@@ -76,7 +131,7 @@ complete capture:
 
 ```text
 [IWR6843] Trigger #1: dumping firmware-frozen L3 ring
-[IWR6843] Capture #1 complete: 732812 bytes
+[IWR6843] Capture #1 complete: 733... bytes
 ```
 
 Firmware health should show an active sensor, increasing frame/wrap counters,
@@ -250,15 +305,16 @@ the firmware could not keep up with the inter-frame budget:
 
 ```bash
 uv run python scripts/hardware-test/iwr6843_cadence_soak.py \
-    --config config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg --frames 50000
+    --config config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg --frames 50000
 uv run python scripts/hardware-test/iwr6843_cadence_soak.py \
     --config config/iwr6843_l3dump_dense_51f2ms_53bin_iq8.cfg --frames 50000
 ```
 
-Run it against **both** shipped profiles — the wide/iq16 default and the
-dense/iq8 profile — since they run the same firmware image at different
-frame periods (3 ms and 2 ms respectively, read automatically from each
-`.cfg`'s `frameCfg` line).
+Run it against **both** profile families — the wide IQ16 default and the
+dense IQ8 profile — since they run the same firmware image with different
+capture formats (the frame period is read automatically from each `.cfg`'s
+`frameCfg` line). The 0.0089% baseline below was recorded at 3 ms; soak the
+wide 3 ms fallback too if you use it.
 
 The script reads the firmware's `stats` CLI response
 (`firmware/iwr6843/l3_dump.c`, `l3_cli_stats`) and checks:

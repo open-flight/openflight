@@ -71,11 +71,24 @@ def test_nav_has_no_duplicates():
     assert not duplicates, f"pages listed more than once in nav: {duplicates}"
 
 
-@pytest.mark.parametrize("page", _DOCS)
+# Stub pages kept at a renamed page's old URL so existing links still land; each
+# only points at the new page, which is in the nav.
+MOVED_STUBS = {"iwr6843/calibration.md": "iwr6843/test-sessions.md"}
+
+
+@pytest.mark.parametrize("page", sorted(set(_DOCS) - set(MOVED_STUBS)))
 def test_docs_page_is_in_nav(page):
     assert page in _NAV, (
         f"docs/{page} is built but not in zensical.toml nav, so readers cannot reach it"
     )
+
+
+@pytest.mark.parametrize(("stub", "target"), sorted(MOVED_STUBS.items()))
+def test_a_moved_stub_links_to_its_new_page_in_the_nav(stub, target):
+    assert stub not in _NAV, f"docs/{stub} is a moved stub and should stay out of the nav"
+    assert target in _NAV, f"docs/{stub} points at docs/{target}, which is not in the nav"
+    text = (DOCS_DIR / stub).read_text(encoding="utf-8")
+    assert f"]({target.rsplit('/', 1)[-1]})" in text, f"docs/{stub} does not link docs/{target}"
 
 
 @pytest.mark.parametrize("page", _NAV)

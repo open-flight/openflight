@@ -46,7 +46,7 @@ path and its defaults remain unchanged.
 | Speed window | 128 samples |
 | FFT size | 4,096 |
 | Overlap step | 32 samples (937.5 windows/s) |
-| Production trigger | SEN-14262 `GATE` to OPS243-A `HOST_INT` |
+| Production trigger | SEN-14262 `GATE` to OPS243-A `HOST_INT`; or, experimental, the IWR6843 self-trigger sending `S!` over the OPS serial link |
 
 Use `--buffer-split post-heavy` when more post-impact data is needed, or
 `--buffer-split pre-heavy` when the club approach matters more:

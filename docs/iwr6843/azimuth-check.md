@@ -2,12 +2,26 @@
 icon: lucide/crosshair
 ---
 
-# Azimuth Bench Check
+# Azimuth Calibration
 
 Measure how well the IWR6843 places a target sideways (lateral) and in
 height, against positions you tape out, and calibrate the azimuth zero
-offset. Run it before relying on a spatial gate around the tee: a gate is
+offset. This is the only step that writes the board's calibration file
+(`--save`). The self-trigger runs without it; horizontal launch and club path
+need it. Run it before relying on a spatial gate around the tee too: a gate is
 only as tight as the lateral measurement underneath it.
+
+The array's element phase/gain and its range bias come from the reference
+board's solve (`config/iwr6843_calibration_reference.json`) and cannot be
+redone by users yet
+([#384](https://github.com/open-flight/openflight/issues/384)). `--save`
+keeps them and adds only the fitted `azimuth_offset_rad`.
+
+!!! tip "Testing? Run with `--debug`"
+
+    The bench captures below are always saved. The kiosk sessions that follow
+    save their dumps only with `--debug`, and the swings are what tell you
+    whether the new azimuth helped. See [Keep `--debug` on while testing](verify.md#keep-debug-on-while-testing).
 
 The recorded swings cannot answer this. None of them holds a target whose
 direction is known; even the ball on its tee shares its range with the mat,

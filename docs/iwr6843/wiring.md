@@ -5,7 +5,7 @@ icon: lucide/cable
 # Wiring
 
 Power and data for the IWR6843, the Raspberry Pi UART, serial and GPIO
-permissions, and the sound-trigger line.
+permissions, and the sound-trigger line (or none, with the self-trigger).
 
 !!! warning "Connect the OPS243 over UART first"
 
@@ -46,8 +46,8 @@ Doing both at once makes any failure ambiguous.
 | OPS ground | Pi GND to OPS J3 pin 10 (`GND`) | Establishes the shared electrical reference |
 | OPS data to Pi | OPS J3 pin 7 (`TxD`) to Pi GPIO15 / physical pin 10 (`RXD0`) | OPS transmits readings into Pi RX |
 | Pi commands to OPS | Pi GPIO14 / physical pin 8 (`TXD0`) to OPS J3 pin 6 (`RxD`) | Pi transmits commands into OPS RX |
-| Sound trigger | Detector `GATE` to OPS J3 pin 3 (`HOST_INT`) and Pi BCM17 / physical pin 11 | Freezes OPS and notifies the Pi of the same impact |
-| Trigger power | Pi 3.3V and GND to detector `VCC` and `GND` | Keeps the trigger at Pi-safe logic levels |
+| Sound trigger (sound-trigger builds only) | Detector `GATE` to OPS J3 pin 3 (`HOST_INT`) and Pi BCM17 / physical pin 11 | Freezes OPS and notifies the Pi of the same impact |
+| Trigger power (sound-trigger builds only) | Pi 3.3V and GND to detector `VCC` and `GND` | Keeps the trigger at Pi-safe logic levels |
 
 #### Option B: OPS Through USB
 
@@ -58,8 +58,20 @@ from the Pi. One option is the
 This is the recommended connection for a WiFi-equipped OPS243-A.
 
 With this layout, connect both radar USB cables to the externally powered hub.
-Do not also connect the OPS 5V, RX, or TX pins to the Pi GPIO header. The shared
-sound-trigger GATE connection to OPS `HOST_INT` and Pi BCM17 is still required.
+Do not also connect the OPS 5V, RX, or TX pins to the Pi GPIO header. A
+sound-trigger build still needs the shared GATE connection to OPS `HOST_INT`
+and Pi BCM17; a self-trigger build needs none (see below).
+
+#### Without A Sound Detector (Self-Trigger)
+
+With `--iwr6843-self-trigger` the IWR6843 firmware decides when the shot
+happened, and the Pi sends `S!` to the OPS over the same serial link it
+already uses (Option A's UART or Option B's USB). There is no GATE line, no
+BCM17 input and no detector power: skip the GATE splice below and
+[Prepare The Sound-Trigger GPIO](#prepare-the-sound-trigger-gpio).
+
+If a sound detector is still fitted, disconnect its GATE from OPS J3 pin 3
+(`HOST_INT`). Otherwise both the detector and `S!` trigger the OPS.
 
 #### Pi Header Reference
 
@@ -94,7 +106,7 @@ The pin assignments come from the
 the use of J3 pin 3 as a trigger is defined by
 [AN-027 OPS243-A Rolling Buffer](https://omnipresense.com/wp-content/uploads/2025/06/AN-027-A_Rolling-Buffer.pdf).
 
-The GATE signal is a three-way electrical connection. Splice three jumper wires
+For a sound-trigger build, the GATE signal is a three-way electrical connection. Splice three jumper wires
 together at one junction: one from the sound detector `GATE`, one to the OPS243
 J3 pin 3 (`HOST_INT`), and one to Pi BCM17 / physical pin 11. Use a soldered and
 insulated splice or a secure three-way connector; do not rely on loosely

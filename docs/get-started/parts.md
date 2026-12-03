@@ -77,9 +77,11 @@ See [sound-trigger-wiring.md](../build/sound-trigger.md) for detailed instructio
 >
 > **The goal is to not need the sound trigger at all.** The plan is for the
 > IWR6843 to detect the shot itself and trigger the capture, so a future build
-> drops the SEN-14262 and its wiring. That self-trigger is still being tested;
-> see [Help needed](../development/help-needed.md#test-the-iwr6843-self-trigger).
-> Until it is ready, buy the sound trigger above.
+> drops the SEN-14262 and its wiring. The self-trigger works
+> (`--iwr6843-self-trigger`) but is still experimental; see
+> [Help needed](../development/help-needed.md#test-the-iwr6843-self-trigger).
+> With an IWR6843 you can build without the sound trigger to test it;
+> otherwise buy the sound trigger above.
 
 ## Angle Radar (TI IWR6843) — CURRENT
 
@@ -89,7 +91,7 @@ angle, and supplies the pre-impact frames club path is derived from.
 | Part | Description | Link | ~Price |
 |------|-------------|------|--------|
 | **TI IWR6843LEVM** | 60 GHz mmWave evaluation board, 4 RX × 3 TX. The kit comes with the micro-USB cable that connects it to the Pi, so there is no cable to buy | [TI](https://www.ti.com/tool/IWR6843LEVM) | $172 |
-| **Jumper wire** | 1 wire: detector `GATE` → Pi BCM17 / physical pin 11, alongside the existing `GATE` → OPS `HOST_INT`. Female/female, out of the same 300 mm SparkFun PRT-09389 pack as the sound-trigger wires above, so it is not a separate purchase | [Mouser](https://www.mouser.com/c/?q=PRT-09389) | in that pack |
+| **Jumper wire** | Sound-trigger builds only (not needed with the self-trigger). 1 wire: detector `GATE` → Pi BCM17 / physical pin 11, alongside the existing `GATE` → OPS `HOST_INT`. Female/female, out of the same 300 mm SparkFun PRT-09389 pack as the sound-trigger wires above, so it is not a separate purchase | [Mouser](https://www.mouser.com/c/?q=PRT-09389) | in that pack |
 
 The board needs **custom firmware** — it does not work out of the box. The
 stock TI demo does not expose the raw radar cube OpenFlight needs. A validated

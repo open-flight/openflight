@@ -18,7 +18,9 @@ reports. The numbers you measure here go straight into the runtime.
 - Re-measure after moving to a different floor, mat, bay or stand.
 
 A corner reflector on the target line can check horizontal aim, but it does not
-replace validation with real shots.
+replace validation with real shots. Once the unit is mounted, run the
+[azimuth calibration](azimuth-check.md) before trusting horizontal launch or
+club path.
 
 **Give the ball as much flight as you can.** The radar can only track the ball
 until it hits the net or leaves the radar's range. The longer that flight, the
@@ -26,6 +28,26 @@ more frames the radar gets of the ball, and in theory the better the reading.
 So place the unit and the tee to leave as much room to the net as the space
 allows. For the same reason, an outdoor range should in theory read better than
 a net indoors. Tell it which with `--iwr6843-flight range` or `net`.
+
+## Standard Setup
+
+The standard tee distance is **not decided yet**. Somewhere around 1.8 to
+2.0 m is the candidate: closer, the OPS243 can saturate on woods and driver
+([#393](https://github.com/open-flight/openflight/issues/393)); further, the
+IWR6843's ball echo gets weaker and its launch angles may get noisier. A
+noise and launch-angle benchmark at several distances
+([#392](https://github.com/open-flight/openflight/issues/392)) will settle it
+([#385](https://github.com/open-flight/openflight/issues/385)). Until then:
+
+- **Tape the tee** from the enclosure front face (at antenna height) to the
+  ball centre, along the target line.
+- **Record the exact reading**, not a target value, and pass it as
+  `--iwr6843-tee-m`.
+- **Keep one distance per session**, and say which in anything you share.
+
+The code's defaults still assume 1.575 m, so pass your own tee. The ball
+detector's banner may call a tee beyond 1.75 m "too far"; that is the old
+band, not a fault.
 
 ## Measure The Geometry
 
@@ -79,7 +101,7 @@ orientation. The green crosshair is the midpoint of the RX (blue) and TX
 
 ### Which radar front the defaults assume
 
-The 30 mm default depth (`ARRAY_DEPTH_M`) is measured on the radar front in
+The 27 mm default depth (`ARRAY_DEPTH_M`) is the CAD depth of the radar front in
 [openflight-enclosure#12](https://github.com/open-flight/openflight-enclosure/pull/12),
 still a draft and not on the enclosure repo's `main`. Other fronts hold the IWR
 elsewhere:
@@ -90,7 +112,7 @@ elsewhere:
 | `main`, `stls/radar/v1/` | about 16 mm (CAD estimate) | not measured | about 19 mm less |
 | `main`, `stls/radar/experimental/` | not measured | not measured | not measured |
 
-The #12 numbers are CAD, checked with a tape on one unit. A depth 14 mm off,
+The #12 numbers are CAD; a tape on one unit read about 30 mm. A depth 11 mm off,
 as on the v1 front, can move the self-trigger's bins by one at some tee
 distances.
 

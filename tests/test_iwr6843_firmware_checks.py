@@ -1314,7 +1314,7 @@ def test_arm_command_sends_the_snr_not_a_power_level():
 
 
 def test_the_expected_bins_follow_the_array_depth():
-    """1.55 m tape: 30 mm deep the ball is bin 34; on the enclosure repo's v1 radar
+    """1.55 m tape: 27 mm deep the ball is bin 34; on the enclosure repo's v1 radar
     front (about 16 mm deep) bin 33, and the trigger's watch bin moves with it."""
     default = _ctx(_trigger_radar(), tee_m=1.55)
     v1 = _ctx(_trigger_radar(), tee_m=1.55, array_depth_m=0.016)

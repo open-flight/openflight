@@ -104,6 +104,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offset is still uncalibrated.
 
 ### Changed
+- **IWR6843 array depth default 27 mm (was 30 mm).** `ARRAY_DEPTH_M` is now
+  the openflight-enclosure#12 radar front's CAD depth, as the setup drawing
+  shows; one taped unit read about 30 mm. Tee and net ranges come out 3 mm
+  shorter, which moves a bin only for tapes within 3 mm of a bin edge. A
+  board's `array_depth_m` or `--iwr6843-array-depth-m` still wins.
 - **Self-trigger OPS pre-trigger default is S#16 (was 24).** S#24 (102 ms
   before `S!`, 34 ms after) dates from the old range gate and a 50 ms notice
   poll. The OPS needs ~34 ms before the ball, and the latest fire chain (the
@@ -1050,7 +1055,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Known Limitations
 
 Deferred pending a session paired with a reference instrument. See
-[the IWR6843 operator guide](iwr6843/calibration.md#launch-angle-estimator-limitations).
+[the IWR6843 operator guide](iwr6843/test-sessions.md#launch-angle-estimator-limitations).
 
 - **The calibration tilt sweep cannot recommend a tilt.** It minimises
   `component_std_deg`, which is monotonic in tilt across the swept window, so

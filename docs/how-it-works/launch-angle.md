@@ -6,6 +6,13 @@ icon: lucide/angle
 
 *Field report — updated 22 July 2026.*
 
+!!! note "Capture numbers are from the July 2026 firmware"
+
+    The frame counts, timing, payload and TX2 role below describe the
+    firmware of the time. Today's capture profiles (24 frames at 2 ms by
+    default), the horizontal launch from TX2 and the self-trigger are in the
+    [IWR6843 operator guide](../iwr6843/index.md#choose-a-profile).
+
 **How we measure launch angle with a 60 GHz radar.** A plain-language guide to
 the OPS243 + TI IWR6843 pipeline, the late-flight algorithm we call LCMF-v1,
 what three TrackMan sessions taught us, and how we plan to improve coverage
