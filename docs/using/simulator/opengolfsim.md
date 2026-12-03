@@ -11,15 +11,15 @@ setup specific to OpenGolfSim.
 ## Requirements
 
 - **OpenGolfSim desktop app** with the **Developer API** launch-monitor device
-  selected (it listens on TCP 921).
+  selected (it listens on TCP 3111).
 - **Network reachability.** The machine running OpenFlight (e.g. the Raspberry
-  Pi) and the PC running OpenGolfSim must be on the same LAN, and OGS's 921 must
+  Pi) and the PC running OpenGolfSim must be on the same LAN, and OGS's 3111 must
   be reachable (mind the host firewall). You need the OpenGolfSim PC's IP.
 - No account/credentials are sent by OpenFlight — the API has no auth.
 
 ## Setup
 
-1. In OpenGolfSim, select the **Developer API** launch-monitor device (port 921).
+1. In OpenGolfSim, select the **Developer API** launch-monitor device (port 3111).
 2. **Find the OpenGolfSim PC's IP** (e.g. `192.168.1.60`).
 3. **Configure OpenFlight.** Copy the example config if you haven't already:
    ```bash
@@ -78,7 +78,7 @@ still stream fine — you just set the club manually in OpenFlight.
 
 - **Pill stays amber (connecting / reconnecting):** OpenFlight can't reach
   `host:port`. Verify the Developer API device is selected in OGS, the IP is
-  correct, 921 isn't firewalled, and you launched with `--sim`. ("Connecting"
+  correct, 3111 isn't firewalled, and you launched with `--sim`. ("Connecting"
   means it has never connected yet; "reconnecting" means an established
   connection dropped.)
 - **Shots don't appear:** confirm OGS is on a hittable screen with the Developer
