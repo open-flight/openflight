@@ -1830,7 +1830,6 @@ def init_inclinometer(*, zero_offset_deg: float, bus_number: int = 1, address: i
                 f"IWR6843 tilt: configured {configured_tilt:.2f}deg, "
                 f"effective {effective_tilt:.2f}deg"
             )
-            _send_iwr6843_board_tilt(effective_tilt)
         return True
     except Exception as error:  # pylint: disable=broad-exception-caught
         if service is not None:
@@ -3113,43 +3112,6 @@ def _snapshot_inclinometer_for_shot(shot: Shot) -> None:
     shot.inclinometer = data
 
 
-def _effective_iwr_tilt_deg(shot: Shot) -> float | None:
-    """The shot's IWR tilt with the inclinometer's pitch added, None without
-    a stable pre-impact reading."""
-    data = shot.inclinometer
-    if not data or not data.get("applied"):
-        return None
-    effective = data.get("effective_iwr_tilt_deg")
-    return None if effective is None else float(effective)
-
-
-def _send_iwr6843_board_tilt(tilt_deg: float) -> None:
-    """Give the board the tilt the enclosure sits at (trackCfg cal pitch).
-
-    The configured tilt is relative to the enclosure when the phone
-    calibration subtracted the inclinometer's pitch, so the board's own fit
-    (tee anchor, floor image, elevation limits) needs the pitch added. The
-    monitor sends it between shots and skips changes under its step.
-    """
-    monitor = getattr(iwr6843_runtime, "capture_monitor", None)
-    set_board_pitch = getattr(monitor, "set_board_pitch", None)
-    if set_board_pitch is None:
-        return
-    try:
-        set_board_pitch(tilt_deg)
-    except Exception as error:  # pylint: disable=broad-exception-caught
-        logger.warning(
-            "[SERVER] Could not send the IWR6843 board tilt %.2fdeg: %s", tilt_deg, error
-        )
-
-
-def _sync_iwr6843_board_tilt(shot: Shot) -> None:
-    """After a shot: the board follows the enclosure's latest stable tilt."""
-    effective = _effective_iwr_tilt_deg(shot)
-    if effective is not None:
-        _send_iwr6843_board_tilt(effective)
-
-
 def _check_self_trigger_latency(shot: Shot, capture) -> None:
     """Log how long after S! the OPS froze its buffer; warn past the pre-trigger.
 
@@ -3391,26 +3353,24 @@ def _launch_angle_withheld(metric) -> str | None:
     return None
 
 
-def _onboard_tilt_correction_deg(shot: Shot, board_tilt_deg: float | None = None) -> float:
-    """Effective minus the board's IWR tilt for this shot, 0 without an applied snapshot.
+def _onboard_tilt_correction_deg(shot: Shot) -> float:
+    """Effective minus configured IWR tilt for this shot, 0 without an applied snapshot.
 
-    The board measured with ``board_tilt_deg``, the pitch the capture records
-    (the inclinometer moves it, IWR6843CaptureMonitor.set_board_pitch), else
-    the configured tilt. Tilt adds to every elevation, so the difference adds
-    to vertical launch and angle of attack.
+    The board measured with the configured tilt (BoardCalibration pitch), and
+    tilt adds to every elevation, so the difference adds to vertical launch
+    and angle of attack.
     """
-    effective = _effective_iwr_tilt_deg(shot)
-    board = shot.inclinometer.get("configured_iwr_tilt_deg") if shot.inclinometer else None
-    if board_tilt_deg is not None:
-        board = board_tilt_deg
-    if effective is None or board is None:
+    data = shot.inclinometer
+    if not data or not data.get("applied"):
         return 0.0
-    return effective - float(board)
+    effective = data.get("effective_iwr_tilt_deg")
+    configured = data.get("configured_iwr_tilt_deg")
+    if effective is None or configured is None:
+        return 0.0
+    return float(effective) - float(configured)
 
 
-def _apply_onboard_metrics(
-    shot: Shot, onboard, *, azimuth_offset_deg: float, board_tilt_deg: float | None = None
-) -> None:
+def _apply_onboard_metrics(shot: Shot, onboard, *, azimuth_offset_deg: float) -> None:
     """Put the firmware's launch angles and club delivery on the shot.
 
     The board is the only IWR source on the shot. The host LCMF-v1 and club
@@ -3420,14 +3380,13 @@ def _apply_onboard_metrics(
     verdict and nothing implausible is copied, nor a launch angle the board
     measured from the fallback tee.
 
-    The board runs with azimuth offset 0 and ``board_tilt_deg`` (the
-    configured tilt when None), so the aim offset is added to horizontal
-    launch and club path, and what the board's tilt missed of the shot's
-    effective tilt to vertical launch and angle of attack.
+    The board runs with azimuth offset 0 and the configured tilt, so the
+    aim offset is added to horizontal launch and club path, and the shot's
+    inclinometer correction to vertical launch and angle of attack.
     """
     if onboard.verdict == "invalid":
         return
-    tilt_correction_deg = _onboard_tilt_correction_deg(shot, board_tilt_deg)
+    tilt_correction_deg = _onboard_tilt_correction_deg(shot)
     vertical = onboard["vertical_launch"]
     if _launch_angle_withheld(vertical) is None:
         shot.launch_angle_vertical = vertical.value + tilt_correction_deg
@@ -3553,7 +3512,11 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             ball_speed_mph=shot.ball_speed_mph,
             club=shot.club.value,
             club_speed_mph=shot.club_speed_mph,
-            tilt_deg=_effective_iwr_tilt_deg(shot),
+            tilt_deg=(
+                shot.inclinometer.get("effective_iwr_tilt_deg")
+                if shot.inclinometer and shot.inclinometer.get("applied")
+                else None
+            ),
         )
         capture = shot_result.capture
         measurement = shot_result.measurement
@@ -3616,14 +3579,8 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             ).to_dict()
             if session_log:
                 session_log.log_iwr_ops_comparison(shot.iwr6843_ops_check)
-            board_tilt_deg = getattr(capture, "board_pitch_deg", None)
-            if board_tilt_deg is not None and shot.inclinometer:
-                shot.inclinometer["board_iwr_tilt_deg"] = round(board_tilt_deg, 3)
             _apply_onboard_metrics(
-                shot,
-                onboard,
-                azimuth_offset_deg=iwr6843_runtime.azimuth_offset_deg,
-                board_tilt_deg=board_tilt_deg,
+                shot, onboard, azimuth_offset_deg=iwr6843_runtime.azimuth_offset_deg
             )
             _fill_club_speed_from_onboard(shot, onboard)
         _emit_onboard_trigger_status(shot, onboard, capture)
@@ -4009,8 +3966,6 @@ def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
     # timestamped before impact so impact vibration cannot bias the geometry.
     _snapshot_inclinometer_for_shot(shot)
     iwr6843_ms = _process_iwr6843_angle(shot)
-    # Queued behind this shot's capture: the next one measures at this tilt.
-    _sync_iwr6843_board_tilt(shot)
     kld7_ms = None
     camera_capture_ms = None
     camera_analysis_ms = None

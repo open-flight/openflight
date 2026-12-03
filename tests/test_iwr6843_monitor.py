@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import inspect
 import logging
 import threading
@@ -24,7 +23,6 @@ from openflight.iwr6843.monitor import (
     SELF_TRIGGER_DEFAULT_SNR,
     SELF_TRIGGER_OFF_COMMAND,
     TEE_BAND_DEFAULT_BINS,
-    BOARD_PITCH_STEP_DEG,
     IWR6843CaptureMonitor,
     SelfTriggerConfig,
     measure_trigger_level,
@@ -2084,156 +2082,5 @@ def test_ball_fit_heights_on_firmware_before_1_0_5_warn_and_start_continues(tmp_
     try:
         assert monitor._running  # pylint: disable=protected-access
         assert any("fitGeom" in r.getMessage() and "0.152" in r.getMessage() for r in caplog.records)
-    finally:
-        monitor.stop()
-
-
-# --- the board's pitch follows the inclinometer ----------------------------------------
-
-
-class PitchRadar(SelfTriggerRadar):
-    """Records trackCfg cal and the CLI commands in the order they were sent."""
-
-    def __init__(self, raw: bytes, *, cal_supported: bool = True):
-        super().__init__(raw)
-        self.cal_supported = cal_supported
-        self.sent: list[tuple[str, object]] = []
-
-    def set_radar_cal(self, args):
-        self.sent.append(("cal", tuple(args)))
-        return self.cal_supported
-
-    def cmd(self, line: str, window: float = 1.5) -> str:
-        self.sent.append(("cmd", line))
-        return super().cmd(line, window)
-
-
-def _pitch_monitor(tmp_path, radar, pitch_deg=10.0):
-    board = BoardCalibration.from_file("config/iwr6843_calibration_reference.json")
-    board = dataclasses.replace(board, pitch_deg=pitch_deg)
-    return _self_trigger_monitor(tmp_path, radar, board_calibration=board), board
-
-
-def test_a_new_board_pitch_is_sent_then_the_trigger_rearmed(tmp_path):
-    """trackCfg cal takes effect for the tracks on the next triggerCfg
-    (l3_cli_trackCfgCal), so the trigger is sent again after it; only the
-    pitch changes."""
-    radar = PitchRadar(_raw_dump())
-    monitor, board = _pitch_monitor(tmp_path, radar)
-    monitor.start(armed=False)
-    try:
-        radar.sent.clear()
-        assert monitor.set_board_pitch(12.0) is True
-        assert _wait_until(lambda: monitor.board_calibration.pitch_deg == 12.0)
-        cal = [index for index, (kind, _) in enumerate(radar.sent) if kind == "cal"]
-        assert len(cal) == 1
-        assert radar.sent[cal[0]][1] == (12.0, *board.cal_args[1:])
-        trigger = [
-            index
-            for index, (kind, line) in enumerate(radar.sent)
-            if kind == "cmd" and line == monitor.self_trigger.command
-        ]
-        assert trigger and trigger[0] > cal[0]
-        assert monitor.board_calibration == dataclasses.replace(board, pitch_deg=12.0)
-    finally:
-        monitor.stop()
-
-
-def test_a_pitch_within_the_step_is_not_sent(tmp_path):
-    radar = PitchRadar(_raw_dump())
-    monitor, _ = _pitch_monitor(tmp_path, radar)
-    monitor.start(armed=False)
-    try:
-        radar.sent.clear()
-        assert monitor.set_board_pitch(10.0 + BOARD_PITCH_STEP_DEG * 0.9) is False
-        assert monitor.set_board_pitch(10.0 - BOARD_PITCH_STEP_DEG * 0.9) is False
-        time.sleep(0.05)
-        assert radar.sent == []
-        assert monitor.board_calibration.pitch_deg == 10.0
-    finally:
-        monitor.stop()
-
-
-def test_a_pitch_already_queued_is_not_queued_twice(tmp_path):
-    radar = PitchRadar(_raw_dump())
-    monitor, _ = _pitch_monitor(tmp_path, radar)
-    monitor.start(armed=False)
-    gate = threading.Event()
-    try:
-        monitor.submit("hold", lambda _radar: gate.wait(1.0))
-        assert monitor.set_board_pitch(12.0) is True
-        assert monitor.set_board_pitch(12.1) is False
-        gate.set()
-        assert _wait_until(lambda: monitor.board_calibration.pitch_deg == 12.0)
-        time.sleep(0.05)
-        assert [kind for kind, _ in radar.sent].count("cal") == 2  # start + one change
-    finally:
-        gate.set()
-        monitor.stop()
-
-
-def test_old_firmware_refusing_the_pitch_keeps_the_board_calibration(tmp_path, caplog):
-    radar = PitchRadar(_raw_dump(), cal_supported=False)
-    monitor, board = _pitch_monitor(tmp_path, radar)
-    monitor.start(armed=False)
-    try:
-        radar.sent.clear()
-        with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
-            assert monitor.set_board_pitch(12.0) is True
-            assert _wait_until(lambda: any("pitch" in r.getMessage() for r in caplog.records))
-        assert monitor.board_calibration == board
-        assert [kind for kind, _ in radar.sent] == ["cal"], "no rearm without a new pitch"
-        # And it may be tried again later.
-        assert monitor.set_board_pitch(12.0) is True
-    finally:
-        monitor.stop()
-
-
-def test_a_restart_keeps_the_pitch_the_board_was_last_given(tmp_path):
-    radar = PitchRadar(_raw_dump())
-    monitor, _ = _pitch_monitor(tmp_path, radar)
-    monitor.start(armed=False)
-    try:
-        monitor.set_board_pitch(12.0)
-        assert _wait_until(lambda: monitor.board_calibration.pitch_deg == 12.0)
-        radar.sent.clear()
-        done = threading.Event()
-
-        def restart(_radar):
-            monitor._configure_radar()  # pylint: disable=protected-access
-            done.set()
-
-        monitor.submit("restart", restart)
-        assert done.wait(1.0)
-        assert next(args for kind, args in radar.sent if kind == "cal")[0] == 12.0
-    finally:
-        monitor.stop()
-
-
-@pytest.mark.parametrize("pitch", [float("nan"), float("inf"), -91.0, 91.0])
-def test_an_impossible_pitch_is_refused(tmp_path, pitch):
-    monitor, _ = _pitch_monitor(tmp_path, PitchRadar(_raw_dump()))
-    with pytest.raises(ValueError, match="pitch"):
-        monitor.set_board_pitch(pitch)
-
-
-def test_no_pitch_is_queued_on_a_stopped_monitor(tmp_path):
-    monitor, _ = _pitch_monitor(tmp_path, PitchRadar(_raw_dump()))
-    assert monitor.set_board_pitch(12.0) is False
-
-
-def test_a_capture_records_the_pitch_the_board_measured_with(tmp_path):
-    """The shot corrects the board's angles from this pitch, not the saved one."""
-    radar = PitchRadar(_raw_dump())
-    monitor, _ = _pitch_monitor(tmp_path, radar)
-    monitor.start(armed=False)
-    monitor.arm()
-    try:
-        monitor.set_board_pitch(12.0)
-        assert _wait_until(lambda: monitor.board_calibration.pitch_deg == 12.0)
-        radar.notices.append(b"Triggered\n")
-        capture = monitor.capture_for_shot(None, timeout_s=1.0)
-        assert capture is not None
-        assert capture.board_pitch_deg == 12.0
     finally:
         monitor.stop()

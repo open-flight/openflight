@@ -9,7 +9,7 @@ import re
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -47,9 +47,6 @@ _REARM_RETRY_BACKOFF_S = 0.5
 # when the cfg does not say how long its tail is (onboard_result_wait_s).
 _RESULT_WAIT_MARGIN_S = 0.1
 RESULT_WAIT_FALLBACK_S = 0.5
-# The smallest pitch change set_board_pitch sends: each one rearms the
-# self-trigger, so the LIS3DH jitter (well under this) must not.
-BOARD_PITCH_STEP_DEG = 0.25
 # Between ``triggerLog result`` reads while the tail lands (a read is ~1 kB
 # at 1 Mbaud, about 10 ms on the wire).
 _RESULT_POLL_S = 0.005
@@ -514,9 +511,6 @@ class IWR6843Capture:
     # The monitor runs without readback (IWR6843CaptureMonitor.readback):
     # onboard_result is all this capture has, by design rather than failure.
     onboard_only: bool = False
-    # The pitch (trackCfg cal) the board measured this capture with: the
-    # inclinometer moves it during a session (set_board_pitch).
-    board_pitch_deg: float | None = None
 
     @property
     def valid(self) -> bool:
@@ -596,8 +590,6 @@ class IWR6843CaptureMonitor:
         # Sent to the board at every start (identity when None); False until
         # the firmware has acknowledged it.
         self.board_calibration = board_calibration or BoardCalibration.identity()
-        # A pitch queued by set_board_pitch and not sent yet.
-        self._queued_board_pitch_deg: float | None = None
         self.calibration_applied = False
         self.config_path = Path(config_path)
         # How long a self-triggered capture waits for the board's RESULT,
@@ -982,59 +974,6 @@ class IWR6843CaptureMonitor:
         self._events.put(_SerialJob(name=name, run=job))
         return True
 
-    def set_board_pitch(self, pitch_deg: float) -> bool:
-        """Queue ``trackCfg cal`` with a new pitch: the tilt the enclosure sits at.
-
-        The calibration's tilt is relative to the enclosure when the phone
-        calibration subtracted the inclinometer's pitch, so the board needs
-        the inclinometer's pitch added; the server sends it at startup and
-        after a shot. False, and nothing queued, when the monitor is not
-        running or the pitch is within BOARD_PITCH_STEP_DEG of the one the
-        board has (or is about to get): each change rearms the trigger.
-        """
-        pitch_deg = float(pitch_deg)
-        if not math.isfinite(pitch_deg) or abs(pitch_deg) > 90.0:
-            raise ValueError(f"board pitch must be finite and within +/-90 deg, got {pitch_deg}")
-        with self._condition:
-            current = (
-                self.board_calibration.pitch_deg
-                if self._queued_board_pitch_deg is None
-                else self._queued_board_pitch_deg
-            )
-            if abs(pitch_deg - current) < BOARD_PITCH_STEP_DEG:
-                return False
-            self._queued_board_pitch_deg = pitch_deg
-        if self.submit("board pitch", lambda _radar: self._send_board_pitch(pitch_deg)):
-            return True
-        with self._condition:
-            self._queued_board_pitch_deg = None
-        return False
-
-    def _send_board_pitch(self, pitch_deg: float) -> None:
-        """On the worker: send the pitch, then the trigger again, which copies
-        the calibration into the club and ball tracks (l3_clubTrackConfigure).
-        The board calibration changes only once the board took it, so a
-        restart (_configure_radar) and the next capture use what it runs."""
-        board = replace(self.board_calibration, pitch_deg=pitch_deg)
-        try:
-            if not self.radar.set_radar_cal(board.cal_args):
-                logger.warning(
-                    "[IWR6843] Firmware refused trackCfg cal: the board keeps pitch %.2f deg, "
-                    "not the enclosure's %.2f deg",
-                    self.board_calibration.pitch_deg,
-                    pitch_deg,
-                )
-                return
-            previous = self.board_calibration.pitch_deg
-            self.board_calibration = board
-            self._apply_self_trigger()
-            logger.info(
-                "[IWR6843] Board pitch %.2f -> %.2f deg (inclinometer)", previous, pitch_deg
-            )
-        finally:
-            with self._condition:
-                self._queued_board_pitch_deg = None
-
     def run_on_other_profile(self, job: Callable[[IWR6843Radar], None]) -> None:
         """Run ``job`` (which retunes and restores the radar) with the trigger off.
 
@@ -1307,7 +1246,6 @@ class IWR6843CaptureMonitor:
             onboard_result=onboard_result,
             vetoed=vetoed,
             onboard_only=not self.readback,
-            board_pitch_deg=self.board_calibration.pitch_deg,
         )
         with self._condition:
             self._capture_active = False
@@ -1419,7 +1357,6 @@ class IWR6843CaptureMonitor:
 
 
 __all__ = [
-    "BOARD_PITCH_STEP_DEG",
     "SELF_TRIGGER_DEFAULT_BIN",
     "SELF_TRIGGER_TEE_LEAD_BINS",
     "DEFAULT_IWR6843_CONFIG",
