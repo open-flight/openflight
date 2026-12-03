@@ -42,7 +42,7 @@ scripts/start-kiosk.sh --debug \
   --iwr6843-port /dev/ttyUSB0 \
   --iwr6843-config config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg \
   --iwr6843-self-trigger \
-  --iwr6843-tee-m 2.00 \
+  --iwr6843-tee-m 1.90 \
   --iwr6843-net-m 4.6 \
   --iwr6843-tilt-deg 10.4 \
   --iwr6843-radar-height-m 0.050 \

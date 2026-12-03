@@ -69,8 +69,9 @@ Every flag is listed in the [CLI reference](../reference/cli.md).
 
 ## Your first shot
 
-1. Place the OPS243-A **3–5 feet behind the tee**, pointing down the target
-   line. See [radar positioning](../how-it-works/positioning.md).
+1. Place the unit so the ball sits **about 1.8-2.0 m (6-6.5 ft) in front of
+   the enclosure front**, pointing down the target line. See
+   [radar positioning](../how-it-works/positioning.md).
 2. Hit a ball.
 3. The UI should show ball speed, club speed, smash factor, and carry —
    plus launch angle and club path if the IWR6843 is running.

@@ -29,6 +29,26 @@ So place the unit and the tee to leave as much room to the net as the space
 allows. For the same reason, an outdoor range should in theory read better than
 a net indoors. Tell it which with `--iwr6843-flight range` or `net`.
 
+## Standard Setup
+
+The standard tee distance is **not decided yet**. Somewhere around 1.8 to
+2.0 m is the candidate: closer, the OPS243 can saturate on woods and driver
+([#393](https://github.com/open-flight/openflight/issues/393)); further, the
+IWR6843's ball echo gets weaker and its launch angles may get noisier. A
+noise and launch-angle benchmark at several distances
+([#392](https://github.com/open-flight/openflight/issues/392)) will settle it
+([#385](https://github.com/open-flight/openflight/issues/385)). Until then:
+
+- **Tape the tee** from the enclosure front face (at antenna height) to the
+  ball centre, along the target line.
+- **Record the exact reading**, not a target value, and pass it as
+  `--iwr6843-tee-m`.
+- **Keep one distance per session**, and say which in anything you share.
+
+The code's defaults still assume 1.575 m, so pass your own tee. The ball
+detector's banner may call a tee beyond 1.75 m "too far"; that is the old
+band, not a fault.
+
 ## Measure The Geometry
 
 !!! danger "Measure your own unit. The defaults are from the old enclosure."
