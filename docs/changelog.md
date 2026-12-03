@@ -1050,7 +1050,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Known Limitations
 
 Deferred pending a session paired with a reference instrument. See
-[the IWR6843 operator guide](iwr6843/calibration.md#launch-angle-estimator-limitations).
+[the IWR6843 operator guide](iwr6843/test-sessions.md#launch-angle-estimator-limitations).
 
 - **The calibration tilt sweep cannot recommend a tilt.** It minimises
   `component_std_deg`, which is monotonic in tilt across the swept window, so

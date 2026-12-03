@@ -72,6 +72,13 @@ consistent with the growth trend. That figure is indicative only — it is not
 covered by a test — but a strong out-to-in path can exceed 12°, and an
 operator trusting ±0.3° there would be relying on a number nobody measured.
 
+### Calibrate the azimuth first
+
+Run the [azimuth calibration](azimuth-check.md) once per board and `--save`
+it. It fits `azimuth_offset_rad`, the board's own zero, which the kiosk loads
+on its own. The target-line reference below is the aim of the unit on top of
+that zero.
+
 ### Set the target-line reference
 
 Club path is relative to the target line, and the array calibration cannot

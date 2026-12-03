@@ -18,7 +18,9 @@ reports. The numbers you measure here go straight into the runtime.
 - Re-measure after moving to a different floor, mat, bay or stand.
 
 A corner reflector on the target line can check horizontal aim, but it does not
-replace validation with real shots.
+replace validation with real shots. Once the unit is mounted, run the
+[azimuth calibration](azimuth-check.md) before trusting horizontal launch or
+club path.
 
 **Give the ball as much flight as you can.** The radar can only track the ball
 until it hits the net or leaves the radar's range. The longer that flight, the

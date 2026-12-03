@@ -199,13 +199,19 @@ Work these in order — each depends on the one before it.
 
     Launch with your geometry and confirm the first capture is sane.
 
-- :material-numeric-5-circle-outline: **[Horizontal launch and club path](club-path.md)**
+- :material-numeric-5-circle-outline: **[Azimuth calibration](azimuth-check.md)**
+
+    A can or corner reflector on a non-metal stick at taped positions. The
+    trigger runs without it; club path needs it. Writes this board's
+    calibration file.
+
+- :material-numeric-6-circle-outline: **[Horizontal launch and club path](club-path.md)**
 
     Target-line reference, separation test, and reading club path.
 
-- :material-numeric-6-circle-outline: **[Calibration and replay](calibration.md)**
+- :material-numeric-7-circle-outline: **[Test sessions and replay](test-sessions.md)** (optional)
 
-    Calibration sessions, estimator limits, and offline capture replay.
+    Diagnostic sessions, estimator limits, and offline capture replay.
 
 - :material-wrench: **[Troubleshooting](troubleshooting.md)**
 

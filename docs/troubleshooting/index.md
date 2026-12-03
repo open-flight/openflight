@@ -47,7 +47,7 @@ means different things depending on which subsystem produced it.
 | Low-confidence angles on many shots | [Low-confidence recovery](../iwr6843/low-confidence-recovery.md) |
 | Club path looks wrong | [Club path § Set the target-line reference](../iwr6843/club-path.md#set-the-target-line-reference) |
 | Radar does not enumerate or dump | [IWR6843 troubleshooting](../iwr6843/troubleshooting.md) |
-| Estimator limits unclear | [Calibration § Estimator limitations](../iwr6843/calibration.md#launch-angle-estimator-limitations) |
+| Estimator limits unclear | [Test sessions § Estimator limitations](../iwr6843/test-sessions.md#launch-angle-estimator-limitations) |
 
 ## Tilt and inclinometer
 
