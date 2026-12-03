@@ -29,7 +29,7 @@ flowchart LR
 | `clubs/` | Built-in club types and immutable physics defaults |
 | `launch_monitor.py` | `Shot` dataclass and carry estimation |
 | `ballistics.py` | RK4 trajectory with drag and Magnus |
-| `inclinometer.py` | LIS3DH tilt compensation |
+| `inclinometer/` | LIS3DH tilt compensation |
 | `sim/` | Simulator connectors and network transports |
 | `cloud/` | Telemetry, config, session upload |
 | `server.py` | Flask server, `AppState`, staged shot processing |
