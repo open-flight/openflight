@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, fields, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
@@ -24,6 +24,7 @@ from flask import Flask, Response, jsonify, request, send_file, send_from_direct
 from flask_cors import CORS
 from flask_socketio import SocketIO
 
+from . import __version__
 from .ballistics import resolve_launch, simulate
 from .ble.protocol import (
     FEATURES as PHONE_FEATURES,
@@ -36,6 +37,7 @@ from .ble.protocol import (
     encode_shot_event,
     stable_shot_event_id,
 )
+from .capture_manifest import build_capture_manifest, git_commit, write_capture_manifest
 from .clubs import ClubType
 from .clubs.physics import (
     SHOT_SIMULATION_DEFAULTS,
@@ -959,6 +961,37 @@ def _kld7_angle_log_payload(
     return payload
 
 
+def _write_iwr6843_capture_manifest(session_logger, ops: dict | None) -> Path | None:
+    """Write the session's setup next to its IWR6843 dumps (#383).
+
+    Only when dumps are saved. A failure is logged, never raised: a manifest
+    must not stop a session from starting.
+    """
+    if not iwr6843_runtime_config.get("raw_dump_saved") or session_logger is None:
+        return None
+    try:
+        manifest = build_capture_manifest(
+            session_id=session_logger.session_id,
+            session_log=session_logger.session_path,
+            app_version=__version__,
+            git_commit=git_commit(),
+            argv=sys.argv,
+            iwr6843=iwr6843_runtime_config,
+            ops=ops,
+        )
+        path = write_capture_manifest(iwr6843_runtime_config["output_dir"], manifest)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.warning("[SERVER] Could not write the IWR6843 capture manifest: %s", error)
+        return None
+    logger.info("[SERVER] IWR6843 capture manifest: %s", path)
+    if manifest["not_measured"]:
+        logger.warning(
+            "[SERVER] Not measured for this setup (defaults used): %s",
+            ", ".join(manifest["not_measured"]),
+        )
+    return path
+
+
 def _session_start_config() -> dict:
     """Return hardware configuration recorded at session start."""
     config = radar_config.copy()
@@ -1663,10 +1696,13 @@ def init_iwr6843(
         onboard_tracking = capture_monitor.onboard_tracking
         if ball_detector != "off":
             _start_iwr6843_ball_detector(capture_monitor, ball_detector, setup_poll_s)
+        firmware_version = getattr(capture_monitor, "firmware_version", None)
         iwr6843_runtime_config = {
             "enabled": True,
             "estimator": "lcmf_v1",
             "port": capture_monitor.port,
+            # What the board reported at start; None for firmware without "version".
+            "firmware": asdict(firmware_version) if firmware_version is not None else None,
             "config": str(config_path),
             "calibration": str(calibration_path),
             "trigger_pin_bcm": trigger_pin,
@@ -5006,6 +5042,17 @@ def start_monitor(
             config=_session_start_config(),
             mode="swing-speed" if swing_speed_mode else ("mock" if mock else "rolling-buffer"),
             trigger_type=None if swing_speed_mode or mock else trigger_type,
+        )
+        _write_iwr6843_capture_manifest(
+            session_logger,
+            (
+                {
+                    "firmware": radar_info.get("Version"),
+                    "baud": getattr(getattr(monitor, "radar", None), "baud", None),
+                }
+                if radar_info
+                else None
+            ),
         )
         if not mock and radar_info:
             session_logger.log_connection(
