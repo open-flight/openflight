@@ -1,5 +1,6 @@
 """Server integration for per-shot LIS3DH tilt compensation."""
 
+import inspect
 import json
 import math
 import sys
@@ -163,3 +164,120 @@ def test_session_log_records_orientation_used_for_shot(tmp_path):
     assert entry["type"] == "shot_detected"
     assert entry["inclinometer"] == orientation
     logger.end_session()
+
+
+# --- the board is sent the tilt the enclosure sits at ----------------------------------
+
+
+class FakePitchMonitor:
+    def __init__(self, error=None):
+        self.pitches = []
+        self.error = error
+
+    def set_board_pitch(self, pitch_deg):
+        if self.error is not None:
+            raise self.error
+        self.pitches.append(pitch_deg)
+        return True
+
+
+def _runtime_with(monkeypatch, monitor, tilt_deg=11.5):
+    calibration = Calibration.identity()
+    calibration.tilt_rad = math.radians(tilt_deg)
+    monkeypatch.setattr(
+        server,
+        "iwr6843_runtime",
+        SimpleNamespace(calibration=calibration, capture_monitor=monitor),
+    )
+
+
+def _shot_with(inclinometer):
+    shot = Shot(ball_speed_mph=100.0, timestamp=datetime.now(), impact_timestamp=100.0)
+    shot.inclinometer = inclinometer
+    return shot
+
+
+def test_the_board_is_sent_the_shots_effective_tilt(monkeypatch):
+    """The saved tilt is relative to the enclosure when the phone calibration
+    subtracted the inclinometer's pitch; the board needs the sum."""
+    monitor = FakePitchMonitor()
+    _runtime_with(monkeypatch, monitor)
+
+    server._sync_iwr6843_board_tilt(
+        _shot_with(
+            {"applied": True, "configured_iwr_tilt_deg": 11.5, "effective_iwr_tilt_deg": 16.0}
+        )
+    )
+
+    assert monitor.pitches == [16.0]
+
+
+@pytest.mark.parametrize(
+    "inclinometer",
+    [None, {}, {"applied": False, "effective_iwr_tilt_deg": None}],
+)
+def test_no_stable_reading_leaves_the_board_alone(monkeypatch, inclinometer):
+    monitor = FakePitchMonitor()
+    _runtime_with(monkeypatch, monitor)
+
+    server._sync_iwr6843_board_tilt(_shot_with(inclinometer))
+
+    assert monitor.pitches == []
+
+
+def test_a_failing_pitch_update_is_logged_not_raised(monkeypatch, caplog):
+    _runtime_with(monkeypatch, FakePitchMonitor(error=RuntimeError("worker stopped")))
+
+    server._sync_iwr6843_board_tilt(
+        _shot_with({"applied": True, "effective_iwr_tilt_deg": 16.0})
+    )
+
+    assert any("tilt" in record.getMessage() for record in caplog.records)
+
+
+def test_without_the_iwr_there_is_nothing_to_send(monkeypatch):
+    monkeypatch.setattr(server, "iwr6843_runtime", None)
+    server._sync_iwr6843_board_tilt(_shot_with({"applied": True, "effective_iwr_tilt_deg": 16.0}))
+
+
+def test_the_board_tilt_is_synced_after_the_shots_capture(monkeypatch):
+    """After the IWR processing, so the update queues behind this shot's capture."""
+    source = inspect.getsource(server._enrich_shot_from_optional_hardware)
+    assert source.index("_process_iwr6843_angle(shot)") < source.index(
+        "_sync_iwr6843_board_tilt(shot)"
+    )
+
+
+def test_startup_sends_the_board_the_enclosures_tilt(monkeypatch):
+    """init_inclinometer runs after the IWR started: its first stable pitch goes to the board."""
+    selection = _stable_selection()
+
+    class Sensor:
+        def __init__(self, **_kwargs):
+            pass
+
+    class Service:
+        sample_hz = 10.0
+
+        def __init__(self, _sensor, **_kwargs):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def wait_for_stable(self, timeout_s=2.0):
+            del timeout_s
+            return selection
+
+    monitor = FakePitchMonitor()
+    _runtime_with(monkeypatch, monitor, tilt_deg=11.5)
+    monkeypatch.setattr("openflight.inclinometer.LIS3DH", Sensor)
+    monkeypatch.setattr("openflight.inclinometer.InclinometerService", Service)
+    monkeypatch.setattr(server, "inclinometer_service", None)
+    monkeypatch.setattr(server, "inclinometer_runtime_config", {})
+
+    assert server.init_inclinometer(zero_offset_deg=1.5) is True
+    assert monitor.pitches == [pytest.approx(16.0)]

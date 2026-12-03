@@ -1432,6 +1432,59 @@ class TestIWR6843ShotIntegration:
         assert shot.launch_angle_horizontal == pytest.approx(-1.2)
         assert shot.experimental_club_path_deg == pytest.approx(2.5)
 
+    @staticmethod
+    def _pitched_capture(onboard, board_pitch_deg):
+        return SimpleNamespace(
+            trigger_timestamp=100.01,
+            path=None,
+            raw=None,
+            dump_duration_s=0.05,
+            error=None,
+            valid=False,
+            onboard_only=True,
+            sequence=1,
+            onboard_result=onboard,
+            board_pitch_deg=board_pitch_deg,
+        )
+
+    def test_a_board_already_at_the_effective_tilt_is_not_corrected_again(self, monkeypatch):
+        """The board was sent the inclinometer's tilt (IWR6843CaptureMonitor.set_board_pitch),
+        so its angles already include it: adding the pitch again would double it."""
+        inclinometer = {
+            "applied": True,
+            "configured_iwr_tilt_deg": 11.5,
+            "effective_iwr_tilt_deg": 16.0,
+        }
+        packet = self._onboard_packet()
+        shot = self._onboard_shot(
+            monkeypatch,
+            packet,
+            capture=self._pitched_capture(packet, 16.0),
+            inclinometer=inclinometer,
+        )
+
+        assert shot.launch_angle_vertical == pytest.approx(14.5)
+        assert shot.experimental_attack_angle_deg == pytest.approx(-3.0)
+        assert shot.inclinometer["board_iwr_tilt_deg"] == pytest.approx(16.0)
+
+    def test_the_correction_is_from_the_tilt_the_board_measured_with(self, monkeypatch):
+        """The enclosure moved after the board's last pitch: only the rest is added."""
+        inclinometer = {
+            "applied": True,
+            "configured_iwr_tilt_deg": 11.5,
+            "effective_iwr_tilt_deg": 16.0,
+        }
+        packet = self._onboard_packet()
+        shot = self._onboard_shot(
+            monkeypatch,
+            packet,
+            capture=self._pitched_capture(packet, 14.0),
+            inclinometer=inclinometer,
+        )
+
+        assert shot.launch_angle_vertical == pytest.approx(16.5)
+        assert shot.experimental_attack_angle_deg == pytest.approx(-1.0)
+
     def test_unapplied_inclinometer_leaves_onboard_vertical_alone(self, monkeypatch):
         inclinometer = {
             "applied": False,
