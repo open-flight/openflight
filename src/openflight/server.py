@@ -5635,6 +5635,19 @@ def _add_iwr6843_tee_band_argument(parser):
     )
 
 
+def _add_iwr6843_tilt_argument(parser):
+    """Add the mount tilt. No default (#397): a default always wins in
+    _resolve_iwr_mount_tilt, so the saved phone tilt and the calibration file's
+    tilt_deg were never used."""
+    parser.add_argument(
+        "--iwr6843-tilt-deg",
+        type=float,
+        default=None,
+        help="Mount tilt in degrees. Unset: the saved phone calibration, else the "
+        "calibration file's tilt_deg",
+    )
+
+
 def _add_iwr6843_ball_snr_argument(parser):
     """Add the firmware ball tracker's snr, apart from the trigger's."""
     parser.add_argument(
@@ -6088,14 +6101,7 @@ def main():
         help="net clamps tracks at the net. range or course keeps returns past it "
         "and records the late-window looks (default: net)",
     )
-    from .iwr6843.calibration import DEFAULT_PITCH_DEG  # pylint: disable=import-outside-toplevel
-
-    parser.add_argument(
-        "--iwr6843-tilt-deg",
-        type=float,
-        default=DEFAULT_PITCH_DEG,
-        help=f"Mount tilt in degrees (default: {DEFAULT_PITCH_DEG:g}; overrides the cal JSON)",
-    )
+    _add_iwr6843_tilt_argument(parser)
     parser.add_argument(
         "--iwr6843-radar-height-m",
         type=float,

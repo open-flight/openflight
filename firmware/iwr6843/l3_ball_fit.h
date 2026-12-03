@@ -63,6 +63,15 @@ enum {
     L3_BALL_FIT_WHY_COUNT
 };
 
+/* Which search limits a grid-edge fit's best direction sat on, a bit each
+ * (two at a corner). The limit names what to suspect: vla_max floor or net
+ * reflections or a wrong motion-correction speed; vla_min the tilt or the
+ * mount heights; hla_* walls, the azimuth calibration or the aim. */
+#define L3_BALL_FIT_EDGE_HLA_MIN 0x01U
+#define L3_BALL_FIT_EDGE_HLA_MAX 0x02U
+#define L3_BALL_FIT_EDGE_VLA_MIN 0x04U
+#define L3_BALL_FIT_EDGE_VLA_MAX 0x08U
+
 typedef struct {
     float     hlaRad;         /* horizontal launch, positive right */
     float     vlaRad;         /* vertical launch, positive up */
@@ -75,6 +84,7 @@ typedef struct {
     uint32_t  evaluations;    /* candidate directions scored */
     uint8_t   valid;
     uint8_t   why;            /* L3_BALL_FIT_WHY_* */
+    uint8_t   edges;          /* L3_BALL_FIT_EDGE_* bits; non-zero only with GRID_EDGE */
 } l3_ball_fit_t;
 
 void l3_ball_fit_cfg_defaults(l3_ball_fit_cfg_t *cfg);
@@ -89,5 +99,9 @@ void l3_ball_fit_direction(float hlaRad, float vlaRad, l3_vec3_t *u);
 uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
                          l3_club_track_t *core, l3_ball_fit_t *out);
 const char *l3_ball_fit_why_name(uint8_t why);
+/* The search limits (hlaRad, vlaRad) sits on, as L3_BALL_FIT_EDGE_* bits. */
+uint8_t l3_ball_fit_edges(const l3_ball_fit_cfg_t *cfg, float hlaRad, float vlaRad);
+/* "none", or the limits' names joined by '+' ("hla_max+vla_max"). */
+int32_t l3_ball_fit_edge_text(uint8_t edges, char *out, uint32_t cap);
 
 #endif /* L3_BALL_FIT_H */

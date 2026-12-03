@@ -80,7 +80,10 @@ def test_the_calibrated_radar_height_reaches_the_ball_fit():
     cal = Calibration.load(REFERENCE)
     cal.meta["radar_height_m"] = 0.21
     board = BoardCalibration.from_calibration(cal)
-    assert board.tunable_overrides() == {"ball.fit.radarHeightM": pytest.approx(0.21)}
+    assert board.tunable_overrides() == {
+        "ball.fit.radarHeightM": pytest.approx(0.21),
+        "ball.fit.teeBallHeightM": pytest.approx(cal.tee_ball_height_m),
+    }
     config = ReplayConfig(tee_bin=34, overrides=board.tunable_overrides())
     assert config.overrides["ball.fit.radarHeightM"] == pytest.approx(0.21)
 
@@ -90,7 +93,7 @@ def test_a_radar_height_outside_the_tunable_bounds_is_skipped_with_a_warning(cap
     cal.meta["radar_height_m"] = 1.5
     board = BoardCalibration.from_calibration(cal)
     with caplog.at_level("WARNING"):
-        assert board.tunable_overrides() == {}
+        assert "ball.fit.radarHeightM" not in board.tunable_overrides()
     assert "radar height" in caplog.text
 
 
@@ -125,3 +128,54 @@ def test_the_board_file_lives_with_the_other_machine_settings():
     from openflight.iwr6843.calibration import BOARD_CAL_PATH
 
     assert BOARD_CAL_PATH == Path.home() / ".config" / "openflight" / "iwr6843_calibration.json"
+
+
+# --- the ball fit's heights (trackCfg fitGeom, firmware 1.0.5) ---------------------------
+
+
+def test_the_measured_ball_height_reaches_the_board_calibration():
+    cal = Calibration.load(REFERENCE)
+    cal.meta["radar_height_m"] = 0.0525
+    cal.tee_ball_height_m = 0.061
+    board = BoardCalibration.from_calibration(cal)
+    assert board.ball_fit_heights == pytest.approx((0.0525, 0.061))
+    assert board.tunable_overrides()["ball.fit.teeBallHeightM"] == pytest.approx(0.061)
+
+
+def test_a_recessed_mount_below_the_old_tunable_floor_is_accepted():
+    """Hugo's recessed antenna sits 0.0525 m up; a 0.04 m mount must fit too."""
+    cal = Calibration.load(REFERENCE)
+    cal.meta["radar_height_m"] = 0.04
+    cal.tee_ball_height_m = 0.021
+    assert BoardCalibration.from_calibration(cal).ball_fit_heights == pytest.approx((0.04, 0.021))
+
+
+@pytest.mark.parametrize("radar,ball,expected", [(1.5, 0.061, (0.0, 0.061)), (0.0525, 0.9, (0.0525, 0.0))])
+def test_a_height_outside_the_limits_sends_0_so_the_board_keeps_its_default(radar, ball, expected, caplog):
+    cal = Calibration.load(REFERENCE)
+    cal.meta["radar_height_m"] = radar
+    cal.tee_ball_height_m = ball
+    with caplog.at_level("WARNING"):
+        assert BoardCalibration.from_calibration(cal).ball_fit_heights == pytest.approx(expected)
+    assert "height" in caplog.text
+
+
+def test_heights_do_not_make_a_calibration_non_identity():
+    """is_identity is about trackCfg cal and elem: a measured mount height does not
+    mean the angle calibration was applied."""
+    from dataclasses import replace
+
+    board = replace(BoardCalibration.identity(), radar_height_m=0.0525, tee_ball_height_m=0.061)
+    assert board.is_identity
+
+
+@pytest.mark.parametrize(
+    "radar,ball,defaults",
+    [(0.152, 0.04, True), (0.0525, 0.04, False), (0.152, 0.061, False), (1.5, 0.04, True)],
+)
+def test_the_firmware_defaults_are_recognised(radar, ball, defaults):
+    """(1.5 m is out of the limits, so it is sent as 0: the firmware's default.)"""
+    from dataclasses import replace
+
+    board = replace(BoardCalibration.identity(), radar_height_m=radar, tee_ball_height_m=ball)
+    assert board.ball_fit_heights_are_the_firmware_defaults is defaults

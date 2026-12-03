@@ -1440,6 +1440,41 @@ def test_the_launch_line_says_why_the_angles_are_missing():
     )
     line = fr._launch_line(SimpleNamespace(launch=launch))
     assert "why=uncertain angles=5" in line
+    assert "edge=" not in line
+
+
+def test_the_launch_line_names_the_search_limit_a_grid_edge_hit():
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    launch = fr.LaunchSummary(
+        points=6,
+        speed_mps=30.0,
+        radial_speed_mps=29.0,
+        hla_deg=None,
+        vla_deg=None,
+        residual_m=0.001,
+        confidence=0.9,
+        velocity=(0.0, 0.0, 0.0),
+        angles_accepted=5,
+        angle_why="grid_edge",
+        angle_edges=("vla_max",),
+    )
+    line = fr._launch_line(SimpleNamespace(launch=launch))
+    assert "why=grid_edge edge=vla_max angles=5" in line
+    corner = replace(launch, angle_edges=("hla_min", "vla_min"))
+    assert "edge=hla_min+vla_min" in fr._launch_line(SimpleNamespace(launch=corner))
+
+
+def test_a_launch_summary_reads_the_edges_from_the_firmware_launch():
+    launch = fw.Launch()
+    launch.angleWhy = fw.BALL_FIT_WHY_NAMES.index("grid_edge")
+    launch.angleEdges = 0b0110
+    launch.speedValid = 1
+    summary = fr._launch_summary(launch)
+    assert summary is not None and summary.angle_edges == ("hla_max", "vla_min")
+    launch.angleEdges = 0
+    assert fr._launch_summary(launch).angle_edges == ()
 
 
 def test_recovered_frames_decode_the_verdict_mask():

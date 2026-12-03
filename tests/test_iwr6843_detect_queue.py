@@ -8,12 +8,13 @@ compiler can check that contract without the TI toolchain.
 from __future__ import annotations
 
 import ctypes
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from openflight.iwr6843 import firmware_host as fw
 
 SOURCE = Path(__file__).parents[1] / "firmware" / "iwr6843" / "detect_queue.c"
 HEADER = SOURCE.with_suffix(".h")
@@ -34,13 +35,13 @@ class Queue(ctypes.Structure):
 
 @pytest.fixture(scope="module")
 def lib(tmp_path_factory):
-    compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    compiler = fw.host_compiler_command()
     if compiler is None:
         pytest.skip("no host C compiler to build detect_queue.c")
     suffix = ".dll" if sys.platform == "win32" else ".so"
     out = tmp_path_factory.mktemp("detect_queue") / f"libdetect_queue{suffix}"
     cmd = [
-        compiler,
+        *compiler,
         "-std=c99",
         "-O2",
         "-Wall",

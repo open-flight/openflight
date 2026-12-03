@@ -116,6 +116,9 @@ class FakeRadar:
     def set_elements(self, phases, gains):
         return True
 
+    def set_ball_fit_heights(self, radar_height_m, tee_ball_height_m):
+        return True
+
     def read_dump(self):
         self.read_started_at = time.monotonic()
         if self.error is not None:
@@ -1570,6 +1573,10 @@ class TeeBandRadar(FakeRadar):
         self.events.append(("elem", tuple(phases)))
         return self.cal_supported
 
+    def set_ball_fit_heights(self, radar_height_m, tee_ball_height_m):
+        self.events.append(("fitGeom", (radar_height_m, tee_ball_height_m)))
+        return self.cal_supported
+
 
 def _tee_band_monitor(tmp_path, radar, **kwargs):
     config = tmp_path / "radar.cfg"
@@ -2037,3 +2044,43 @@ def test_the_veto_needs_the_self_trigger(tmp_path):
             button_factory=FakeButton,
             veto_no_ball=True,
         )
+
+
+def _measured_board(radar_height_m=0.0525, tee_ball_height_m=0.061):
+    from dataclasses import replace
+
+    from openflight.iwr6843.board_calibration import BoardCalibration
+
+    return replace(
+        BoardCalibration.identity(),
+        radar_height_m=radar_height_m,
+        tee_ball_height_m=tee_ball_height_m,
+    )
+
+
+def test_the_ball_fit_heights_go_to_the_board_with_the_calibration(tmp_path):
+    """firmware 1.0.5: the measured heights replace the ball fit's 0.152 / 0.04 m
+    defaults, sent next to trackCfg cal (before triggerCfg copies them in)."""
+    radar = TeeBandRadar(_raw_dump())
+    monitor = _tee_band_monitor(tmp_path, radar, board_calibration=_measured_board())
+
+    monitor.start(armed=False)
+    try:
+        kinds = [kind for kind, _ in radar.events]
+        assert ("fitGeom", (0.0525, 0.061)) in radar.events
+        assert kinds.index("cal") < kinds.index("fitGeom")
+    finally:
+        monitor.stop()
+
+
+def test_ball_fit_heights_on_firmware_before_1_0_5_warn_and_start_continues(tmp_path, caplog):
+    radar = TeeBandRadar(_raw_dump(), cal_supported=False)
+    monitor = _tee_band_monitor(tmp_path, radar, board_calibration=_measured_board())
+
+    with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
+        monitor.start(armed=False)
+    try:
+        assert monitor._running  # pylint: disable=protected-access
+        assert any("fitGeom" in r.getMessage() and "0.152" in r.getMessage() for r in caplog.records)
+    finally:
+        monitor.stop()
