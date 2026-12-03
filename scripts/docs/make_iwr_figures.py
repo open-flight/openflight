@@ -19,10 +19,13 @@ _ARGS = [a for a in sys.argv[1:] if a != '--png']
 OUT = os.path.join(_ARGS[0] if _ARGS else os.path.join(HERE, '..', '..', 'docs', 'assets'), '')
 DATA = os.path.join(HERE, 'data') + '/'
 C = dict(pre='#7F77DD', imp='#D85A30', ball='#1D9E75', ops='#378ADD', gray='#888780', club='#BA7517', text='#2C2C2A')
-plt.rcParams.update({'font.size': 10, 'font.family': 'DejaVu Sans', 'axes.spines.top': False, 'axes.spines.right': False,
+# Text stays text (not glyph paths), and no timestamp or random ids, so the
+# SVGs stay small and regenerate byte-identically.
+plt.rcParams.update({'svg.fonttype': 'none', 'svg.hashsalt': 'openflight'})
+plt.rcParams.update({'font.size': 10, 'font.family': 'sans-serif', 'font.sans-serif': ['DejaVu Sans', 'Arial', 'Helvetica'], 'axes.spines.top': False, 'axes.spines.right': False,
                      'figure.facecolor': 'white', 'savefig.facecolor': 'white'})
 def save(fig, name):
-    fig.savefig(OUT + name + '.svg', bbox_inches='tight')
+    fig.savefig(OUT + name + '.svg', bbox_inches='tight', metadata={'Date': None})
     if PNG:
         fig.savefig(OUT + name + '.png', dpi=160, bbox_inches='tight')
     plt.close(fig)
