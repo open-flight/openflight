@@ -17,6 +17,12 @@ redone by users yet
 ([#384](https://github.com/open-flight/openflight/issues/384)). `--save`
 keeps them and adds only the fitted `azimuth_offset_rad`.
 
+!!! tip "Testing? Run with `--debug`"
+
+    The bench captures below are always saved. The kiosk sessions that follow
+    save their dumps only with `--debug`, and the swings are what tell you
+    whether the new azimuth helped. See [Keep `--debug` on while testing](verify.md#keep-debug-on-while-testing).
+
 The recorded swings cannot answer this. None of them holds a target whose
 direction is known; even the ball on its tee shares its range with the mat,
 the floor and the golfer. A reflector at a taped position, with an empty

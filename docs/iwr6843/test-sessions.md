@@ -11,6 +11,11 @@ changes without swinging a club.
 To calibrate this board, run the [azimuth calibration](azimuth-check.md)
 instead: it is the only step that writes the board's calibration file.
 
+!!! tip "Testing? Run with `--debug`"
+
+    Without it no `.l3dump` is saved, so nothing from the session can be
+    replayed or shared. See [Keep `--debug` on while testing](verify.md#keep-debug-on-while-testing).
+
 ## What Calibration Does
 
 Nothing on this page writes a calibration. The trigger uses none; after the

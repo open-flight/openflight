@@ -94,10 +94,23 @@ probes available USB serial ports for the expected CLI. Supplying
 `--iwr6843-port` is clearer during initial setup and avoids ambiguity when
 multiple USB serial devices are connected.
 
-Once the setup is stable, remove `--debug` for normal operation. The server
-still processes TI captures in memory, but it does not write a dump for
-every shot. Session JSONL entries only contain a dump path when debug capture
-is enabled.
+### Keep `--debug` On While Testing { #keep-debug-on-while-testing }
+
+Keep `--debug` on while you test or share sessions. Each shot then saves one
+`.l3dump`, about 0.5-0.8 MB depending on the profile, under
+`~/openflight_sessions/iwr6843/` (or `--iwr6843-output-dir`), and the session
+JSONL points to it. Without `--debug` the server still processes every capture
+in memory, but writes no dump, so the session cannot be replayed. The cost is
+time: reading the ring back delays the rearm, so quick back-to-back shots can
+be missed. Drop it only for play once you are no longer testing.
+
+Nothing deletes old dumps. Copy what you want to keep off the Pi, then remove
+dumps older than, for example, 30 days:
+
+```bash
+du -sh ~/openflight_sessions/iwr6843
+find ~/openflight_sessions/iwr6843 -name '*.l3dump' -mtime +30 -print -delete
+```
 
 ## Verify The First Capture
 

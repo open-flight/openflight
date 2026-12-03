@@ -81,7 +81,7 @@ Add only the options for hardware installed on that Pi. For example:
 
 ```bash
 openflight_args=(
-    # --debug  # Uncomment to enable debug logging.
+    --debug  # Saves each shot's radar dump for replay; keep it on while testing.
     --startup-splash
     --ballistics
     # --calculated-spin  # Replaces measured OPS spin with a kinematic estimate.
