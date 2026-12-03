@@ -573,8 +573,8 @@ class TestIWR6843ShotIntegration:
 
         assert "freeze_delay_s" not in captured
         # The monitor places the impact and ball windows on the tee, from the
-        # antenna: the tape reading is from the enclosure face, the array 30 mm behind it.
-        assert captured["tee_range_m"] == pytest.approx(1.605)
+        # antenna: the tape reading is from the enclosure face, the array 27 mm behind it.
+        assert captured["tee_range_m"] == pytest.approx(1.602)
         assert captured["armed"] is False
         assert server_module.iwr6843_runtime.tdm_sign_policy == "positive"
         assert server_module.iwr6843_runtime_config["tdm_sign_policy"] == "positive"
@@ -590,7 +590,7 @@ class TestIWR6843ShotIntegration:
         captured = self._init_capturing_monitor_kwargs(monkeypatch, tmp_path)
 
         assert captured["tee_range_m"] == pytest.approx(1.575 + ARRAY_DEPTH_M)
-        assert server_module.iwr6843_runtime.calibration.tee_range_m == pytest.approx(1.605)
+        assert server_module.iwr6843_runtime.calibration.tee_range_m == pytest.approx(1.602)
         config = server_module.iwr6843_runtime_config
         assert config["tee_slant_range_m"] == 1.575
         assert config["array_depth_m"] == ARRAY_DEPTH_M
@@ -6219,8 +6219,8 @@ class TestSelfTriggerCli:
             server_module._self_trigger_config(_self_trigger_args(**{flag: value}))
 
     def test_switch_alone_watches_past_the_ball_at_snr_1(self):
-        """A tee measured 1.575 m from the enclosure face is 1.605 m from the
-        antenna array (30 mm behind the face): bin 34. The trigger's bin is two
+        """A tee measured 1.575 m from the enclosure face is 1.602 m from the
+        antenna array (27 mm behind the face): bin 34. The trigger's bin is two
         short of it, moved 0.2 m (4 bins) downrange by default: 36. A swing's
         line carries through the ball; a backswing or a waggle does not."""
         config = server_module._self_trigger_config(_self_trigger_args(iwr6843_self_trigger=True))
@@ -6324,7 +6324,7 @@ class TestSelfTriggerCli:
         assert captured["self_trigger"].tee_bin == 34
 
     def test_the_self_trigger_bin_follows_the_array_depth(self):
-        """1.55 m tape: 30 mm deep the ball is bin 34, 16 mm deep (v1 front) bin 33."""
+        """1.55 m tape: 27 mm deep the ball is bin 34, 16 mm deep (v1 front) bin 33."""
         args = _self_trigger_args(iwr6843_self_trigger=True, iwr6843_tee_m=1.55)
         default = server_module._self_trigger_config(args)
         v1 = server_module._self_trigger_config(args, array_depth_m=0.016)
