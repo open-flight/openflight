@@ -81,6 +81,7 @@ nav = [
     "how-it-works/index.md",
     "how-it-works/pipeline.md",
     "how-it-works/rolling-buffer.md",
+    "how-it-works/iwr6843.md",
     "how-it-works/launch-angle.md",
     "how-it-works/ballistics.md",
     "how-it-works/positioning.md",

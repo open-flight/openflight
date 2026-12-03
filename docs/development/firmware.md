@@ -95,7 +95,8 @@ silently hiding cadence failures.
 ## Onboard Self-Trigger
 
 With `--iwr6843-self-trigger` the firmware, not the sound gate, decides when
-impact is imminent. Once per completed frame the detect task scores the range
+impact is imminent. [How the IWR6843 works](../how-it-works/iwr6843.md#how-the-self-trigger-works)
+shows the same in diagrams. Once per completed frame the detect task scores the range
 bins around the tee. The front end in `firmware/iwr6843/l3_trigger.c` keeps the
 floor and the trace, and the club track fires:
 

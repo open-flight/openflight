@@ -18,6 +18,11 @@ each stage.
     What is inside a capture, how ball and club speed are separated, and why
     spin is still experimental.
 
+- :material-radar: **[How the IWR6843 works](iwr6843.md)**
+
+    The signal chain, what calibration changes, the capture modes, and how
+    the self-trigger decides to fire, in diagrams.
+
 - :material-angle-acute: **[Launch angle](launch-angle.md)**
 
     LCMF-v1 over the IWR6843 raw radar cube, and the July 2026 TrackMan
