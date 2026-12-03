@@ -63,6 +63,7 @@
 #include "l3_adaptive.h"
 #include "l3_band.h"
 #include "l3_impact.h"
+#include "l3_fire.h"
 #include "l3_leave.h"
 #include "l3_scan.h"
 #include "l3_impact_fit.h"
@@ -537,6 +538,10 @@ static uint8_t             gProfileReady;
 static l3_detect_core_t    gDetectCore;
 static uint8_t             gDetectCoreReady;
 static l3_timing_t         gTiming L3_HSRAM_DIAG;
+/* The state the self-trigger fired from (#387): taken at the fire, written
+ * into the version 11 dump and printed by "triggerLog fire"; cleared at
+ * start and at every rearm, so valid=0 means no fire since. */
+static l3_fire_record_t   gFireRecord L3_HSRAM_DIAG;
 static uint8_t             gTimingReady;
 static l3_timing_event_t   gDetectEvent;
 static uint32_t            gDetectRingEpoch = 0xFFFFFFFFU; /* L3_DETECT_POST_EPOCH */
@@ -2775,7 +2780,7 @@ int32_t l3_cli_dump(int32_t argc, char *argv[])
         if (tempStatus == 0) {
             /* v10: v7 plus the clutter map, so a replay starts from what the
              * board had learned at address (dump_format.h). */
-            h.version = L3_DUMP_VERSION_CLUTTER;
+            h.version = L3_DUMP_VERSION_FIRE;
         }
         UART_writePolling(gDataUart, (uint8_t *)&h, sizeof(h));
         if (tempStatus == 0) {
@@ -2795,6 +2800,8 @@ int32_t l3_cli_dump(int32_t argc, char *argv[])
                 UART_writePolling(gDataUart, (uint8_t *)gBandNoise.dev, mapBins * sizeof(float));
                 UART_writePolling(gDataUart, (uint8_t *)gBandNoise.seen, mapBins);
             }
+            /* v11: the fire record, valid=0 without a fire since the rearm. */
+            UART_writePolling(gDataUart, (uint8_t *)&gFireRecord, sizeof(gFireRecord));
         }
     }
     for (i = 0U; i < actualPre; i++) {
@@ -3440,6 +3447,7 @@ static void l3_trigRearm(void)
     l3_shot_rearm(&gShot);
     l3_ball_track_reset(&gBallTrack);
     memset(&gLaunch, 0, sizeof(gLaunch));
+    l3_fire_record_clear(&gFireRecord);
     gPostTimestampUs = 0U;
     gPostFramesScored = 0U;
     gBallFloor = 0.0F;
@@ -4213,6 +4221,10 @@ static void l3_considerSelfTrigger(uint32_t slot)
          * trajectory, and the delivery again from them. */
         l3_angleQueueDrain();
         (void)l3_track_delivery(&gClubTrack, 8U, &gDelivery);
+        /* What it fired from, before the shot machine moves on (#387). */
+        l3_fire_record_take(&gFireRecord, ranged ? L3_FIRE_SOURCE_RANGE : L3_FIRE_SOURCE_LEAVE,
+                            gPreFramesCaptured, teeBin, &gTrig, &gClubTrack, &gRangeImpact,
+                            &gLeave, &gBand);
     }
     l3_shotObserve(teeBin, fired, impactUs);
     if (left && gBallTrack.armed) {
@@ -5472,7 +5484,7 @@ static void l3_writeDetectTiming(char *line, uint32_t cap, uint8_t timeline)
     }
 }
 
-/* CLI "triggerLog [trace|track|shot|result|perf|timing|clear]". Bare: the
+/* CLI "triggerLog [trace|track|shot|fire|result|perf|timing|clear]". Bare: the
  * self-trigger front end's floor and threshold, then its configuration.
  * "track" prints the club track that fires; "trace" the raw-input trace
  * (see above); "clear" empties the trace and its maxima without touching
@@ -5607,6 +5619,18 @@ static int32_t l3_cli_triggerLog(int32_t argc, char *argv[])
         CLI_write("Done\n");
         return 0;
     }
+    if (argc == 2 && strcmp(argv[1], "fire") == 0) {
+        /* The fire record: what the last fire since the rearm fired from. */
+        (void)l3_fire_record_format(&gFireRecord, line, sizeof(line));
+        CLI_write("%s\n", line);
+        for (index = 0U;
+             l3_fire_record_format_point(&gFireRecord, index, line, sizeof(line)) > 0;
+             index++) {
+            CLI_write("%s\n", line);
+        }
+        CLI_write("Done\n");
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "track") == 0) {
         /* The club track: status with the fitted speed, then every held
          * point oldest first, distances in bins short of the destination. */
@@ -5631,7 +5655,7 @@ static int32_t l3_cli_triggerLog(int32_t argc, char *argv[])
         return 0;
     }
     if (argc != 1) {
-        CLI_write("Error: triggerLog [trace|track|shot|result|perf|timing|frames|cal|clear]\n");
+        CLI_write("Error: triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]\n");
         return -1;
     }
     /* The front end's floor and arming; "track" has the club track, which
@@ -6451,6 +6475,7 @@ static void l3_initTask(UArg arg0, UArg arg1)
      * these before their lazy init. */
     memset(&gProfile, 0, sizeof(gProfile));
     memset(&gTiming, 0, sizeof(gTiming));
+    l3_fire_record_clear(&gFireRecord);
     /* The angle scan's steering rotors, before any task can estimate. */
     l3_angle_tables_init();
 
@@ -6709,7 +6734,7 @@ static void l3_initTask(UArg arg0, UArg arg1)
         "ball [status] | ball scan <firstBin> <count> | ball cfg <enable> <follow> [...]";
     cliCfg.tableEntry[18].cmdHandlerFxn = l3_cli_ball;
     cliCfg.tableEntry[17].cmd           = "triggerLog";
-    cliCfg.tableEntry[17].helpString    = "triggerLog [trace|track|shot|result|perf|timing|frames|cal|clear]: floor, trace, club, shot, result, perf, detect timing, stored frames, calibration";
+    cliCfg.tableEntry[17].helpString    = "triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]: floor, trace, club, shot, fire record, result, perf, detect timing, stored frames, calibration";
     cliCfg.tableEntry[17].cmdHandlerFxn = l3_cli_triggerLog;
     CLI_open(&cliCfg);
 }

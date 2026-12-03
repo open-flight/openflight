@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843 firmware 1.0.5: a fire record with each self-trigger (#387).** At
+  the fire the board copies what it fired from: the rule (`range` or `leave`,
+  `crossing` or `end`), the frame, the destination and tee bins, the running
+  floor and threshold and the frames behind them, the trigger and impact
+  settings, the band, the detector's per-bin maximum and the club track's
+  points. Dumps become version 11 and carry it after the clutter map;
+  `triggerLog fire` prints it. The replay starts its trigger floor from it
+  instead of cold, so false triggers can be replayed. The host reads versions
+  up to 11; older dumps are unchanged.
 - **IWR6843 firmware 1.0.5: the ball fit uses the measured mount heights.**
   The board's ball-direction fit anchored the tee and mirrored the floor
   reflection at a fixed 0.152 m antenna and 0.04 m ball, whatever the mount.

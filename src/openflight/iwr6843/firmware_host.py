@@ -61,6 +61,7 @@ HOST_SOURCES = (
     "l3_detect_core.c",
     "l3_timing.c",
     "l3_window.c",
+    "l3_fire.c",
 )
 
 # l3_observation.h
@@ -1024,6 +1025,58 @@ class Impact(ctypes.Structure):
     ]
 
 
+class FirePoint(ctypes.Structure):
+    """``l3_fire_point_t``: one club point in the fire record (packed)."""
+
+    _pack_ = 1
+    _fields_ = [
+        ("frame", ctypes.c_uint32),
+        ("timestampUs", ctypes.c_uint32),
+        ("rangeBin", ctypes.c_float),
+        ("radialVelocityMps", ctypes.c_float),
+        ("energy", ctypes.c_float),
+    ]
+
+
+class FireRecord(ctypes.Structure):
+    """``l3_fire_record_t``: the state the self-trigger fired from (packed, #387).
+    ``fire_record.FIRE_RECORD`` reads the same bytes from a version 11 dump."""
+
+    _pack_ = 1
+    _fields_ = [
+        ("valid", ctypes.c_uint8),
+        ("source", ctypes.c_uint8),
+        ("cause", ctypes.c_uint8),
+        ("points", ctypes.c_uint8),
+        ("frame", ctypes.c_uint32),
+        ("impactTimestampUs", ctypes.c_uint32),
+        ("destBin", ctypes.c_uint16),
+        ("teeBin", ctypes.c_uint16),
+        ("approachBins", ctypes.c_uint16),
+        ("pastBins", ctypes.c_uint16),
+        ("stat", ctypes.c_uint8),
+        ("bandValid", ctypes.c_uint8),
+        ("trackWhy", ctypes.c_uint8),
+        ("leaveFired", ctypes.c_uint8),
+        ("floor", ctypes.c_float),
+        ("threshold", ctypes.c_float),
+        ("snr", ctypes.c_float),
+        ("trigFrames", ctypes.c_uint32),
+        ("bandLoBin", ctypes.c_float),
+        ("bandHiBin", ctypes.c_float),
+        ("offsetS", ctypes.c_float),
+        ("horizonS", ctypes.c_float),
+        ("endM", ctypes.c_float),
+        ("endMinMps", ctypes.c_float),
+        ("leaveSpeedMps", ctypes.c_float),
+        ("leaveStartBin", ctypes.c_float),
+        ("maxFirstBin", ctypes.c_uint16),
+        ("maxBins", ctypes.c_uint16),
+        ("maxStat", ctypes.c_float * TRIG_MAX_BINS),
+        ("point", FirePoint * TRACK_POINTS),
+    ]
+
+
 class ImpactFitCfg(ctypes.Structure):
     """``l3_impact_fit_cfg_t``."""
 
@@ -1861,6 +1914,25 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     ),
     "l3_impact_why_name": ([ctypes.c_uint8], ctypes.c_char_p),
     "l3_impact_cause_name": ([ctypes.c_uint8], ctypes.c_char_p),
+    "l3_fire_record_clear": ([_P(FireRecord)], None),
+    "l3_fire_record_take": (
+        [
+            _P(FireRecord),
+            ctypes.c_uint8,
+            _U32,
+            _U32,
+            _P(Trig),
+            _P(ClubTrack),
+            _P(Impact),
+            _P(Leave),
+            _P(Band),
+        ],
+        None,
+    ),
+    "l3_fire_source_name": ([ctypes.c_uint8], ctypes.c_char_p),
+    "l3_fire_record_format": ([_P(FireRecord), *_TEXT], ctypes.c_int32),
+    "l3_fire_record_format_point": ([_P(FireRecord), _U32, *_TEXT], ctypes.c_int32),
+    "l3_fire_record_size": ([], _U32),
     "l3_band_noise_update_span": (
         [_P(BandNoise), _U32, _U32, _U32, _U32, _P(BinObs), _U32],
         None,
@@ -2320,6 +2392,8 @@ __all__ = [
     "ShotCfg",
     "ShotInput",
     "Impact",
+    "FirePoint",
+    "FireRecord",
     "ImpactCfg",
     "ImpactClub",
     "Leave",

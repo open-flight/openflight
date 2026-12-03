@@ -625,6 +625,9 @@ class ReplayResult:
     ball_track_frames: int = 0
     ball_track_frames_known: bool = False
     recovered_frames: tuple[int, ...] = ()  # frames the backward pass added at adoption
+    # The board's fire record from a version 11 dump (fire_record.parse_fire_record),
+    # when it fired; the replay's trigger floor started from it.
+    fire_record: dict | None = None
 
     @property
     def retain_windows(self) -> list[RetainSummary]:
@@ -968,6 +971,15 @@ def replay_dump(
         raise ValueError(f"the firmware rejects this trigger configuration: {config}")
     trig = fw.Trig()
     lib.l3_trig_init(ctypes.byref(trig), ctypes.byref(trig_cfg))
+    # The board's fire record (version 11): its running floor was built over
+    # seconds before the capture, which a cold replay re-learns from the first
+    # frame. Start from the floor it fired with instead (#387).
+    fire_record = meta.get("fire_record")
+    if fire_record is not None and not fire_record["valid"]:
+        fire_record = None
+    if fire_record is not None and fire_record["floor"] > 0.0:
+        trig.floor = fire_record["floor"]
+        trig.frames = fire_record["trig_frames"]
 
     track_cfg = fw.TrackCfg()
     lib.l3_track_cfg_defaults(ctypes.byref(track_cfg))
@@ -1476,6 +1488,7 @@ def replay_dump(
         config=config,
         frames=frames,
         points=points,
+        fire_record=fire_record,
         fired_frame=fired_frame,
         impact_timestamp_us=int(impact.impactTimestampUs) if impact.fired else None,
         delivery=_delivery_summary(delivery),

@@ -136,7 +136,7 @@ The self-trigger is armed and tuned over the CLI:
 
 ```text
 triggerCfg <globalBin> <snr> <on> [approach past stat]
-triggerLog [trace|track|shot|result|perf|timing|clear]
+triggerLog [trace|track|shot|fire|result|perf|timing|clear]
 trackCfg detectCore [dss|verify]
 trackCfg cal <pitchDeg> <yawDeg> <rollDeg> <azOffsetRad> <elOffsetDeg> <rangeBiasM>
 trackCfg elem <index> <phaseRad> <gain>
@@ -154,6 +154,15 @@ still carrying the gate's `minCoh minStep minSpeed minApproach`, is refused
 rather than half applied. `trackCfg impact <horizonS>` sets how close to the
 frame's time the club's predicted crossing must be (default 4 ms); the old
 five-value line of the removed geometric detector is refused.
+
+`triggerLog fire` (firmware 1.0.5) prints the fire record: what the last fire
+since the rearm fired from. It holds the rule (`source=range|leave`,
+`cause=crossing|end`), the frame, the destination and tee bins, the running
+floor and threshold with the frames the floor was built over, the predicted
+offset, the band, and then one `firept` line per club point, oldest first.
+`valid=0` means no fire since the rearm. The same record rides in the dump
+(version 11, `dump_format.h`), and the replay starts its trigger floor from it
+instead of cold (#387).
 
 The crossing alone often never comes. On the 34 labelled swings the club's
 radar range when the ball leaves is 3-12 bins (median 7.4) short of the

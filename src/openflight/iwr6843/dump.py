@@ -38,13 +38,18 @@ import struct
 import numpy as np
 
 from openflight.iwr6843 import firmware_host as fw
+from openflight.iwr6843.fire_record import FIRE_RECORD, pack_fire_record, parse_fire_record
 from openflight.iwr6843.music import est_music_fbss, steer
 
 MAGIC = b"ILD1"
 HEADER = struct.Struct("<4sHHHBBHBBHH")
 TEMP_REPORT = struct.Struct("<Ihhhhhhhhhh")
-MAX_SUPPORTED_DUMP_VERSION = 10
+MAX_SUPPORTED_DUMP_VERSION = 11
 DUMP_VERSION_CLUTTER = 10
+# Version 10 plus, after the clutter map, the self-trigger's fire record
+# (l3_fire_record_t, fire_record.FIRE_RECORD; L3_DUMP_VERSION_FIRE, firmware 1.0.5).
+DUMP_VERSION_FIRE = 11
+_CLUTTER_VERSIONS = (DUMP_VERSION_CLUTTER, DUMP_VERSION_FIRE)
 # u16 first bin, u16 count, u32 updates, u8 range window, 3 reserved; then
 # count f32 means, count f32 spreads, count u8 update counts
 # (L3_DUMP_VERSION_CLUTTER, dump_format.h).
@@ -86,7 +91,7 @@ _TIMED_SAMPLE_FORMATS = (
 
 def _has_temperature_extension(version: int, sample_fmt: int) -> bool:
     """Identify schemas that append the temperature report after the header."""
-    return version in (7, 9, DUMP_VERSION_CLUTTER) or (
+    return version in (7, 9, *_CLUTTER_VERSIONS) or (
         version == 5 and sample_fmt not in _VARIABLE_SAMPLE_FORMATS
     )
 
@@ -172,6 +177,7 @@ def pack_dump(
     retention: dict | None = None,
     clutter_map: dict | None = None,
     range_window: str | None = None,
+    fire_record: dict | None = None,
 ) -> bytes:
     """Complex cube [n_frames, chirps_per_frame, n_rx, n_samples] -> dump bytes.
 
@@ -213,10 +219,17 @@ def pack_dump(
         )
     elif retention is not None:
         raise ValueError("retention metadata requires version 8 or 9")
-    if version == DUMP_VERSION_CLUTTER:
+    if version in _CLUTTER_VERSIONS:
         if clutter_map is None:
-            raise ValueError("dump version 10 requires a clutter map")
+            raise ValueError(f"dump version {version} requires a clutter map")
         temp_prefix += _pack_clutter_map(clutter_map, range_window or "none")
+        if version == DUMP_VERSION_FIRE:
+            # None packs a cleared record: the board did not fire since its rearm.
+            temp_prefix += pack_fire_record(fire_record)
+        elif fire_record is not None:
+            raise ValueError(f"a fire record requires dump version {DUMP_VERSION_FIRE}")
+    elif fire_record is not None:
+        raise ValueError(f"a fire record requires dump version {DUMP_VERSION_FIRE}")
     elif clutter_map is not None:
         raise ValueError(f"a clutter map requires dump version {DUMP_VERSION_CLUTTER}")
     elif range_window is not None:
@@ -361,9 +374,13 @@ def parse_header(raw: bytes) -> dict:
         header_nbytes += RETENTION_REPORT.size
     clutter_map = None
     range_window = None
-    if ver == DUMP_VERSION_CLUTTER:
+    fire_record = None
+    if ver in _CLUTTER_VERSIONS:
         clutter_map, range_window, clutter_nbytes = _parse_clutter_map(raw, header_nbytes)
         header_nbytes += clutter_nbytes
+    if ver == DUMP_VERSION_FIRE:
+        fire_record = parse_fire_record(raw, header_nbytes)
+        header_nbytes += FIRE_RECORD.size
     range_metadata_nbytes = (
         TIMED_FRAME_DESCRIPTOR.size * nf + (2 * nf)
         if fmt == SAMPLE_RANGE_FFT_IQ8_VARIABLE_TIMED
@@ -393,6 +410,7 @@ def parse_header(raw: bytes) -> dict:
         **({"retention": retention} if retention is not None else {}),
         **({"clutter_map": clutter_map} if clutter_map is not None else {}),
         **({"range_window": range_window} if range_window is not None else {}),
+        **({"fire_record": fire_record} if fire_record is not None else {}),
     )
 
 
@@ -544,6 +562,7 @@ def select_tdm_loops(raw: bytes, *, start: int, count: int) -> bytes:
         retention=meta.get("retention"),
         clutter_map=meta.get("clutter_map"),
         range_window=meta.get("range_window"),
+        fire_record=meta.get("fire_record"),
     )
 
 
@@ -600,6 +619,7 @@ def project_tx_pair(raw: bytes, tx_indices: tuple[int, int] = (0, 1)) -> bytes:
         retention=meta.get("retention"),
         clutter_map=meta.get("clutter_map"),
         range_window=meta.get("range_window"),
+        fire_record=meta.get("fire_record"),
     )
 
 
