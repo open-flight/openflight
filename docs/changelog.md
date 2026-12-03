@@ -74,6 +74,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   effective tilt (configured tilt plus the inclinometer's stable startup
   pitch). It is set once, like every board setting: restart the kiosk after
   moving the rig. Each shot is corrected by what the enclosure moved since.
+- **The IWR6843 mount tilt from the phone or the calibration file is used
+  again (#397).** `--iwr6843-tilt-deg` defaulted to 10°, and a value on the
+  flag always wins, so the saved phone tilt and the calibration JSON's
+  `tilt_deg` were never applied. Tilt moves the launch angle 1:1: a unit
+  mounted at 12° read 2° off. The flag now has no default; unset, the kiosk
+  uses the phone's saved tilt, else the calibration file's.
 - **The self-trigger latency line measures what it says.** It logged
   `Self-trigger impact -> S!` as the S! time minus the shot's
   `impact_timestamp`, but that timestamp is the OPS capture's freeze, not
