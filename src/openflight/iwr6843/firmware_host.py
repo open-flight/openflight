@@ -2111,14 +2111,18 @@ def _ziglang_available() -> bool:
 def host_compiler_command() -> list[str] | None:
     """The command that runs a host C compiler, or None.
 
-    The first of cc, gcc or clang on PATH; failing those, ``zig cc`` from the
-    ``ziglang`` wheel, which is how a Windows checkout with no toolchain
-    builds the modules.
+    The first of cc, gcc or clang on PATH; failing those, ``zig cc`` from a
+    standalone Zig on PATH (the official ziglang.org build, e.g. winget
+    ``zig.zig``) or from the ``ziglang`` wheel. Either is how a Windows checkout
+    with no toolchain builds the modules.
     """
     for name in ("cc", "gcc", "clang"):
         found = shutil.which(name)
         if found:
             return [found]
+    zig = shutil.which("zig")
+    if zig:
+        return [zig, "cc"]
     if _ziglang_available():
         return [sys.executable, "-m", "ziglang", "cc"]
     return None
@@ -2160,7 +2164,7 @@ def build_firmware_library(
     compiler = host_compiler_command()
     if compiler is None:
         raise RuntimeError(
-            "no host C compiler (cc, gcc, clang or the ziglang wheel) for the firmware modules"
+            "no host C compiler (cc, gcc, clang, zig or the ziglang wheel) for the firmware modules"
         )
     sources = tuple(firmware_dir / name for name in HOST_SOURCES)
     if out_dir is None:
