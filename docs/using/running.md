@@ -95,7 +95,7 @@ simulated battery. See
 | `--no-logging` | Disable session logging entirely |
 | `--sim` | Enable simulator connectors from `config/sim.json` |
 | `--battery <provider>` | Show battery and external-power status |
-| `--debug` | Verbose FFT/CFAR output; with `--iwr6843` also saves each shot's radar dump, which delays the rearm ([keep it on while testing](../iwr6843/verify.md#keep-debug-on-while-testing)) |
+| `--debug` | Verbose FFT/CFAR output; with `--iwr6843` also saves each shot's radar dump, so wait 7-9 s between shots while it offloads ([keep it on while testing](../iwr6843/verify.md#keep-debug-on-while-testing)) |
 | `--no-ballistics` | Use the legacy carry table instead of the RK4 simulator |
 | `--dry-run` | Print the command the script would run, then exit |
 

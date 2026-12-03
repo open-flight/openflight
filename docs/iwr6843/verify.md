@@ -100,9 +100,12 @@ Keep `--debug` on while you test or share sessions. Each shot then saves one
 `.l3dump`, about 0.5-0.8 MB depending on the profile, under
 `~/openflight_sessions/iwr6843/` (or `--iwr6843-output-dir`), and the session
 JSONL points to it. Without `--debug` the server still processes every capture
-in memory, but writes no dump, so the session cannot be replayed. The cost is
-time: reading the ring back delays the rearm, so quick back-to-back shots can
-be missed. Drop it only for play once you are no longer testing.
+in memory, but writes no dump, so the session cannot be replayed.
+
+The cost is time. The IWR6843 needs about 7-9 seconds to offload each dump
+before it rearms, so **wait 7-9 seconds between shots** with `--debug` on. A
+shot hit sooner is missed.
+Drop it only for play once you are no longer testing.
 
 Nothing deletes old dumps. Copy what you want to keep off the Pi, then remove
 dumps older than, for example, 30 days:

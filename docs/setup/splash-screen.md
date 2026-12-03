@@ -81,7 +81,7 @@ Add only the options for hardware installed on that Pi. For example:
 
 ```bash
 openflight_args=(
-    --debug  # Saves each shot's radar dump for replay; keep it on while testing.
+    --debug  # Saves each shot's radar dump for replay; keep it on while testing (wait 7-9 s between shots).
     --startup-splash
     --ballistics
     # --calculated-spin  # Replaces measured OPS spin with a kinematic estimate.

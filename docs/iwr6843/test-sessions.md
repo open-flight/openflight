@@ -14,7 +14,8 @@ instead: it is the only step that writes the board's calibration file.
 !!! tip "Testing? Run with `--debug`"
 
     Without it no `.l3dump` is saved, so nothing from the session can be
-    replayed or shared. See [Keep `--debug` on while testing](verify.md#keep-debug-on-while-testing).
+    replayed or shared. With it, wait 7-9 seconds between shots while the
+    IWR6843 offloads each dump. See [Keep `--debug` on while testing](verify.md#keep-debug-on-while-testing).
 
 ## What Calibration Does
 
