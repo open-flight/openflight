@@ -6808,3 +6808,72 @@ def test_shot_dict_carries_the_late_window_fields():
     assert data["descent_angle_deg"] == 40.0
     assert data["landing_angle_deg"] == 40.0
     assert data["landing_angle_source"] == "late_window_model_assisted"
+
+
+
+class TestIWR6843CaptureManifest:
+    """#383: each session that saves dumps writes its setup next to them."""
+
+    @staticmethod
+    def _logger(tmp_path):
+        return SimpleNamespace(
+            session_id="20261203_101500",
+            session_path=tmp_path / "session_20261203_101500_studio.jsonl",
+        )
+
+    @staticmethod
+    def _runtime(monkeypatch, tmp_path, **overrides):
+        config = {
+            "enabled": True,
+            "raw_dump_saved": True,
+            "output_dir": str(tmp_path / "iwr6843"),
+            "array_depth_source": "flag",
+            "radar_height_m": 0.0525,
+            "tilt_source": "command_line",
+            "firmware": {"version": "1.0.5"},
+        }
+        config.update(overrides)
+        monkeypatch.setattr(server_module, "iwr6843_runtime_config", config)
+        monkeypatch.setattr(server_module, "git_commit", lambda: "0123abcd")
+
+    def test_written_next_to_the_dumps_when_they_are_saved(self, monkeypatch, tmp_path):
+        self._runtime(monkeypatch, tmp_path)
+
+        path = server_module._write_iwr6843_capture_manifest(
+            self._logger(tmp_path), {"firmware": "1.2.3", "baud": 115200}
+        )
+
+        assert path == tmp_path / "iwr6843" / "manifest_20261203_101500.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        assert manifest["iwr6843"]["firmware"] == {"version": "1.0.5"}
+        assert manifest["ops243"] == {"firmware": "1.2.3", "baud": 115200}
+        assert manifest["openflight"]["git_commit"] == "0123abcd"
+        assert manifest["not_measured"] == []
+
+    def test_not_written_without_saved_dumps(self, monkeypatch, tmp_path):
+        self._runtime(monkeypatch, tmp_path, raw_dump_saved=False)
+        assert server_module._write_iwr6843_capture_manifest(self._logger(tmp_path), None) is None
+        assert not (tmp_path / "iwr6843").exists()
+
+    def test_not_written_without_the_iwr(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(server_module, "iwr6843_runtime_config", {"enabled": False})
+        assert server_module._write_iwr6843_capture_manifest(self._logger(tmp_path), None) is None
+
+    def test_a_write_failure_warns_and_the_session_goes_on(self, monkeypatch, tmp_path, caplog):
+        self._runtime(monkeypatch, tmp_path)
+
+        def fail(*_a, **_k):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(server_module, "write_capture_manifest", fail)
+        with caplog.at_level("WARNING"):
+            assert (
+                server_module._write_iwr6843_capture_manifest(self._logger(tmp_path), None) is None
+            )
+        assert "disk full" in caplog.text
+
+    def test_unmeasured_defaults_are_warned_about(self, monkeypatch, tmp_path, caplog):
+        self._runtime(monkeypatch, tmp_path, tilt_source="calibration_file")
+        with caplog.at_level("WARNING"):
+            server_module._write_iwr6843_capture_manifest(self._logger(tmp_path), None)
+        assert "tilt_deg" in caplog.text

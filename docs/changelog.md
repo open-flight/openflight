@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A setup manifest next to the IWR6843 dumps (#383).** Each session that
+  saves dumps writes `manifest_<session id>.json` into the dump folder: the
+  tee and net ranges, the array depth, the radar and ball heights, the tilt
+  and its source, the IWR6843 and OPS243 firmware, the trigger settings, the
+  command line and the OpenFlight commit, plus copies of the calibration JSON
+  and the cfg. `not_measured` lists the values that were defaults, and the
+  kiosk warns about them at startup. The IWR6843 firmware version is now in
+  `session_start` too.
 - **IWR6843 firmware 1.0.5: the ball fit uses the measured mount heights.**
   The board's ball-direction fit anchored the tee and mirrored the floor
   reflection at a fixed 0.152 m antenna and 0.04 m ball, whatever the mount.
