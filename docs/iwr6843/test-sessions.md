@@ -236,3 +236,16 @@ A session JSONL can only replay TI captures saved while `--debug` was active. A
 standalone dump needs `--ball-speed-mph` because OPS speed is not stored in the
 TI binary dump.
 
+Each session that saves dumps also writes `manifest_<session id>.json` into the
+dump folder, so the setup travels with the captures. It holds:
+
+- the tee and net ranges, the array depth, the radar and ball heights, and the
+  tilt with where it came from;
+- the IWR6843 and OPS243 firmware, the trigger settings and the kiosk's command line;
+- copies of the calibration JSON and the cfg, as they were for this session;
+- `not_measured`: the values that were defaults, not measured on this setup.
+  The kiosk also warns about them at startup.
+
+Share the manifest with the dumps: two sessions are only comparable when their
+manifests match.
+
