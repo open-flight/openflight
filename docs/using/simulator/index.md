@@ -24,9 +24,9 @@ simulator. For setting up a specific simulator, see its page above.
    ```jsonc
    {
      "connectors": [
-       // OpenGolfSim via its Developer API on 3111 (speaks OpenConnect V1).
+       // OpenGolfSim via its Developer API on 921 (speaks OpenConnect V1).
        // Club sync needs the scripts/setup/opengolfsim patch; see opengolfsim.md.
-       { "type": "opengolfsim", "enabled": true, "host": "127.0.0.1", "port": 3111 },
+       { "type": "opengolfsim", "enabled": true, "host": "127.0.0.1", "port": 921 },
        // GSPro
        { "type": "gspro", "enabled": false, "host": "192.168.1.50", "port": 921 },
        // PAR-TEE (iPhone/iPad) on the phone's Wi-Fi address; see partee.md.
@@ -35,8 +35,8 @@ simulator. For setting up a specific simulator, see its page above.
    }
    ```
    A connector's `type` is the *product*. All three ride the shared OpenConnect
-   V1 codec and differ only in name and default port (GSPro 921, OpenGolfSim's
-   Developer API 3111, PAR-TEE 921).
+   V1 codec on the same default port, 921 (for OpenGolfSim, its Developer
+   API), and differ only in name.
 2. **Enable the feature at launch with `--sim`** (off by default). Connectors
    marked `enabled` in the file then come up:
    ```bash
@@ -65,7 +65,7 @@ OPS243 + optional angle radar  ──►  shot pipeline  ──►  on_shot_dete
                               │               │
                         TcpSimClient    TcpSimClient                   ← sim/transport.py
                               ▼               ▼
-                          GSPro :921     OpenGolfSim :3111
+                          GSPro :921     OpenGolfSim :921 
 ```
 
 The design separates the parts that are **shared across all simulators** from
@@ -139,7 +139,7 @@ errors the same way regardless of simulator.
    `ui/src/components/SimStatus.tsx` and `SimShotBadges.tsx`.
 5. **Tests.** Add a codec round-trip test (serialize + parse inbound) and a
    club-mapping test. The shared transport/resolver are already covered.
-6. **Docs.** Add `docs/simulator/<sim>.md` and link it from this page.
+6. **Docs.** Add `docs/using/simulator/<sim>.md` and link it from this page.
 
 You do **not** touch the transport, the resolver, the server fan-out, or the
 config loader — that's the point of the abstraction.

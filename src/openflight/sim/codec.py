@@ -81,7 +81,7 @@ def _codec_for(cfg: "ConnectorConfig") -> Codec:
     import cycle (the codec imports sim.types/resolver).
 
     The OpenConnect V1 codec is shared: GSPro uses it on 921; OpenGolfSim uses it
-    on its Developer API (3111, which speaks OpenConnect), named "opengolfsim" so
+    on its Developer API (921, which speaks OpenConnect), named "opengolfsim" so
     the UI/logs/config say OpenGolfSim rather than GSPro; PAR-TEE listens for it
     on the phone's Wi-Fi address (921), named "partee" for the same reason.
     """
