@@ -71,7 +71,7 @@ The supported angle radar.
 | `--iwr6843-tee-m` | float; default `1.575` | Distance in metres from the enclosure front to the centre of the ball, not the golfer's feet (horizontal is fine: the ball's height barely changes it). The array's depth behind the front (`--iwr6843-array-depth-m`) is added internally (default: 1.575, minimum: 1.4) |
 | `--iwr6843-net-m` | float; default `4.6` | Distance in metres from the enclosure front to the net or screen; the array's depth (`--iwr6843-array-depth-m`) is added internally. Only used with `--iwr6843-flight net`: ball tracks are kept 0.25 m short of it (default: 4.6) |
 | `--iwr6843-array-depth-m` | float | Depth in metres of the IWR6843 antenna array behind the enclosure front, added to `--iwr6843-tee-m` and `--iwr6843-net-m` (default: this board's calibration `array_depth_m`, else 0.027, the openflight-enclosure#12 radar front's CAD; about 0.016 on the enclosure repo's v1 front). Requires --iwr6843 |
-| `--iwr6843-tee-band-bins` | float; default `6` (`0` = off) | **Experimental.** Width, in range bins, of the tee band the IWR6843 club and ball trackers ignore; the firmware places it on the noisiest bins within 10 bins of the tee (learned from idle frames, frozen while the club swings) and impact is then fitted from the tracks either side (`trackCfg impactFit`). Before 2026-09-29 the value was a half width. 0 = off (default). The value is sent at every start, 0 included, so a restart clears a band a previous run set. A 13-bin band (the old ±6 half width) failed acceptance on the recorded sessions (club tracking collapsed); leave it off unless you are testing a cluttered setup |
+| `--iwr6843-tee-band-bins` | float; default `6` (`0` = off) | **Experimental.** Width, in range bins, of the tee band the IWR6843 club and ball trackers ignore; the firmware places it on the noisiest bins within 10 bins of the tee (learned from idle frames, frozen while the club swings) and impact is then fitted from the tracks either side (`trackCfg impactFit`). Before 2026-09-29 the value was a half width. 0 turns it off. The value is sent at every start, 0 included, so a restart clears a band a previous run set. A 13-bin band (the old ±6 half width) failed acceptance on the recorded sessions (club tracking collapsed) |
 | `--iwr6843-flight` | choices: `net`, `range`, `course`; default `net` | net clamps tracks at the net. range or course keeps returns past it and measures the late-window descent after the shot is published |
 | `--iwr6843-self-trigger` | flag | Freeze the IWR ring when the firmware club track is predicted to cross the tee's range and send S! to the OPS, instead of the sound-gate edge. Disconnect the SEN-14262 GATE from HOST_INT. Requires --iwr6843 and --trigger sound |
 | `--iwr6843-full-capture` | flag | Transfer all samples and TX channels instead of selected cells; about 7 seconds for the default profile. Requires `--debug`, which turns it on by itself. The firmware tracker stays configured, so the onboard result is unchanged. |
@@ -81,8 +81,9 @@ The supported angle radar.
 | `--iwr6843-self-trigger-bin` | int | Global range-FFT bin the trigger watches, inside the cfg's first capture window (default: two bins short of the ball, from `--iwr6843-tee-m`, moved by `--iwr6843-self-trigger-offset-m`: bin 36 for the default 1.575 m, 1.605 m from the array). Requires --iwr6843-self-trigger |
 | `--iwr6843-self-trigger-offset-m` | float; default `0.2` | Move the default trigger bin this far downrange, in whole bins (0.2 m = 4 bins); negative moves it toward the radar. A swing's line must carry past the ball, which backswings and waggles do not. The board's tee band, ball search and retained cells move with it. Not with `--iwr6843-self-trigger-bin`. Requires --iwr6843-self-trigger |
 | `--iwr6843-self-trigger-snr` | float | Club target threshold as a multiple of the firmware's running noise floor, at least 1 (default: 1). Requires --iwr6843-self-trigger |
+| `--iwr6843-veto-no-ball` | flag | Skip the IWR readback when the firmware's shot result shows no ball flight (raking a ball over, a waggle), and rearm at once. Off by default: the firmware's ball tracker still misses real balls. Requires --iwr6843-self-trigger |
 | `--iwr6843-ball-snr` | float | The firmware ball tracker's target threshold as a multiple of its noise floor, 1..1e6, set apart from the trigger's (`trackCfg ballSnr`; default: the firmware's, 1). The Pi sends it at every start (0 on the wire restores the firmware default) |
-| `--iwr6843-tilt-deg` | float | Override mount tilt from the TI calibration JSON |
+| `--iwr6843-tilt-deg` | float; default `10` | Mount tilt in degrees; overrides the TI calibration JSON. Because it has a default, the kiosk always uses this value, so measure your tilt and pass it |
 | `--iwr6843-radar-height-m` | float | Override antenna-center height from the TI calibration JSON |
 | `--iwr6843-ball-height-m` | float; default `0.04` | Ball-center height above the floor/mat (default: 0.040) |
 | `--iwr6843-tx-order` | choices: `auto`, `normal`, `reversed`; default `auto` | TI TDM chirp order; auto reads the chirp masks from the cfg |
@@ -174,6 +175,7 @@ Outbound connectors and battery status.
 | Flag | Type / default | Description |
 | --- | --- | --- |
 | `--battery` | — | Show battery and external-power status using the selected provider (`geekworm`, or `mock` for a simulated battery) |
+| `--ble` | flag | Advertise completed shots over Bluetooth LE for the OpenFlight iOS app |
 | `--sim` | flag | Enable simulator connectors from config/sim.json (GSPro / OpenGolfSim / PAR-TEE). Off by default. |
 
 ## High-speed camera capture
@@ -183,6 +185,7 @@ Optional rolling-buffer capture and replay. See [camera setup](../camera/README.
 | Flag | Type / default | Description |
 | --- | --- | --- |
 | `--camera-capture` | flag | Enable high-speed rolling-buffer capture and replay |
+| `--camera-shot-analysis` | flag | Enable camera capture with experimental impact-aware ball and club analysis instead of the legacy camera analyzer. Not with `--mock` |
 
 Flight model air. The ballistic carry uses the day's air density instead of
 the standard 1.225 kg/m3 when these are given (`openflight.environment`).
