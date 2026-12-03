@@ -74,6 +74,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **IWR6843 board tilt with an inclinometer.** The board was given only the
+  configured tilt at startup. With an inclinometer, the phone calibration
+  saves that tilt relative to the enclosure, so the board's own ball fit
+  placed the tee and the floor reflection with the enclosure's pitch missing.
+  The inclinometer now starts before the IWR6843, and the board is given the
+  effective tilt (configured tilt plus the inclinometer's stable startup
+  pitch). It is set once, like every board setting: restart the kiosk after
+  moving the rig. Each shot is corrected by what the enclosure moved since.
 - **The IWR6843 mount tilt from the phone or the calibration file is used
   again (#397).** `--iwr6843-tilt-deg` defaulted to 10°, and a value on the
   flag always wins, so the saved phone tilt and the calibration JSON's

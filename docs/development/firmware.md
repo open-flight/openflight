@@ -377,8 +377,9 @@ the shot's only IWR source:
   with status `onboard`.
 - **Host corrections.** The host adds `--iwr6843-azimuth-offset-deg` to
   horizontal launch and club path, because the board runs with azimuth
-  offset 0. It adds the inclinometer's effective-minus-configured tilt to
-  vertical launch and attack angle.
+  offset 0. With an inclinometer, the board starts at the configured tilt
+  plus the enclosure's startup pitch, and the host adds the shot's effective
+  tilt minus that pitch to vertical launch and attack angle.
 
 Without `--debug` the ring is never read back; the frozen ring is released
 straight away. With `--debug` it is read back, saved, and run through the

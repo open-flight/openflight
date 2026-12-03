@@ -1642,6 +1642,20 @@ def init_iwr6843(
             calibration.meta["radar_height_m"] = radar_height_m
 
         board_calibration = BoardCalibration.from_calibration(calibration)
+        # With an inclinometer the configured tilt is relative to the
+        # enclosure; the board's fit needs the tilt it sits at. Set once, like
+        # every board setting: a restart picks up a moved enclosure.
+        enclosure_pitch_deg = _startup_enclosure_pitch_deg()
+        if enclosure_pitch_deg is not None:
+            board_calibration = replace(
+                board_calibration, pitch_deg=board_calibration.pitch_deg + enclosure_pitch_deg
+            )
+            logger.info(
+                "[IWR6843] Board tilt %.2f deg: configured %.2f + enclosure %+.2f (inclinometer)",
+                board_calibration.pitch_deg,
+                math.degrees(calibration.tilt_rad),
+                enclosure_pitch_deg,
+            )
         capture_monitor = IWR6843CaptureMonitor(
             config_path=config_path,
             output_dir=output_dir,
@@ -1713,6 +1727,8 @@ def init_iwr6843(
             "ball_snr": ball_snr,
             "veto_no_ball": veto_no_ball,
             "board_calibration": board_calibration.to_dict(),
+            "board_tilt_deg": board_calibration.pitch_deg,
+            "board_tilt_enclosure_pitch_deg": enclosure_pitch_deg,
             "net_range_m": net_from_front_m,
             "flight": flight,
             "self_trigger": (
@@ -1859,13 +1875,6 @@ def init_inclinometer(*, zero_offset_deg: float, bus_number: int = 1, address: i
             f"(raw pitch {snapshot.raw_pitch_deg:+.2f}deg, "
             f"calibrated {snapshot.calibrated_pitch_deg:+.2f}deg)"
         )
-        if iwr6843_runtime is not None:
-            configured_tilt = math.degrees(iwr6843_runtime.calibration.tilt_rad)
-            effective_tilt = configured_tilt + snapshot.calibrated_pitch_deg
-            print(
-                f"IWR6843 tilt: configured {configured_tilt:.2f}deg, "
-                f"effective {effective_tilt:.2f}deg"
-            )
         return True
     except Exception as error:  # pylint: disable=broad-exception-caught
         if service is not None:
@@ -3114,6 +3123,29 @@ def horizontal_confidence_from(coherence: float | None) -> float:
     return capped_angle_confidence(coherence)
 
 
+def _startup_enclosure_pitch_deg() -> float | None:
+    """The inclinometer's stable pitch as the IWR starts, None without one."""
+    if inclinometer_service is None:
+        return None
+    selection = inclinometer_service.snapshot_for_impact(time.time())
+    if selection.snapshot is None:
+        logger.warning(
+            "[IWR6843] Inclinometer not stable at startup (%s): the board keeps the "
+            "configured tilt; shots are still corrected",
+            selection.status,
+        )
+        return None
+    return float(selection.snapshot.calibrated_pitch_deg)
+
+
+def _iwr6843_board_tilt_deg() -> float | None:
+    """The pitch the board was started with (trackCfg cal)."""
+    monitor = getattr(iwr6843_runtime, "capture_monitor", None)
+    board = getattr(monitor, "board_calibration", None)
+    pitch = getattr(board, "pitch_deg", None)
+    return None if pitch is None else float(pitch)
+
+
 def _snapshot_inclinometer_for_shot(shot: Shot) -> None:
     """Attach the stable pre-impact enclosure orientation used by this shot."""
     if inclinometer_service is None or shot.mode == "mock":
@@ -3134,6 +3166,9 @@ def _snapshot_inclinometer_for_shot(shot: Shot) -> None:
                 "effective_iwr_tilt_deg": round(effective_tilt, 3),
             }
         )
+        board_tilt = _iwr6843_board_tilt_deg()
+        if board_tilt is not None:
+            data["board_iwr_tilt_deg"] = round(board_tilt, 3)
         logger.info(
             "[SERVER] Inclinometer pitch: raw %+.2fdeg, calibrated %+.2fdeg, "
             "IWR tilt %.2fdeg (age %.0fms)",
@@ -3390,20 +3425,21 @@ def _launch_angle_withheld(metric) -> str | None:
 
 
 def _onboard_tilt_correction_deg(shot: Shot) -> float:
-    """Effective minus configured IWR tilt for this shot, 0 without an applied snapshot.
+    """Effective minus the board's IWR tilt for this shot, 0 without an applied snapshot.
 
-    The board measured with the configured tilt (BoardCalibration pitch), and
-    tilt adds to every elevation, so the difference adds to vertical launch
-    and angle of attack.
+    The board measured with the tilt it was started with (BoardCalibration
+    pitch: the configured tilt plus the enclosure's startup pitch), else the
+    configured tilt. Tilt adds to every elevation, so the difference adds to
+    vertical launch and angle of attack.
     """
     data = shot.inclinometer
     if not data or not data.get("applied"):
         return 0.0
     effective = data.get("effective_iwr_tilt_deg")
-    configured = data.get("configured_iwr_tilt_deg")
-    if effective is None or configured is None:
+    board = data.get("board_iwr_tilt_deg", data.get("configured_iwr_tilt_deg"))
+    if effective is None or board is None:
         return 0.0
-    return float(effective) - float(configured)
+    return float(effective) - float(board)
 
 
 def _apply_onboard_metrics(shot: Shot, onboard, *, azimuth_offset_deg: float) -> None:
@@ -6516,6 +6552,15 @@ def main():
                 print("Impact-aware camera shot analysis: ENABLED")
             startup_status.ready("camera", "High-speed camera connected")
 
+    # Before the IWR: its startup gives the board the enclosure's pitch.
+    if args.inclinometer:
+        startup_status.start("inclinometer", "Connecting inclinometer")
+        if not init_inclinometer(zero_offset_deg=args.inclinometer_zero_offset):
+            print("WARNING: Inclinometer unavailable; continuing with configured IWR6843 tilt")
+            startup_status.skip("inclinometer", "Inclinometer unavailable; continuing")
+        else:
+            startup_status.ready("inclinometer", "Inclinometer connected")
+
     if args.iwr6843:
         startup_status.start("ti", "Connecting TI radar")
         iwr_output_dir = (
@@ -6582,14 +6627,6 @@ def main():
             print("ERROR: IWR6843 requested but failed to initialize. Exiting.")
             _cleanup_hardware_for_shutdown()
             sys.exit(1)
-
-    if args.inclinometer:
-        startup_status.start("inclinometer", "Connecting inclinometer")
-        if not init_inclinometer(zero_offset_deg=args.inclinometer_zero_offset):
-            print("WARNING: Inclinometer unavailable; continuing with configured IWR6843 tilt")
-            startup_status.skip("inclinometer", "Inclinometer unavailable; continuing")
-        else:
-            startup_status.ready("inclinometer", "Inclinometer connected")
 
     # Initialize K-LD7 angle radars (if enabled)
     if args.kld7:

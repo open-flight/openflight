@@ -567,6 +567,70 @@ class TestIWR6843ShotIntegration:
         )
         return captured
 
+    @staticmethod
+    def _enclosure_at(monkeypatch, pitch_deg):
+        """An inclinometer already running at startup, stable at ``pitch_deg`` (None: moving)."""
+        from openflight.inclinometer import OrientationSnapshot, SnapshotSelection
+
+        snapshot = (
+            None
+            if pitch_deg is None
+            else OrientationSnapshot(
+                timestamp=1.0,
+                x_g=0.0,
+                y_g=0.0,
+                z_g=1.0,
+                gravity_g=1.0,
+                raw_pitch_deg=pitch_deg,
+                calibrated_pitch_deg=pitch_deg,
+                pitch_std_deg=0.05,
+                sample_count=8,
+            )
+        )
+        selection = SnapshotSelection(
+            snapshot=snapshot, status="stable" if snapshot else "moving", age_s=0.1
+        )
+        monkeypatch.setattr(
+            server_module,
+            "inclinometer_service",
+            SimpleNamespace(
+                snapshot_for_impact=lambda _t: selection,
+                wait_for_stable=lambda timeout_s=2.0: selection,
+            ),
+        )
+
+    def test_the_board_starts_at_the_enclosures_tilt(self, monkeypatch, tmp_path):
+        """With an inclinometer the configured tilt is relative to the enclosure;
+        the board's fit (tee anchor, floor image) needs the enclosure's pitch on
+        top. Read once at startup, like every other board setting."""
+        self._enclosure_at(monkeypatch, 2.0)
+        captured = self._init_capturing_monitor_kwargs(monkeypatch, tmp_path)
+
+        configured = math.degrees(server_module.iwr6843_runtime.calibration.tilt_rad)
+        board = captured["board_calibration"]
+        assert board.pitch_deg == pytest.approx(configured + 2.0)
+        assert server_module.iwr6843_runtime_config["board_tilt_deg"] == pytest.approx(
+            configured + 2.0
+        )
+        assert server_module.iwr6843_runtime_config["board_tilt_enclosure_pitch_deg"] == 2.0
+        server_module.iwr6843_runtime = None
+
+    @pytest.mark.parametrize("pitch_deg", ["none", None])
+    def test_the_board_keeps_the_configured_tilt_without_a_stable_enclosure(
+        self, monkeypatch, tmp_path, pitch_deg
+    ):
+        """No inclinometer ("none"), or one that is not stable yet (None)."""
+        if pitch_deg == "none":
+            monkeypatch.setattr(server_module, "inclinometer_service", None)
+        else:
+            self._enclosure_at(monkeypatch, pitch_deg)
+        captured = self._init_capturing_monitor_kwargs(monkeypatch, tmp_path)
+
+        configured = math.degrees(server_module.iwr6843_runtime.calibration.tilt_rad)
+        assert captured["board_calibration"].pitch_deg == pytest.approx(configured)
+        assert server_module.iwr6843_runtime_config["board_tilt_enclosure_pitch_deg"] is None
+        server_module.iwr6843_runtime = None
+
     def test_init_iwr6843_has_no_host_freeze_delay(self, monkeypatch, tmp_path):
         """Production capture must always request the firmware-frozen boundary ring immediately."""
         captured = self._init_capturing_monitor_kwargs(monkeypatch, tmp_path)
@@ -1431,6 +1495,32 @@ class TestIWR6843ShotIntegration:
         assert shot.experimental_attack_angle_deg == pytest.approx(1.5)
         assert shot.launch_angle_horizontal == pytest.approx(-1.2)
         assert shot.experimental_club_path_deg == pytest.approx(2.5)
+
+    def test_a_board_started_at_the_effective_tilt_is_not_corrected_again(self, monkeypatch):
+        """The board was given the enclosure's pitch at startup, so its angles already
+        include it: adding the pitch again would double it."""
+        inclinometer = {
+            "applied": True,
+            "configured_iwr_tilt_deg": 11.5,
+            "effective_iwr_tilt_deg": 16.0,
+            "board_iwr_tilt_deg": 16.0,
+        }
+        shot = self._onboard_shot(monkeypatch, self._onboard_packet(), inclinometer=inclinometer)
+
+        assert shot.launch_angle_vertical == pytest.approx(14.5)
+        assert shot.experimental_attack_angle_deg == pytest.approx(-3.0)
+
+    def test_the_correction_is_what_the_enclosure_moved_since_startup(self, monkeypatch):
+        inclinometer = {
+            "applied": True,
+            "configured_iwr_tilt_deg": 11.5,
+            "effective_iwr_tilt_deg": 16.0,
+            "board_iwr_tilt_deg": 14.0,
+        }
+        shot = self._onboard_shot(monkeypatch, self._onboard_packet(), inclinometer=inclinometer)
+
+        assert shot.launch_angle_vertical == pytest.approx(16.5)
+        assert shot.experimental_attack_angle_deg == pytest.approx(-1.0)
 
     def test_unapplied_inclinometer_leaves_onboard_vertical_alone(self, monkeypatch):
         inclinometer = {

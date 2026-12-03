@@ -1,5 +1,6 @@
 """Server integration for per-shot LIS3DH tilt compensation."""
 
+import inspect
 import json
 import math
 import sys
@@ -163,3 +164,36 @@ def test_session_log_records_orientation_used_for_shot(tmp_path):
     assert entry["type"] == "shot_detected"
     assert entry["inclinometer"] == orientation
     logger.end_session()
+
+
+def test_the_shot_records_the_tilt_the_board_runs_at(monkeypatch):
+    """The board's pitch is fixed at startup; the shot's correction is the
+    effective tilt minus it, so the shot keeps it beside the other two."""
+    sensor = FakeInclinometer(_stable_selection())
+    calibration = Calibration.identity()
+    calibration.tilt_rad = math.radians(11.5)
+    monkeypatch.setattr(server, "inclinometer_service", sensor)
+    monkeypatch.setattr(server, "inclinometer_runtime_config", {"zero_offset_deg": 1.5})
+    monkeypatch.setattr(
+        server,
+        "iwr6843_runtime",
+        SimpleNamespace(
+            calibration=calibration,
+            capture_monitor=SimpleNamespace(
+                board_calibration=SimpleNamespace(pitch_deg=14.0)
+            ),
+        ),
+    )
+    shot = Shot(ball_speed_mph=100.0, timestamp=datetime.now(), impact_timestamp=100.0)
+
+    server._snapshot_inclinometer_for_shot(shot)
+
+    assert shot.inclinometer["configured_iwr_tilt_deg"] == 11.5
+    assert shot.inclinometer["effective_iwr_tilt_deg"] == 16.0
+    assert shot.inclinometer["board_iwr_tilt_deg"] == 14.0
+
+
+def test_the_inclinometer_starts_before_the_iwr(monkeypatch):
+    """The IWR's startup reads the enclosure's pitch for the board."""
+    source = inspect.getsource(server.main)
+    assert source.index("init_inclinometer(") < source.index("init_iwr6843(")
