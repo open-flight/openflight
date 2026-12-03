@@ -780,6 +780,23 @@ class IWR6843CaptureMonitor:
         board = self.board_calibration
         applied = self.radar.set_radar_cal(board.cal_args)
         applied = self.radar.set_elements(board.elem_phase_rad, board.elem_gain) and applied
+        # Always sent, for the same reason: the board's ball fit otherwise
+        # assumes a 0.152 m antenna and a 0.04 m ball.
+        radar_height_m, tee_ball_height_m = board.ball_fit_heights
+        if self.radar.set_ball_fit_heights(radar_height_m, tee_ball_height_m):
+            logger.info(
+                "[IWR6843] Ball fit heights: antenna %.3f m, ball %.3f m (trackCfg fitGeom; "
+                "0 = firmware default)",
+                radar_height_m,
+                tee_ball_height_m,
+            )
+        else:
+            logger.warning(
+                "[IWR6843] Firmware has no trackCfg fitGeom (older than 1.0.5): the board's "
+                "ball fit assumes a 0.152 m antenna and a 0.04 m ball, not %.3f / %.3f m",
+                radar_height_m,
+                tee_ball_height_m,
+            )
         # Firmware without the sub-modes already runs the identity, so an
         # identity refusal loses nothing.
         self.calibration_applied = applied or board.is_identity

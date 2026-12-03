@@ -78,8 +78,10 @@ TUNABLES: tuple[Tunable, ...] = (
     _t("ball", "fit.minAccepted", "int", 3, 8, 1),  # the firmware clamps to 3
     _t("ball", "fit.maxAngleSigmaRad", "float", 0.01, 0.2, 0.01),
     _t("ball", "fit.maxRmsRad", "float", 0.05, 0.6, 0.05),
-    _t("ball", "fit.radarHeightM", "float", 0.05, 0.6, 0.01),
-    _t("ball", "fit.teeBallHeightM", "float", 0.0, 0.6, 0.01),
+    # The firmware's trackCfg fitGeom limits (L3_FIT_GEOM_MIN_M/MAX_M): a
+    # recessed antenna sits ~0.05 m up, a ball on the floor 0.021 m.
+    _t("ball", "fit.radarHeightM", "float", 0.02, 0.6, 0.01),
+    _t("ball", "fit.teeBallHeightM", "float", 0.02, 0.6, 0.01),
     _t("fit", "fitPoints", "int", 3, 8, 1),
     _t("fit", "minPoints", "int", 2, 5, 1),
     _t("fit", "ballMinMps", "float", 5.0, 30.0, 2.5),

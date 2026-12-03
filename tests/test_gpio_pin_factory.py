@@ -151,6 +151,9 @@ class TestMonitorInstallsFactory:
             def set_radar_cal(self, args):
                 return True
 
+            def set_ball_fit_heights(self, radar_height_m, tee_ball_height_m):
+                return True
+
             def set_elements(self, phases, gains):
                 return True
 

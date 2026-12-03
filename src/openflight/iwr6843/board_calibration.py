@@ -50,6 +50,7 @@ class BoardCalibration:  # pylint: disable=too-many-instance-attributes
     elem_phase_rad: tuple[float, ...]
     elem_gain: tuple[float, ...]
     radar_height_m: float = 0.152  # antenna height above the floor, for the ball fit
+    tee_ball_height_m: float = 0.04  # resting ball centre above the floor, for the ball fit
 
     def __post_init__(self) -> None:
         if len(self.elem_phase_rad) != N_ELEMENTS or len(self.elem_gain) != N_ELEMENTS:
@@ -76,6 +77,7 @@ class BoardCalibration:  # pylint: disable=too-many-instance-attributes
             elem_phase_rad=tuple(float(-np.angle(c)) for c in correction),
             elem_gain=tuple(float(1.0 / abs(c)) for c in correction),
             radar_height_m=float(cal.radar_height_m),
+            tee_ball_height_m=float(cal.tee_ball_height_m),
         )
 
     @classmethod
@@ -84,7 +86,24 @@ class BoardCalibration:  # pylint: disable=too-many-instance-attributes
 
     @property
     def is_identity(self) -> bool:
-        return self == BoardCalibration.identity()
+        """True when ``trackCfg cal`` and ``elem`` are the identity; the mount
+        heights are geometry, not angle calibration, and do not count."""
+        identity = BoardCalibration.identity()
+        return (
+            self.cal_args == identity.cal_args
+            and self.elem_phase_rad == identity.elem_phase_rad
+            and self.elem_gain == identity.elem_gain
+        )
+
+    @property
+    def ball_fit_heights(self) -> tuple[float, float]:
+        """``trackCfg fitGeom <radarHeightM> <teeBallHeightM>``: 0 for a height
+        outside the firmware's limits, so the board keeps that default."""
+        overrides = self.tunable_overrides()
+        return (
+            overrides.get("ball.fit.radarHeightM", 0.0),
+            overrides.get("ball.fit.teeBallHeightM", 0.0),
+        )
 
     @property
     def cal_args(self) -> tuple[float, ...]:
@@ -113,18 +132,26 @@ class BoardCalibration:  # pylint: disable=too-many-instance-attributes
 
     def tunable_overrides(self) -> dict[str, float]:
         """Firmware tunables the calibration sets (``ReplayConfig.overrides``): the radar
-        height the ball fit measures the tee from. Skipped, with a warning, outside the
-        tunables registry's bounds."""
-        tunable = tunables.BY_NAME["ball.fit.radarHeightM"]
-        if not tunable.low <= self.radar_height_m <= tunable.high:
-            logger.warning(
-                "radar height %.3f m is outside %.2f..%.2f m; the ball fit keeps its default",
-                self.radar_height_m,
-                tunable.low,
-                tunable.high,
-            )
-            return {}
-        return {tunable.name: self.radar_height_m}
+        and resting-ball heights the ball fit anchors the tee and the floor mirror on.
+        Each is skipped, with a warning, outside the tunables registry's bounds (the
+        firmware's ``trackCfg fitGeom`` limits)."""
+        overrides: dict[str, float] = {}
+        for name, label, value in (
+            ("ball.fit.radarHeightM", "radar height", self.radar_height_m),
+            ("ball.fit.teeBallHeightM", "ball height", self.tee_ball_height_m),
+        ):
+            tunable = tunables.BY_NAME[name]
+            if not tunable.low <= value <= tunable.high:
+                logger.warning(
+                    "%s %.3f m is outside %.2f..%.2f m; the ball fit keeps its default",
+                    label,
+                    value,
+                    tunable.low,
+                    tunable.high,
+                )
+                continue
+            overrides[name] = value
+        return overrides
 
     def to_dict(self) -> dict:
         return asdict(self)
