@@ -555,6 +555,7 @@ uint32_t l3_ball_track_reconstruct(l3_ball_track_t *track, l3_launch_t *launch)
     launch->anglesAccepted = 0U;
     launch->angleRmsRad = 0.0F;
     launch->angleWhy = L3_BALL_FIT_WHY_NONE;
+    launch->angleEdges = 0U;
     if (!track->confirmed) {
         l3_track_unfilter_all(&track->core);
         return 0U;
@@ -563,6 +564,7 @@ uint32_t l3_ball_track_reconstruct(l3_ball_track_t *track, l3_launch_t *launch)
     launch->anglesAccepted = (uint8_t)((fit.accepted > 0xFFU) ? 0xFFU : fit.accepted);
     launch->angleRmsRad = fit.rmsRad;
     launch->angleWhy = fit.why;
+    launch->angleEdges = fit.edges;
     if (!fit.valid) {
         return 0U;
     }

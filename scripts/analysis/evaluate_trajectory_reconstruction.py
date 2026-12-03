@@ -76,18 +76,24 @@ def evaluate(directory: Path) -> dict:
                 "hla_deg": launch.hla_deg if launch else None,
                 "vla_deg": launch.vla_deg if launch else None,
                 "angle_why": launch.angle_why if launch else "no_launch",
+                "angle_edges": list(launch.angle_edges) if launch else [],
                 "angles_accepted": launch.angles_accepted if launch else 0,
                 "speed_mps": launch.speed_mps if launch else None,
             }
         )
     whys: dict[str, int] = {}
+    edges: dict[str, int] = {}
     for shot in shots:
         whys[shot["angle_why"]] = whys.get(shot["angle_why"], 0) + 1
+        if shot["angle_edges"]:
+            edge = "+".join(shot["angle_edges"])
+            edges[edge] = edges.get(edge, 0) + 1
     return {
         "shots": len(shots),
         "ball": _summary((s["ball_raw_scatter_m"], s["ball_filtered_scatter_m"]) for s in shots),
         "club": _summary((s["club_raw_scatter_m"], s["club_filtered_scatter_m"]) for s in shots),
         "angle_why_counts": whys,
+        "grid_edge_counts": edges,  # which search limit the grid_edge fits sat on
         "per_shot": shots,
     }
 

@@ -18,13 +18,14 @@ hardware-gated.
 from __future__ import annotations
 
 import ctypes
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
+
+from openflight.iwr6843 import firmware_host as fw
 
 ROOT = Path(__file__).parents[1]
 SOLVE_DIR = ROOT / "firmware" / "iwr6843" / "solve"
@@ -33,7 +34,7 @@ GOLDEN_DIR = ROOT / "tests" / "golden" / "iwr6843"
 
 def build_solve_lib(tmp_path_factory, sources: list[Path], name: str) -> ctypes.CDLL:
     """Compile solve sources into a shared library for ctypes."""
-    compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    compiler = fw.host_compiler_command()
     if compiler is None:
         pytest.skip(f"no host C compiler to build {name}")
     missing = [str(s) for s in sources if not s.exists()]
@@ -41,7 +42,7 @@ def build_solve_lib(tmp_path_factory, sources: list[Path], name: str) -> ctypes.
         pytest.skip(f"solve sources not ported yet: {', '.join(missing)}")
     suffix = ".dll" if sys.platform == "win32" else ".so"
     out = tmp_path_factory.mktemp(name) / f"lib{name}{suffix}"
-    cmd = [compiler, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-shared"]
+    cmd = [*compiler, "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-shared"]
     if sys.platform != "win32":
         cmd.append("-fPIC")
     cmd += ["-o", str(out), *[str(s) for s in sources], "-lm"]

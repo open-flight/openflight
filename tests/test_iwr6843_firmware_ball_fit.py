@@ -354,3 +354,49 @@ def test_too_few_minaccepted_is_clamped(lib):
         shot.measure(index, shot.truth[index], flags=0, confidence=0.0)
     accepted, fit = shot.run()
     assert accepted == 0 and why(fit) == "few_angles"
+
+
+# Which search limit a grid-edge fit sat on (firmware 1.0.5): the limit names
+# what to suspect (vla_max: floor or net reflections; vla_min: tilt or mount
+# height; hla_*: walls, the azimuth calibration or aim).
+
+
+@pytest.mark.parametrize(
+    "hla_deg,vla_deg,edges",
+    [
+        (-45.0, 12.0, ("hla_min",)),
+        (45.0, 12.0, ("hla_max",)),
+        (0.0, -10.0, ("vla_min",)),
+        (0.0, 60.0, ("vla_max",)),
+        (45.0, 60.0, ("hla_max", "vla_max")),
+        (-45.0, -10.0, ("hla_min", "vla_min")),
+        (0.0, 12.0, ()),
+        (44.9, 59.9, ()),
+    ],
+)
+def test_the_edge_check_names_each_limit(lib, hla_deg, vla_deg, edges):
+    bits = lib.l3_ball_fit_edges(ctypes.byref(defaults(lib)), hla_deg * DEG, vla_deg * DEG)
+    assert fw.ball_fit_edge_names(bits) == edges
+
+
+@pytest.mark.parametrize(
+    "hla_deg,vla_deg,edge", [(60.0, 12.0, "hla_max"), (-60.0, 12.0, "hla_min"), (0.0, 75.0, "vla_max")]
+)
+def test_a_fit_on_a_search_limit_reports_which_one(lib, hla_deg, vla_deg, edge):
+    shot = Shot(lib, hla_deg=hla_deg, vla_deg=vla_deg)
+    _, fit = shot.run()
+    assert fit.valid == 0 and why(fit) == "grid_edge"
+    assert edge in fw.ball_fit_edge_names(fit.edges)
+
+
+def test_a_fit_inside_the_box_reports_no_edge(lib):
+    shot = Shot(lib, hla_deg=3.0, vla_deg=10.0)
+    _, fit = shot.run()
+    assert fit.valid == 1 and fit.edges == 0
+
+
+def test_the_edge_text_matches_the_python_names(lib):
+    assert fw.c_text(lib.l3_ball_fit_edge_text, 0) == "none"
+    for bit, name in enumerate(fw.BALL_FIT_EDGE_NAMES):
+        assert fw.c_text(lib.l3_ball_fit_edge_text, 1 << bit) == name
+    assert fw.c_text(lib.l3_ball_fit_edge_text, 0b1010) == "hla_max+vla_max"
