@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, List, Optional
 if TYPE_CHECKING:
     from .motion_tracks import DopplerMotion
 
-from ..launch_monitor import SPIN_CONFIDENCE_RELIABLE
+from ..launch_monitor import SPIN_CONFIDENCE_RELIABLE, compute_smash_factor
 
 
 @dataclass
@@ -377,10 +377,8 @@ class ProcessedCapture:
 
     @property
     def smash_factor(self) -> Optional[float]:
-        """Ball speed / club speed ratio."""
-        if self.club_speed_mph and self.club_speed_mph > 0:
-            return self.ball_speed_mph / self.club_speed_mph
-        return None
+        """Ball speed / club speed ratio when both readings give a plausible result."""
+        return compute_smash_factor(self.ball_speed_mph, self.club_speed_mph)
 
     @property
     def has_spin(self) -> bool:

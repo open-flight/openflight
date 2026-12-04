@@ -77,6 +77,12 @@ from .ops243 import (
     set_show_raw_readings,
 )
 from .phone_catch_up import PhoneShotCache, normalize_last_event_id, select_catch_up
+from .phone_orientation import (
+    PhoneOrientationMeasurement,
+    PhoneOrientationValidationError,
+    load_phone_orientation_calibration,
+    save_phone_orientation_calibration,
+)
 from .power import SUPPORTED_BATTERY_PROVIDERS, PowerMonitor, PowerStatus
 from .profiles import ProfileStore
 from .ready_light import ReadyLight, SensorStates
@@ -315,6 +321,12 @@ ready_light = ReadyLight()
 READY_LIGHT_PERIOD_S = 0.2
 _ready_light_published: tuple | None = None
 _ready_light_thread: threading.Thread | None = None
+
+
+PHONE_ORIENTATION_CALIBRATION_PATH = (
+    Path.home() / ".config" / "openflight" / "iwr6843_phone_orientation.json"
+)
+_iwr6843_calibration_lock = threading.Lock()
 
 # Optional LIS3DH enclosure orientation used to compensate TI mount tilt.
 inclinometer_service = None
@@ -2985,6 +2997,113 @@ def display():
     return send_from_directory(_react_app_dir(), "index.html")
 
 
+@app.route("/api/calibration/iwr6843/orientation", methods=["GET", "POST"])
+def api_iwr6843_orientation_calibration():
+    """Read or apply a gravity-referenced phone measurement to TI mount tilt."""
+    if iwr6843_runtime is None:
+        return {"error": "TI IWR6843 radar is not enabled"}, 409
+
+    if request.method == "GET":
+        azimuth_deg = iwr6843_runtime.azimuth_offset_deg
+        return {
+            "status": "ready",
+            "configured_iwr_tilt_deg": round(math.degrees(iwr6843_runtime.calibration.tilt_rad), 4),
+            "azimuth_offset_deg": round(azimuth_deg, 4) if azimuth_deg is not None else None,
+            "calibration": iwr6843_runtime_config.get("phone_orientation_calibration"),
+        }
+
+    return apply_iwr6843_orientation_calibration(request.get_json(silent=True))
+
+
+def apply_iwr6843_orientation_calibration(payload):  # pylint: disable=too-many-return-statements
+    """Validate, persist, and activate one phone orientation measurement."""
+    if iwr6843_runtime is None:
+        return {"error": "TI IWR6843 radar is not enabled"}, 409
+    if iwr6843_runtime_config.get("tilt_source") == "rig_file":
+        return {"error": "This installation takes TI tilt from its rig geometry file"}, 409
+
+    try:
+        measurement = PhoneOrientationMeasurement.from_payload(payload)
+    except PhoneOrientationValidationError as error:
+        return {"error": str(error)}, 400
+
+    enclosure_pitch_deg = None
+    if inclinometer_service is not None:
+        try:
+            selection = inclinometer_service.wait_for_stable(timeout_s=2.0)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            logger.warning("[SERVER] Enclosure sensor failed during phone calibration: %s", error)
+            return {"error": "Could not read the enclosure sensor; try again"}, 409
+        if selection.snapshot is None:
+            return {
+                "error": (
+                    "The enclosure sensor is not stable "
+                    f"({selection.status}); keep the rig still and try again"
+                )
+            }, 409
+        enclosure_pitch_deg = float(selection.snapshot.calibrated_pitch_deg)
+
+    configured_tilt_deg = measurement.mount_tilt_deg - (enclosure_pitch_deg or 0.0)
+    if not -45.0 <= configured_tilt_deg <= 45.0:
+        return {"error": "Derived TI-to-enclosure tilt is outside the supported range"}, 400
+
+    record = {
+        "schema_version": 1,
+        "source": "ios_companion",
+        "configured_iwr_tilt_deg": configured_tilt_deg,
+        "enclosure_pitch_deg": enclosure_pitch_deg,
+        "azimuth_offset_deg": iwr6843_runtime.azimuth_offset_deg,
+        "measurement": measurement.to_dict(),
+        "applied_at": datetime.now().astimezone().isoformat(),
+    }
+
+    try:
+        with _iwr6843_calibration_lock:
+            save_phone_orientation_calibration(record, PHONE_ORIENTATION_CALIBRATION_PATH)
+            calibration_meta = dict(iwr6843_runtime.calibration.meta)
+            calibration_meta["phone_orientation_calibration"] = record
+            iwr6843_runtime.calibration = replace(
+                iwr6843_runtime.calibration,
+                tilt_rad=math.radians(configured_tilt_deg),
+                meta=calibration_meta,
+            )
+            iwr6843_runtime_config.update(
+                {
+                    "tilt_deg": configured_tilt_deg,
+                    "tilt_source": "ios_companion",
+                    "phone_orientation_calibration": record,
+                }
+            )
+    except OSError as error:
+        logger.warning("[SERVER] Failed to persist phone orientation: %s", error, exc_info=True)
+        return {"error": "OpenFlight could not save the calibration"}, 500
+
+    session_logger = get_session_logger()
+    if session_logger:
+        session_logger.log_config_change(
+            {"iwr6843": dict(iwr6843_runtime_config)},
+            source="ios_companion",
+        )
+    response = {
+        "status": "applied",
+        "persistent": True,
+        "measured_mount_tilt_deg": measurement.mount_tilt_deg,
+        "enclosure_pitch_deg": enclosure_pitch_deg,
+        "configured_iwr_tilt_deg": configured_tilt_deg,
+        "roll_deg": measurement.roll_deg,
+        "azimuth_offset_deg": iwr6843_runtime.azimuth_offset_deg,
+    }
+    socketio.emit("iwr6843_orientation_calibrated", response)
+    logger.info(
+        "[SERVER] Applied iOS phone calibration: measured tilt %.3fdeg, "
+        "enclosure pitch %s, configured TI tilt %.3fdeg",
+        measurement.mount_tilt_deg,
+        f"{enclosure_pitch_deg:.3f}deg" if enclosure_pitch_deg is not None else "not enabled",
+        configured_tilt_deg,
+    )
+    return response, 200
+
+
 def apply_club_selection(payload):
     """Set the club used to tag and process future shots."""
     global active_club  # pylint: disable=global-statement
@@ -3052,10 +3171,20 @@ def _broadcast_club_selection(club: ClubType) -> None:
 def dispatch_phone_control_command(command_type, payload):
     """Route a BLE phone command through the Socket.IO operations.
 
-    BLE has no authentication, so it is read-and-select only: profile edits,
-    ``clear_session`` and ``delete_shot`` stay on Socket.IO.
+    Each command calls the same function its Socket.IO counterpart does, so the
+    kiosk and every other client see identical broadcasts.
+
+    BLE has no authentication, so it is read-and-select only: profile add,
+    rename and remove, ``clear_session`` and ``delete_shot`` stay on
+    Socket.IO. Phones still hear about those changes through the
+    ``profiles``, ``session_cleared`` and ``shot_deleted`` events.
+
+    The one exception is ``iwr6843_orientation_calibration``: it validates a
+    phone measurement and persists the derived TI mount tilt, so a bonded or
+    nearby phone can change saved radar configuration on a rig-less setup.
     """
     handlers = {
+        "iwr6843_orientation_calibration": apply_iwr6843_orientation_calibration,
         "set_club": apply_club_selection,
         "get_club": current_club_selection,
         "get_profiles": request_profiles,
@@ -3094,6 +3223,43 @@ def api_club_selection():
 def static_files(path):
     """Serve static files."""
     return send_from_directory(app.static_folder, path)
+
+
+BACKLIGHT_ROOT = Path("/sys/class/backlight")
+
+
+def find_backlight(root: Optional[Path] = None) -> Optional[Path]:
+    """The display's brightness file: OPENFLIGHT_BACKLIGHT_PATH, else a detected one.
+
+    The DSI panel backlight's name depends on the display and connector
+    (panel_backlight@0 on a Raspberry Pi Touch Display 2), so prefer any
+    panel_backlight* before other backlights. Keep in step with
+    scripts/touchscreen/screen_wake.py, which cannot import this package.
+    """
+    configured = os.environ.get("OPENFLIGHT_BACKLIGHT_PATH")
+    if configured:
+        return Path(configured)
+    candidates = sorted((root or BACKLIGHT_ROOT).glob("*/brightness"))
+    panels = [path for path in candidates if path.parent.name.startswith("panel_backlight")]
+    return (panels or candidates or [None])[0]
+
+
+@app.route("/api/screen/sleep", methods=["POST"])
+def api_screen_sleep():
+    """Switch off the display without stopping OpenFlight."""
+    backlight = find_backlight()
+
+    try:
+        if backlight is None or not backlight.exists():
+            return jsonify({"error": "Display backlight not found"}), 404
+
+        backlight.write_text("0\n")
+        logger.info("[SERVER] Screen backlight switched off")
+        return jsonify({"status": "sleeping"}), 200
+
+    except OSError:
+        logger.exception("[SERVER] Unable to switch off screen")
+        return jsonify({"error": "Unable to control backlight"}), 500
 
 
 @app.route("/api/shutdown", methods=["POST"])
@@ -3312,6 +3478,27 @@ def _antenna_layout(radar_height_m: float, board_rotation_deg: float | None, til
     )
 
 
+def _resolve_iwr_mount_tilt(
+    calibration_tilt_deg: float,
+    *,
+    explicit_tilt_deg: float | None,
+) -> tuple[float, str, dict | None]:
+    """Resolve TI tilt with explicit CLI values taking highest precedence.
+
+    Also returns the saved phone calibration record when it supplied the tilt.
+    """
+    if explicit_tilt_deg is not None:
+        return float(explicit_tilt_deg), "command_line", None
+    try:
+        saved = load_phone_orientation_calibration(PHONE_ORIENTATION_CALIBRATION_PATH)
+    except (OSError, json.JSONDecodeError, PhoneOrientationValidationError) as error:
+        logger.warning("[SERVER] Ignoring invalid saved phone calibration: %s", error)
+        return float(calibration_tilt_deg), "calibration_file", None
+    if saved is not None:
+        return float(saved["configured_iwr_tilt_deg"]), "ios_companion", saved
+    return float(calibration_tilt_deg), "calibration_file", None
+
+
 def init_iwr6843(
     *,
     port: str | None,
@@ -3324,8 +3511,9 @@ def init_iwr6843(
     tx_order: str,
     capture_timeout_s: float,
     range_prior=None,
-    tilt_deg: float,
-    radar_height_m: float,
+    tilt_deg: float | None = None,
+    radar_height_m: float | None = None,
+    rig_tilt_deg: float | None = None,
     ball_height_m: float = 0.04,
     azimuth_offset_deg: float | None = None,
     horizontal_phase_reference_rad: float | None = None,
@@ -3335,13 +3523,19 @@ def init_iwr6843(
 ) -> bool:
     """Initialize GPIO-triggered TI capture and the LCMF launch estimator.
 
-    ``tilt_deg`` and ``radar_height_m`` come from the rig file or the setup, never the
-    board calibration; ``radar_height_m`` is the phase centre's.
+    An enclosure installation supplies ``rig_tilt_deg`` and the phase-centre height.
+    Direct callers without a rig use explicit, saved phone, or board-calibration tilt.
     """
     global iwr6843_runtime, iwr6843_runtime_config  # pylint: disable=global-statement
-    for name, value in (("tilt_deg", tilt_deg), ("radar_height_m", radar_height_m)):
-        if value is None or not math.isfinite(float(value)):
-            raise ValueError(f"init_iwr6843 needs the rig's {name}, got {value!r}")
+    for name, value in (
+        ("tilt_deg", tilt_deg),
+        ("rig_tilt_deg", rig_tilt_deg),
+        ("radar_height_m", radar_height_m),
+    ):
+        if value is not None and not math.isfinite(float(value)):
+            raise ValueError(f"init_iwr6843 needs a finite {name}, got {value!r}")
+    if rig_tilt_deg is not None and radar_height_m is None:
+        raise ValueError("init_iwr6843 needs the rig's radar_height_m")
     try:
         from .iwr6843 import Calibration, lcmf
         from .iwr6843.monitor import IWR6843CaptureMonitor, tx_order_from_config
@@ -3374,10 +3568,21 @@ def init_iwr6843(
         calibration = Calibration.load(calibration_path)
         calibration.tee_range_m = tee_range_m
         calibration.tee_ball_height_m = ball_height_m
-        calibration.tilt_rad = math.radians(float(tilt_deg))
-        calibration.meta["radar_height_m"] = float(radar_height_m)
+        if rig_tilt_deg is None:
+            resolved_tilt_deg, tilt_source, phone_calibration = _resolve_iwr_mount_tilt(
+                math.degrees(calibration.tilt_rad), explicit_tilt_deg=tilt_deg
+            )
+        else:
+            resolved_tilt_deg, tilt_source, phone_calibration = rig_tilt_deg, "rig_file", None
+        calibration.tilt_rad = math.radians(resolved_tilt_deg)
+        if phone_calibration is not None:
+            calibration.meta["phone_orientation_calibration"] = phone_calibration
+        if radar_height_m is not None:
+            calibration.meta["radar_height_m"] = float(radar_height_m)
         calibration.lateral_tee_offset_m = float(lateral_tee_offset_m)
-        calibration.antennas = _antenna_layout(radar_height_m, board_rotation_deg, tilt_deg)
+        calibration.antennas = _antenna_layout(
+            calibration.radar_height_m, board_rotation_deg, resolved_tilt_deg
+        )
 
         capture_factory = (
             kiosk_extensions.first("iwr_capture_monitor_factory") or IWR6843CaptureMonitor
@@ -3454,6 +3659,7 @@ def init_iwr6843(
             "tx_order": resolved_order,
             "tdm_sign_policy": iwr6843_runtime.tdm_sign_policy,
             "tilt_deg": math.degrees(calibration.tilt_rad),
+            "tilt_source": tilt_source,
             "radar_height_m": calibration.radar_height_m,
             "ball_height_m": calibration.tee_ball_height_m,
             "lateral_tee_offset_m": calibration.lateral_tee_offset_m,
@@ -3464,6 +3670,8 @@ def init_iwr6843(
             "raw_dump_saved": save_dumps,
             "output_dir": str(Path(output_dir).expanduser()),
         }
+        if phone_calibration is not None:
+            iwr6843_runtime_config["phone_orientation_calibration"] = phone_calibration
         logger.info(
             "[SERVER] IWR6843 initialized (port=%s, BCM%d, estimator=%s, firmware boundary freeze)",
             capture_monitor.port,
@@ -4027,7 +4235,6 @@ def log_debug_reading(reading: SpeedReading):
 
 def on_live_reading(reading: SpeedReading):
     """Callback for live radar readings - used in debug mode."""
-    # Log ALL readings first (before filtering) so we can debug direction issues
     if debug_mode:
         log_debug_reading(reading)
 
@@ -4042,12 +4249,6 @@ def on_live_reading(reading: SpeedReading):
                 "filtered": reading.direction != Direction.OUTBOUND,
             },
         )
-
-    # Filter out inbound readings for shot detection
-    # Note: shot filtering happens in launch_monitor.py but we also filter here
-    # for any UI purposes that need only outbound readings
-    if reading.direction != Direction.OUTBOUND:
-        return
 
 
 def _get_trigger_status() -> dict:
@@ -4644,6 +4845,37 @@ radar_config = {
     "min_magnitude": 0,
     "transmit_power": 0,
 }
+
+
+# Prevent concurrent recovery requests from issuing overlapping serial commands.
+_manual_radar_recovery_lock = threading.Lock()
+
+
+@socketio.on("reinitialize_radar")
+def handle_reinitialize_radar():
+    """Operator-requested OPS recovery; sound-trigger mode only, no flash writes."""
+    from .rolling_buffer.monitor import (
+        RollingBufferMonitor,  # pylint: disable=import-outside-toplevel
+    )
+
+    if mock_mode or not isinstance(monitor, RollingBufferMonitor):
+        return {"ok": False, "message": "Recovery requires a real rolling-buffer radar"}
+    if getattr(monitor, "trigger_type", None) != "sound":
+        return {"ok": False, "message": "Recovery is available only in sound-trigger mode"}
+    if not _manual_radar_recovery_lock.acquire(blocking=False):
+        return {"ok": False, "message": "A radar recovery is already running"}
+    try:
+        logger.warning("[SERVER] Manual OPS radar reinitialisation requested from Debug menu")
+        monitor.reinitialize_radar()
+        return {
+            "ok": True,
+            "message": "Radar configuration sent. Test a sound trigger to verify recovery.",
+        }
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.exception("[SERVER] Manual OPS radar reinitialisation failed")
+        return {"ok": False, "message": f"Reinitialisation failed: {exc}"}
+    finally:
+        _manual_radar_recovery_lock.release()
 
 
 @socketio.on("get_radar_config")
@@ -10389,7 +10621,10 @@ def main():
 
     # Start the monitor. Keep sound-only settings out of the other strategies.
     if args.trigger == "sound":
-        trigger_kwargs = {"pre_trigger_segments": args.sound_pre_trigger}
+        trigger_kwargs = {
+            "pre_trigger_segments": args.sound_pre_trigger,
+            "sync_current_capture": args.camera_capture or args.iwr6843,
+        }
     elif args.trigger == "hardware":
         trigger_kwargs = {
             "trigger_threshold_mph": (
@@ -10476,7 +10711,7 @@ def main():
             net_range_m=DEFAULT_NET_RANGE_M,
             tx_order=args.iwr6843_tx_order,
             capture_timeout_s=args.iwr6843_capture_timeout,
-            tilt_deg=enclosure.iwr_tilt_deg,
+            rig_tilt_deg=enclosure.iwr_tilt_deg,
             radar_height_m=enclosure.radar_height_m,
             ball_height_m=args.iwr6843_ball_height_m,
             horizontal_phase_reference_rad=args.iwr6843_horizontal_phase_reference_rad,

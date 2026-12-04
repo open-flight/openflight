@@ -36,6 +36,14 @@ CARRY_NOT_MEASURED = "not_measured"  # no carry; nothing is filled in
 
 # Shot.smash_factor_status: OPS radial ball over OPS radial club speed, not full speeds.
 SMASH_RADIAL_RATIO = "radial_ratio"
+MAX_SMASH_FACTOR = smash.MAX_PLAUSIBLE_SMASH
+
+
+def compute_smash_factor(ball_speed_mph: float, club_speed_mph: Optional[float]) -> Optional[float]:
+    """Return the speed ratio when it is within the radar plausibility bounds."""
+    if smash.implausible_smash_reason(ball_speed_mph, club_speed_mph) is not None:
+        return None
+    return smash.smash_factor(ball_speed_mph, club_speed_mph)
 
 
 def estimate_carry_distance(ball_speed_mph: float, club: ClubType = ClubType.DRIVER) -> float:
@@ -447,9 +455,7 @@ class Shot:
             Smash factor, or None without a positive finite club speed, or when no club
             could make it (``smash_factor_reason``)
         """
-        if self.smash_factor_reason is not None:
-            return None
-        return smash.smash_factor(self.ball_speed_mph, self.club_speed_mph)
+        return compute_smash_factor(self.ball_speed_mph, self.club_speed_mph)
 
     @property
     def smash_factor_reason(self) -> Optional[str]:

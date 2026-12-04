@@ -58,7 +58,7 @@ import './components/panel/panel.css';
 function AppContent() {
   const { t } = useI18n();
   const { unitSystem } = useUnitPreference();
-  const { shutdown } = useSocket();
+  const { shutdown, sleepScreen } = useSocket();
   const { connected, mockMode, debugMode, latestSimShots, simShotNotSent, serverClub, handed, handedSource } =
     useSystemStore(
       useShallow((state) => ({
@@ -244,6 +244,17 @@ function AppContent() {
     socketService.setHandedness(hand);
   };
 
+  const handleSleepScreen = async () => {
+    setShowShutdown(false);
+
+    try {
+      await sleepScreen();
+    } catch (error) {
+      console.error('Unable to put screen to sleep:', error);
+      window.alert('Unable to put screen to sleep.');
+    }
+  };
+
   const handleShutdown = async () => {
     setShutdownState('pending');
     try {
@@ -336,7 +347,12 @@ function AppContent() {
       )}
 
       {showShutdown ? (
-        <ShutdownDialog state={shutdownState} onConfirm={handleShutdown} onCancel={closeShutdown} />
+        <ShutdownDialog
+          state={shutdownState}
+          onConfirm={handleShutdown}
+          onCancel={closeShutdown}
+          onSleep={handleSleepScreen}
+        />
       ) : null}
 
       {activeReplay ? (
@@ -463,6 +479,7 @@ function AppContent() {
                 mockMode={mockMode}
                 onToggle={() => socketService.toggleDebug()}
                 onUpdateConfig={(config) => socketService.setRadarConfig(config)}
+                onReinitializeRadar={() => socketService.reinitializeRadar()}
                 triggerDiagnostics={triggerDiagnostics}
                 triggerStatus={triggerStatus}
               />

@@ -212,7 +212,7 @@ The two failure buckets are both visible in the per-shot CSV:
 
 ## Related
 
-- `docs/rolling_buffer_spin_detection.md` — production envelope detector
+- [`docs/how-it-works/rolling-buffer.md`](../how-it-works/rolling-buffer.md) — production envelope detector
 - `scripts/analysis/experiment_spin_windows.py` — earlier window experiments
   (shares the JSONL/CSV loaders this script imports)
 - TrackMan US8845442 / EP1698380, FlightScope US9868044, Liu 2017

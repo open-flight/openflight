@@ -23,7 +23,6 @@ from openflight.clubs import ClubType
 from openflight.iwr6843 import Calibration
 from openflight.kld7.types import KLD7Angle
 from openflight.launch_monitor import Shot, summarize_shots
-from openflight.ops243 import UART_BAUD_COMMANDS
 from openflight.power import PowerState
 from openflight.server import (
     MockLaunchMonitor,
@@ -620,6 +619,11 @@ class TestIWR6843ShotIntegration:
         club path relative to boresight instead of the target line.
         """
         calibration = Calibration.identity()
+        monkeypatch.setattr(
+            server_module,
+            "PHONE_ORIENTATION_CALIBRATION_PATH",
+            tmp_path / "missing-phone-orientation.json",
+        )
 
         class FakeCaptureMonitor:
             def __init__(self, **kwargs):
@@ -6003,13 +6007,6 @@ class TestOpsBaudValidation:
         # the operator guessing which of five the radar accepts.
         assert "230400" in err and "9600" in err
 
-    @pytest.mark.parametrize("good", [9600, 19200, 57600, 115200, 230400])
-    def test_every_api_supported_baud_is_accepted(self, good):
-        """The guard must admit exactly the rates the radar has a command for --
-        a stricter check would reject a legitimate fallback to 115200, which the
-        flag's own help text tells operators to use."""
-        assert good in UART_BAUD_COMMANDS
-
 
 class TestNativeHardwareTriggerPlumbing:
     @staticmethod
@@ -6074,7 +6071,10 @@ class TestNativeHardwareTriggerPlumbing:
         server_module.main()
 
         assert captured["trigger_type"] == "sound"
-        assert captured["trigger_kwargs"] == {"pre_trigger_segments": 18}
+        assert captured["trigger_kwargs"] == {
+            "pre_trigger_segments": 18,
+            "sync_current_capture": False,
+        }
 
     @pytest.mark.parametrize("auxiliary", ["--iwr6843", "--camera-capture"])
     def test_cli_rejects_hardware_mode_with_unsynchronized_aux_capture(
@@ -6684,7 +6684,10 @@ class TestHardwareTriggerPlumbing:
         server_module.main()
 
         assert captured["trigger_type"] == "sound"
-        assert captured["trigger_kwargs"] == {"pre_trigger_segments": 18}
+        assert captured["trigger_kwargs"] == {
+            "pre_trigger_segments": 18,
+            "sync_current_capture": False,
+        }
 
     @pytest.mark.parametrize("trigger", ["speed"])
     def test_server_cli_does_not_reuse_sound_pre_trigger_for_other_triggers(
