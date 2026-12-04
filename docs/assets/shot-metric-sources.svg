@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="572.4pt" height="269.424pt" viewBox="0 0 572.4 269.424" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.1, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 269.424 
+L 572.4 269.424 
+L 572.4 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 21.708 63.7488 
+L 182.412 63.7488 
+Q 186.876 63.7488 186.876 59.3136 
+L 186.876 21.6144 
+Q 186.876 17.1792 182.412 17.1792 
+L 21.708 17.1792 
+Q 17.244 17.1792 17.244 21.6144 
+L 17.244 59.3136 
+Q 17.244 63.7488 21.708 63.7488 
+z
+" clip-path="url(#p5bf19a31f5)" style="fill: #1d9e75; fill-opacity: 0.133333; stroke: #1d9e75; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 21.708 121.9608 
+L 182.412 121.9608 
+Q 186.876 121.9608 186.876 117.5256 
+L 186.876 79.8264 
+Q 186.876 75.3912 182.412 75.3912 
+L 21.708 75.3912 
+Q 17.244 75.3912 17.244 79.8264 
+L 17.244 117.5256 
+Q 17.244 121.9608 21.708 121.9608 
+z
+" clip-path="url(#p5bf19a31f5)" style="fill: #1d9e75; fill-opacity: 0.133333; stroke: #1d9e75; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 21.708 180.1728 
+L 182.412 180.1728 
+Q 186.876 180.1728 186.876 175.7376 
+L 186.876 138.0384 
+Q 186.876 133.6032 182.412 133.6032 
+L 21.708 133.6032 
+Q 17.244 133.6032 17.244 138.0384 
+L 17.244 175.7376 
+Q 17.244 180.1728 21.708 180.1728 
+z
+" clip-path="url(#p5bf19a31f5)" style="fill: #1d9e75; fill-opacity: 0.133333; stroke: #1d9e75; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 21.708 238.3848 
+L 182.412 238.3848 
+Q 186.876 238.3848 186.876 233.9496 
+L 186.876 196.2504 
+Q 186.876 191.8152 182.412 191.8152 
+L 21.708 191.8152 
+Q 17.244 191.8152 17.244 196.2504 
+L 17.244 233.9496 
+Q 17.244 238.3848 21.708 238.3848 
+z
+" clip-path="url(#p5bf19a31f5)" style="fill: #888780; fill-opacity: 0.133333; stroke: #888780; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 378.828 157.9968 
+L 545.112 157.9968 
+Q 549.576 157.9968 549.576 153.5616 
+L 549.576 93.6864 
+Q 549.576 89.2512 545.112 89.2512 
+L 378.828 89.2512 
+Q 374.364 89.2512 374.364 93.6864 
+L 374.364 153.5616 
+Q 374.364 157.9968 378.828 157.9968 
+z
+" clip-path="url(#p5bf19a31f5)" style="fill: #7f77dd; fill-opacity: 0.133333; stroke: #7f77dd; stroke-linejoin: miter"/>
+   </g>
+   <g id="text_1">
+    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="102.06" y="37.739807" transform="rotate(-0 102.06 37.739807)">IWR board ball fit</text>
+   </g>
+   <g id="text_2">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="102.06" y="51.54274" transform="rotate(-0 102.06 51.54274)">launch V/H, club path</text>
+   </g>
+   <g id="text_3">
+    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="102.06" y="95.951807" transform="rotate(-0 102.06 95.951807)">Camera (if enabled)</text>
+   </g>
+   <g id="text_4">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="102.06" y="109.75474" transform="rotate(-0 102.06 109.75474)">horizontal launch</text>
+   </g>
+   <g id="text_5">
+    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="102.06" y="154.163416" transform="rotate(-0 102.06 154.163416)">OPS243</text>
+   </g>
+   <g id="text_6">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="102.06" y="167.96674" transform="rotate(-0 102.06 167.96674)">ball/club speed, spin</text>
+   </g>
+   <g id="text_7">
+    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="102.06" y="212.375416" transform="rotate(-0 102.06 212.375416)">Host LCMF / TX2 proxy</text>
+   </g>
+   <g id="text_8">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="102.06" y="226.17874" transform="rotate(-0 102.06 226.17874)">--debug readback</text>
+   </g>
+   <g id="text_9">
+    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="461.97" y="118.238687" transform="rotate(-0 461.97 118.238687)">Shot on screen</text>
+   </g>
+   <g id="text_10">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="461.97" y="139.13794" transform="rotate(-0 461.97 139.13794)">what the player sees</text>
+   </g>
+   <g id="patch_7">
+    <path d="M 188.704077 41.27484 
+Q 280.620413 82.044183 371.514738 122.360214 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+    <path d="M 368.669186 118.910166 
+L 371.514738 122.360214 
+L 367.047368 122.566628 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 188.858562 98.939809 
+Q 280.61916 111.149888 371.271492 123.212497 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+    <path d="M 367.570245 120.702364 
+L 371.271492 123.212497 
+L 367.042637 124.667415 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 188.847119 156.538285 
+Q 280.621869 140.255668 371.295777 124.168362 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+    <path d="M 367.007902 122.89788 
+L 371.295777 124.168362 
+L 367.706667 126.836373 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 188.873479 215.1 
+Q 225.376439 215.1 260.761365 215.1 
+" style="fill: none; stroke-dasharray: 3.7,1.6; stroke-dashoffset: 0; stroke: #888780; stroke-linecap: round"/>
+    <path d="M 256.761365 213.1 
+L 260.761365 215.1 
+L 256.761365 217.1 
+" style="fill: none; stroke-dasharray: 3.7,1.6; stroke-dashoffset: 0; stroke: #888780; stroke-linecap: round"/>
+   </g>
+   <g id="text_11">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start; fill: #5f5e5a" x="269.46" y="217.30834" transform="rotate(-0 269.46 217.30834)">log only, never on the shot</text>
+   </g>
+   <g id="text_12">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #d85a30" transform="translate(375.48 183.601502)">No valid board launch:</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #d85a30" transform="translate(375.48 193.803826)">V = estimate from club and speed</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #d85a30" transform="translate(375.48 204.00615)">H = left empty on purpose</text>
+   </g>
+   <g id="text_13">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start; fill: #d85a30" x="194.13" y="26.604" transform="rotate(-0 194.13 26.604)">board tracker follows the club on most shots: 9 of 86 right</text>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p5bf19a31f5">
+   <rect x="7.2" y="7.2" width="558" height="255.024"/>
+  </clipPath>
+ </defs>
+</svg>

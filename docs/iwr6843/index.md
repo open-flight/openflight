@@ -27,7 +27,9 @@ Two ways to trigger a shot:
 For firmware development, architecture, and build instructions, see
 [firmware developer guide](../development/firmware.md).
 For a plain-language explanation and the July 2026 TrackMan baseline, see the
-[IWR6843 launch-angle field report](../how-it-works/launch-angle.md).
+[IWR6843 launch-angle field report](../how-it-works/launch-angle.md). For
+diagrams of the signal chain and how the self-trigger decides to fire, see
+[How the IWR6843 works](../how-it-works/iwr6843.md).
 
 ## Current Configuration
 
