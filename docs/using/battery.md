@@ -115,7 +115,7 @@ Linux telemetry directly and does not require the panel package.
 Add hardware integrations under `src/openflight/power/providers/`, register the
 provider name and reader in `src/openflight/power/factory.py`, and add focused
 reader and factory tests. Provider-specific Pi provisioning belongs under
-`scripts/battery/<provider>/`, with its operator guide under `docs/battery/`.
+`scripts/battery/<provider>/`, with its operator guide under `docs/build/`.
 
 Keep provider readers read-only. Controlled shutdown stays a separate policy
 that first stops OpenFlight cleanly, asks Linux to halt, and only then allows
