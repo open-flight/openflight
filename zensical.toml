@@ -112,6 +112,7 @@ nav = [
   { "Development" = [
     "development/index.md",
     "development/help-needed.md",
+    "development/fusion-integration.md",
     "development/firmware.md",
     "development/spin-replay.md",
     "development/camera-yolo.md",

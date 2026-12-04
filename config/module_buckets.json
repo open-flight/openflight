@@ -1770,6 +1770,7 @@
   "docs/assets/pi5-gpio-header-map.svg": "DOCS-USER",
   "docs/camera/current-boundary-evidence.md": "DOCS-USER",
   "docs/development/fusion-input-audit-2026-11-17.txt": "RESEARCH",
+  "docs/development/fusion-integration.md": "RESEARCH",
   "docs/development/help-needed.md": "DOCS-USER",
   "docs/radar/AN-010-AF_API_Interface.pdf": "DOCS-USER",
   "docs/radar/AN-013-H_Code-Update.pdf": "DOCS-USER",

@@ -18,6 +18,10 @@ is not part of the production path.
 
     Testing and development work that would help most right now.
 
+- :material-source-branch: **[Fusion integration guide](fusion-integration.md)**
+
+    Run the integration, find the audit's open items, and extract focused pull requests.
+
 - :material-chip: **[Firmware build](firmware.md)**
 
     Build the IWR6843 configurable image from source. Not needed to flash the
