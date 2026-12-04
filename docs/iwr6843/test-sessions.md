@@ -264,3 +264,44 @@ not fire since its rearm, or on older firmware), and `triggerLog fire` prints
 it on the board. The replay starts its trigger noise floor from it, so a false
 trigger replays as it fired.
 
+## Share Your Test Data { #share-your-test-data }
+
+Shared sessions are how the trigger and the launch angles get better: each
+one is replayed through the firmware and labelled. A session is only useful
+when it can be replayed and compared, so check these first.
+
+**Before the session**
+
+- Flash firmware 1.0.5 or later, so each dump carries its fire record (see
+  [Flashing](flashing.md)). The kiosk warns at startup when it is older.
+- Run with `--debug` (dumps are saved) and with the trigger you are testing
+  (`--iwr6843-self-trigger`, or the sound trigger).
+- Measure the setup and pass it: the tee distance from the enclosure face
+  (`--iwr6843-tee-m`), the net distance, the radar height and the tilt. The
+  manifest lists anything left at its default under `not_measured`.
+- Keep one tee distance and one setup for the whole session.
+
+**During the session**
+
+- Keep a notes file, one line per trigger, in order: the club, and what
+  happened (good shot, fired on the backswing, missed the shot, waggle,
+  someone walking past). Without it the dumps cannot be labelled.
+- Wait 7-9 seconds between shots, so every dump is saved.
+
+**What to share**, one zip per session, named with the date and the tee
+distance (`2026-12-05_tee-1.8m.zip`):
+
+| File | Where on the Pi |
+|---|---|
+| The dumps | `~/openflight_sessions/iwr6843/*.l3dump` |
+| The setup manifest | `~/openflight_sessions/iwr6843/manifest_<session id>.json` |
+| The session log | `~/openflight_sessions/session_*.jsonl` |
+| The kiosk's terminal log | `~/openflight_sessions/terminal_logs/` |
+| Your notes | the file you kept |
+| A reference monitor's export, if you had one | e.g. the TrackMan export ([Compare against TrackMan 4](../development/help-needed.md#compare-against-trackman-4)) |
+
+Upload the zip as a release on your own fork (a GitHub release takes files up
+to 2 GB; do not commit dumps to the repository), then post the link in
+[#383](https://github.com/open-flight/openflight/issues/383) or on Discord
+with one line on the setup and what you tested.
+
