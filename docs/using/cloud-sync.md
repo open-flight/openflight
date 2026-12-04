@@ -188,5 +188,5 @@ exists.
 
 ## See also
 
-- [`docs/openflight-cloud-uploader-spec.md`](../reference/cloud-uploader-spec.md)
+- [`docs/reference/cloud-uploader-spec.md`](../reference/cloud-uploader-spec.md)
   — the wire contract this client implements (endpoints, status codes, caps).

@@ -10,7 +10,8 @@ The more tests we run, the better, and the same test run on several rigs is
 worth more than one run. Say what you are picking up and how you are running it
 on the [OpenFlight Discord](https://discord.gg/w8hhG4WVMN) or in
 [GitHub Discussions](https://github.com/open-flight/openflight/discussions), so
-we can compare results and help each other.
+we can compare results and help each other. Every open task is also a card on
+the [Kanban board](https://github.com/orgs/open-flight/projects/1).
 
 ## Test the IWR6843 self-trigger
 
