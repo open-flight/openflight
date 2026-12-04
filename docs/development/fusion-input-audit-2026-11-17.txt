@@ -1,0 +1,259 @@
+FUSION INPUT AUDIT - 17 November 2026
+Application branch feat/per-shot-ball-location at e7a89beb (worktree openflight-per-shot-ball). Read-only: nothing in
+the application was changed by this audit.
+
+QUESTION (owner): is anything else feeding fusion a wrong input - a ball that is not where this shot's ball was, an
+angle on a different datum from the other sensor's, a stale or silently assumed value?
+
+METHOD
+  Five read-only Opus agents, one scope each: (1) the ball's position and range; (2) angles and datums; (3) the
+  camera model; (4) radar inputs, timing and defaults; (5) state carried from setup or an earlier shot. Each
+  classified every input as this shot's / setup's / carried / session config / file / hard-coded / assumed.
+  Their reports are claims. Each finding below is marked:
+     [CHECKED]   I read the code (and, where it says so, the recorded 27 Oct session) myself.
+     [REPORTED]  an agent's reading of the code, not re-checked by me.
+  Sizes are estimates from formulas unless a recorded number is quoted. Nothing was run on hardware. How often each
+  fallback happens on the real unit is not known.
+
+RECORDED FACTS, 27 OCT SESSION (harjot-outdoor-test-2, as processed on the day, before the lens calibration)
+  Ball range used against the camera's own view of the same ball (located tee / diameter through the calibrated focal):
+     shot 1  used 1.50 m (IWR launch point, "two IWR tracks compete", label estimated)   camera 1.81 / 1.79 m
+     shot 2  used 3.22 m (camera prior stand-in, IWR track too thin, label estimated)     camera 2.01 / 1.98 m
+     shot 3  used 2.29 m (camera prior stand-in, label estimated)                         camera 2.30 / 2.26 m
+     shot 4  used 1.61 m (IWR launch point, label MEASURED)                               camera 2.14 / 2.11 m
+  The camera geometry's tee range and the full ball speed's range were those used values. Side offset -0.0635 m on
+  all four (own balls -83, +154, +213, +150 mm). Heights: lens 0.095, ball 0.02135 (the unit's ground).
+  Aim: target yaw -2.0666 deg, horizontal offset +2.0666 given to the camera and the IWR. IWR horizontal phase
+  reference: none. IWR horizontal launch came out +4.9, none, -16.3, +43.8 deg. Lens: "6mm", nominal intrinsics,
+  selected by the tester. Club 7-iron, handed RH (setup). LIS3DH applied to camera and IWR; roll calibration applied.
+
+=======================================================================================================================
+A. THE BALL IS STILL NOT ALWAYS THIS SHOT'S BALL, OR NOT ONE BALL FOR THE WHOLE SHOT
+=======================================================================================================================
+A1 [CHECKED] The camera's located ball is never independently checked, and it overrides and gates the radar.
+   launch_range.shot_ball_range returns the located tee whatever the IWR measured; fallback_chain.iwr_cross_check
+   only changes a label and a note ("iwr_disagrees" still uses the located tee). The located tee is also the IWR's
+   prior: it narrows the IWR's search and rejects an IWR launch point more than 3 sigma away [REPORTED for the gate
+   arithmetic]. So the two sensors cannot catch each other: a wrong object in the box, or a bad rim fit, becomes the
+   range for the surface solve, the ball point, the IWR fit, the camera geometry, full speeds and impact location,
+   and suppresses the sensor that could have contradicted it.
+   Today's code would use the camera's 1.81 / 2.01 / 2.30 / 2.14 m on the 27 Oct shots, so the 0.3 to 1.2 m
+   mismatches above would not recur. Which sensor was right on those shots is settled only by the camera's two
+   independent measures agreeing with each other; the IWR was not right on shots 1 and 4.
+   Size if the located ball is wrong: every depth-scaled output moves by the same fraction as the range.
+
+A2 [CHECKED] A shot whose own ball could not be placed falls back to the SETUP ball, and part of that is labelled
+   "measured". shot_models._tee_side_offset returns the setup's side offset with source "setup", and
+   _tee_side_offset_label calls that "measured", so the full ball speed can stay "calculated" (the label a simulator
+   flies). The same shot's IWR fit and camera geometry also take the setup side (or the rig's default / zero).
+   [REPORTED] The setup range stands in too: choose_range_prior uses the shot's own look only when it is within
+   2 sigma of the setup prior, and ball_at_address returns the setup range verbatim when the ball is at the same
+   pixel. This happens for every shot whose surface solve fails or is refused, and every shot on an uncalibrated
+   camera. Size: whatever the ball was moved by (27 Oct: 0.21 to 0.28 m sideways, up to 0.5 m in range).
+   Note: keeping the setup's value for such shots was my choice in commit e7a89beb. Labelling it "measured" was the
+   existing behaviour and I left it. Under the owner's rule it should be "assumed", and weaken the outputs.
+
+A3 [REPORTED] The live height solve can never use the radar's range: it runs before the IWR fit, so a shot with no
+   located ball always gets assumed heights and the setup side, even when the IWR later measures the ball's range.
+   The assumed-height note is attached only to IWR-fitted outputs; the camera geometry, full speeds and the OPS
+   correction take the assumed heights with no weakness added.
+
+A4 [CHECKED for the stale test, REPORTED for the rest] A saved setup is put back into effect at every start, and is
+   called stale only when the lens, the rig file or the stored tilt offset changes (setup_record.evaluate). No age
+   limit, no pose comparison, no ball check. The kiosk has no shot-time check that the unit was turned or moved:
+   the LIS3DH corrects pitch and roll but cannot see yaw, so a unit turned after setup biases every horizontal angle
+   by the turn; the ball search box is not re-projected when the unit's pitch changes.
+
+A5 [CHECKED] The OPS cosine correction ignores the ball's side offset altogether. rig_geometry.ops_ball_geometry_m
+   places the ball straight ahead of the IWR's RX row ("the ball stays downrange of the RX row"). The per-shot side
+   offset added in e7a89beb does not reach it. Size about 0.6 % (about 1 mph at 150) for 0.2 m at 1.8 m [REPORTED].
+
+A6 [REPORTED] --iwr6843-ball-height-m is applied to every shot as if it were the ball's radius, and recorded as
+   "one radius above the hitting surface". With the default it is harmless. Set to a tee height it double-counts the
+   tee (the solve already finds the tee's top): about 39 mm, about 1.3 deg of IWR launch.
+
+A7 [REPORTED] The aim is solved from the centre of the setup box, not the ball: a ball 0.15 m off the box centre at
+   2.5 m changes the true ball-to-target bearing by about 3.4 deg, uncorrected per shot.
+
+A8 [REPORTED] Head track: when no ball is found, the setup ball's pixel stands in and the camera pitch is inferred
+   from it.
+
+=======================================================================================================================
+B. ANGLES: THE CAMERA AND THE RADAR ARE NOT ON ONE DATUM
+=======================================================================================================================
+B1 [CHECKED] With the lens calibration loaded, the camera's horizontal angles never receive the target-line offset
+   and are still labelled target_line. ball_flight.py:1121 (output_offset = 0.0 if calibrated), club_delivery
+   _in_output_frame(already_target = calibrated), ball_launch_fallback (already_target for the calibrated camera).
+   The placement file defines "target forward" as the camera's own boresight (enclosure_to_target_lfu is the
+   identity; its note: "Optical yaw relative to the housing/true shot line remains unmeasured"). Nothing applies the
+   setup's target yaw to the calibrated model. The IWR does receive the offset.
+   Effect with an aim set: camera horizontal launch and chained club path are off by the whole target yaw against
+   the IWR's and against the nominal camera's. On a session aimed like 27 Oct that is 2.07 deg. [REPORTED] The
+   3 deg camera/IWR agreement gate then compares two frames; full club speed subtracts an offset that was never
+   added; face angle moves about 1.25 times the yaw; the arc's path and the chained path disagree by the yaw.
+   This is the live path for any unit that loads the 6 mm calibration and has an aim set.
+
+B2 [REPORTED, consistent with my own earlier finding that the camera is 1.2 deg nose-up] The rig file and the
+   placement file contradict each other by 1.2 deg in pitch. Rig: camera boresight 0, LIS3DH parallel to the
+   housing. Placement: camera axis 2.77 deg up while the LIS3DH read 1.574. The calibrated camera uses the
+   departure from its own reference reading; the IWR uses 10 deg (a design figure, never checked in place) plus
+   the LIS3DH's departure from 0. If the housing really sits where the placement implies, the IWR's tilt is 1.2 deg
+   low, and its vertical launch with it, almost one for one. Which side is wrong is not known: it needs one
+   measurement of the IWR board's actual pitch against the LIS3DH.
+
+   OWNER, 17 Nov: "the radars are angled 10 degrees up." That is the rig file's value (IWR and OPS both 10) and
+   is not what is in question: the 10 deg is against the housing, and it reaches gravity through the LIS3DH, taken
+   to lie flat in the housing. Evidence on which side carries the 1.2 deg: on 27 Oct, unit standing on the ground,
+   the LIS3DH read -0.22 to +0.08 deg, as a flat board would on roughly level ground. That favours the camera being
+   1.2 deg up in its own mount and the IWR's tilt being right. DOWNGRADED from "radar may be 1.2 deg low" to: the
+   IWR's tilt is as good as the mount's 10 deg and the ground's levelness that day (neither measured). Still open:
+   whether the 10 deg is the design figure or was measured on this unit.
+
+B3 [CHECKED for the recorded values, REPORTED for the code] No horizontal zero is shared. The yaw between the
+   camera's optics and the IWR board is declared 0 and never measured (target_line.CAMERA_TO_IWR_YAW_DEG). The
+   IWR's own azimuth zero is unmeasured by default (horizontal_phase_reference_rad None; the 27 Oct session had
+   none and its IWR horizontal launches were +4.9, -16.3 and +43.8 deg). The camera has two zeros of its own: the
+   calibrated principal point (cx 330.67) and the image centre (320), 0.61 deg apart; the head track always uses
+   the image centre.
+
+B4 [REPORTED] Roll, when it is not verified: the IWR assumes 0, the calibrated camera assumes the placement's
+   reference roll, the nominal camera assumes level. Even when verified, the nominal path ignores the camera's
+   own mount roll (0.74 deg). About 0.2 to 0.4 deg of horizontal angle at 15 deg launch. The IWR's club path is
+   never un-rolled though its ball launch is.
+
+B5 [REPORTED] Setup and the tester read the LIS3DH from one window; shots now use the steady average.
+
+B6 [REPORTED] The stored camera tilt offset (nominal path only) is solved from swing pairs that assume the ball
+   rests on the unit's ground, so it folds the mat's height into a pitch (20 mm at 1.5 m: 0.76 deg), is written to
+   a unit file by a shot, and is applied to later sessions as a unit calibration.
+
+=======================================================================================================================
+C. RADAR INPUTS AND TIME
+=======================================================================================================================
+C1 [CHECKED] The IWR fit corrects its own phase with the OPS radar's speed, not the IWR's. lcmf.py:
+   "phase_velocity_ms = ball_speed_mph / MPH_PER_MS". The OPS sits elsewhere and reads the peak radial speed from
+   its own position. [REPORTED] 13.4 deg of phase per m/s for the vertical pair; a 1 to 3 % mismatch is roughly 0.4
+   to 1.1 deg of launch angle. The mechanism is confirmed; the size is an estimate.
+
+C2 [CHECKED] The IWR's 66 mm range bias is not applied everywhere. club.py compares a true tee range with biased
+   IWR ranges (no range_bias anywhere in club.py): a third of the 0.20 m impact tolerance is spent on the datum.
+   The camera's depth from the IWR walk (camera/range_query.py) is the biased range too: no camera module contains
+   range_bias. Every camera ball and club position taken from the IWR walk sits on a sphere 66 mm too large.
+
+C3 [REPORTED] Time. IWR and camera are aligned by "IWR impact = camera contact", offset assumed zero and labelled
+   unqualified. The IWR anchor is a straight-line extrapolation that runs late by a shot-dependent amount (about
+   0.2 ms for an iron, 1 ms for a wedge); a fixed -2 ms from one session is applied to the club only. The camera
+   anchor is a frame midpoint. The OPS alignment removes the sound's travel time but not the trigger's own latency
+   (0.5 to 4 ms, labelled as a 3 ms tolerance). 1 ms is 45 mm of ball or 35 mm of club. This is stage 4.
+
+C4 [CHECKED] A capture with no impact timestamp takes the oldest queued capture (iwr6843/monitor.py:471; the
+   camera runtime has the same pattern [REPORTED]). That could hand shot N shot N-1's radar dump or clip. Whether a
+   live shot can reach that state was not determined.
+
+C5 [REPORTED] The IWR's "launch point" is not independent of the camera prior: with no contact time supplied, the
+   club walk is read at the prior's range and the ball walk at that time, then checked against the same prior.
+
+C6 [REPORTED] Silent values: lcmf clamps an impossible geometry to tee_x = 0.5 m with no label; a dump with no
+   frame period falls back to 12 ms (the configs use 2 to 3); the IWR's rig tilt is used unlabelled in the fit
+   record when no LIS3DH reading applies; the IWR ball-speed floor is set by the selected club, and the club
+   defaults to Driver with no "default" mark on the shot (27 Oct: 7-iron was selected).
+
+=======================================================================================================================
+D. THE CAMERA MODEL IS NOT ONE MODEL
+=======================================================================================================================
+D1 [REPORTED] On one calibrated shot, different consumers use different cameras. Calibrated: located tee, surface
+   solve, ball flight, club chained route, fallback. Nominal pinhole with the image-centre principal point and
+   focal/pitch re-solved from a 20 px ball: the head-track fallback (always), the expected-diameter test, the size
+   route. If the fusion rejects the pair (stricter checks than the located tee's), ball flight and club delivery
+   run nominal while the located tee and heights stay calibrated.
+
+D2 [CHECKED for the default, REPORTED for the consequences] Started without --camera-lens-id (scripts/start-kiosk.sh
+   never passes it; the tester does, and the 27 Oct session had "6mm"), the lens record is the stock 2.8 mm lens:
+   466.67 px against the calibrated 1005.7, a factor 2.155, used by the size route, the head track's stand-ins and
+   every nominal fallback, on shots whose main path is calibrated.
+
+D3 [REPORTED] The "calibrated / nominal" label on a shot follows the lens record, not the model that was used.
+
+D4 [REPORTED] The calibration is not tied to the camera: camera_id and focus_id are never compared; the real tie is
+   the rig file's fingerprint, which includes the rig's nominal focal and boresight, so correcting those rig fields
+   would refuse the pair.
+
+D5 [REPORTED] Frame timing fallbacks of 1/120 s against about 276 fps; exposure silently 0 when missing; the impact
+   code uses delivered fps rather than the frames' own stamps for some intervals.
+
+D6 [REPORTED] The ball detector's size window (9 to 30 px) was tuned on the 2.8 mm lens: with the 6 mm lens a ball
+   nearer than about 1.43 m is rejected. Two modes' calibrations disagree by 0.2 deg in principal-point row.
+
+=======================================================================================================================
+E. THE CHECKING TOOLS THEMSELVES
+=======================================================================================================================
+E1 [CHECKED] The full-shot replay runs the IWR fit BEFORE the height solve (full_shot_replay.py:559-560); live runs
+   the height solve first (server.py:7261-7262). I moved the live order in stage 1 (f42441f8) and did not move the
+   replay's. In replay the IWR fit therefore runs without the shot's own heights and side offset, and the height
+   solve may take a range live never has. A replay does not reproduce a live shot on this branch.
+   [REPORTED] The IWR-only replay and the session "effective" snapshot carry the session's heights and side offset,
+   not the shot's; the per-shot fit calibration is not recorded for replay.
+   Consequence: no replay-based number can validate stages 1 to 3 until this is fixed.
+   FIXED for the full-shot replay in 8693ac10 (17 Nov): server._ball_then_radar_stages holds the sequence and both
+   live and replay call it; the shot's iwr_fit.geometry now records the side offset and tilt the fit was handed and
+   where each came from. 973 tests in the 34 related files pass; the whole suite was not re-run for this commit.
+   STILL OPEN: the IWR-only replay and the session "effective" snapshot still carry session values; the replay's
+   camera config is the session-start copy.
+
+E2 [CHECKED] Bug: fallback_chain.py:642 reads ball_range.get("uncertainty_m"); the record's key is "uncertainty"
+   (source_chain.py:114). The camera fallback's distance sigma is always 0.05 m for an IWR or prior range,
+   understated 2 to 6 times.
+
+=======================================================================================================================
+CHECKED AND FOUND SOUND (agents' readings)
+=======================================================================================================================
+  - The resting ball is measured from each shot's own pre-impact frames; nothing is carried from an earlier shot.
+  - With a located ball from a calibrated camera, one range and one pixel serve the whole live shot: surface solve,
+    IWR prior and tee range, camera geometry, fallback, impact evidence, full speeds, ball point and side offset.
+  - No shot rewrites session state (IWR calibration, camera config, setup handoff). No learned or adapted radar
+    value crosses shots. Exposure metering after a shot affects acquisition only.
+  - For one shot the IWR and both camera paths take the same LIS3DH reading through the same roll zero.
+  - Sign conventions agree (pitch up +, roll right-side-up +, horizontal right +); axis orders are converted
+    explicitly; the target offset is not applied twice anywhere.
+  - Ball diameter is one constant (0.0427 m) in every live path. The canonical ball speed stays radial and is
+    labelled. No default spin fills a missing spin. Air density and surface defaults are labelled.
+  - The impact code refuses the setup prior and the size route as a range.
+  - No circular dependency between the OPS speed and the IWR angle.
+
+NOT DETERMINED
+  How often each fallback fires on the hardware; whether the deployed kiosk is started with a lens id; the real
+  camera-to-IWR yaw; the IWR board's real pitch; whether a live shot can have no impact timestamp; sizes marked as
+  estimates.
+
+STATUS, END OF 17 NOV (application branch feat/per-shot-ball-location, nothing pushed, nothing run on hardware)
+  FIXED, each test first:
+   E1  8693ac10  the replay runs the ball and radar stages through the live function; the shot records the side
+                 offset and tilt its IWR fit was handed and where each came from.
+   B1  24dcf38d  owner's decision 16D: positions stay in the unit's frame; the aim is one turn applied once to every
+                 horizontal angle, calibrated camera included; with no aim set the angle is labelled unit_boresight.
+                 (I first recommended building the aim into the calibrated camera's rays, 16A; that would have turned
+                 the camera's ball and club positions too, about 70 mm sideways at 2 m for a 2 deg aim, so I withdrew
+                 it before writing code.)
+   A5  96107cbf  the OPS speed correction takes the ball's side offset (the shot's own, else the setup's).
+   E2  ecceaf13  the camera fallback reads the range's own uncertainty; its inputs record the sigma and its source.
+   C2  a57e2d34  camera half only: range evidence carries the IWR's range bias and the camera's depth lookup
+                 subtracts it. NOT fixed: iwr6843/club.py still compares a true tee range with apparent walk ranges
+                 in its club gate and impact-contact check; its 0.20 m tolerance may have been set with that error
+                 present, so it needs a before/after on recorded dumps, not a blind change.
+  Full suite after E1, B1, A5 and E2: 71 failed / 26 errors / 12357 passed; the failing set is the base's plus one
+  load-sensitive test (test_track_review, a memory peak) that passes alone. After C2 only the 84 test files that
+  touch range evidence or camera fusion were re-run: no failure outside the base's set.
+  B2  downgraded after the owner's answer (see B2).
+  OPEN: A1, A2, A3, A4, A6, A7, A8; B3, B4, B5, B6; C1, C2 (club.py half), C3, C4, C5, C6; D1 to D6; the IWR-only
+  replay's session snapshot (E1, second part).
+
+RECOMMENDED ORDER (as first written; see STATUS above for what is done)
+  1. E1 first: make the replay run the live order and carry per-shot inputs, or nothing after it can be checked.
+  2. B1: one target-line turn for every camera path, calibrated or not, test first.
+  3. A1 + A2 + A3: one ball per shot with a real cross-check between the camera's ball and the radar's range; a
+     shot that cannot place its ball is labelled assumed and weakened everywhere, never "measured".
+  4. C2, E2, A5: datum and key bugs with small, exact fixes.
+  5. B2, B3: need two measurements on the unit (the IWR board's pitch against the LIS3DH; the camera-to-IWR yaw, and
+     an IWR horizontal phase reference). No code can supply them.
+  6. C1, C3: the radar's own speed for its phase correction; the shared clock (stage 4).
+  7. D1 to D6: one camera model per shot, and the lens id.
