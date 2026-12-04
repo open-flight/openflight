@@ -568,8 +568,6 @@
   "scripts/analysis/validate_ballistics.py": "PRODUCT",
   "scripts/analysis/validate_camera_timing.py": "RESEARCH",
   "scripts/battery/geekworm/setup.sh": "PRODUCT",
-  "scripts/battery/packages/wfplug-batt_1.3+openflight4_arm64.deb": "PRODUCT",
-  "scripts/battery/patches/wfplug-batt-capacity-and-power.patch": "PRODUCT",
   "scripts/camera/build_camera_placements.py": "FUSION",
   "scripts/ble/generate_goldens.py": "PRODUCT",
   "scripts/ensure-kiosk-ui.sh": "PRODUCT",

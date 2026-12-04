@@ -73,6 +73,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inputs consistently on Python 3.10's dependency versions.
 
 ### Changed
+- **Geekworm X120x setup uses Raspberry Pi's own overlay and taskbar.** On
+  kernel 6.18.65 or later, `scripts/battery/geekworm/setup.sh` writes
+  `dtoverlay=geekworm-x120x`, which also reports Charging/Discharging, and
+  replaces the two generic overlays earlier versions wrote. On an older kernel
+  it warns to `apt full-upgrade`; only the taskbar needs it. The stock `wfplug-batt` reads the
+  battery from 1.12, so OpenFlight's patched taskbar package and its patch are
+  removed.
 - Keep SciPy below 1.18 until its changed resting-ball fit passes the existing
   outline regression. Detector accuracy tolerances are unchanged.
 - **Flight model refitted to TrackMan 4.** The Ferguson (2022) drag and lift
