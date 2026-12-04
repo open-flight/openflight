@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it warns to `apt full-upgrade`; only the taskbar needs it. The stock `wfplug-batt` reads the
   battery from 1.12, so OpenFlight's patched taskbar package and its patch are
   removed.
+- **OPS243 shots are handed over sooner.** The sound trigger returns an accepted
+  capture at once and runs the post-dump clock sync and re-arm on a helper thread,
+  about 1.35 s of serial work that no longer delays the shot.
 - **Per-shot compute is faster with unchanged results.** Ballistics, OPS243 FFT
   windows and the multitaper fade search are batched or unrolled, and
   `scripts/analysis/bench_compute.py` times the compute path on the current
