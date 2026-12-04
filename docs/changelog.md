@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **The flashing guide shows which button is RESET:** the lower of the IWR6843LEVM's
+  two push buttons, with a drawing.
 - **IWR6843 firmware 1.0.5 ships in `firmware/releases/`.**
   `openflight_iwr6843_v1.0.5.bin` (520,452 bytes, SHA-256 `0a2c9157...7d1d`)
   carries the fire record, `trackCfg fitGeom` and the `grid_edge` limit report.

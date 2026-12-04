@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="320" viewBox="0 0 680 320" role="img">
+<title>IWR6843LEVM RESET button: the lower of the two push buttons</title>
+<desc>A sketch of the IWR6843LEVM's two push buttons as seen on the mounted board. They sit diagonally: one up and to the left, one down and to the right. RESET (S2) is the lower one, on the right; an arrow points to it. The upper-left button is not RESET. The S1 DIP switch is a separate block of six levers.</desc>
+<style>
+  .ts { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 12px; fill: #5F5E5A; }
+  .th { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 500; fill: #3d3d3a; }
+  .silk { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 500; fill: #F6E7E7; }
+  .call { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 600; fill: #3d3d3a; }
+</style>
+<rect x="0" y="0" width="680" height="320" fill="#FFFFFF"/>
+<text class="th" x="24" y="30">RESET is the lower of the two push buttons, on the right</text>
+<text class="ts" x="24" y="50">Sketch of the mounted board, not to scale. The S1 DIP switch is a separate block of six levers.</text>
+<!-- board -->
+<rect x="24" y="70" width="400" height="226" rx="10" fill="#B3262B"/>
+<!-- upper-left button: not RESET -->
+<rect x="104" y="104" width="64" height="64" rx="6" fill="#D9D9D6" stroke="#7a7a76" stroke-width="2"/>
+<circle cx="136" cy="136" r="18" fill="#3d3d3a"/>
+<text class="silk" x="104" y="190">not RESET</text>
+<!-- lower-right button: RESET (S2) -->
+<rect x="264" y="192" width="64" height="64" rx="6" fill="#D9D9D6" stroke="#7a7a76" stroke-width="2"/>
+<circle cx="296" cy="224" r="18" fill="#3d3d3a"/>
+<rect x="258" y="186" width="76" height="76" rx="9" fill="none" stroke="#F2C230" stroke-width="4"/>
+<text class="silk" x="276" y="280">S2</text>
+<!-- callout -->
+<line x1="560" y1="224" x2="346" y2="224" stroke="#3d3d3a" stroke-width="3"/>
+<polygon points="338,224 352,216 352,232" fill="#3d3d3a"/>
+<text class="call" x="452" y="206">RESET (S2)</text>
+<text class="ts" x="452" y="250">Press and release when</text>
+<text class="ts" x="452" y="266">the flasher asks.</text>
+</svg>
