@@ -242,3 +242,43 @@ def test_flash_cli_waits_for_reset_before_sending_break(tmp_path, monkeypatch):
         "flash",
         "close",
     ]
+
+
+# --- the default image: the release firmware/VERSION names ------------------------------
+
+
+def test_the_default_image_is_the_release_firmware_version_names():
+    from openflight.iwr6843.firmware_version import read_release_version
+
+    version = read_release_version()
+    assert flash_cli.default_image() == (
+        flash_cli.RELEASES_DIR / f"openflight_iwr6843_v{version}.bin"
+    )
+
+
+def test_the_release_firmware_version_names_ships_in_the_repo():
+    """Bumping firmware/VERSION without adding its image leaves no default to flash."""
+    image = flash_cli.default_image()
+    assert image.is_file(), f"{image.name} is missing from firmware/releases/"
+    assert image.read_bytes()[:4] == b"MSTR"
+
+
+def test_flash_cli_without_an_image_flashes_the_default(tmp_path, monkeypatch, capsys):
+    image = tmp_path / "openflight_iwr6843_v9.9.9.bin"
+    image.write_bytes(b"MSTR-test-image")
+    monkeypatch.setattr(flash_cli, "default_image", lambda: image)
+    monkeypatch.setattr(flash_cli, "confirm_prepared", lambda: False)
+    monkeypatch.setattr("sys.argv", ["flash_iwr6843.py", "--port", "/dev/ttyUSB0"])
+
+    assert flash_cli.main() == 2  # cancelled at the prepare prompt, after naming the image
+    assert str(image.resolve()) in capsys.readouterr().out
+
+
+def test_flash_cli_names_a_missing_default(tmp_path, monkeypatch, capsys):
+    missing = tmp_path / "openflight_iwr6843_v9.9.9.bin"
+    monkeypatch.setattr(flash_cli, "default_image", lambda: missing)
+    monkeypatch.setattr("sys.argv", ["flash_iwr6843.py", "--port", "/dev/ttyUSB0"])
+
+    with pytest.raises(SystemExit):
+        flash_cli.main()
+    assert "openflight_iwr6843_v9.9.9.bin" in capsys.readouterr().err

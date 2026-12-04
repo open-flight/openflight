@@ -35,14 +35,14 @@ Flash one configurable firmware image, then select a runtime profile:
 
 | Component | Current file or value |
 |---|---|
-| Firmware | `firmware/releases/openflight_iwr6843_v1.0.4.bin` (version 1.0.4, `firmware/VERSION`) |
+| Firmware | `firmware/releases/openflight_iwr6843_v1.0.5.bin` (version 1.0.5, `firmware/VERSION`) |
 | Default config | `config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg` (wide IQ16, 2 ms frames, Hann range window; the self-trigger was proven on it at the rig, 2026-10-01) |
 | Wide 3 ms config (fallback) | `config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg` |
 | Dense/advanced config | `config/iwr6843_l3dump_dense_45f2ms_53bin_iq8.cfg` |
 | Dense/wide-late experimental config | `config/iwr6843_l3dump_dense_36f2ms_53bin_iq8_wide_late.cfg` |
 | Reference array calibration | `config/iwr6843_calibration_reference.json` |
-| Firmware size | 518,596 bytes |
-| Firmware SHA-256 | `e401a9bfe4d3f884ed507e3b19f7831e6650f9693c0bb93973a746a25de2cf61` |
+| Firmware size | 520,452 bytes |
+| Firmware SHA-256 | `0a2c9157055827fe084537be59e0cafb9d466db111311906dfc7e7216cd17d1d` |
 | Transmitters / receivers | 3 TX / 4 RX |
 | Loops | 12 per frame |
 | Movie duration | 48 ms wide 2 ms (default); 72 ms wide 3 ms; 90 ms dense |
@@ -127,7 +127,7 @@ the mirrored sign and collapse the vertical two8 channel.
 On the Pi, verify the checked-in image with:
 
 ```bash
-sha256sum firmware/releases/openflight_iwr6843_v1.0.4.bin
+sha256sum firmware/releases/openflight_iwr6843_v1.0.5.bin
 ```
 
 ## What Calibration Does

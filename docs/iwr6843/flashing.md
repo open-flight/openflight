@@ -44,6 +44,14 @@ its print reads upside down: `ON · 15 · CTS` along the edge by the solder legs
 `ON` is on. Only S1.1 moves between flashing and
 normal use. RESET is the S2 push button on the board.*
 
+#### Which Button Is RESET { #which-button-is-reset }
+
+The board has two push buttons. **RESET (S2) is the lower one, on the
+right.** None of the six S1 levers is RESET. Pressing the other button does
+no harm: the handshake just fails, and you run the command again.
+
+![Sketch of the IWR6843LEVM's two push buttons on the mounted board, sitting diagonally: one up and to the left, one down and to the right. An arrow points to the lower-right one, labelled RESET (S2); the upper-left one is labelled not RESET.](../assets/iwr6843-reset-button.svg)
+
 ![Photo of the S1 DIP switch on a mounted IWR6843LEVM, seen from the same side as the diagram: lever numbers 6 to 1 along the top, CTS, 15 and ON along the bottom edge by the solder legs, and the S1 silkscreen beside the legs.](../assets/iwr6843-s1-boot-switch-photo.jpg)
 
 *The same switch on a mounted board, for matching the diagram to the part.*
@@ -64,7 +72,7 @@ uv run python firmware/flash_iwr6843.py \
 Follow the prompts exactly:
 
 1. Type `READY` so the script opens the UART and settles its control lines.
-2. Press and release RESET only when the script asks.
+2. Press and release RESET ([the lower button](#which-button-is-reset)) only when the script asks.
 3. Wait one second.
 4. Type `PROBE`.
 
@@ -81,7 +89,7 @@ command will ask for another RESET after it opens the UART.
 
 ```bash
 uv run python firmware/flash_iwr6843.py \
-  firmware/releases/openflight_iwr6843_v1.0.4.bin \
+  firmware/releases/openflight_iwr6843_v1.0.5.bin \
   --port /dev/ttyUSB0
 ```
 
@@ -123,8 +131,9 @@ With OpenFlight still stopped, ask the board which image it runs:
 uv run openflight-firmware query --port /dev/ttyUSB0
 ```
 
-It should print `Flashed firmware: 1.0.4 (git ..., built ...)`. The kiosk logs
-the same version (`[IWR6843] Firmware 1.0.4 ...`) at startup.
+It should print `Flashed firmware: 1.0.5 (git ..., built ...)`. The kiosk logs
+the same version (`[IWR6843] Firmware 1.0.5 ...`) at startup, and warns
+when the board runs anything older.
 
 !!! warning "Flashed before December 2026?"
 

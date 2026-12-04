@@ -380,8 +380,13 @@ class SessionLogger:
         measurement: Optional[Dict] = None,
         club_path: Optional[Dict] = None,
         temperature_report: Optional[Dict[str, Any]] = None,
+        fire_record: Optional[Dict[str, Any]] = None,
     ):
-        """Log the TI raw-dump reference and complete LCMF evidence."""
+        """Log the TI raw-dump reference and complete LCMF evidence.
+
+        ``fire_record`` is the dump's fire record (firmware 1.0.5): why the
+        self-trigger fired.
+        """
         if not self.enabled:
             return
         self._write_entry(
@@ -404,6 +409,7 @@ class SessionLogger:
                 "measurement": measurement,
                 "club_path": club_path,
                 "temperature_report": temperature_report,
+                "fire_record": fire_record,
             },
         )
 

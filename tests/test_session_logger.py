@@ -480,6 +480,44 @@ class TestLogIWR6843Capture:
         assert entry["measurement"]["track_span_s"] == 0.0334
         assert entry["temperature_report"] is None
 
+    def test_iwr6843_capture_logs_the_fire_record(self, tmp_path):
+        """Why the self-trigger fired, from the dump's fire record (firmware 1.0.5)."""
+        logger = SessionLogger(log_dir=tmp_path, enabled=True)
+        logger.start_session(mode="rolling-buffer", trigger_type="sound")
+        record = {"valid": True, "source": "range", "cause": "crossing", "floor": 40.0}
+
+        logger.log_iwr6843_capture(
+            shot_number=1,
+            shot_timestamp=100.0,
+            trigger_timestamp=100.002,
+            capture_path="/tmp/x.l3dump",
+            capture_bytes=1,
+            dump_duration_s=1.0,
+            capture_error=None,
+            ball_speed_mph=94.5,
+            fire_record=record,
+        )
+
+        entry = json.loads(logger.session_path.read_text().strip().split("\n")[-1])
+        assert entry["fire_record"] == record
+
+    def test_iwr6843_capture_fire_record_defaults_to_none(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=True)
+        logger.start_session(mode="rolling-buffer", trigger_type="sound")
+        logger.log_iwr6843_capture(
+            shot_number=1,
+            shot_timestamp=100.0,
+            trigger_timestamp=100.002,
+            capture_path=None,
+            capture_bytes=0,
+            dump_duration_s=None,
+            capture_error=None,
+            ball_speed_mph=94.5,
+        )
+
+        entry = json.loads(logger.session_path.read_text().strip().split("\n")[-1])
+        assert entry["fire_record"] is None
+
     def test_iwr6843_capture_club_path_defaults_to_none(self, tmp_path):
         logger = SessionLogger(log_dir=tmp_path, enabled=True)
         logger.start_session(mode="rolling-buffer", trigger_type="sound")

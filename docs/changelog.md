@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **The flashing guide shows which button is RESET:** the lower of the IWR6843LEVM's
+  two push buttons, with a drawing.
+- **IWR6843 firmware 1.0.5 ships in `firmware/releases/`.**
+  `openflight_iwr6843_v1.0.5.bin` (520,452 bytes, SHA-256 `0a2c9157...7d1d`)
+  carries the fire record, `trackCfg fitGeom` and the `grid_edge` limit report.
+  `flash_iwr6843.py` without an image now flashes the release
+  `firmware/VERSION` names, so it flashes 1.0.5 by default.
+- **IWR6843 firmware 1.0.5: a fire record with each self-trigger (#387).** At
+  the fire the board copies what it fired from: the rule (`range` or `leave`,
+  `crossing` or `end`), the frame, the destination and tee bins, the running
+  floor and threshold and the frames behind them, the trigger and impact
+  settings, the band, the detector's per-bin maximum and the club track's
+  points. Dumps become version 11 and carry it after the clutter map;
+  `triggerLog fire` prints it. The replay starts its trigger floor from it
+  instead of cold, so false triggers can be replayed. The host reads versions
+  up to 11; older dumps are unchanged. The session log's `iwr6843_capture`
+  entry keeps the record as `fire_record`, and the kiosk warns at startup when
+  the board runs firmware older than 1.0.5.
 - **A setup manifest next to the IWR6843 dumps (#383).** Each session that
   saves dumps writes `manifest_<session id>.json` into the dump folder: the
   tee and net ranges, the array depth, the radar and ball heights, the tilt

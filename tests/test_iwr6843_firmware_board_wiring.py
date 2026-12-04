@@ -96,11 +96,12 @@ def test_pre_impact_club_targets_come_from_the_club_span_short_of_a_valid_band()
 
 def test_the_dump_carries_the_clutter_map_after_the_temperature_report():
     """Version 10 (dump_format.h, dump.py): the map follows the temperature
-    report, header then means, spreads and update counts, only with one."""
+    report, header then means, spreads and update counts, only with one.
+    Version 11 (firmware 1.0.5) keeps it and adds the fire record after it."""
     match = re.search(r"int32_t l3_cli_dump\([^)]*\)\s*\{(.*?)\n\}", SOURCE, re.S)
     assert match, "l3_cli_dump (a CLI handler, not static)"
     dump = match.group(1)
-    version = dump.index("h.version = L3_DUMP_VERSION_CLUTTER;")
+    version = dump.index("h.version = L3_DUMP_VERSION_FIRE;")
     temperature = dump.index(
         "UART_writePolling(gDataUart, (uint8_t *)&tempReport, sizeof(tempReport));"
     )
@@ -599,3 +600,74 @@ def test_the_firmware_height_limits_are_the_tunables_bounds():
     for name in ("ball.fit.radarHeightM", "ball.fit.teeBallHeightM"):
         tunable = tunables.BY_NAME[name]
         assert (tunable.low, tunable.high) == (low, high), name
+
+
+# --- the fire record (#387, firmware 1.0.5) -----------------------------------------
+
+
+def _dump_body() -> str:
+    match = re.search(r"int32_t l3_cli_dump\([^)]*\)\s*\{(.*?)\n\}", SOURCE, re.S)
+    assert match
+    return match.group(1)
+
+
+def test_the_fire_record_is_taken_when_the_self_trigger_fires():
+    """Inside if (fired): after the notice and the delivery, before the shot
+    machine moves on, from the state that fired."""
+    self_trigger = body("l3_considerSelfTrigger")
+    fired = self_trigger.index("if (fired) {")
+    delivery = self_trigger.index("(void)l3_track_delivery(&gClubTrack, 8U, &gDelivery);", fired)
+    take = self_trigger.index("l3_fire_record_take(&gFireRecord,", fired)
+    shot = self_trigger.index("l3_shotObserve(teeBin, fired, impactUs);", fired)
+    assert delivery < take < shot
+    call = self_trigger[take : self_trigger.index(";", take)]
+    assert "ranged ? L3_FIRE_SOURCE_RANGE : L3_FIRE_SOURCE_LEAVE" in call
+    for argument in ("gPreFramesCaptured", "teeBin", "&gTrig", "&gClubTrack", "&gRangeImpact",
+                     "&gLeave", "&gBand"):
+        assert argument in call, argument
+
+
+def test_the_fire_record_lives_in_hs_ram_and_is_cleared_at_start_and_rearm():
+    assert "static l3_fire_record_t   gFireRecord L3_HSRAM_DIAG;" in SOURCE
+    assert "l3_fire_record_clear(&gFireRecord);" in body("l3_trigRearm")
+    init = SOURCE.index("memset(&gTiming, 0, sizeof(gTiming));")
+    assert "l3_fire_record_clear(&gFireRecord);" in SOURCE[init : init + 300]
+
+
+def test_the_dump_carries_the_fire_record_after_the_clutter_map():
+    """Version 11: the record follows the map's update counts, always (valid=0
+    when the board did not fire, as on a GPIO edge)."""
+    dump = _dump_body()
+    seen = dump.index("(uint8_t *)gBandNoise.seen, mapBins);")
+    record = dump.index(
+        "UART_writePolling(gDataUart, (uint8_t *)&gFireRecord, sizeof(gFireRecord));"
+    )
+    descriptors = dump.index("l3_writeFrameDescriptor(")
+    assert seen < record < descriptors
+
+
+def test_the_dump_format_names_version_11_as_the_host_does():
+    from openflight.iwr6843 import dump
+
+    header = (FIRMWARE_DIR / "dump_format.h").read_text(encoding="utf-8")
+    version = int(re.search(r"#define L3_DUMP_VERSION_FIRE (\d+)", header).group(1))
+    assert version == dump.DUMP_VERSION_FIRE == dump.MAX_SUPPORTED_DUMP_VERSION == 11
+
+
+def test_triggerlog_fire_prints_the_record_and_its_points():
+    trigger_log = body("l3_cli_triggerLog")
+    branch = trigger_log.index('strcmp(argv[1], "fire") == 0')
+    end = trigger_log.index('CLI_write("Done\\n");', branch)
+    fire = trigger_log[branch:end]
+    assert "l3_fire_record_format(&gFireRecord, line, sizeof(line));" in fire
+    assert "l3_fire_record_format_point(&gFireRecord, index, line, sizeof(line)) > 0" in fire
+    assert "trace|track|shot|fire|" in SOURCE
+
+
+def test_the_fire_module_is_built_on_the_board_and_the_host():
+    from openflight.iwr6843 import firmware_host
+
+    makefile = (FIRMWARE_DIR / "makefile").read_text(encoding="utf-8")
+    assert " l3_fire.c" in makefile
+    assert "l3_fire.c" in firmware_host.HOST_SOURCES
+    assert '#include "l3_fire.h"' in SOURCE

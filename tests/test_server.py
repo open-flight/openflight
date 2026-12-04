@@ -1564,6 +1564,21 @@ class TestIWR6843ShotIntegration:
         assert record["ball_delta_mph"] == pytest.approx(60.0 * 2.23694 - 100.0)
         assert record["verdict"] == "valid" and record["iwr_club_confidence"] == pytest.approx(0.8)
 
+    @pytest.mark.parametrize("record", [{"valid": True, "cause": "crossing"}, None])
+    def test_the_dumps_fire_record_goes_to_the_session_log(self, monkeypatch, record):
+        logged = []
+        session = SimpleNamespace(
+            stats={"shots_detected": 1},
+            log_iwr6843_capture=lambda **kwargs: logged.append(kwargs),
+            log_iwr_ops_comparison=lambda record: None,
+        )
+        capture = self._read_back_capture(fire_record=record)
+        self._onboard_shot(
+            monkeypatch, self._onboard_packet(), capture=capture, session_log=session
+        )
+
+        assert logged[0]["fire_record"] == record
+
     def test_onboard_only_capture_is_still_logged_to_the_session(self, monkeypatch):
         logged = []
         session = SimpleNamespace(

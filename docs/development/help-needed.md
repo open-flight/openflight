@@ -59,7 +59,8 @@ beside the ball, counted with and without the corridor.
 
 Useful to report: missed shots, false triggers (and what caused them),
 indoor versus outdoor, club types, and how it compares with the sound trigger
-on the same session.
+on the same session. What to record and how to package it is in
+[Share your test data](../iwr6843/test-sessions.md#share-your-test-data).
 
 ## Compare against TrackMan 4
 

@@ -3617,6 +3617,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                 temperature_report=(
                     getattr(capture, "temperature_report", None) if capture is not None else None
                 ),
+                fire_record=getattr(capture, "fire_record", None),
             )
 
         _check_self_trigger_latency(shot, capture)

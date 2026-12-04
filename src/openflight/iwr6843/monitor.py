@@ -18,7 +18,7 @@ from openflight.gpio_factory import ensure_lgpio_pin_factory
 from openflight.iwr6843.board_calibration import BoardCalibration
 from openflight.iwr6843.driver import IWR6843Radar, UnsupportedCommand
 from openflight.iwr6843.dump import HEADER, parse_header, payload_nbytes
-from openflight.iwr6843.firmware_version import FirmwareVersion
+from openflight.iwr6843.firmware_version import FirmwareVersion, SemVer
 from openflight.iwr6843.self_trigger import (
     FIRMWARE_TRIGGER_DEFAULT_BIN,
     FIRMWARE_TRIGGER_DEFAULT_SNR,
@@ -47,6 +47,9 @@ _REARM_RETRY_BACKOFF_S = 0.5
 # when the cfg does not say how long its tail is (onboard_result_wait_s).
 _RESULT_WAIT_MARGIN_S = 0.1
 RESULT_WAIT_FALLBACK_S = 0.5
+# The oldest firmware the kiosk is built for: the fire record (#387) and
+# trackCfg fitGeom arrive with it.
+REQUIRED_FIRMWARE = SemVer(1, 0, 5)
 # Between ``triggerLog result`` reads while the tail lands (a read is ~1 kB
 # at 1 Mbaud, about 10 ms on the wire).
 _RESULT_POLL_S = 0.005
@@ -511,11 +514,20 @@ class IWR6843Capture:
     # The monitor runs without readback (IWR6843CaptureMonitor.readback):
     # onboard_result is all this capture has, by design rather than failure.
     onboard_only: bool = False
+    # The board's fire record from a version 11 dump (fire_record.parse_fire_record):
+    # why the self-trigger fired. None for older dumps or a cleared record.
+    fire_record: dict | None = None
 
     @property
     def valid(self) -> bool:
         """Whether a complete dump was captured."""
         return self.raw is not None and self.error is None
+
+
+def _valid_fire_record(metadata: dict | None) -> dict | None:
+    """The dump header's fire record when it says the board fired, else None."""
+    record = (metadata or {}).get("fire_record")
+    return record if record is not None and record.get("valid") else None
 
 
 class IWR6843CaptureMonitor:
@@ -681,6 +693,25 @@ class IWR6843CaptureMonitor:
             )
         else:
             logger.info("[IWR6843] Firmware %s", self.firmware_version)
+            self._warn_if_firmware_is_too_old(self.firmware_version.version)
+
+    @staticmethod
+    def _warn_if_firmware_is_too_old(version: str) -> None:
+        """Firmware before REQUIRED_FIRMWARE runs, but its dumps carry no fire
+        record and its ball fit keeps the default mount heights. A version that
+        is not MAJOR.MINOR.PATCH (a local build) is left alone."""
+        try:
+            flashed = SemVer.parse(version)
+        except ValueError:
+            return
+        if flashed < REQUIRED_FIRMWARE:
+            logger.warning(
+                "[IWR6843] Firmware %s is older than %s: no fire record in the dumps and "
+                "no trackCfg fitGeom. Flash firmware/releases/openflight_iwr6843_v%s.bin",
+                flashed,
+                REQUIRED_FIRMWARE,
+                REQUIRED_FIRMWARE,
+            )
 
     def start(self, *, armed: bool = True, onboard_track_config: str | None = None) -> None:
         """Configure the radar and GPIO, optionally arming trigger capture.
@@ -1241,6 +1272,7 @@ class IWR6843CaptureMonitor:
             temperature_report=(
                 metadata.get("temperature_report") if metadata is not None else None
             ),
+            fire_record=_valid_fire_record(metadata),
             noise_power=noise_power,
             onboard_track=onboard_track,
             onboard_result=onboard_result,
@@ -1357,6 +1389,7 @@ class IWR6843CaptureMonitor:
 
 
 __all__ = [
+    "REQUIRED_FIRMWARE",
     "SELF_TRIGGER_DEFAULT_BIN",
     "SELF_TRIGGER_TEE_LEAD_BINS",
     "DEFAULT_IWR6843_CONFIG",

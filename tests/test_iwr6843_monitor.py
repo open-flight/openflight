@@ -2084,3 +2084,95 @@ def test_ball_fit_heights_on_firmware_before_1_0_5_warn_and_start_continues(tmp_
         assert any("fitGeom" in r.getMessage() and "0.152" in r.getMessage() for r in caplog.records)
     finally:
         monitor.stop()
+
+
+# --- firmware 1.0.5 is required: fire records and fitGeom (#387) ------------------------
+
+
+def _version(text):
+    return FirmwareVersion(version=text, git="abc123", variant="hybrid-cadence", built="x")
+
+
+@pytest.mark.parametrize("version", ["1.0.4", "1.0.2", "0.9.9"])
+def test_firmware_before_1_0_5_is_told_to_flash(tmp_path, caplog, version):
+    radar = SelfTriggerRadar(_raw_dump())
+    radar.version_reply = _version(version)
+    monitor = _self_trigger_monitor(tmp_path, radar)
+    with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
+        monitor.start(armed=False)
+    try:
+        warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+        assert any(version in m and "1.0.5" in m and "fire record" in m for m in warnings)
+    finally:
+        monitor.stop()
+
+
+@pytest.mark.parametrize("version", ["1.0.5", "1.2.3", "2.0.0", "dev-build"])
+def test_firmware_1_0_5_or_unparseable_is_not_told_to_flash(tmp_path, caplog, version):
+    radar = SelfTriggerRadar(_raw_dump())
+    radar.version_reply = _version(version)
+    monitor = _self_trigger_monitor(tmp_path, radar)
+    with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
+        monitor.start(armed=False)
+    try:
+        assert not [r for r in caplog.records if "1.0.5" in r.getMessage()]
+    finally:
+        monitor.stop()
+
+
+def _fire_dump(record):
+    from openflight.iwr6843 import dump as d
+
+    cube = np.zeros((2, 4, 4, 8), dtype=complex)
+    return pack_dump(
+        cube,
+        n_tx=2,
+        version=d.DUMP_VERSION_FIRE,
+        frame_period_us=6000,
+        temperature_report={key: 40 for key in d.TEMP_REPORT_KEYS},
+        clutter_map={"first_bin": 20, "count": 0, "updates": 0, "avg": (), "dev": (), "seen": ()},
+        fire_record=record,
+    )
+
+
+def _fire():
+    return {
+        "valid": True, "source": "range", "cause": "crossing", "frame": 9, "impact_us": 41918,
+        "dest_bin": 36, "tee_bin": 34, "approach_bins": 12, "past_bins": 3, "stat": "energy",
+        "band": None, "track_why": "associated", "leave_fired": False, "floor": 40.0,
+        "threshold": 240.0, "snr": 6.0, "trig_frames": 812, "offset_ms": 1.5,
+        "horizon_s": 0.0625, "end_m": 0.5, "end_min_mps": 20.0, "leave_speed_mps": 0.0,
+        "leave_start_bin": 0.0, "max_first_bin": 22, "max_stat": [100.0], "points": [],
+    }
+
+
+def test_a_capture_carries_the_dumps_fire_record(tmp_path):
+    """Why it fired, from the board's own record, rides on the capture to the session log."""
+    radar = SelfTriggerRadar(_fire_dump(_fire()))
+    monitor = _self_trigger_monitor(tmp_path, radar)
+    monitor.start(armed=False)
+    monitor.arm()
+    try:
+        radar.notices.append(b"Triggered\n")
+        capture = monitor.capture_for_shot(None, timeout_s=1.0)
+        assert capture is not None and capture.valid
+        assert capture.fire_record["valid"] is True
+        assert capture.fire_record["dest_bin"] == 36
+    finally:
+        monitor.stop()
+
+
+@pytest.mark.parametrize("raw", ["old", "cleared"])
+def test_a_capture_without_a_fire_record_has_none(tmp_path, raw):
+    """An older dump, or a cleared record (no fire since the rearm)."""
+    radar = SelfTriggerRadar(_raw_dump() if raw == "old" else _fire_dump(None))
+    monitor = _self_trigger_monitor(tmp_path, radar)
+    monitor.start(armed=False)
+    monitor.arm()
+    try:
+        radar.notices.append(b"Triggered\n")
+        capture = monitor.capture_for_shot(None, timeout_s=1.0)
+        assert capture is not None
+        assert capture.fire_record is None
+    finally:
+        monitor.stop()

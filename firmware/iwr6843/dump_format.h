@@ -33,6 +33,13 @@
  *     noise map (l3_band_noise_t) as it stood at the dump. A capture has too
  *     few idle frames for a replay to learn it (2026-10-01). The report also
  *     names the range window the HWA applied (l3_window.h).
+ *   fire extension (version 11: version 10 plus this, firmware 1.0.5): after
+ *     the clutter map's update counts, l3_fire_record_t (l3_fire.h, packed):
+ *     the state the self-trigger fired from -- its running floor and
+ *     threshold, the settings, the rule, the destination and band bins, the
+ *     per-bin max-hold and the club track's points. valid=0 when the board
+ *     did not fire since its last rearm (a GPIO edge). A replay starts from
+ *     it instead of cold (#387).
  * Chirp order is TDM-interleaved: chirp c -> tx = c % n_tx, loop = c / n_tx.
  */
 #ifndef L3_DUMP_FORMAT_H
@@ -49,6 +56,7 @@
 #define L3_DUMP_VERSION_TEMPERATURE 5
 #define L3_DUMP_VERSION_CAPTURE_TEMPERATURE 7
 #define L3_DUMP_VERSION_CLUTTER 10
+#define L3_DUMP_VERSION_FIRE 11
 #define L3_SAMPLE_INT16_IQ  0
 #define L3_SAMPLE_RANGE_FFT_IQ16 1
 #define L3_SAMPLE_RANGE_FFT_IQ16_WINDOWED 2
