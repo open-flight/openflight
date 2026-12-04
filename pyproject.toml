@@ -93,6 +93,7 @@ dev = [
     "pylint>=3.3.9",
     "pre-commit>=4.0.0",
     "pytest>=9.0.3",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.1.0",
 ]
 # Documentation site. Zensical is pre-1.0, so pin the minor to keep CI and
