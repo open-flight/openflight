@@ -197,10 +197,15 @@ where it sits. What would help:
 ## Sensor fusion with the camera
 
 Combining the camera with the radars is an interesting area, and
-[Harjot](https://github.com/HarjotDhanota) is leading it. The clubhead-pose
-work in [#245](https://github.com/open-flight/openflight/pull/245) and
-[#250](https://github.com/open-flight/openflight/pull/250) is the place to
-start. Help with testing, review, or the fusion maths is welcome.
+[Harjot](https://github.com/HarjotDhanota) is leading it. The fusion work is
+done on the
+[`integration/fusion-2026-11-17`](https://github.com/open-flight/openflight/tree/integration/fusion-2026-11-17)
+branch, so test and build on that branch rather than on `main`. Its
+[`docs/development/fusion-integration.md`](https://github.com/open-flight/openflight/blob/integration/fusion-2026-11-17/docs/development/fusion-integration.md)
+explains how to test it and contribute. The clubhead-pose work in
+[#245](https://github.com/open-flight/openflight/pull/245) and
+[#250](https://github.com/open-flight/openflight/pull/250) is part of it.
+Help with testing, review, or the fusion maths is welcome.
 
 ## Test the mobile app
 
