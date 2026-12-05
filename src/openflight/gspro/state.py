@@ -37,6 +37,9 @@ def gspro_code_to_club(code: str) -> ClubType:
         logger.info("[gspro] putter received — putting is out of scope, mapping to UNKNOWN")
         return ClubType.UNKNOWN
     club = _GSPRO_CLUB_MAP.get(code)
+    if club is None and len(code) == 2 and code[0].isdigit():
+        # OpenGolfSim's OpenConnect plugin sends its own ids ("7I", "3W").
+        club = _GSPRO_CLUB_MAP.get(code[::-1])
     if club is None:
         logger.warning("[gspro] unknown club code %r, mapping to UNKNOWN", code)
         return ClubType.UNKNOWN
