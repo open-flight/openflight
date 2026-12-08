@@ -46,6 +46,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [OPS243 internal trigger and firmware updates](reference/ops243-firmware-history.md).
 
 ### Changed
+- **Geekworm X120x setup uses Raspberry Pi's own overlay and taskbar.** On
+  kernel 6.18.65 or later, `scripts/battery/geekworm/setup.sh` writes
+  `dtoverlay=geekworm-x120x`, which also reports Charging/Discharging, and
+  replaces the two generic overlays earlier versions wrote. On an older kernel
+  it warns to `apt full-upgrade`; only the taskbar needs it. The stock `wfplug-batt` reads the
+  battery from 1.12, so OpenFlight's patched taskbar package and its patch are
+  removed.
+- **OPS243 shots are handed over sooner.** The sound trigger returns an accepted
+  capture at once and runs the post-dump clock sync and re-arm on a helper thread,
+  about 1.35 s of serial work that no longer delays the shot.
+- **Per-shot compute is faster with unchanged results.** Ballistics, OPS243 FFT
+  windows and the multitaper fade search are batched or unrolled, and
+  `scripts/analysis/bench_compute.py` times the compute path on the current
+  machine.
 - **The interactive setup can configure an OPS243 on the Pi GPIO UART.**
   Pass `--ops-port /dev/ttyAMA0` to `scripts/setup/setup.sh`; the selected
   device is used for both rolling-buffer setup and post-power-cycle verification.
