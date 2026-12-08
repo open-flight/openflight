@@ -114,3 +114,15 @@ def test_build_shot_sends_only_measured_club_fields():
     assert p["ClubData"] == {"Speed": 110.0}
     p = _build(GSProCodec(), _resolved(provenance={"club_path": "measured"}))
     assert p["ClubData"] == {"Speed": 110.0, "Path": 0.5}
+
+
+def test_build_shot_wire_holds_only_measured_club_fields_compactly():
+    """The trimmed ClubData goes out through the one compact serializer (no re-encode)."""
+    wire = GSProCodec().build_shot(_resolved(provenance={"club_path": "measured"}))
+    assert b'"ClubData":{"Speed":110.0,"Path":0.5},' in wire
+    assert b" " not in wire
+    wire = GSProCodec().build_shot(
+        _resolved(club_speed_mph=None, provenance={"club_path": "estimated"})
+    )
+    assert b'"ClubData":{"Speed":0.0},' in wire
+    assert b'"ContainsClubData":false' in wire

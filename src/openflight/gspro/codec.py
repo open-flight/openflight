@@ -5,12 +5,10 @@ state.py behind the protocol-neutral Codec interface the transport expects.
 Spec: https://gsprogolf.com/GSProConnectV1.html
 """
 
-import json
 from typing import List, Optional
 
 from openflight.gspro.messages import (
     BallData,
-    ClubData,
     ShotDataOptions,
     ShotPayload,
     build_heartbeat,
@@ -72,10 +70,7 @@ class GSProCodec:
                 VLA=round(resolved.vla, 1),
                 CarryDistance=round(resolved.carry_yards, 1),
             ),
-            ClubData=ClubData(
-                Speed=round(resolved.club_speed_mph, 1) if has_club_speed else 0.0,
-                Path=round(resolved.club_path_deg, 1),
-            ),
+            ClubData=self._measured_club_fields(resolved, has_club_speed),
             ShotDataOptions=ShotDataOptions(
                 ContainsBallData=True,
                 ContainsClubData=has_club_speed,
@@ -84,23 +79,22 @@ class GSProCodec:
                 IsHeartBeat=False,
             ),
         )
-        return self._without_unmeasured_club_fields(serialize_payload(payload), resolved)
+        return serialize_payload(payload)
 
     @staticmethod
-    def _without_unmeasured_club_fields(wire: bytes, resolved: ResolvedShot) -> bytes:
-        """Keep only the club fields this shot actually has.
+    def _measured_club_fields(resolved: ResolvedShot, has_club_speed: bool) -> dict[str, float]:
+        """Only the club fields this shot actually has.
 
         The full ClubData schema defaults AngleOfAttack, FaceToTarget, Lie, Loft,
         Path, etc. to 0.0, and GSPro displays those zeros (and derives face-to-path
-        and similar from them) as if they were measured. Send club speed (when
-        present) and path only when the resolver did not have to fill it in.
+        and similar from them) as if they were measured. Send club speed (0.0 with
+        ContainsClubData false when absent) and path only when the resolver did not
+        have to fill it in.
         """
-        obj = json.loads(wire)
-        club = {"Speed": obj["ClubData"]["Speed"]}
+        club = {"Speed": round(resolved.club_speed_mph, 1) if has_club_speed else 0.0}
         if resolved.provenance.get("club_path") != "estimated":
-            club["Path"] = obj["ClubData"]["Path"]
-        obj["ClubData"] = club
-        return json.dumps(obj, separators=(",", ":")).encode("utf-8")
+            club["Path"] = round(resolved.club_path_deg, 1)
+        return club
 
     def parse_inbound(self, frame: bytes) -> List[InboundEvent]:
         resp = parse_response(frame)  # raises ValueError on malformed JSON
