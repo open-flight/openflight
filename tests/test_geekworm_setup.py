@@ -1,32 +1,29 @@
 """Tests for the Raspberry Pi Geekworm provisioning script."""
 
-import hashlib
 import subprocess
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SETUP_SCRIPT = PROJECT_ROOT / "scripts" / "battery" / "geekworm" / "setup.sh"
-PANEL_PACKAGE = (
-    PROJECT_ROOT / "scripts" / "battery" / "packages" / "wfplug-batt_1.3+openflight4_arm64.deb"
-)
-PANEL_PATCH = (
-    PROJECT_ROOT / "scripts" / "battery" / "patches" / "wfplug-batt-capacity-and-power.patch"
-)
+BATTERY_SCRIPTS = PROJECT_ROOT / "scripts" / "battery"
+X120X_OVERLAY = "dtoverlay=geekworm-x120x"
+LEGACY_BATTERY_OVERLAY = "dtoverlay=i2c-sensor,max17040"
+LEGACY_CHARGER_OVERLAY = "dtoverlay=gpio-charger,gpio=6,active_low=0,gpio_pull=down,type=mains"
 BATTERY_GUIDE = PROJECT_ROOT / "docs" / "using" / "battery.md"
 OPERATOR_GUIDE = PROJECT_ROOT / "docs" / "build" / "battery.md"
 MAIN_SETUP_SCRIPT = PROJECT_ROOT / "scripts" / "setup" / "setup.sh"
 
 
-def _run_function(function: str, config_path: Path) -> subprocess.CompletedProcess[str]:
+def _run_function(function: str, argument: Path | str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             "bash",
             "-c",
             'source "$1"; "$2" "$3"',
             "geekworm-test",
-            str(SETUP_SCRIPT),
+            SETUP_SCRIPT.as_posix(),
             function,
-            str(config_path),
+            argument.as_posix() if isinstance(argument, Path) else argument,
         ],
         check=False,
         capture_output=True,
@@ -38,7 +35,7 @@ def test_setup_script_has_valid_bash_syntax():
     subprocess.run(["bash", "-n", SETUP_SCRIPT], check=True)
 
 
-def test_boot_configuration_update_is_idempotent(tmp_path):
+def test_boot_configuration_uses_the_kernel_x120x_overlay(tmp_path):
     config = tmp_path / "config.txt"
     config.write_text("[cm5]\nfoo=bar\n", encoding="ascii")
 
@@ -50,25 +47,31 @@ def test_boot_configuration_update_is_idempotent(tmp_path):
     assert second.returncode == 0, second.stderr
     assert config.read_text(encoding="ascii") == first_content
     assert first_content.count("dtparam=i2c_arm=on") == 1
-    assert first_content.count("dtoverlay=i2c-sensor,max17040") == 1
-    assert first_content.count("dtoverlay=gpio-charger,gpio=6") == 1
+    assert first_content.splitlines().count(X120X_OVERLAY) == 1
+    assert LEGACY_BATTERY_OVERLAY not in first_content
+    assert "gpio-charger" not in first_content
     assert "\n[all]\n# OpenFlight Geekworm" in first_content
 
 
-def test_boot_configuration_accepts_existing_openflight_settings(tmp_path):
+def test_boot_configuration_replaces_the_old_overlays_in_place(tmp_path):
+    # Both would bind the fuel gauge at 0x36 twice, so the old pair goes.
     config = tmp_path / "config.txt"
-    original = """\
-dtparam=i2c_arm=on
-[all]
-dtoverlay=i2c-sensor,max17040
-dtoverlay=gpio-charger,gpio=6,active_low=0,gpio_pull=down,type=mains
-"""
-    config.write_text(original, encoding="ascii")
+    config.write_text(
+        f"dtparam=i2c_arm=on\n[all]\n{LEGACY_BATTERY_OVERLAY}\n{LEGACY_CHARGER_OVERLAY}\n"
+        "dtoverlay=ov9281\n",
+        encoding="ascii",
+    )
 
     result = _run_function("update_boot_config", config)
 
     assert result.returncode == 0, result.stderr
-    assert config.read_text(encoding="ascii") == original
+    assert config.read_text(encoding="ascii") == (
+        f"dtparam=i2c_arm=on\n[all]\n{X120X_OVERLAY}\ndtoverlay=ov9281\n"
+    )
+
+
+
+
 
 
 def test_boot_configuration_rejects_conflicting_charger_overlay(tmp_path):
@@ -102,21 +105,20 @@ def test_eeprom_configuration_replaces_and_deduplicates_power_settings(tmp_path)
     assert "POWER_OFF_ON_HALT=0" not in content
 
 
-def test_bundled_panel_package_matches_setup_checksum():
-    digest = hashlib.sha256(PANEL_PACKAGE.read_bytes()).hexdigest()
-
-    assert digest == "55db8a460f99758f2dac9d509b29907e0e268ee88bbff4edb6adcee312046d5c"
 
 
-def test_panel_patch_uses_external_power_for_charge_icon():
-    patch = PANEL_PATCH.read_text(encoding="utf-8")
 
-    assert "power_supply_on_external_power" in patch
-    assert '"online"' in patch
-    assert '"type"' in patch
-    assert 'g_ascii_strcasecmp(type, "Battery")' in patch
-    assert "external_power == 0" in patch
-    assert "STAT_DISCHARGING" in patch
+
+def test_the_stock_taskbar_reads_capacity_from_1_12_and_none_is_bundled():
+    # raspberrypi-ui/pplug-batt#17, packaged as wfplug-batt 1.12.
+    for version in ("1.12", "1.13"):
+        assert _run_function("panel_reads_capacity", version).returncode == 0, version
+    for version in ("", "1.11", "1.3+openflight4"):
+        assert _run_function("panel_reads_capacity", version).returncode != 0, version
+    assert not (BATTERY_SCRIPTS / "packages").exists()
+    assert not (BATTERY_SCRIPTS / "patches").exists()
+
+
 
 
 def test_operator_guide_links_models_and_distinguishes_batteries():
