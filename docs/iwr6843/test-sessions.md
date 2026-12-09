@@ -43,7 +43,7 @@ runs, but its dumps carry no fire record and its ball fit keeps the default
 mount heights; the kiosk warns at startup with the file to flash.
 
 A test session is the first step of the loop every change goes through:
-record with `--debug`, label the swings in the dump viewer, replay them
+record with `--debug`, label the swings in the [dump viewer](dump-viewer.md), replay them
 through the firmware, change one thing, then soak and test in the field.
 
 ![The improvement loop](../assets/improvement-loop.svg)

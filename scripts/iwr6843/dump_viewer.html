@@ -66,6 +66,27 @@
   .empty { color: var(--muted); padding: 40px; text-align: center; }
   #status { color: var(--muted); font-size: 12px; margin-left: 8px; }
   details summary { cursor: pointer; color: var(--muted); }
+  details.sect { margin-top: 16px; }
+  /* Pinned to the sidebar's bottom while annotating: Save is always in reach. */
+  .savebar { position: sticky; bottom: -12px; margin: 12px -12px -12px; padding: 10px 12px;
+    background: var(--panel); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .savebar__row { display: flex; gap: 8px; align-items: center; }
+  .savebar .chk { font-size: 12.5px; }
+  .savebar[hidden] { display: none; }
+  .savebar .hint { color: var(--muted); font-size: 11.5px; }
+  details.sect > summary { font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+    color: var(--muted); margin-bottom: 6px; list-style: none; user-select: none; }
+  details.sect > summary::-webkit-details-marker { display: none; }
+  details.sect > summary::before { content: "▸ "; }
+  details.sect[open] > summary::before { content: "▾ "; }
+  details.sect > summary:hover { color: var(--text); }
+  #helpTip { position: fixed; z-index: 1000; display: none; max-width: 320px; pointer-events: none;
+    background: #222b36; color: var(--text); border: 1px solid var(--accent); border-radius: 5px;
+    padding: 6px 8px; font-size: 12px; line-height: 1.4; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+  [data-help] { cursor: help; }
+  button[data-help], label[data-help] { cursor: pointer; }
+  .card-h h3.has-help::after { content: " ⓘ"; color: var(--muted); font-weight: 400; }
+  .helplink { float: right; font-size: 12px; font-weight: 400; color: var(--accent); text-decoration: none; }
   @media (max-width: 1200px) { .grid2 { grid-template-columns: 1fr; } }
   @media (max-width: 800px) { .app { grid-template-columns: 1fr; height: auto; } aside { border-right: 0; } }
 </style>
@@ -73,7 +94,10 @@
 <body>
 <div class="app">
   <aside>
-    <h1>L3 Dump Viewer</h1>
+    <h1>L3 Dump Viewer <a class="helplink" target="_blank" rel="noopener"
+      href="https://github.com/open-flight/openflight/blob/feat/iwr-self-trigger/docs/iwr6843/dump-viewer.md"
+      title="The guide: what each view shows and how to label">How to use ↗</a></h1>
+    <div class="hint" style="color:var(--muted);font-size:11.5px;margin:-6px 0 8px">Hover anything for what it does.</div>
     <input type="search" id="filter" placeholder="Filter captures…">
     <div class="files" id="files"></div>
     <div class="row">
@@ -83,10 +107,13 @@
     <div class="drop" id="drop">Drop a .l3dump here or click to open</div>
     <input type="file" id="pick" accept=".l3dump" hidden>
 
-    <h2>Session</h2>
+    <details class="sect" id="sectSession" open>
+    <summary id="sumSession">Session</summary>
     <div class="ctx" id="ctx"><span style="color:var(--muted)">No session log found for this capture</span></div>
+    </details>
 
-    <h2>Firmware replay (l3_*.c)</h2>
+    <details class="sect" id="sectReplay" open>
+    <summary id="sumReplay">Firmware replay (l3_*.c)</summary>
     <div class="form">
       <label>tee bin <input type="number" id="tee_bin" placeholder="default"></label>
       <label>dest bin (ball) <input type="number" id="dest_bin" placeholder="none"></label>
@@ -103,7 +130,7 @@
       <label class="chk"><input type="checkbox" id="stop_at_fire"> stop at fire</label>
       <label class="chk" title="This board's calibration, as the kiosk loads it (~/.config/openflight, else the reference)"><input type="checkbox" id="board_calibration"> board calibration</label>
     </div>
-    <div class="row" title="The swing zone around the tee (l3_zone.h); blank keeps the firmware's starting value">
+    <div class="form" style="margin-top:6px" title="The swing zone around the tee (l3_zone.h); blank keeps the firmware's starting value">
       <label>zone short (m) <input type="number" id="zone_short_m" step="0.05" min="0" placeholder="1.2"></label>
       <label>past (m) <input type="number" id="zone_past_m" step="0.05" min="0" placeholder="0.3"></label>
       <label>half width (m) <input type="number" id="zone_half_width_m" step="0.05" min="0" placeholder="0.3"></label>
@@ -113,6 +140,7 @@
       <label>ball height (m) <input type="number" id="ball_height_m" step="0.005" min="0"></label>
     </div>
     <div class="row"><button id="useFreeze" title="Treat the recorded freeze as impact so the ball tracker runs from it">post = freeze frame</button></div>
+    </details>
 
     <div class="row">
       <button class="primary" id="run">Run</button>
@@ -132,12 +160,14 @@
           <button id="ann-clear">Clear object</button>
         </div>
         <div class="row hint">click the map: place or move a point on that frame &middot; shift-click: remove it</div>
-        <label class="chk"><input type="checkbox" id="ann-reviewed"> reviewed: an object with no points = must not be tracked; applies to BOTH ball and club</label>
         <label>range tol (bins) <input type="number" id="ann-range-tol" step="0.25" min="0.25" value="1"></label>
         <label>min coverage <input type="number" id="ann-min-cov" step="0.05" min="0" max="1" value="0.8"></label>
         <label>notes <input type="text" id="ann-notes"></label>
-        <div class="row"><button class="primary" id="ann-save">Save labels</button></div>
       </div>
+    </div>
+    <div class="savebar" id="annSaveBar" hidden>
+      <label class="chk"><input type="checkbox" id="ann-reviewed"> reviewed: BOTH ball and club checked</label>
+      <div class="savebar__row"><button class="primary" id="ann-save">Save labels</button><span class="hint">Ctrl+S</span></div>
     </div>
   </aside>
 
@@ -270,7 +300,9 @@ function openFromHash() {
   if (!want) return;
   const hidden = hiddenPaths();
   const hit = files.find((f) => f.path === want) || files.find((f) => f.name === want);
-  if (!hit || hidden.has(hit.path) || hit.path === current) return;
+  if (!hit || hit.path === current) return;
+  // A link is explicit: a capture hidden from the list comes back.
+  if (hidden.has(hit.path)) { hidden.delete(hit.path); setHidden(hidden); }
   selectFile(hit.path);
 }
 window.addEventListener("hashchange", openFromHash);
@@ -287,19 +319,26 @@ function renderFiles() {
     d.onclick = () => selectFile(f.path);
     box.appendChild(d);
   });
+  // Keep the open capture's row in sight (a link may open one far down the list).
+  const sel = box.querySelector(".sel");
+  if (sel) sel.scrollIntoView({ block: "nearest" });
   const n = hidden.size;
   const show = $("#show-hidden");
   show.hidden = n === 0;
   show.textContent = `Show hidden (${n})`;
 }
 async function selectFile(path) {
-  if (ann.on && !annOff()) return false;
+  if (ann.on && !annOff(true)) return false;
   current = path; upload = null;
   history.replaceState(null, "", "#" + encodeURIComponent(path));
   renderFiles();
   if (!keepSettings) resetForm();
   await run(true);
   if ($("#annotate").checked) annLoad();
+  else if (storageGet(draftKey())) {
+    // Unsaved labels from before a reload: straight back into annotating.
+    $("#annotate").checked = true; $("#sectReplay").open = false; annLoad();
+  }
   return true;
 }
 function resetForm() {
@@ -326,7 +365,7 @@ function storageGet(key) {
   }
 }
 function storageSet(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { return; }
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
 }
 function settingsKey() { return SETTINGS_PREFIX + filesRoot; }
 function saveForm() {
@@ -366,7 +405,7 @@ async function hideCurrent() {
   const next = nextVisible(path, hidden);
   if (next) {
     if (!await selectFile(next)) return;
-  } else if (ann.on && !annOff()) return;
+  } else if (ann.on && !annOff(true)) return;
   setHidden(hidden);
   if (!next) {
     current = null;
@@ -404,6 +443,7 @@ async function run(fresh) {
     if (fresh) frame = D.freeze_frame != null ? Math.min(D.freeze_frame, D.n_frames - 1) : 0;
     frame = Math.min(frame, D.n_frames - 1);
     renderAll();
+    annPlace();  // new settings move the labels with the tracks
     $("#status").textContent = "";
   } catch (e) {
     $("#status").innerHTML = `<span class="err">${e.message}</span>`;
@@ -417,6 +457,36 @@ const col = (b) => Math.round(b) - D.maps.bin0;  // global bin -> grid column
 const xAxisM = () => [...Array(D.maps.width - D.maps.bin0).keys()].map((i) => binM(D.maps.bin0 + i));
 const fw = () => (D.firmware.ok ? D.firmware : null);
 function fwFrame(f) { const F = fw(); return F ? F.frames.find((x) => x.frame === f) : null; }
+// Plotly keeps shapes (lines, bands, boxes) out of the legend. Every marking
+// on a 2D plot goes through here: the shape, plus an empty trace carrying its
+// name and style, so the legend explains each line (once per name).
+function legendSwatch(color) {
+  // A 10% band fill is invisible as a legend square; show it at 45%.
+  return String(color).replace(/rgba\(([^)]*),\s*[\d.]+\)/, "rgba($1,.45)");
+}
+function marking(shapes, traces, name, shape) {
+  shapes.push(shape);
+  if (!name || traces.some((t) => t.meta === "marking" && t.name === name)) return;
+  const filled = shape.type === "rect" && shape.fillcolor && shape.fillcolor !== "rgba(0,0,0,0)";
+  const line = shape.line || {};
+  traces.push(filled
+    ? { type: "scatter", mode: "markers", name, meta: "marking", x: [null], y: [null], hoverinfo: "skip",
+        marker: { symbol: "square", size: 12, color: legendSwatch(shape.fillcolor) } }
+    : { type: "scatter", mode: "lines", name, meta: "marking", x: [null], y: [null], hoverinfo: "skip",
+        line: { color: line.color, width: Math.max(line.width || 1.5, 1.5), dash: line.dash } });
+}
+// Vertical (range) and horizontal (time) lines and bands spanning the plot.
+const vmark = (b, color, dash, width = 1.5) => ({ type: "line", xref: "x", yref: "paper", x0: binM(b), x1: binM(b), y0: 0, y1: 1, line: { color, width, dash } });
+const hmark = (y, color, dash, width = 2) => ({ type: "line", xref: "paper", yref: "y", x0: 0, x1: 1, y0: y, y1: y, line: { color, width, dash } });
+const vband = (b0, b1, fillcolor, line = { width: 0 }) => ({ type: "rect", xref: "x", yref: "paper", x0: binM(b0), x1: binM(b1), y0: 0, y1: 1, fillcolor, line });
+const tmark = (t, color, dash, width = 2) => ({ type: "line", xref: "x", yref: "paper", x0: t, x1: t, y0: 0, y1: 1, line: { color, width, dash } });
+// The frame cursor setFrame draws on the map (horizontal) and the timeline (vertical).
+const CURSOR = { name: "selected frame", color: "#ffffff", width: 1 };
+function cursorLegend(traces) {
+  traces.push({ type: "scatter", mode: "lines", name: CURSOR.name, meta: "marking", x: [null], y: [null], hoverinfo: "skip",
+    line: { color: CURSOR.color, width: 1.5 } });
+}
+
 function events() {
   const ev = [];
   if (D.freeze_frame != null) ev.push({ f: D.freeze_frame, name: "board freeze (pre/post)", color: C.freeze, dash: "solid" });
@@ -432,7 +502,7 @@ function frameAt(t) {
 // ---------- render ----------
 function renderAll() {
   $("#content").hidden = true; $("#panels").hidden = false;
-  $("#title").textContent = D.name;
+  $("#title").textContent = current || D.name;
   renderCtx(); renderChips();
   $("#slider").max = D.n_frames - 1;
   render3d(); renderMap(); renderTimeline(); renderLanes(); setFrame(frame);
@@ -615,7 +685,12 @@ function renderDtl() {
   if (Z) (F.points || []).forEach((p, i) => zoneWhy.set(p, Z.verdicts[i] || []));
   const tracks = (F ? [[F.points, "club", C.club], [F.ball_points, "ball", C.ball]] : [])
     .map(([list, name, color]) => [(list || []).filter((p) => dtlPos(p)), name, color]);
-  const all = tracks.flatMap(([placed]) => placed.map(dtlPos));
+  // The labels, placed as the board places a tracked point (/api/place).
+  const labelled = ann.on && ann.placed
+    ? [["ball", "ball label", C.ball], ["club", "club label", C.club]]
+      .map(([obj, name, color]) => [(ann.placed[obj] || []).filter((p) => p.position), name, color])
+    : [];
+  const all = tracks.concat(labelled).flatMap(([placed]) => placed.map(dtlPos));
   const ext = (i, f, init) => all.reduce((m, q) => f(m, q[i]), init);
   // Fixed ranges with a floor on each span: one track with no azimuth (y = 0) must not
   // collapse the scene, and the scene must not rescale as playback reveals points.
@@ -643,6 +718,20 @@ function renderDtl() {
     if (now.frame === frame) traces.push(Object.assign({ type: "scatter3d", mode: "markers", name: `${name} now`,
       marker: { size: 11, color, line: { color: "#ffffff", width: 2 } }, hoverinfo: "skip", showlegend: false }, xyz([now])));
   });
+  // Labels: dotted, diamonds as on the range map, played back with the cursor
+  // like the tracks; grey where the firmware measures no angle (on boresight).
+  labelled.forEach(([placed, name, color]) => {
+    if (!placed.length) return;
+    placedAny = true;
+    traces.push(Object.assign({ type: "scatter3d", mode: "lines", name: `${name} (whole)`, opacity: 0.18,
+      line: { color, width: 2, dash: "dot" }, hoverinfo: "skip", showlegend: false }, xyz(placed)));
+    const seen = placed.filter((p) => p.frame <= frame);
+    if (!seen.length) return;
+    traces.push(Object.assign({ type: "scatter3d", mode: "lines+markers", name, line: { color, width: 3, dash: "dot" },
+      marker: { symbol: "diamond", size: 5, color: seen.map((p) => (p.angles_valid ? color : C.muted)), line: { color: "#ffffff", width: 1 } },
+      text: seen.map((p) => `frame ${p.frame} · bin ${p.range_bin}${p.angles_valid ? "" : " · no angles: on boresight"}`),
+      hovertemplate: `${name}<br>%{text}<br>x %{x:.3f} y %{y:.3f} z %{z:.3f} m<extra></extra>` }, xyz(seen)));
+  });
   const note = (text, y) => ({ text, showarrow: false, x: 0.01, y, xref: "paper", yref: "paper", xanchor: "left", font: { color: C.muted } });
   const annotations = [note(`frame ${frame} · ${fmt(T(frame))} ms`, 0.98)];
   if (Z) annotations.push(note(`zone: ${Z.summary.inside}/${Z.summary.points} club points inside`
@@ -663,7 +752,7 @@ function renderDtl() {
 }
 
 // ---------- annotate ----------
-const ann = { on: false, obj: "ball", labels: null, dirty: false };
+const ann = { on: false, obj: "ball", labels: null, dirty: false, draftKept: false, placed: null };
 const annPoints = () => ann.labels[ann.obj].points;
 
 function annStatus(msg, bad) { const s = $("#ann-status"); s.textContent = msg; s.style.color = bad ? "#ff6b6b" : ""; }
@@ -674,25 +763,86 @@ const ANN_NEEDS_CAPTURE = "Annotate needs a capture from the list, not an upload
 async function annBody(r) { try { return await r.json(); } catch (e) { return { error: "HTTP " + r.status }; } }
 const annCounts = () => `${ann.labels.ball.points.length} ball, ${ann.labels.club.points.length} club points`;
 
+// The form's fields into the labels (Save and the draft both need them).
+function annCollect() {
+  const L = ann.labels;
+  L.reviewed = $("#ann-reviewed").checked;
+  L.tolerances = { range_bins: +$("#ann-range-tol").value, min_coverage: +$("#ann-min-cov").value, doppler_mps: null };
+  L.notes = $("#ann-notes").value;
+  return L;
+}
+function annFill(L) {
+  $("#ann-reviewed").checked = L.reviewed;
+  $("#ann-range-tol").value = L.tolerances.range_bins;
+  $("#ann-min-cov").value = L.tolerances.min_coverage;
+  $("#ann-notes").value = L.notes || "";
+}
+// Unsaved labels survive a reload: every change is kept in the browser, per
+// capture, until Save labels writes the file or the change is discarded. A
+// draft only comes back onto the dump it was made on (its SHA-256).
+const DRAFT_PREFIX = "openflight.dumpViewer.labelDraft:";
+const draftKey = () => DRAFT_PREFIX + current;
+function annDraftKeep() {
+  ann.draftKept = storageSet(draftKey(), { sha: ann.labels.dump_sha256, at: Date.now(), labels: annCollect() });
+}
+function annDraftDrop() { try { localStorage.removeItem(draftKey()); } catch (e) { return; } }
+function annDraftFor(body) {
+  const d = storageGet(draftKey());
+  return d && d.labels && d.sha === body.dump_sha256 ? d : null;
+}
+// The labels placed in the golf frame for the down-the-line view, asked for
+// again after a change settles; an older answer arriving late never wins.
+let annPlaceSeq = 0, annPlaceTimer = null;
+function annPlace() {
+  clearTimeout(annPlaceTimer);
+  if (!ann.on || !ann.labels || !current || !D) return;
+  annPlaceTimer = setTimeout(async () => {
+    const seq = ++annPlaceSeq;
+    let placed = null;
+    try {
+      const r = await fetch("/api/place", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: current, options: readForm(), labels: annCollect() }) });
+      const body = await annBody(r);
+      if (r.ok) placed = body; else annStatus(`down the line: ${body.error}`, true);
+    } catch (e) { annStatus(`down the line: ${e}`, true); }
+    if (seq !== annPlaceSeq || !ann.on) return;
+    ann.placed = placed;
+    renderDtl();
+  }, 250);
+}
+// Every edit goes through here: unsaved, kept as a draft, and placed again.
+function annChanged(msg) {
+  ann.dirty = true;
+  annDraftKeep();
+  if (msg != null) annStatus(msg);
+  annPlace();
+}
+
 async function annLoad() {
   if (!current) { $("#annotate").checked = false; annStatus(ANN_NEEDS_CAPTURE, true); return; }
   let r, body;
   try { r = await fetch("/api/labels?path=" + encodeURIComponent(current)); body = await annBody(r); }
   catch (e) { $("#annotate").checked = false; annStatus(String(e), true); return; }
   if (!r.ok) { $("#annotate").checked = false; annStatus(body.error, true); return; }
-  ann.labels = body; ann.dirty = false; ann.on = true;
-  $("#annBody").hidden = false;
-  $("#ann-reviewed").checked = body.reviewed;
-  $("#ann-range-tol").value = body.tolerances.range_bins;
-  $("#ann-min-cov").value = body.tolerances.min_coverage;
-  $("#ann-notes").value = body.notes || "";
-  annStatus(annCounts());
+  const draft = annDraftFor(body);
+  ann.labels = draft ? draft.labels : body; ann.dirty = !!draft; ann.draftKept = !!draft; ann.on = true;
+  $("#annBody").hidden = false; $("#annSaveBar").hidden = false;
+  annFill(ann.labels);
+  annStatus(draft
+    ? `${annCounts()}: unsaved draft from ${new Date(draft.at).toLocaleTimeString()} restored (Save labels to keep it)`
+    : annCounts());
   annRedraw();
+  annPlace();
 }
 
-function annOff() {
-  if (ann.dirty && !confirm("Discard unsaved label changes?")) { $("#annotate").checked = true; return false; }
-  ann.on = false; ann.labels = null; ann.dirty = false; $("#annBody").hidden = true; annStatus("");
+// Unticking Annotate discards unsaved changes (after asking). Leaving the
+// capture (another capture, hiding it, an upload) keeps them as its draft,
+// which comes back when you return to it.
+function annOff(leavingCapture = false) {
+  const keep = leavingCapture && ann.dirty && ann.draftKept;
+  if (ann.dirty && !keep && !confirm("Discard unsaved label changes?")) { $("#annotate").checked = true; return false; }
+  if (ann.dirty && !keep) annDraftDrop();
+  ann.on = false; ann.labels = null; ann.dirty = false; ann.placed = null; clearTimeout(annPlaceTimer); $("#annBody").hidden = true; $("#annSaveBar").hidden = true; annStatus("");
   annRedraw();
   return true;
 }
@@ -701,8 +851,8 @@ function annSet(frame, bin, remove) {
   const pts = annPoints().filter((p) => p.frame !== frame);
   if (!remove) pts.push({ frame, range_bin: bin });
   pts.sort((a, b) => a.frame - b.frame);
-  ann.labels[ann.obj].points = pts; ann.dirty = true;
-  annStatus(annCounts() + " (unsaved)");
+  ann.labels[ann.obj].points = pts;
+  annChanged(annCounts() + " (unsaved)");
   annRedraw();
 }
 
@@ -716,20 +866,30 @@ function annClick(ev, el) {
 
 async function annSave() {
   if (!ann.labels || !current) { annStatus(ANN_NEEDS_CAPTURE, true); return; }
-  const L = ann.labels;
-  L.reviewed = $("#ann-reviewed").checked;
-  L.tolerances = { range_bins: +$("#ann-range-tol").value, min_coverage: +$("#ann-min-cov").value, doppler_mps: null };
-  L.notes = $("#ann-notes").value;
+  const L = annCollect();
+  // Reviewed with an object left empty says "it must not be tracked": right
+  // for an air swing's ball, wrong for a real shot whose club is not marked yet.
+  const empty = ["ball", "club"].filter((o) => !L[o].points.length);
+  if (L.reviewed && empty.length && !confirm(`Reviewed with no ${empty.join(" or ")} points says the firmware must not track ${empty.length > 1 ? "them" : "it"} (an air swing, a false fire). Save anyway?`)) return;
   let r, body;
   try {
     r = await fetch("/api/labels?path=" + encodeURIComponent(current), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(L) });
     body = await annBody(r);
   } catch (e) { annStatus(String(e), true); return; }
   if (!r.ok) { annStatus(body.error, true); return; }
-  ann.labels = body; ann.dirty = false; annStatus("saved"); annRedraw();
+  ann.labels = body; ann.dirty = false; annDraftDrop(); annStatus("saved"); annRedraw();
 }
 
 $("#annotate").addEventListener("change", (e) => (e.target.checked ? annLoad() : annOff()));
+// Fold-out sidebar sections, remembered. Annotating folds the replay settings
+// so the labelling panel fits a 1080p screen; reopen them from their heading.
+const SECTIONS_KEY = "openflight.dumpViewer.sections";
+const sectionState = storageGet(SECTIONS_KEY) || {};
+document.querySelectorAll("details.sect").forEach((d) => {
+  if (sectionState[d.id] != null) d.open = sectionState[d.id];
+  d.addEventListener("toggle", () => { sectionState[d.id] = d.open; storageSet(SECTIONS_KEY, sectionState); });
+});
+$("#annotate").addEventListener("change", (e) => { if (e.target.checked) $("#sectReplay").open = false; });
 document.querySelectorAll('input[name="ann-obj"]').forEach((r) => r.addEventListener("change", () => (ann.obj = $("#ann-ball").checked ? "ball" : "club")));
 $("#ann-seed").addEventListener("click", () => {
   if (!ann.labels) return;
@@ -738,13 +898,15 @@ $("#ann-seed").addEventListener("click", () => {
   const src = ann.obj === "ball" ? F.ball_points : F.points;
   // Frame and bin only: the firmware's doppler is aliased, so copying it would make the label circular.
   ann.labels[ann.obj].points = src.map((p) => ({ frame: p.frame, range_bin: p.range_bin }));
-  ann.dirty = true; annStatus("seeded from firmware (unsaved)"); annRedraw();
+  annChanged("seeded from firmware (unsaved)"); annRedraw();
 });
-$("#ann-clear").addEventListener("click", () => { if (!ann.labels) return; ann.labels[ann.obj].points = []; ann.dirty = true; annStatus("cleared (unsaved)"); annRedraw(); });
+$("#ann-clear").addEventListener("click", () => { if (!ann.labels) return; ann.labels[ann.obj].points = []; annChanged("cleared (unsaved)"); annRedraw(); });
 $("#ann-save").addEventListener("click", annSave);
 ["#ann-reviewed", "#ann-range-tol", "#ann-min-cov", "#ann-notes"].forEach((id) =>
-  $(id).addEventListener("input", () => { if (ann.on) ann.dirty = true; }));
-window.addEventListener("beforeunload", (e) => { if (ann.dirty) { e.preventDefault(); e.returnValue = ""; } });
+  $(id).addEventListener("input", () => { if (ann.on) annChanged(annCounts() + " (unsaved)"); }));
+// The draft brings unsaved labels back after a reload; warn only when the
+// browser would not keep it.
+window.addEventListener("beforeunload", (e) => { if (ann.dirty && !ann.draftKept) { e.preventDefault(); e.returnValue = ""; } });
 
 // ---------- range x time ----------
 function renderMap() {
@@ -781,7 +943,7 @@ function renderMap() {
     });
     if (hx.length) traces.push({ type: "scatter", mode: "lines+markers", name: "ball hypotheses", x: hx, y: hy,
       line: { color: "rgba(255,146,43,.45)", width: 1, dash: "dot" }, marker: { size: 4, color: "rgba(255,146,43,.45)" }, hoverinfo: "skip" });
-    if (F.band) shapes.push({ type: "rect", xref: "x", yref: "paper", x0: binM(F.band[0]), x1: binM(F.band[1]), y0: 0, y1: 1, fillcolor: "rgba(255,105,180,.10)", line: { width: 0 } });
+    if (F.band) marking(shapes, traces, "C tee band", vband(F.band[0], F.band[1], "rgba(255,105,180,.10)"));
     if (F.impact_fit) {
       const colors = { club_in: C.club, club_out: C["club-out"], ball_out: C.ball };
       Object.entries(F.impact_fit.tracks).forEach(([name, t]) => {
@@ -789,14 +951,14 @@ function renderMap() {
         traces.push({ type: "scatter", mode: "lines", name: `${name} fit`, x: t.line.map((p) => p[1]), y: t.line.map((p) => p[0] / 1000),
           line: { color: colors[name], width: 2, dash: "dash" }, hovertemplate: `${name} ${t.why} %{y:.2f} ms<extra></extra>` });
       });
-      if (F.impact_fit.impact_us != null) shapes.push({ type: "line", xref: "paper", yref: "y", x0: 0, x1: 1,
-        y0: F.impact_fit.impact_us / 1000, y1: F.impact_fit.impact_us / 1000, line: { color: "#ffd43b", width: 2 } });
+      if (F.impact_fit.impact_us != null) marking(shapes, traces, "C impact (fit)", hmark(F.impact_fit.impact_us / 1000, "#ffd43b", "solid"));
     }
   }
-  const vline = (b, color, dash) => shapes.push({ type: "line", xref: "x", yref: "paper", x0: binM(b), x1: binM(b), y0: 0, y1: 1, line: { color, width: 1.5, dash } });
-  vline(D.tee_bin, "#ffffff", "dash");
-  if (F && F.config.dest_bin != null) vline(F.config.dest_bin, C.ball, "dash");
-  events().forEach((e) => shapes.push({ type: "line", xref: "paper", yref: "y", x0: 0, x1: 1, y0: T(e.f), y1: T(e.f), line: { color: e.color, width: 2, dash: e.dash } }));
+  const mark = (name, shape) => marking(shapes, traces, name, shape);
+  mark("tee", vmark(D.tee_bin, "#ffffff", "dash"));
+  if (F && F.config.dest_bin != null) mark("C aim", vmark(F.config.dest_bin, C.ball, "dash"));
+  events().forEach((e) => mark(e.name, hmark(T(e.f), e.color, e.dash)));
+  cursorLegend(traces);
   if (ann.on && ann.labels) {
     [["ball", C.ball, "ball label"], ["club", C.club, "club label"]].forEach(([obj, color, label]) => {
       const pts = ann.labels[obj].points;
@@ -827,8 +989,10 @@ function renderTimeline() {
     traces.push({ type: "scatter", mode: "lines", name: "C floor", x: fr.map((f) => T(f.frame)), y: fr.map((f) => db(f.floor)),
       line: { color: C.gate, width: 1, dash: "dot" }, opacity: 0.6, hovertemplate: "%{y:.1f} dB<extra>C floor</extra>" });
   }
-  const shapes = events().map((e) => ({ type: "line", xref: "x", yref: "paper", x0: T(e.f), x1: T(e.f), y0: 0, y1: 1, line: { color: e.color, width: 2, dash: e.dash } }));
-  const annotations = events().map((e, i) => ({ x: T(e.f), y: 1, yref: "paper", yanchor: "bottom", text: e.name, showarrow: false, font: { color: e.color, size: 10 }, yshift: (i % 2) * 11 }));
+  const shapes = [];
+  events().forEach((e) => marking(shapes, traces, e.name, tmark(T(e.f), e.color, e.dash)));
+  cursorLegend(traces);
+  const annotations = events().map((e, i) => ({ x: T(e.f), y: 1, yref: "paper", yanchor: "bottom", text: e.name, showarrow: false, font: { color: e.color, size: 10 }, yshift: (i % 3) * 11 }));
   base.ptime = shapes;
   Plotly.react(el, traces, layout({ xaxis: axis("time (ms)"), yaxis: axis("dB"), shapes, annotations, margin: { l: 55, r: 15, t: 26, b: 40 }, legend: { orientation: "h", y: -0.28 } }), PLOT_CFG);
   if (!el._click) { el._click = true; el.on("plotly_click", (ev) => setFrame(frameAt(ev.points[0].x))); }
@@ -888,10 +1052,10 @@ function setFrame(f) {
   $("#slider").value = frame;
   $("#frameLabel").textContent = `frame ${frame} · ${fmt(T(frame))} ms`;
   const t = T(frame);
-  const vcur = { type: "line", xref: "x", yref: "paper", x0: t, x1: t, y0: 0, y1: 1, line: { color: "#ffffff", width: 1 } };
+  const vcur = tmark(t, CURSOR.color, "solid", CURSOR.width);
   Plotly.relayout($("#ptime"), { shapes: base.ptime.concat([vcur]) });
   Plotly.relayout($("#plane"), { shapes: base.plane.concat([vcur]) });
-  Plotly.relayout($("#pmap"), { shapes: base.pmap.concat([{ type: "line", xref: "paper", yref: "y", x0: 0, x1: 1, y0: t, y1: t, line: { color: "#ffffff", width: 1 } }]) });
+  Plotly.relayout($("#pmap"), { shapes: base.pmap.concat([hmark(t, CURSOR.color, "solid", CURSOR.width)]) });
   const p3 = $("#p3d");
   if (view3d !== "traj" && p3.data) {
     const i = p3.data.findIndex((d) => d.name === "frame");
@@ -908,9 +1072,10 @@ function renderProfile() {
     { type: "scatter", mode: "lines", name: "MTI energy", x, y: D.maps.mti_db[frame], line: { color: "#f76707", width: 2 }, connectgaps: false },
     { type: "scatter", mode: "lines", name: "static", x, y: D.maps.static_db[frame], line: { color: "#868e96", width: 1.5 }, connectgaps: false },
   ];
-  const shapes = [{ type: "line", xref: "x", yref: "paper", x0: binM(D.tee_bin), x1: binM(D.tee_bin), y0: 0, y1: 1, line: { color: "#ffffff", dash: "dash", width: 1 } }];
+  const shapes = [];
+  marking(shapes, traces, "tee", vmark(D.tee_bin, "#ffffff", "dash", 1));
   if (fr && fr.count > 0) {
-    shapes.push({ type: "rect", xref: "x", yref: "paper", x0: binM(fr.first_bin - 0.5), x1: binM(fr.first_bin + fr.count - 0.5), y0: 0, y1: 1, fillcolor: "rgba(255,255,255,.06)", line: { width: 0 } });
+    marking(shapes, traces, "C watch region", vband(fr.first_bin - 0.5, fr.first_bin + fr.count - 0.5, "rgba(255,255,255,.06)"));
     const thr = db(fr.floor * F.config.snr);
     traces.push({ type: "scatter", mode: "lines", name: `C threshold`, x: [binM(fr.first_bin), binM(fr.first_bin + fr.count - 1)], y: [thr, thr], line: { color: C.gate, dash: "dash", width: 1.5 } });
     if (fr.targets.length) traces.push({ type: "scatter", mode: "markers", name: "targets", x: fr.targets.map((t) => binM(t.range_bin)),
@@ -975,6 +1140,12 @@ $("#play").onclick = () => {
   playing = setInterval(() => setFrame(frame + 1 >= D.n_frames ? 0 : frame + 1), 350);
 };
 document.addEventListener("keydown", (e) => {
+  // Ctrl+S (Cmd+S) saves the labels while annotating, from anywhere on the page.
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && ann.on) {
+    e.preventDefault();
+    annSave();
+    return;
+  }
   if (!D || ["INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
   if (e.key === "ArrowLeft") setFrame(frame - 1);
   if (e.key === "ArrowRight") setFrame(frame + 1);
@@ -1004,13 +1175,143 @@ drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); useUpload(e.dataTransfer.files[0]); };
 function useUpload(file) {
   if (!file) return;
-  if (ann.on && !annOff()) return;
+  if (ann.on && !annOff(true)) return;
   $("#annotate").checked = false; annStatus(ANN_NEEDS_CAPTURE, true);
   upload = file; current = null; ctx = null; renderFiles(); if (!keepSettings) resetForm();
   history.replaceState(null, "", "#");
   run(true);
 }
 loadDefaults().then(loadFiles);
+</script>
+<script>
+// ---------- hover help ----------
+// Every explanation the page shows on hover lives here, keyed by what it
+// explains: a control's id, a tab's data-v/data-t, a card's heading, a chip's
+// or a session row's label. Elements get them as data-help; one box shows
+// them (also for chips and rows rendered later). The guide: docs/iwr6843/dump-viewer.md.
+const HELP = {
+  // --- capture list ---
+  filter: "Type part of a file name to narrow the list.",
+  hide: "Hide this capture from the list (kept on disk). 'Show hidden' brings them back.",
+  drop: "Open a .l3dump from anywhere. Annotating works only on captures chosen from the list.",
+  // --- replay settings ---
+  tee_bin: "Range bin of the tee the self-trigger watches. Empty: from the session log, else 32.",
+  dest_bin: "A locked ball the trigger aims at (the ball detector's follow mode). Empty: the tee, as with the detector off.",
+  snr: "How far over the noise floor a return must stand for the trigger to take it. Higher: fewer false fires, more missed swings.",
+  ball_snr: "The ball tracker's own SNR: a departing ball returns weaker than the club. Empty: the firmware's.",
+  stat: "What each bin is scored by: peak = strongest single loop, energy = sum over every loop.",
+  subbin: "How a target's range between bins is read: the parabola through the peak and its neighbours, or a weighted centroid.",
+  post_from_frame: "Treat this frame as impact and run the ball tracker from it. For sound-triggered recordings; empty: the trigger decides.",
+  pitch_deg: "Radar tilt (degrees, nose up) used to turn the measured angles into launch angles.",
+  tee_range_m: "Tape from the enclosure front to the ball, in metres. The array depth is added to it.",
+  array_depth_m: "Antenna array depth behind the enclosure front the tee is taped from.",
+  band_bins: "Width of the tee band in bins: the club, ball and hands merge there, so targets inside are dropped. 0: off.",
+  ball_hypotheses: "The ball search: several candidate tracks at once (hypotheses) or the single-track legacy search.",
+  stop_at_fire: "Ignore frames after the trigger fires, as the board does. Off: keep replaying to see what came after.",
+  board_calibration: "Use this board's calibration as the kiosk loads it (~/.config/openflight, else the reference).",
+  zone: "The swing zone around the tee (l3_zone.h): points outside it are not the club. Blank keeps the firmware's starting value.",
+  ball_height_m: "Resting ball centre above the ground. Empty: the session log's, else the board calibration's.",
+  useFreeze: "Treat the recorded freeze as impact so the ball tracker runs from it (sound-triggered captures).",
+  run: "Replay this capture through the firmware's own C code with the settings above.",
+  reset: "Back to the values the capture was recorded with (session log).",
+  auto: "Replay again whenever a setting changes.",
+  sumSession: "Click to fold or unfold: the session log's view of this capture (OPS speeds, trigger, cfg).",
+  sumReplay: "Click to fold or unfold the replay settings. Annotate tracks folds them, to leave room for labelling.",
+  // --- labelling ---
+  annotate: "Label this capture: click the ball or the club onto the Range × time map, one point per frame.",
+  "ann-ball": "Place ball points: the ball leaves the tee outward, fast and in a straight line.",
+  "ann-club": "Place club points: the club comes in towards the tee, then follows through past it, slower than the ball.",
+  "ann-seed": "Start from the firmware's points for this object, then fix the wrong ones. Replaces what you placed.",
+  "ann-clear": "Remove every point of this object.",
+  "ann-reviewed": "Tick once both ball and club are checked. An object with no points then means 'must not be tracked' (an air swing has no ball), so mark the club before ticking it on a real shot.",
+  "ann-range-tol": "How close (in bins) the firmware's point must be to yours to count.",
+  "ann-min-cov": "Share of your points the firmware must match for the test to pass (0.8 = 80%).",
+  "ann-notes": "What happened: club, good shot, air swing, fired on the backswing, someone walking past.",
+  "ann-save": "Write <dump>.l3dump.labels.json next to the dump (Ctrl+S). The labelled-replay test scores the firmware against it.",
+  // --- views (tabs) ---
+  "v:mti": "Moving returns only (burst MTI): still things cancel, so the club and ball stand out.",
+  "v:static": "The still scene: tee, ball at rest, the golfer standing.",
+  "v:traj": "The fitted 3D trajectory in golf coordinates (downrange, side, height).",
+  "v:mti_db": "Moving returns (dB): range across, time up. The club comes in towards the tee, the ball leaves outward as a long, flat diagonal. Label on this view.",
+  "v:static_db": "Still returns (dB): range across, time up. The resting ball and tee stay in one place: bright vertical stripes.",
+  "v:velocity_mps": "Radial velocity per bin from the lag-1 phase, aliased as the firmware reads it. White is still; the two colours are the two directions.",
+  "t:both": "Measured points and the fitted track together.",
+  "t:raw": "Only the points as measured.",
+  "t:fitted": "Only the fitted (smoothed) track.",
+  // --- cards ---
+  "card:3D": "Drag to rotate. The surface is the range × time map in 3D; Trajectory shows the fitted flight.",
+  "card:Range × time": "Range across, time up: anything moving draws a diagonal. Club points in green, ball in blue, the tee as a dashed line, the fire in red, the freeze in yellow. Click here to label.",
+  "card:Trigger timeline": "Per frame: the watched bins' score against the noise floor and the threshold. The trigger fires where the score crosses it. Click a frame to inspect it.",
+  "card:State lanes": "What each firmware state machine was doing on each frame. Hover a bar for its state and frames.",
+  "card:Down the line": "The shot seen from behind the radar: side against downrange. Follows the frame slider.",
+  "card:Frame inspector": "One frame up close: its range profile and its range-Doppler map. ◀ ▶ step, play runs through them.",
+  // --- chips ---
+  "chip:frames": "Frames in the capture, TX × RX antennas and chirp loops per frame.",
+  "chip:retention": "Why the board kept these frames and how many were before the fire.",
+  "chip:freeze": "Where the board froze its ring: the end of the capture.",
+  "chip:C trigger": "Where the replayed firmware fires with the settings on the left.",
+  "chip:club pts": "Club points found, the longest run of consecutive frames, and the club's speed.",
+  "chip:delivery": "Club delivery at impact: speed, path and angle of attack.",
+  "chip:ball pts": "Ball points found after impact.",
+  "chip:launch": "Ball speed and launch angles (vertical, horizontal); when an angle is missing, why.",
+  "chip:temp": "Board temperature at capture.",
+  // --- session rows ---
+  "ctx:log": "The session log this capture was matched to.",
+  "ctx:trigger": "What triggered the OPS: sound, speed or the IWR self-trigger.",
+  "ctx:cfg": "The radar profile (.cfg) it was recorded with.",
+  "ctx:self-trigger": "The self-trigger settings the kiosk ran.",
+  "ctx:shot #": "The shot number in that session.",
+  "ctx:OPS ball": "The OPS243's ball speed: the truth to check the ball track against. No OPS ball usually means no shot.",
+  "ctx:club": "The OPS243's club speed.",
+  "ctx:trig Δ": "Time between the IWR's trigger and the OPS capture.",
+  "ctx:capture": "Whether reading the capture off the board went fine.",
+};
+
+(function () {
+  const tip = document.createElement("div");
+  tip.id = "helpTip";
+  tip.setAttribute("role", "tooltip");
+  document.body.appendChild(tip);
+  const set = (el, key) => { if (el && HELP[key]) { el.dataset.help = HELP[key]; el.removeAttribute("title"); } };
+  // Controls: the label around an input gets its help, buttons themselves.
+  Object.keys(HELP).forEach((key) => {
+    const el = document.getElementById(key);
+    if (el) set(el.closest("label") || el, key);
+  });
+  set(document.getElementById("zone_short_m")?.closest(".form"), "zone");
+  document.querySelectorAll("[data-v]").forEach((b) => set(b, "v:" + b.dataset.v));
+  document.querySelectorAll("[data-t]").forEach((b) => set(b, "t:" + b.dataset.t));
+  document.querySelectorAll(".card-h h3").forEach((h) => { set(h, "card:" + h.textContent.trim()); h.classList.add("has-help"); });
+  // Chips and session rows are rendered per capture: looked up on hover.
+  const lookup = (el) => {
+    if (el.dataset.help) return el.dataset.help;
+    const chipEl = el.closest(".chip");
+    if (chipEl) {
+      const label = Array.from(chipEl.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+      return HELP["chip:" + label] || (/^v\d+$/.test(label) ? "Dump format version: v11 adds the fire record, v12 where it aimed." : null);
+    }
+    const row = el.closest(".ctx > div");
+    if (row) return HELP["ctx:" + row.firstElementChild.textContent.trim()] || null;
+    return null;
+  };
+  const target = (el) => el.closest("[data-help], .chip, .ctx > div");
+  let current = null;
+  document.addEventListener("mouseover", (e) => {
+    const el = target(e.target);
+    if (el === current) return;
+    current = el;
+    const text = el && lookup(el);
+    if (!text) { tip.style.display = "none"; return; }
+    tip.textContent = text;
+    tip.style.display = "block";
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    const left = Math.max(6, Math.min(r.left, window.innerWidth - w - 6));
+    const below = r.bottom + 6 + h < window.innerHeight;
+    tip.style.left = left + "px";
+    tip.style.top = (below ? r.bottom + 6 : r.top - h - 6) + "px";
+  });
+  document.addEventListener("scroll", () => { tip.style.display = "none"; current = null; }, true);
+})();
 </script>
 </body>
 </html>

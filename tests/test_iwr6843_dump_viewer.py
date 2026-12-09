@@ -30,6 +30,7 @@ from openflight.iwr6843.dump import (
     parse_dump,
     synth_target,
 )
+from openflight.iwr6843.labels import LabelPoint, Labels, dump_sha256
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "iwr6843" / "dump_viewer.py"
 TEE_RANGE_M = 1.372
@@ -828,7 +829,7 @@ def test_annotate_marks_are_not_the_ball_blue_reused_for_something_else(client):
 def test_upload_drops_annotate_and_map_keeps_zoom(client):
     page = client.get("/").data.decode()
     upload = page.split("function useUpload", 1)[1].split("loadFiles();", 1)[0]
-    assert "annOff()" in upload and "ANN_NEEDS_CAPTURE" in upload
+    assert "annOff(true)" in upload and "ANN_NEEDS_CAPTURE" in upload
     assert 'uirevision: "map"' in page
     assert "!current" in page.split("async function annSave", 1)[1][:200]
 
@@ -1098,3 +1099,344 @@ def test_the_down_the_line_view_skips_unplaced_points_and_falls_back_to_raw():
     body = _dtl_body(_page())
     assert 'dtlShow === "fitted" && p.filtered_position ? p.filtered_position : p.position' in body
     assert ".filter((p) => dtlPos(p))" in body
+
+
+def _render_function(page: str, name: str) -> str:
+    start = page.index(f"function {name}(")
+    return page[start : page.index("\n}\n", start)]
+
+
+@pytest.mark.parametrize("plot", ["renderMap", "renderTimeline", "renderProfile"])
+def test_every_line_and_band_on_a_2d_plot_is_in_its_legend(plot):
+    """Plotly keeps shapes out of the legend: each plot draws its lines, bands
+    and boxes through marking(), which adds a named legend entry for each."""
+    body = _render_function(_page(), plot)
+    assert "shapes.push(" not in body, "a shape drawn without a legend entry"
+    assert "marking(shapes, traces" in body
+
+
+def test_the_legend_names_the_tee_the_events_and_the_frame_cursor():
+    page = _page()
+    marking = _render_function(page, "marking")
+    assert 'meta: "marking"' in marking and "x: [null], y: [null]" in marking
+    assert 't.meta === "marking" && t.name === name' in marking, "each name once"
+    assert 'mark("tee", vmark(D.tee_bin, "#ffffff", "dash"))' in page
+    assert "events().forEach((e) => mark(e.name, hmark(" in page
+    assert "events().forEach((e) => marking(shapes, traces, e.name, tmark(" in page
+    assert page.count("cursorLegend(traces);") == 2
+    # The cursor the legend names is the one setFrame draws.
+    assert "hmark(t, CURSOR.color, \"solid\", CURSOR.width)" in page
+    assert "tmark(t, CURSOR.color, \"solid\", CURSOR.width)" in page
+# --- hover help -----------------------------------------------------------------------
+
+
+def _help_keys(page: str) -> set[str]:
+    start = page.index("const HELP = {")
+    block = page[start : page.index("\n};", start)]
+    entries = re.findall(r'^ +(?:"([^"\n]+)"|([\w-]+)): "', block, re.MULTILINE)
+    return {quoted or bare for quoted, bare in entries}
+
+
+def test_every_help_entry_points_at_something_on_the_page():
+    """A help text for a control, tab, card or chip that is gone (or renamed)
+    would never show: each key names an id, a data-v/data-t tab, a card
+    heading, a chip label or a session row the page renders."""
+    page = _page()
+    keys = _help_keys(page)
+    assert len(keys) > 60
+    chips = page.split("function renderChips", 1)[1].split("\nfunction ", 1)[0]
+    rows = page.split("function renderCtx", 1)[1].split("\nfunction ", 1)[0]
+    for key in keys:
+        kind, _, name = key.partition(":")
+        if not name:
+            assert f'id="{key}"' in page or key == "zone", key
+        elif kind == "v":
+            assert f'data-v="{name}"' in page, key
+        elif kind == "t":
+            assert f'data-t="{name}"' in page, key
+        elif kind == "card":
+            assert f"<h3>{name}</h3>" in page, key
+        elif kind == "chip":
+            assert f'"{name}"' in chips, key
+        elif kind == "ctx":
+            assert f'["{name}"' in rows, key
+        else:
+            raise AssertionError(f"unknown help kind {key}")
+
+
+def test_every_sidebar_control_card_and_tab_has_hover_help():
+    """Hover help is the page's documentation: a new setting, button, card or
+    tab without an entry fails here."""
+    page = _page()
+    keys = _help_keys(page)
+    aside = page[page.index("<aside>") : page.index("</aside>")]
+    controls = set(re.findall(r'<(?:input|select|button)[^>]*\bid="([^"]+)"', aside))
+    zone = {i for i in controls if i.startswith("zone_")}
+    undocumented = controls - keys - zone - {"pick", "show-hidden"}
+    assert not undocumented, f"no hover help for {sorted(undocumented)}"
+    cards = set(re.findall(r'<div class="card-h"><h3>([^<]+)</h3>', page))
+    assert len(cards) >= 6
+    assert not {f"card:{c}" for c in cards} - keys
+    tabs = {f"v:{v}" for v in re.findall(r'data-v="([^"]+)"', page)}
+    tabs |= {f"t:{t}" for t in re.findall(r'data-t="([^"]+)"', page)}
+    assert tabs and not tabs - keys
+
+
+def test_the_help_box_replaces_native_titles_and_links_the_guide():
+    page = _page()
+    assert 'tip.id = "helpTip"' in page and 'el.removeAttribute("title")' in page
+    assert "docs/iwr6843/dump-viewer.md" in page
+    assert (Path(__file__).parents[1] / "docs" / "iwr6843" / "dump-viewer.md").exists()
+
+
+def test_session_and_replay_settings_fold_and_annotating_folds_the_settings():
+    """On a 1080p screen the labelling panel sits below the replay settings:
+    both sections fold, remember it, and Annotate tracks folds the settings."""
+    page = _page()
+    aside = page[page.index("<aside>") : page.index("</aside>")]
+    for section in ("sectSession", "sectReplay"):
+        assert f'<details class="sect" id="{section}" open>' in aside
+    replay = aside[aside.index('id="sectReplay"') : aside.index("</details>", aside.index('id="sectReplay"'))]
+    assert 'id="tee_bin"' in replay and 'id="useFreeze"' in replay
+    assert 'id="run"' not in replay and 'id="annPanel"' not in replay  # always in view
+    assert '$("#annotate").addEventListener("change", (e) => { if (e.target.checked) $("#sectReplay").open = false; });' in page
+    assert "storageSet(SECTIONS_KEY, sectionState)" in page
+
+
+def test_save_labels_is_pinned_to_the_sidebar_and_ctrl_s_saves():
+    """Save is in reach however far the sidebar is scrolled: a bar pinned to
+    its bottom, shown while annotating, and Ctrl+S from anywhere."""
+    page = _page()
+    aside = page[page.index("<aside>") : page.index("</aside>")]
+    bar = aside.index('<div class="savebar" id="annSaveBar" hidden>')
+    assert aside.index('id="ann-save"') > bar
+    assert aside.index('id="ann-reviewed"') > bar, "reviewed sits in the bar with Save"
+    assert aside.index('id="annBody"') < bar  # outside the panel, a child of the sidebar
+    assert ".savebar { position: sticky; bottom: -12px;" in page
+    assert '$("#annBody").hidden = false; $("#annSaveBar").hidden = false;' in page
+    assert '$("#annBody").hidden = true; $("#annSaveBar").hidden = true;' in page
+    assert '(e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && ann.on' in page
+
+
+def test_the_labelling_guide_shows_a_good_replay_and_one_to_fix():
+    """The guide's examples are committed images, not dead links."""
+    docs = Path(__file__).parents[1] / "docs"
+    guide = (docs / "iwr6843" / "dump-viewer.md").read_text(encoding="utf-8")
+    images = re.findall(r"!\[[^\]]*\]\(\.\./assets/([^)]+)\)", guide)
+    assert {"dump-viewer-label-good.png", "dump-viewer-label-fix.png"} <= set(images)
+    for name in images:
+        assert (docs / "assets" / name).is_file(), name
+
+
+def _js_function(page: str, name: str) -> str:
+    start = page.index(f"function {name}(")
+    return page[start : page.index("\n}\n", start)]
+
+
+def test_saving_reviewed_with_an_empty_object_asks_first():
+    """Reviewed with no club points tells the test there was no club: right
+    for nothing, wrong for a real shot whose club is not marked yet."""
+    save = _js_function(_page(), "annSave")
+    assert 'const empty = ["ball", "club"].filter((o) => !L[o].points.length);' in save
+    assert "if (L.reviewed && empty.length && !confirm(" in save
+    assert save.index("confirm(") < save.index("fetch(")
+
+
+def test_every_label_edit_keeps_a_draft_and_save_drops_it():
+    page = _page()
+    changed = _js_function(page, "annChanged")
+    assert "ann.dirty = true;" in changed and "annDraftKeep();" in changed
+    # No edit marks the labels dirty except through annChanged.
+    assert page.count("ann.dirty = true") == 1
+    assert "annChanged(" in _js_function(page, "annSet")  # a map click
+    assert 'annChanged("seeded from firmware (unsaved)")' in page
+    assert 'annChanged("cleared (unsaved)")' in page
+    assert 'if (ann.on) annChanged(annCounts() + " (unsaved)")' in page
+    assert "ann.dirty = false; annDraftDrop();" in _js_function(page, "annSave")
+
+
+def test_a_draft_comes_back_only_onto_its_own_dump():
+    page = _page()
+    assert "d.sha === body.dump_sha256" in _js_function(page, "annDraftFor")
+    load = _js_function(page, "annLoad")
+    assert "const draft = annDraftFor(body);" in load
+    assert "ann.labels = draft ? draft.labels : body; ann.dirty = !!draft;" in load
+    assert "restored (Save labels to keep it)" in load
+
+
+def test_leaving_a_capture_keeps_its_draft_and_unticking_discards_it():
+    page = _page()
+    off = _js_function(page, "annOff")
+    assert "const keep = leavingCapture && ann.dirty && ann.draftKept;" in off
+    assert "if (ann.dirty && !keep) annDraftDrop();" in off
+    assert page.count("annOff(true)") == 3, "another capture, hiding it, an upload"
+    assert '(e.target.checked ? annLoad() : annOff())' in page
+    # Back on a capture with a draft (a reload keeps the capture in the URL).
+    select = _js_function(page, "selectFile")
+    assert "else if (storageGet(draftKey()))" in select
+
+
+def test_the_page_warns_on_leaving_only_when_no_draft_was_kept():
+    page = _page()
+    assert "if (ann.dirty && !ann.draftKept) { e.preventDefault();" in page
+    assert "return true; } catch (e) { return false; }" in _js_function(page, "storageSet")
+
+
+
+# --- a link to a capture (#path) shows that capture -------------------------------------
+# 2026-12-09: links to captures sent for re-checking opened, but the list did not
+# show which capture was open: a hidden capture was ignored, the selected row
+# stayed scrolled out of view, and the title had no folder.
+
+
+def test_a_link_to_a_hidden_capture_unhides_and_opens_it():
+    body = _js_function(_page(), "openFromHash")
+    assert "hidden.has(hit.path) ||" not in body, "a link is explicit: never ignored"
+    assert "hidden.delete(hit.path); setHidden(hidden);" in body
+    assert body.index("setHidden(hidden)") < body.index("selectFile(hit.path)")
+
+
+def test_the_selected_capture_is_scrolled_into_view_in_the_list():
+    body = _js_function(_page(), "renderFiles")
+    assert 'const sel = box.querySelector(".sel");' in body
+    assert 'if (sel) sel.scrollIntoView({ block: "nearest" });' in body
+
+
+def test_the_title_shows_the_captures_folder():
+    assert '$("#title").textContent = current || D.name;' in _page()
+
+
+# --- labels down the line -------------------------------------------------------------
+
+
+def _shot_options() -> dv.ViewerOptions:
+    return dv.ViewerOptions(tee_bin=TEE_BIN, tee_range_m=TEE_RANGE_M, board_calibration=False)
+
+
+@needs_compiler
+def test_a_labelled_point_lands_where_the_replay_puts_its_own_point():
+    """A label is placed as the board places a tracked point: the angles the
+    firmware measures at that frame and bin, then l3_frames_observe. Fed the
+    replay's own ball points, it puts them where the replay did."""
+    raw = synth_shot_dump(ball_speed_ms=60.0, hla_deg=6.0, vla_deg=12.0, tee_range_m=TEE_RANGE_M)
+    config = dv.replay_config(_shot_options())
+    result = fr.replay_dump(raw, config)
+    aimed = [p for p in result.ball_points if p.angles_valid]
+    assert len(aimed) >= 3, "the synthetic shot needs a ball with angles"
+    placed = fr.place_points(raw, [(p.frame, p.range_bin) for p in result.ball_points], config)
+    assert [q.frame for q in placed] == [p.frame for p in result.ball_points]
+    for point, place in zip(result.ball_points, placed):
+        if not point.angles_valid:
+            continue
+        assert place.angles_valid
+        assert place.position == pytest.approx(point.position, abs=0.02), point.frame
+
+
+@needs_compiler
+def test_a_labelled_point_is_as_far_from_the_radar_as_its_range():
+    raw = synth_shot_dump(ball_speed_ms=60.0, tee_range_m=TEE_RANGE_M)
+    config = dv.replay_config(_shot_options())
+    (place,) = fr.place_points(raw, [(12, TEE_BIN + 4.3)], config)
+    distance = math.dist((0.0, 0.0, 0.0), place.position)
+    assert distance == pytest.approx((TEE_BIN + 4.3) * dv.bin_width_m() - config.range_bias_m, abs=1e-4)
+
+
+@needs_compiler
+def test_a_label_outside_its_frames_bins_or_frames_has_no_position():
+    raw = synth_shot_dump(ball_speed_ms=60.0, tee_range_m=TEE_RANGE_M)
+    config = dv.replay_config(_shot_options())
+    meta, _ = parse_dump(raw)
+    start, count = fr.frame_window(meta, 3)
+    beyond = [(3, start + count + 5.0), (3, start - 3.0), (meta["n_frames"] + 2, TEE_BIN)]
+    for place in fr.place_points(raw, beyond, config):
+        assert place.position is None and not place.angles_valid
+
+
+def test_the_range_rate_through_labelled_points_is_their_fitted_slope():
+    """The rate that picks the TDM branch, as l3_track_recent_rate gives the
+    firmware's own track: range against time through the object's points."""
+    stamps = [0, 2000, 4000, 6000]
+    rate = fr.label_range_rate([(0, 40.0), (1, 42.0), (2, 44.0), (3, 46.0)], stamps, bin_width_m=0.05)
+    assert rate == pytest.approx(2.0 * 0.05 / 0.002)
+    assert fr.label_range_rate([(1, 42.0)], stamps, bin_width_m=0.05) is None
+    assert fr.label_range_rate([(1, 42.0), (1, 43.0)], stamps, bin_width_m=0.05) is None
+
+
+@needs_compiler
+def test_place_labels_places_each_object_in_its_order():
+    raw = synth_shot_dump(ball_speed_ms=60.0, tee_range_m=TEE_RANGE_M)
+    labels = Labels(
+        dump="x.l3dump",
+        dump_sha256=dump_sha256(raw),
+        ball=(LabelPoint(12, TEE_BIN + 6.0), LabelPoint(13, TEE_BIN + 8.5)),
+        club=(LabelPoint(2, TEE_BIN - 6.0),),
+    )
+    placed = dv.place_labels(raw, labels, _shot_options())
+    assert [p["frame"] for p in placed["ball"]] == [12, 13]
+    assert [p["range_bin"] for p in placed["ball"]] == [TEE_BIN + 6.0, TEE_BIN + 8.5]
+    assert [p["frame"] for p in placed["club"]] == [2]
+    assert all(len(p["position"]) == 3 for p in placed["ball"] + placed["club"] if p["position"])
+
+
+def test_the_firmware_section_and_the_label_placement_share_one_replay_config():
+    """Both read the same settings, so a label sits in the frame the tracks use."""
+    source = Path(dv.__file__).read_text(encoding="utf-8")
+    assert source.count("fr.ReplayConfig(") == 1
+    assert "config = replay_config(options)" in source.split("def firmware_section", 1)[1]
+    assert "replay_config(options)" in source.split("def place_labels", 1)[1]
+
+
+def test_server_places_the_labels_it_is_sent(client, monkeypatch):
+    seen = {}
+
+    def fake_place(raw, labels, options):
+        seen.update(raw=len(raw), ball=len(labels.ball), tee=options.tee_bin)
+        return {"ball": [{"frame": 1, "range_bin": 30.0, "position": [1.0, 0.0, 0.1], "angles_valid": True}], "club": []}
+
+    monkeypatch.setattr(dv, "place_labels", fake_place)
+    labels = client.get("/api/labels?path=sub/a.l3dump").get_json()
+    labels["ball"]["points"] = [{"frame": 1, "range_bin": 30.0}]
+    response = client.post(
+        "/api/place", json={"path": "sub/a.l3dump", "options": {"tee_bin": "25"}, "labels": labels}
+    )
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["ball"][0]["position"] == [1.0, 0.0, 0.1]
+    assert seen == {"raw": len(_variable_dump()), "ball": 1, "tee": 25}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"path": "sub/a.l3dump", "options": {}, "labels": "not labels"},
+        {"path": "sub/a.l3dump", "options": {}},
+        {"path": "../outside.l3dump", "options": {}, "labels": {}},
+        "not an object",
+    ],
+)
+def test_server_refuses_a_bad_place_request(client, payload):
+    response = client.post("/api/place", json=payload)
+    assert response.status_code == 400
+    assert response.get_json()["error"]
+
+
+def test_server_refuses_to_place_a_label_beyond_the_dumps_frames(client):
+    labels = client.get("/api/labels?path=sub/a.l3dump").get_json()
+    labels["ball"]["points"] = [{"frame": 999, "range_bin": 30.0}]
+    response = client.post("/api/place", json={"path": "sub/a.l3dump", "options": {}, "labels": labels})
+    assert response.status_code == 400
+    assert "beyond" in response.get_json()["error"]
+
+
+def test_the_down_the_line_view_draws_the_labels_with_the_tracks():
+    page = _page()
+    body = _dtl_body(page)
+    assert "ann.on && ann.placed" in body
+    assert '"ball label"' in body and '"club label"' in body
+    assert 'symbol: "diamond"' in body, "labels are diamonds, as on the range map"
+    assert "p.frame <= frame" in body, "labels play back with the cursor like the tracks"
+    assert "fetch(\"/api/place\"" in page
+    # Placed again after every edit, on loading and on a new replay; cleared when annotate goes off.
+    assert "annPlace()" in page.split("function annChanged", 1)[1].split("\n}", 1)[0]
+    assert "annPlace()" in page.split("async function annLoad", 1)[1].split("\n}", 1)[0]
+    assert "annPlace()" in page.split("async function run(", 1)[1].split("\n}", 1)[0]
+    assert "ann.placed = null" in page.split("function annOff", 1)[1].split("\n}", 1)[0]
