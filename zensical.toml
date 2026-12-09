@@ -40,6 +40,7 @@ nav = [
       "iwr6843/azimuth-check.md",
       "iwr6843/club-path.md",
       "iwr6843/test-sessions.md",
+      "iwr6843/dump-viewer.md",
       "iwr6843/troubleshooting.md",
       "iwr6843/low-confidence-recovery.md",
     ] },

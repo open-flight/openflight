@@ -234,6 +234,10 @@ Work these in order — each depends on the one before it.
 
     Diagnostic sessions, estimator limits, and offline capture replay.
 
+- :material-tag-outline: **[Dump viewer and labelling](dump-viewer.md)** (optional)
+
+    What the viewer shows, how to label a capture, and which datasets to label first.
+
 - :material-wrench: **[Troubleshooting](troubleshooting.md)**
 
     When the radar does not enumerate, dump, or report sane angles.

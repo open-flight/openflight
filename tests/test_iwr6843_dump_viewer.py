@@ -828,7 +828,7 @@ def test_annotate_marks_are_not_the_ball_blue_reused_for_something_else(client):
 def test_upload_drops_annotate_and_map_keeps_zoom(client):
     page = client.get("/").data.decode()
     upload = page.split("function useUpload", 1)[1].split("loadFiles();", 1)[0]
-    assert "annOff()" in upload and "ANN_NEEDS_CAPTURE" in upload
+    assert "annOff(true)" in upload and "ANN_NEEDS_CAPTURE" in upload
     assert 'uirevision: "map"' in page
     assert "!current" in page.split("async function annSave", 1)[1][:200]
 
@@ -1098,3 +1098,208 @@ def test_the_down_the_line_view_skips_unplaced_points_and_falls_back_to_raw():
     body = _dtl_body(_page())
     assert 'dtlShow === "fitted" && p.filtered_position ? p.filtered_position : p.position' in body
     assert ".filter((p) => dtlPos(p))" in body
+
+
+def _render_function(page: str, name: str) -> str:
+    start = page.index(f"function {name}(")
+    return page[start : page.index("\n}\n", start)]
+
+
+@pytest.mark.parametrize("plot", ["renderMap", "renderTimeline", "renderProfile"])
+def test_every_line_and_band_on_a_2d_plot_is_in_its_legend(plot):
+    """Plotly keeps shapes out of the legend: each plot draws its lines, bands
+    and boxes through marking(), which adds a named legend entry for each."""
+    body = _render_function(_page(), plot)
+    assert "shapes.push(" not in body, "a shape drawn without a legend entry"
+    assert "marking(shapes, traces" in body
+
+
+def test_the_legend_names_the_tee_the_events_and_the_frame_cursor():
+    page = _page()
+    marking = _render_function(page, "marking")
+    assert 'meta: "marking"' in marking and "x: [null], y: [null]" in marking
+    assert 't.meta === "marking" && t.name === name' in marking, "each name once"
+    assert 'mark("tee", vmark(D.tee_bin, "#ffffff", "dash"))' in page
+    assert "events().forEach((e) => mark(e.name, hmark(" in page
+    assert "events().forEach((e) => marking(shapes, traces, e.name, tmark(" in page
+    assert page.count("cursorLegend(traces);") == 2
+    # The cursor the legend names is the one setFrame draws.
+    assert "hmark(t, CURSOR.color, \"solid\", CURSOR.width)" in page
+    assert "tmark(t, CURSOR.color, \"solid\", CURSOR.width)" in page
+# --- hover help -----------------------------------------------------------------------
+
+
+def _help_keys(page: str) -> set[str]:
+    start = page.index("const HELP = {")
+    block = page[start : page.index("\n};", start)]
+    entries = re.findall(r'^ +(?:"([^"\n]+)"|([\w-]+)): "', block, re.MULTILINE)
+    return {quoted or bare for quoted, bare in entries}
+
+
+def test_every_help_entry_points_at_something_on_the_page():
+    """A help text for a control, tab, card or chip that is gone (or renamed)
+    would never show: each key names an id, a data-v/data-t tab, a card
+    heading, a chip label or a session row the page renders."""
+    page = _page()
+    keys = _help_keys(page)
+    assert len(keys) > 60
+    chips = page.split("function renderChips", 1)[1].split("\nfunction ", 1)[0]
+    rows = page.split("function renderCtx", 1)[1].split("\nfunction ", 1)[0]
+    for key in keys:
+        kind, _, name = key.partition(":")
+        if not name:
+            assert f'id="{key}"' in page or key == "zone", key
+        elif kind == "v":
+            assert f'data-v="{name}"' in page, key
+        elif kind == "t":
+            assert f'data-t="{name}"' in page, key
+        elif kind == "card":
+            assert f"<h3>{name}</h3>" in page, key
+        elif kind == "chip":
+            assert f'"{name}"' in chips, key
+        elif kind == "ctx":
+            assert f'["{name}"' in rows, key
+        else:
+            raise AssertionError(f"unknown help kind {key}")
+
+
+def test_every_sidebar_control_card_and_tab_has_hover_help():
+    """Hover help is the page's documentation: a new setting, button, card or
+    tab without an entry fails here."""
+    page = _page()
+    keys = _help_keys(page)
+    aside = page[page.index("<aside>") : page.index("</aside>")]
+    controls = set(re.findall(r'<(?:input|select|button)[^>]*\bid="([^"]+)"', aside))
+    zone = {i for i in controls if i.startswith("zone_")}
+    undocumented = controls - keys - zone - {"pick", "show-hidden"}
+    assert not undocumented, f"no hover help for {sorted(undocumented)}"
+    cards = set(re.findall(r'<div class="card-h"><h3>([^<]+)</h3>', page))
+    assert len(cards) >= 6
+    assert not {f"card:{c}" for c in cards} - keys
+    tabs = {f"v:{v}" for v in re.findall(r'data-v="([^"]+)"', page)}
+    tabs |= {f"t:{t}" for t in re.findall(r'data-t="([^"]+)"', page)}
+    assert tabs and not tabs - keys
+
+
+def test_the_help_box_replaces_native_titles_and_links_the_guide():
+    page = _page()
+    assert 'tip.id = "helpTip"' in page and 'el.removeAttribute("title")' in page
+    assert "docs/iwr6843/dump-viewer.md" in page
+    assert (Path(__file__).parents[1] / "docs" / "iwr6843" / "dump-viewer.md").exists()
+
+
+def test_session_and_replay_settings_fold_and_annotating_folds_the_settings():
+    """On a 1080p screen the labelling panel sits below the replay settings:
+    both sections fold, remember it, and Annotate tracks folds the settings."""
+    page = _page()
+    aside = page[page.index("<aside>") : page.index("</aside>")]
+    for section in ("sectSession", "sectReplay"):
+        assert f'<details class="sect" id="{section}" open>' in aside
+    replay = aside[aside.index('id="sectReplay"') : aside.index("</details>", aside.index('id="sectReplay"'))]
+    assert 'id="tee_bin"' in replay and 'id="useFreeze"' in replay
+    assert 'id="run"' not in replay and 'id="annPanel"' not in replay  # always in view
+    assert '$("#annotate").addEventListener("change", (e) => { if (e.target.checked) $("#sectReplay").open = false; });' in page
+    assert "storageSet(SECTIONS_KEY, sectionState)" in page
+
+
+def test_save_labels_is_pinned_to_the_sidebar_and_ctrl_s_saves():
+    """Save is in reach however far the sidebar is scrolled: a bar pinned to
+    its bottom, shown while annotating, and Ctrl+S from anywhere."""
+    page = _page()
+    aside = page[page.index("<aside>") : page.index("</aside>")]
+    bar = aside.index('<div class="savebar" id="annSaveBar" hidden>')
+    assert aside.index('id="ann-save"') > bar
+    assert aside.index('id="ann-reviewed"') > bar, "reviewed sits in the bar with Save"
+    assert aside.index('id="annBody"') < bar  # outside the panel, a child of the sidebar
+    assert ".savebar { position: sticky; bottom: -12px;" in page
+    assert '$("#annBody").hidden = false; $("#annSaveBar").hidden = false;' in page
+    assert '$("#annBody").hidden = true; $("#annSaveBar").hidden = true;' in page
+    assert '(e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && ann.on' in page
+
+
+def test_the_labelling_guide_shows_a_good_replay_and_one_to_fix():
+    """The guide's examples are committed images, not dead links."""
+    docs = Path(__file__).parents[1] / "docs"
+    guide = (docs / "iwr6843" / "dump-viewer.md").read_text(encoding="utf-8")
+    images = re.findall(r"!\[[^\]]*\]\(\.\./assets/([^)]+)\)", guide)
+    assert {"dump-viewer-label-good.png", "dump-viewer-label-fix.png"} <= set(images)
+    for name in images:
+        assert (docs / "assets" / name).is_file(), name
+
+
+def _js_function(page: str, name: str) -> str:
+    start = page.index(f"function {name}(")
+    return page[start : page.index("\n}\n", start)]
+
+
+def test_saving_reviewed_with_an_empty_object_asks_first():
+    """Reviewed with no club points tells the test there was no club: right
+    for nothing, wrong for a real shot whose club is not marked yet."""
+    save = _js_function(_page(), "annSave")
+    assert 'const empty = ["ball", "club"].filter((o) => !L[o].points.length);' in save
+    assert "if (L.reviewed && empty.length && !confirm(" in save
+    assert save.index("confirm(") < save.index("fetch(")
+
+
+def test_every_label_edit_keeps_a_draft_and_save_drops_it():
+    page = _page()
+    changed = _js_function(page, "annChanged")
+    assert "ann.dirty = true;" in changed and "annDraftKeep();" in changed
+    # No edit marks the labels dirty except through annChanged.
+    assert page.count("ann.dirty = true") == 1
+    assert "annChanged(" in _js_function(page, "annSet")  # a map click
+    assert 'annChanged("seeded from firmware (unsaved)")' in page
+    assert 'annChanged("cleared (unsaved)")' in page
+    assert 'if (ann.on) annChanged(annCounts() + " (unsaved)")' in page
+    assert "ann.dirty = false; annDraftDrop();" in _js_function(page, "annSave")
+
+
+def test_a_draft_comes_back_only_onto_its_own_dump():
+    page = _page()
+    assert "d.sha === body.dump_sha256" in _js_function(page, "annDraftFor")
+    load = _js_function(page, "annLoad")
+    assert "const draft = annDraftFor(body);" in load
+    assert "ann.labels = draft ? draft.labels : body; ann.dirty = !!draft;" in load
+    assert "restored (Save labels to keep it)" in load
+
+
+def test_leaving_a_capture_keeps_its_draft_and_unticking_discards_it():
+    page = _page()
+    off = _js_function(page, "annOff")
+    assert "const keep = leavingCapture && ann.dirty && ann.draftKept;" in off
+    assert "if (ann.dirty && !keep) annDraftDrop();" in off
+    assert page.count("annOff(true)") == 3, "another capture, hiding it, an upload"
+    assert '(e.target.checked ? annLoad() : annOff())' in page
+    # Back on a capture with a draft (a reload keeps the capture in the URL).
+    select = _js_function(page, "selectFile")
+    assert "else if (storageGet(draftKey()))" in select
+
+
+def test_the_page_warns_on_leaving_only_when_no_draft_was_kept():
+    page = _page()
+    assert "if (ann.dirty && !ann.draftKept) { e.preventDefault();" in page
+    assert "return true; } catch (e) { return false; }" in _js_function(page, "storageSet")
+
+
+
+# --- a link to a capture (#path) shows that capture -------------------------------------
+# 2026-12-09: links to captures sent for re-checking opened, but the list did not
+# show which capture was open: a hidden capture was ignored, the selected row
+# stayed scrolled out of view, and the title had no folder.
+
+
+def test_a_link_to_a_hidden_capture_unhides_and_opens_it():
+    body = _js_function(_page(), "openFromHash")
+    assert "hidden.has(hit.path) ||" not in body, "a link is explicit: never ignored"
+    assert "hidden.delete(hit.path); setHidden(hidden);" in body
+    assert body.index("setHidden(hidden)") < body.index("selectFile(hit.path)")
+
+
+def test_the_selected_capture_is_scrolled_into_view_in_the_list():
+    body = _js_function(_page(), "renderFiles")
+    assert 'const sel = box.querySelector(".sel");' in body
+    assert 'if (sel) sel.scrollIntoView({ block: "nearest" });' in body
+
+
+def test_the_title_shows_the_captures_folder():
+    assert '$("#title").textContent = current || D.name;' in _page()

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Dump viewer hover help and a labelling guide.** Every control, view, chip and
+  session row in the dump viewer explains itself on hover, and
+  `docs/iwr6843/dump-viewer.md` covers what each view shows, how to label a
+  capture and which shared datasets to label first.
 - **The flashing guide shows which button is RESET:** the lower of the IWR6843LEVM's
   two push buttons, with a drawing.
 - **IWR6843 firmware 1.0.5 ships in `firmware/releases/`.**
