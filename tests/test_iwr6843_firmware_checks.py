@@ -1326,8 +1326,11 @@ def test_the_expected_bins_follow_the_array_depth():
 def test_trigger_watch_starts_at_the_configured_tee_not_short_of_the_ball():
     """A ball past the configured tee arms a watch from the tee out to the ball."""
     assert fc.trigger_watch(42, 40) == (2, 1)
-    ctx = _ctx(_trigger_radar(), observed_tee_bin=42)
-    assert fc.arm_command(ctx) == "triggerCfg 42 6.0 1 2 1"
+    # A 1.575 m tee is bin 34 with the 27 mm array depth (bin 40 at the old 0.30 m).
+    tee = fc.expected_tee_bin(_ctx(_trigger_radar()))
+    assert tee == 34
+    ctx = _ctx(_trigger_radar(), observed_tee_bin=tee + 2)
+    assert fc.arm_command(ctx) == "triggerCfg 36 6.0 1 2 1"
 
 
 def test_detector_evidence_collects_trace_and_club_track_lines_and_skips_missing_commands():

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-OpenFlight is a DIY golf launch monitor using the OPS243-A Doppler radar and K-LD7 angle radars (deprecated — superseded by a more capable radar chip; K-LD7 support is kept for existing builds only). It measures ball speed, club speed, launch angle, club path, spin rate, and carry distance.
+OpenFlight is a DIY golf launch monitor using the OPS243-A Doppler radar and the TI IWR6843 angle radar (the older K-LD7 angle radars are deprecated; their support is kept for existing builds only). It measures ball speed, club speed, launch angle, club path, spin rate, and carry distance.
 
 ## Development Rules
 
@@ -159,7 +159,7 @@ React UI (WebSocket) ──► Flask Server ──► RollingBufferMonitor ─�
                               ├── IWR6843Runtime (optional, 60 GHz → launch angle & club path)
                               ├── KLD7Tracker (vertical/horizontal, deprecated)
                               ├── Ballistics Simulator (RK4 trajectory & carry)
-                              ├── SimConnectors (OpenGolfSim, GSPro, E6, etc.)
+                              ├── SimConnectors (GSPro, OpenGolfSim, PAR-TEE)
                               ├── CloudSync (optional telemetry & session backup)
                               │
                               └── SessionLogger (JSONL files)
@@ -188,8 +188,8 @@ React UI (WebSocket) ──► Flask Server ──► RollingBufferMonitor ─�
 - `iwr6843/ops_compare.py`, `angle_validation.py`, `confidence_calibration.py`, `datasets.py` - OPS and reference validation statistics and confidence calibration
 - `iwr6843/impact_eval.py` - impact-fit evaluation over replayed captures (method A vs the method C comparator)
 - `environment.py`, `delivery.py` - air density for the flight model; inferred face angle, smash and plausibility gates
-- `inclinometer.py` - LIS3DH accelerometer tilt compensation service
-- `sim/` - Simulator connectors (OpenGolfSim, GSPro, E6 Connect, Garmin) and network transports
+- `inclinometer/` - LIS3DH accelerometer tilt compensation service
+- `sim/` - Simulator connectors (GSPro, OpenGolfSim, PAR-TEE over OpenConnect V1) and network transports
 - `cloud/` - Telemetry, cloud configuration, session upload, and push error handling
 - `rolling_buffer/` - Trigger strategies, I/Q processor, spin detection
 - `kld7/` - K-LD7 angle radar (deprecated hardware): RADC streaming, phase interferometry, dual-radar support
@@ -199,7 +199,7 @@ React UI (WebSocket) ──► Flask Server ──► RollingBufferMonitor ─�
 
 ### Processing Mode
 
-**Rolling Buffer** is the default and only production mode. The OPS243-A continuously buffers I/Q data. When the sound trigger fires, the buffer is dumped and analyzed for ball speed, club speed, and spin rate. IWR6843 or legacy K-LD7 data is correlated via the OPS243 impact timestamp.
+**Rolling Buffer** is the default and only production mode. The OPS243-A continuously buffers I/Q data. When the trigger fires (the sound trigger by default), the buffer is dumped and analyzed for ball speed, club speed, and spin rate. IWR6843 or legacy K-LD7 data is correlated via the OPS243 impact timestamp.
 
 ## Key Constants
 
@@ -214,12 +214,12 @@ React UI (WebSocket) ──► Flask Server ──► RollingBufferMonitor ─�
 Logs written to `~/openflight_sessions/session_*.jsonl` with entry types:
 
 - `session_start`, `session_end` - Session metadata
-- `reading_accepted` - Individual radar readings
 - `shot_detected` - Detected shots with metrics (ball_speed, club_speed, spin_rpm, carry_spin_adjusted)
-- `iq_reading` - I/Q streaming detections with SNR/CFAR data
-- `iq_blocks` - Raw I/Q data for post-session analysis
 - `trigger_event` - Trigger accept/reject with latency (for rolling buffer mode)
-- `rolling_buffer_capture` - Raw I/Q samples (4096 each) for offline analysis
+- `rolling_buffer_capture` - Raw OPS I/Q samples (4096 each) for offline analysis
+- `iwr6843_capture`, `kld7_buffer`, `camera_capture` - Angle radar and camera captures
+- `sim_send`, `sim_status`, `sim_player` - Simulator connector traffic
+- `config_change`, `connection`, `ops_clock_sync`, `power_status`, `error` - Runtime events
 
 ## Sound Trigger Hardware
 
@@ -242,3 +242,4 @@ See [docs/build/sound-trigger.md](docs/build/sound-trigger.md) for full instruct
 |---------|---------|-------------|
 | `sound` | ~10μs | Hardware: SEN-14262 GATE → HOST_INT |
 | `speed` | ~5-6ms | Radar speed detection triggers capture |
+| `hardware` | — | Opt-in: the OPS243's internal speed trigger (firmware v1.3.2+) |

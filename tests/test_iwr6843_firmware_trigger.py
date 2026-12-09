@@ -397,8 +397,9 @@ def test_trace_header_and_lines_read_without_float_printf(lib):
     assert line.startswith(
         "t frame=4 gap=3 bin=12 dest=20 dist=8 energy=400 peak=100 loop0=33 floor="
     )
-    # floor ~25 (peak units): threshold ~150, energy/floor ~16, peak/floor ~4.
-    assert " thr=" in line and " e/f=16." in line and " p/f=4.0 coh=90" in line
+    # The floor is the region's 25th percentile (7fb77e7b), ~24 peak units:
+    # energy/floor ~16.7, peak/floor ~4.2.
+    assert " thr=" in line and " e/f=16.7" in line and " p/f=4.2 coh=90" in line
 
 
 def test_summary_line_reports_frames_floor_and_threshold(lib):
@@ -406,8 +407,9 @@ def test_summary_line_reports_frames_floor_and_threshold(lib):
     for _ in range(20):
         det.feed()
     summary = det.text(lib.l3_trig_format_summary, ctypes.byref(det.trig))
-    assert summary.startswith("trig frames=20 floor=25.")
-    assert " thr=100." in summary
+    # The 25th percentile of the noise (7fb77e7b), not its median (~25).
+    assert summary.startswith("trig frames=20 floor=24.")
+    assert " thr=96." in summary
     assert len(summary) < 100
 
 

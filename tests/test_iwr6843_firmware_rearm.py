@@ -24,11 +24,18 @@ def _function_source(source: str, name: str, next_name: str) -> str:
 def test_hwa_dump_stops_at_boundary_before_streaming():
     source = FIRMWARE.read_text(encoding="utf-8")
     dump = _function_source(source, "int32_t l3_cli_dump", "static int32_t l3_cli_stats")
+    # The stop lives in l3_awaitFrozenRing: a self-trigger's own freeze, or a
+    # stop at the next frame boundary.
+    freeze = _function_source(
+        source, "static int32_t l3_awaitFrozenRing(void)\n{", "static int32_t l3_sparseFreeze"
+    )
 
-    stop = dump.index("l3_stopCaptureAtBoundary")
+    stop = dump.index("l3_awaitFrozenRing()")
     stream = dump.index("UART_writePolling")
 
     assert stop < stream
+    assert "l3_stopCaptureAtBoundary()" in freeze
+    assert "l3_finishCaptureStop()" in freeze
 
 
 def test_hwa_chain_processes_and_rearms_one_frame_at_a_time():
