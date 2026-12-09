@@ -35,6 +35,7 @@ from openflight.iwr6843.calibration import (
 )
 from openflight.iwr6843.dump import is_range_snapshot, parse_dump, range_data
 from openflight.iwr6843.firmware_host import OBS_WAVELENGTH_M
+from openflight.iwr6843.labels import OBJECTS, Labels
 from openflight.iwr6843.swing_zone import (
     SwingZone,
     check_points,
@@ -312,11 +313,11 @@ def zone_section(
     }
 
 
-def firmware_section(raw: bytes, meta: dict, cube: np.ndarray, options: ViewerOptions) -> dict:
-    """The compiled firmware's replay, with each frame's watched-stat peak against its threshold."""
-    board = board_for(options)
-    config = fr.ReplayConfig(
-        **board.replay_overrides(),
+def replay_config(options: ViewerOptions) -> fr.ReplayConfig:
+    """The firmware replay's settings for the page's options: the tracks and the
+    placed labels both use these, so they share one golf frame."""
+    return fr.ReplayConfig(
+        **board_for(options).replay_overrides(),
         tee_bin=tee_bin_for(options),
         dest_bin=options.dest_bin,
         snr=options.snr,
@@ -328,6 +329,24 @@ def firmware_section(raw: bytes, meta: dict, cube: np.ndarray, options: ViewerOp
         band_bins=options.band_bins,
         ball_snr=options.ball_snr,
     )
+
+
+def place_labels(raw: bytes, labels: Labels, options: ViewerOptions) -> dict:
+    """Each labelled object's points placed in the golf frame, as the board
+    places a tracked point (``fr.place_points``), for the down-the-line view."""
+    config = replay_config(options)
+    return {
+        obj: _jsonable(
+            fr.place_points(raw, [(p.frame, p.range_bin) for p in labels.points(obj)], config)
+        )
+        for obj in OBJECTS
+    }
+
+
+def firmware_section(raw: bytes, meta: dict, cube: np.ndarray, options: ViewerOptions) -> dict:
+    """The compiled firmware's replay, with each frame's watched-stat peak against its threshold."""
+    board = board_for(options)
+    config = replay_config(options)
     result = fr.replay_dump(raw, config)
     n_tx = int(meta["n_tx"])
     watched = []

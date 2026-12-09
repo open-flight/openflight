@@ -23,6 +23,7 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request, send_file
 
+from openflight.iwr6843 import dump_viewer
 from openflight.iwr6843.dump_viewer import ViewerOptions, analyze_dump, session_context
 from openflight.iwr6843.labels import (
     LabelError,
@@ -106,6 +107,19 @@ def create_app(root: Path) -> Flask:
         result["name"] = name
         result["context"] = ctx
         return app.response_class(json.dumps(result, allow_nan=False), mimetype="application/json")
+
+    @app.post("/api/place")
+    def place():
+        """The page's labels (saved or not) placed in the golf frame for the
+        down-the-line view, with the replay's settings."""
+        body = request.get_json(force=True, silent=False)
+        if not isinstance(body, dict):
+            raise LabelError("place needs a JSON object with path, options and labels")
+        path = resolve(str(body.get("path", "")))
+        labels = labels_from_payload(body.get("labels"), path)
+        options = ViewerOptions.from_mapping(body.get("options") or {})
+        placed = dump_viewer.place_labels(path.read_bytes(), labels, options)
+        return app.response_class(json.dumps(placed, allow_nan=False), mimetype="application/json")
 
     return app
 

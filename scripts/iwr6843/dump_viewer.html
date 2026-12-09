@@ -443,6 +443,7 @@ async function run(fresh) {
     if (fresh) frame = D.freeze_frame != null ? Math.min(D.freeze_frame, D.n_frames - 1) : 0;
     frame = Math.min(frame, D.n_frames - 1);
     renderAll();
+    annPlace();  // new settings move the labels with the tracks
     $("#status").textContent = "";
   } catch (e) {
     $("#status").innerHTML = `<span class="err">${e.message}</span>`;
@@ -684,7 +685,12 @@ function renderDtl() {
   if (Z) (F.points || []).forEach((p, i) => zoneWhy.set(p, Z.verdicts[i] || []));
   const tracks = (F ? [[F.points, "club", C.club], [F.ball_points, "ball", C.ball]] : [])
     .map(([list, name, color]) => [(list || []).filter((p) => dtlPos(p)), name, color]);
-  const all = tracks.flatMap(([placed]) => placed.map(dtlPos));
+  // The labels, placed as the board places a tracked point (/api/place).
+  const labelled = ann.on && ann.placed
+    ? [["ball", "ball label", C.ball], ["club", "club label", C.club]]
+      .map(([obj, name, color]) => [(ann.placed[obj] || []).filter((p) => p.position), name, color])
+    : [];
+  const all = tracks.concat(labelled).flatMap(([placed]) => placed.map(dtlPos));
   const ext = (i, f, init) => all.reduce((m, q) => f(m, q[i]), init);
   // Fixed ranges with a floor on each span: one track with no azimuth (y = 0) must not
   // collapse the scene, and the scene must not rescale as playback reveals points.
@@ -712,6 +718,20 @@ function renderDtl() {
     if (now.frame === frame) traces.push(Object.assign({ type: "scatter3d", mode: "markers", name: `${name} now`,
       marker: { size: 11, color, line: { color: "#ffffff", width: 2 } }, hoverinfo: "skip", showlegend: false }, xyz([now])));
   });
+  // Labels: dotted, diamonds as on the range map, played back with the cursor
+  // like the tracks; grey where the firmware measures no angle (on boresight).
+  labelled.forEach(([placed, name, color]) => {
+    if (!placed.length) return;
+    placedAny = true;
+    traces.push(Object.assign({ type: "scatter3d", mode: "lines", name: `${name} (whole)`, opacity: 0.18,
+      line: { color, width: 2, dash: "dot" }, hoverinfo: "skip", showlegend: false }, xyz(placed)));
+    const seen = placed.filter((p) => p.frame <= frame);
+    if (!seen.length) return;
+    traces.push(Object.assign({ type: "scatter3d", mode: "lines+markers", name, line: { color, width: 3, dash: "dot" },
+      marker: { symbol: "diamond", size: 5, color: seen.map((p) => (p.angles_valid ? color : C.muted)), line: { color: "#ffffff", width: 1 } },
+      text: seen.map((p) => `frame ${p.frame} · bin ${p.range_bin}${p.angles_valid ? "" : " · no angles: on boresight"}`),
+      hovertemplate: `${name}<br>%{text}<br>x %{x:.3f} y %{y:.3f} z %{z:.3f} m<extra></extra>` }, xyz(seen)));
+  });
   const note = (text, y) => ({ text, showarrow: false, x: 0.01, y, xref: "paper", yref: "paper", xanchor: "left", font: { color: C.muted } });
   const annotations = [note(`frame ${frame} · ${fmt(T(frame))} ms`, 0.98)];
   if (Z) annotations.push(note(`zone: ${Z.summary.inside}/${Z.summary.points} club points inside`
@@ -732,7 +752,7 @@ function renderDtl() {
 }
 
 // ---------- annotate ----------
-const ann = { on: false, obj: "ball", labels: null, dirty: false, draftKept: false };
+const ann = { on: false, obj: "ball", labels: null, dirty: false, draftKept: false, placed: null };
 const annPoints = () => ann.labels[ann.obj].points;
 
 function annStatus(msg, bad) { const s = $("#ann-status"); s.textContent = msg; s.style.color = bad ? "#ff6b6b" : ""; }
@@ -770,11 +790,32 @@ function annDraftFor(body) {
   const d = storageGet(draftKey());
   return d && d.labels && d.sha === body.dump_sha256 ? d : null;
 }
-// Every edit goes through here: unsaved, and kept as a draft.
+// The labels placed in the golf frame for the down-the-line view, asked for
+// again after a change settles; an older answer arriving late never wins.
+let annPlaceSeq = 0, annPlaceTimer = null;
+function annPlace() {
+  clearTimeout(annPlaceTimer);
+  if (!ann.on || !ann.labels || !current || !D) return;
+  annPlaceTimer = setTimeout(async () => {
+    const seq = ++annPlaceSeq;
+    let placed = null;
+    try {
+      const r = await fetch("/api/place", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: current, options: readForm(), labels: annCollect() }) });
+      const body = await annBody(r);
+      if (r.ok) placed = body; else annStatus(`down the line: ${body.error}`, true);
+    } catch (e) { annStatus(`down the line: ${e}`, true); }
+    if (seq !== annPlaceSeq || !ann.on) return;
+    ann.placed = placed;
+    renderDtl();
+  }, 250);
+}
+// Every edit goes through here: unsaved, kept as a draft, and placed again.
 function annChanged(msg) {
   ann.dirty = true;
   annDraftKeep();
   if (msg != null) annStatus(msg);
+  annPlace();
 }
 
 async function annLoad() {
@@ -791,6 +832,7 @@ async function annLoad() {
     ? `${annCounts()}: unsaved draft from ${new Date(draft.at).toLocaleTimeString()} restored (Save labels to keep it)`
     : annCounts());
   annRedraw();
+  annPlace();
 }
 
 // Unticking Annotate discards unsaved changes (after asking). Leaving the
@@ -800,7 +842,7 @@ function annOff(leavingCapture = false) {
   const keep = leavingCapture && ann.dirty && ann.draftKept;
   if (ann.dirty && !keep && !confirm("Discard unsaved label changes?")) { $("#annotate").checked = true; return false; }
   if (ann.dirty && !keep) annDraftDrop();
-  ann.on = false; ann.labels = null; ann.dirty = false; $("#annBody").hidden = true; $("#annSaveBar").hidden = true; annStatus("");
+  ann.on = false; ann.labels = null; ann.dirty = false; ann.placed = null; clearTimeout(annPlaceTimer); $("#annBody").hidden = true; $("#annSaveBar").hidden = true; annStatus("");
   annRedraw();
   return true;
 }

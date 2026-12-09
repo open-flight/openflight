@@ -36,7 +36,7 @@ it finds the log.
 | Range × time (Lag-1 velocity) | Radial speed per bin, aliased as the firmware reads it | Fast balls wrap around; don't read speed off it directly |
 | **Trigger timeline** | Per frame: the watched bins' score, the noise floor and the threshold | The trigger fires where the score crosses the threshold |
 | State lanes | What each firmware state machine did per frame | Why the club or ball track stopped ([read them](#read-the-state-lanes)) |
-| Down the line | The shot from behind the radar | Side against downrange |
+| Down the line | The shot from behind the radar, with your labels when annotating | Side against downrange; whether a labelled ball the firmware missed flew where you expect |
 | Frame inspector | One frame's range profile and range-Doppler map | Step with ◀ ▶ or play |
 | 3D | The range × time map as a surface, or the fitted trajectory | Drag to rotate |
 
@@ -145,6 +145,13 @@ It writes `<dump>.l3dump.labels.json` next to the dump, tied to it by its
 SHA-256. Until you save, your changes are kept in the browser as a draft:
 reload the page or move to another capture, and they come back when you
 return to it. Unticking **Annotate tracks** discards them.
+
+While you annotate, the **Down the line** view shows your labels too:
+dotted lines with diamonds, in the object's colour. Each point gets the
+angles the firmware measures at its frame and range bin and is placed as the
+board places a tracked point, so a ball the firmware missed can still be
+compared with the tracks. A grey diamond is a point with no measurable
+angle, drawn on boresight.
 
 **An example from Max's range session** (`7iron_1_6m_tee_stance_exp/
 iwr6843_20261203_131829_252_001`, a 7-iron at 102.6 mph OPS), right after

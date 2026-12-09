@@ -21,7 +21,7 @@ from __future__ import annotations
 import ctypes
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -147,6 +147,107 @@ def static_channel_snapshot(
     snap.radialVelocityMps = 0.0
     snap.chirpPeriodS = chirp_period_s
     return snap
+
+
+@dataclass(frozen=True)
+class PlacedPoint:
+    """Where the board would put an object seen at one frame and range bin."""
+
+    frame: int
+    range_bin: float
+    # The golf frame, metres; None when the frame does not hold that bin.
+    position: tuple[float, float, float] | None
+    angles_valid: bool
+    azimuth_deg: float | None = None
+    elevation_deg: float | None = None
+
+
+def label_range_rate(
+    points: Sequence[tuple[int, float]], timestamps_us: Sequence[int], *, bin_width_m: float
+) -> float | None:
+    """The range rate (m/s) of the least-squares line through ``(frame, range bin)``
+    points, as ``l3_track_recent_rate`` gives a track's; None without two frames."""
+    usable = [(f, b) for f, b in points if 0 <= f < len(timestamps_us)]
+    t = np.array([timestamps_us[f] for f, _ in usable], dtype=float) / 1e6
+    if len(set(t.tolist())) < 2:
+        return None
+    r = np.array([b for _, b in usable], dtype=float) * bin_width_m
+    return float(np.polyfit(t, r, 1)[0])
+
+
+def place_points(
+    raw: bytes,
+    points: Sequence[tuple[int, float]],
+    config: ReplayConfig,
+    *,
+    lib: ctypes.CDLL | None = None,
+) -> list[PlacedPoint]:
+    """Place hand-marked ``(frame, range bin)`` points of one object as the board
+    places a tracked point: ``l3_angle_estimate`` on the channels at that bin
+    (the lag-1 Doppler phase unwound, the TDM branch picked by the points'
+    fitted range rate, as the ball tracker does), then ``l3_frames_observe``
+    with the configuration's calibration. An invalid angle counts as 0, as in
+    ``l3_track_locate``. A point whose frame does not hold its bin gets no
+    position.
+    """
+    lib = lib or _default_library()
+    meta, cube = parse_dump(raw)
+    if not is_range_snapshot(meta):
+        raise ValueError("placing points needs a range-FFT snapshot dump, not raw ADC samples")
+    n_tx = int(meta["n_tx"])
+    loop_period_s = config.loop_period_s or same_tx_loop_period_s(n_tx)
+    chirp_period_s = loop_period_s / n_tx
+    bin_width_m = RANGE_SPAN_M / config.fft_size
+    cal = _radar_cal(lib, config)
+    rate = label_range_rate(points, frame_timestamps_us(meta), bin_width_m=bin_width_m)
+    placed = []
+    for frame, range_bin in points:
+        frame, range_bin = int(frame), float(range_bin)
+        if not 0 <= frame < int(meta["n_frames"]):
+            placed.append(PlacedPoint(frame, range_bin, None, False))
+            continue
+        start, count = frame_window(meta, frame)
+        local = int(round(range_bin)) - start
+        if not 0 <= local < count:
+            placed.append(PlacedPoint(frame, range_bin, None, False))
+            continue
+        row = bin_observation_table(cube, frame, local, 1, n_tx)[0]
+        phase = math.atan2(float(row["r1Im"]), float(row["r1Re"]))
+        doppler_mps = phase * fw.OBS_WAVELENGTH_M / (4.0 * math.pi * loop_period_s)
+        snapshot = channel_snapshot(
+            cube,
+            frame,
+            local,
+            n_tx,
+            lag1_phase_rad=phase,
+            radial_velocity_mps=rate if rate else doppler_mps,
+            chirp_period_s=chirp_period_s,
+        )
+        obs = fw.AngleObs()
+        measured = bool(
+            lib.l3_angle_estimate(ctypes.byref(cal), ctypes.byref(snapshot), ctypes.byref(obs))
+        )
+        azimuth_ok = measured and bool(obs.azimuthValid)
+        elevation_ok = measured and bool(obs.elevationValid)
+        position = fw.Vec3()
+        lib.l3_frames_observe(
+            ctypes.byref(cal),
+            range_bin * bin_width_m,
+            float(obs.azimuthRad) if azimuth_ok else 0.0,
+            float(obs.elevationRad) if elevation_ok else 0.0,
+            ctypes.byref(position),
+        )
+        placed.append(
+            PlacedPoint(
+                frame,
+                range_bin,
+                (float(position.x), float(position.y), float(position.z)),
+                azimuth_ok or elevation_ok,
+                math.degrees(obs.azimuthRad) if azimuth_ok else None,
+                math.degrees(obs.elevationRad) if elevation_ok else None,
+            )
+        )
+    return placed
 
 
 BALL_ANGLE_MIN_PEAK_RATIO = 3.0  # L3_BALL_ANGLE_MIN_PEAK_RATIO
