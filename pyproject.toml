@@ -94,6 +94,7 @@ dev = [
     "pylint>=3.3.9",
     "pre-commit>=4.0.0",
     "pytest>=9.0.3",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.1.0",
     # zig cc builds the firmware host modules on Windows, which ships no C compiler.
     "ziglang>=0.13.0; sys_platform == 'win32'",
