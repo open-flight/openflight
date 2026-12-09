@@ -77,6 +77,12 @@ No hardware at all. Simulated shots for UI work and software checks.
 scripts/start-kiosk.sh --mock
 ```
 
+`--mock-enrichment-ms MS` makes mock shots behave as if IWR6843/camera
+hardware took `MS` milliseconds: each shot arrives provisional, then final
+with horizontal launch, club path and spin axis. `--battery mock` adds a
+simulated battery. See
+[simulating hardware](../ios-ble.md#simulating-hardware-on-a-pi-without-it).
+
 ## Frequently used flags
 
 | Flag | Effect |
@@ -104,8 +110,7 @@ name.
 | --- | --- | --- |
 | `sound` | ~10 µs | Hardware: SEN-14262 `GATE` → `HOST_INT`. What production uses. |
 | `speed` | ~5–6 ms | Radar speed detection initiates the capture. Min ball speed rises to 35 mph. |
-| `threshold` | — | Magnitude threshold |
-| `polling` | — | Default in the raw server; the kiosk script selects `sound` |
+| `hardware` | — | Opt-in: the OPS243's internal speed trigger starts the capture. Needs firmware v1.3.2+; see the [internal hardware trigger guide](../hardware-trigger.md). |
 
 ## Running as a service
 

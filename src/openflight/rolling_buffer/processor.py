@@ -161,6 +161,8 @@ class RollingBufferProcessor:
     IMPACT_TRANSITION_MIN_DELTA_MPH = 15.0
     IMPACT_TRANSITION_MAX_GAP_MS = 25.0
 
+    ENABLE_CLUB_SPEED_SHADOW = False  # experimental; default OFF
+
     def __init__(self, sample_rate: int = 30000):
         """Initialize processor with pre-computed window function.
 
@@ -368,8 +370,10 @@ class RollingBufferProcessor:
 
         # FFT
         fft_result = np.fft.fft(complex_signal, self.FFT_SIZE)
-        magnitude = np.abs(fft_result)
+        return self._peaks_from_magnitude(np.abs(fft_result))
 
+    def _peaks_from_magnitude(self, magnitude: np.ndarray) -> List[Tuple[float, float, str]]:
+        """Outbound/inbound peaks above threshold from one FFT magnitude spectrum."""
         half = self.FFT_SIZE // 2
         dc_mask = self.DC_MASK_BINS
 
@@ -424,26 +428,35 @@ class RollingBufferProcessor:
         i_data = np.asarray(capture.i_samples)
         q_data = np.asarray(capture.q_samples)
 
-        start = 0
-        while start + self.WINDOW_SIZE <= len(i_data):
-            i_block = i_data[start : start + self.WINDOW_SIZE]
-            q_block = q_data[start : start + self.WINDOW_SIZE]
+        if len(i_data) < self.WINDOW_SIZE:
+            return
 
-            peaks = self._process_block(i_block, q_block)
+        # Window every block at once, then one batched FFT. Row-wise operations
+        # match _process_block exactly, so results are identical.
+        i_blocks = np.lib.stride_tricks.sliding_window_view(i_data, self.WINDOW_SIZE)[::step_size]
+        q_blocks = np.lib.stride_tricks.sliding_window_view(q_data, self.WINDOW_SIZE)[::step_size]
+        scale = self.VOLTAGE_REF / self.ADC_RANGE
+        i_windowed = (i_blocks - np.mean(i_blocks, axis=1, keepdims=True)) * scale
+        q_windowed = (q_blocks - np.mean(q_blocks, axis=1, keepdims=True)) * scale
+        complex_blocks = i_windowed * self.hanning_window + 1j * (q_windowed * self.hanning_window)
+        magnitudes = np.abs(np.fft.fft(complex_blocks, self.FFT_SIZE, axis=1))
+
+        for row, magnitude in enumerate(magnitudes):
+            start = row * step_size
+            peaks = self._peaks_from_magnitude(magnitude)
             timestamp_ms = (start / self.SAMPLE_RATE) * 1000
             yield (
                 start,
                 [
                     SpeedReading(
                         speed_mph=speed_mph,
-                        magnitude=magnitude,
+                        magnitude=peak_magnitude,
                         timestamp_ms=timestamp_ms,
                         direction=direction,
                     )
-                    for speed_mph, magnitude, direction in peaks
+                    for speed_mph, peak_magnitude, direction in peaks
                 ],
             )
-            start += step_size
 
     def _process_capture(self, capture: IQCapture, step_size: int) -> SpeedTimeline:
         """Process a capture at one FFT window stride."""
@@ -1898,6 +1911,45 @@ class RollingBufferProcessor:
                 impact.timestamp_ms if impact.timestamp_ms is not None else float("nan"),
                 impact.reason,
             )
+
+        if self.ENABLE_CLUB_SPEED_SHADOW:
+            try:
+                from .club_speed_diagnostics import diagnose_club_speed
+
+                diagnostic = diagnose_club_speed(
+                    self, timeline, ball_speed_mph, ball_timestamp_ms,
+                    capture, club_type, current_mph=club_speed_mph, impact=impact,
+                )
+                logger.info(
+                    "[CLUB-SHADOW] status=%s agreement=%s three_way=%s "
+                    "spread=%s current=%s legacy=%s tracker=%s transition=%s "
+                    "review=%s ball_trigger_delay_ms=%s points=%d",
+                    diagnostic.status, diagnostic.agreement,
+                    diagnostic.three_way_agreement, diagnostic.three_way_spread_mph,
+                    diagnostic.current_mph, diagnostic.legacy_mph,
+                    diagnostic.tracker_mph, diagnostic.impact_transition_mph,
+                    diagnostic.review_candidate_mph,
+                    diagnostic.ball_trigger_delay_ms, diagnostic.tracker_points,
+                )
+                from .club_speed_stage4 import classify as classify_recovery
+
+                decision = classify_recovery({
+                    "current_mph": diagnostic.current_mph,
+                    "measured_ball_mph": ball_speed_mph,
+                    "legacy_mph": diagnostic.legacy_mph,
+                    "tracker_mph": diagnostic.tracker_mph,
+                    "transition_mph": diagnostic.impact_transition_mph,
+                    "ball_trigger_delay_ms": diagnostic.ball_trigger_delay_ms,
+                })
+                logger.info(
+                    "[CLUB-STAGE4] classification=%s evidence=%s candidate=%s "
+                    "terminal=%s delta=%s three_way=%s (advisory only)",
+                    decision.classification, decision.evidence,
+                    decision.candidate_mph, decision.terminal_agreement,
+                    decision.terminal_difference_mph, decision.three_way_agreement,
+                )
+            except Exception:
+                logger.exception("[CLUB-SHADOW] diagnostic failed; original speed unchanged")
 
         if expected_spin_rpm is None and expected_spin_for_ball_speed is not None:
             expected_spin_rpm = expected_spin_for_ball_speed(ball_speed_mph)
