@@ -2,6 +2,7 @@ import { test } from '@playwright/test';
 import {
   expect,
   gotoApp,
+  KIOSK_VIEWPORTS,
   resetSession,
   setClub,
   simulateShot,
@@ -40,7 +41,6 @@ test('stays usable when websocket upgrade fails and socket.io falls back to poll
   await expect(statusMenu).toBeVisible();
   await expect(statusMenu.getByText('Server', { exact: true })).toBeVisible();
   await expect(statusMenu.getByText('Radar', { exact: true })).toBeVisible();
-  await expect(statusMenu.getByText('Ball detection', { exact: true })).toBeVisible();
   await expect(statusMenu.getByText('Connected', { exact: true }).first()).toBeVisible();
 
   await page.getByLabel('Close status').click();
@@ -180,7 +180,7 @@ test('switches between primary navigation views', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Change club' })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Camera' }).click();
-  await expect(page.getByText('Camera unavailable')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Camera Not Available' })).toBeVisible();
   await expect(page.locator('.panel-footer__units')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Simulate shot' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Change club' })).toHaveCount(0);
@@ -591,6 +591,54 @@ test('display route shows latest shot and recent shots from mock backend session
   await expect(page.getByLabel('Recent shots')).toContainText('7-iron');
 });
 
+test('refreshes the display camera preview at supported kiosk sizes', async ({ page }) => {
+  let previewRequests = 0;
+  await page.route('**/api/camera/preview.jpg*', async (route) => {
+    previewRequests += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: 'image/png',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64'
+      ),
+    });
+  });
+
+  await gotoApp(page, '/display');
+  await expect
+    .poll(() =>
+      page.evaluate(
+        "import('/src/stores/useCameraStore.ts').then(({ useCameraStore }) => " +
+          'useCameraStore.getState().captureSettings.enabled)'
+      )
+    )
+    .toBe(false);
+  await page.evaluate(
+    "import('/src/stores/useCameraStore.ts').then(({ useCameraStore }) => " +
+      'useCameraStore.getState().setCaptureSettings({ available: true, enabled: true, running: true }))'
+  );
+  const preview = page.getByRole('img', { name: 'Camera stream' });
+  for (const viewport of [
+    { width: 800, height: 400 },
+    { width: 800, height: 480 },
+    { width: 1024, height: 600 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await expect(preview).toBeVisible();
+    const bounds = await preview.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.y).toBeGreaterThanOrEqual(0);
+    expect(bounds!.y).toBeLessThan(viewport.height);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+  }
+  await page.waitForTimeout(5_500);
+
+  expect(previewRequests).toBeGreaterThanOrEqual(2);
+});
+
 test('unit toggle in the menu sheet updates displayed units', async ({ page }) => {
   await withControlSocket(async (socket) => {
     await simulateShot(socket);
@@ -607,10 +655,54 @@ test('unit toggle in the menu sheet updates displayed units', async ({ page }) =
   const imperialSpeed = await page.locator('.metric-card--selected .metric-card__value').textContent();
 
   await openMenu(page);
-  await page.getByRole('button', { name: 'KMH / M' }).click();
+  await page.getByRole('button', { name: 'KM/H / M' }).click();
   await page.getByRole('button', { name: 'Close menu' }).click();
 
   await expect(page.locator('.metric-card--selected .metric-card__unit')).toHaveText('km/h');
   await expect(page.locator('.metric-card').filter({ hasText: 'Carry' }).locator('.metric-card__unit')).toHaveText('m');
   await expect(page.locator('.metric-card--selected .metric-card__value')).not.toHaveText(imperialSpeed ?? '');
+
+  // Teaching-pro preset: speed back in mph, carry stays in meters.
+  await openMenu(page);
+  await page.getByRole('button', { name: 'MPH / M' }).click();
+  await page.getByRole('button', { name: 'Close menu' }).click();
+
+  await expect(page.locator('.metric-card--selected .metric-card__unit')).toHaveText('mph');
+  await expect(page.locator('.metric-card--selected .metric-card__value')).toHaveText(imperialSpeed ?? '');
+  await expect(page.locator('.metric-card').filter({ hasText: 'Carry' }).locator('.metric-card__unit')).toHaveText('m');
+  await expect(page.locator('.panel-footer__units')).toHaveText('mph / m');
+});
+
+test('tabbing to a menu segmented control shows a real keyboard focus ring, not a tap ring', async ({ page }) => {
+  await gotoApp(page);
+  await dismissPicker(page);
+  await page.setViewportSize(KIOSK_VIEWPORTS[0]); // 800x400 — the tightest kiosk height
+
+  await openMenu(page);
+
+  const unitsGroup = page.getByRole('group', { name: 'Display units' });
+  const imperialButton = unitsGroup.getByRole('button', { name: 'MPH / YDS' });
+  const metricButton = unitsGroup.getByRole('button', { name: 'KM/H / M' });
+
+  // Bonus, near-zero-cost confirmation of the touch-target fix in a real
+  // browser, reusing this test's setup instead of a dedicated spec.
+  const box = await metricButton.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.height).toBeGreaterThanOrEqual(44);
+
+  // A tap focuses the button but must NOT show the ring — this is a touch
+  // kiosk, and a ring on every tap would be noise, not signal.
+  await imperialButton.click();
+  await expect(unitsGroup).toHaveCSS('outline-style', 'none');
+
+  // Real keyboard navigation between the two options must show the ring.
+  await page.keyboard.press('Tab');
+  await expect(metricButton).toBeFocused();
+  await expect(unitsGroup).toHaveCSS('outline-color', 'rgb(255, 212, 0)');
+  await expect(unitsGroup).toHaveCSS('outline-style', 'solid');
+  await expect(unitsGroup).toHaveCSS('outline-width', '2px');
+  await expect(unitsGroup).toHaveCSS('outline-offset', '2px');
+
+  // The individual button's own outline stays suppressed — no double ring.
+  await expect(metricButton).toHaveCSS('outline-style', 'none');
 });

@@ -220,7 +220,7 @@ def test_reporter_can_mark_optional_component_skipped(tmp_path):
     assert payload["components"][0]["state"] == "skipped"
 
 
-def test_server_publishes_camera_kld7_and_ops_success(tmp_path, monkeypatch):
+def test_server_publishes_kld7_and_ops_success(tmp_path, monkeypatch):
     """The real sequential startup boundaries should publish their success events."""
     from openflight import server
 
@@ -239,8 +239,6 @@ def test_server_publishes_camera_kld7_and_ops_success(tmp_path, monkeypatch):
         ],
     )
     monkeypatch.setattr(server, "init_session_logger", lambda **_kwargs: None)
-    monkeypatch.setattr(server, "init_camera", lambda **_kwargs: True)
-    monkeypatch.setattr(server, "start_camera_thread", lambda: None)
     monkeypatch.setattr(server, "init_kld7", lambda **_kwargs: True)
     monkeypatch.setattr(server, "start_monitor", lambda **_kwargs: None)
     monkeypatch.setattr(server.socketio, "run", lambda *_args, **_kwargs: None)
@@ -252,7 +250,6 @@ def test_server_publishes_camera_kld7_and_ops_success(tmp_path, monkeypatch):
     states = {component["id"]: component["state"] for component in payload["components"]}
     assert payload["overall"] == "starting"
     assert states == {
-        "camera": "ready",
         "kld7_vertical": "ready",
         "ops": "ready",
         "server": "starting",
@@ -275,7 +272,6 @@ def test_server_publishes_high_speed_camera_status_without_blocking_ops(
         "argv",
         [
             "openflight-server",
-            "--no-camera",
             "--no-logging",
             "--camera-capture",
             "--startup-status-file",
@@ -300,6 +296,41 @@ def test_server_publishes_high_speed_camera_status_without_blocking_ops(
     assert states["ops"] == "ready"
 
 
+def test_camera_shot_analysis_enables_capture_and_replaces_legacy_analysis(tmp_path, monkeypatch):
+    from openflight import server
+
+    status_path = tmp_path / "status.json"
+    init_calls = []
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "openflight-server",
+            "--no-logging",
+            "--camera-shot-analysis",
+            "--startup-status-file",
+            str(status_path),
+        ],
+    )
+    monkeypatch.setattr(server, "init_session_logger", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        server,
+        "init_camera_capture",
+        lambda **kwargs: init_calls.append(kwargs) or True,
+    )
+    monkeypatch.setattr(server, "start_monitor", lambda **_kwargs: None)
+    monkeypatch.setattr(server.socketio, "run", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(server, "_cleanup_hardware_for_shutdown", lambda: None)
+
+    server.main()
+
+    assert len(init_calls) == 1
+    assert init_calls[0]["shot_analysis_enabled"] is True
+    payload = json.loads(status_path.read_text(encoding="utf-8"))
+    states = {component["id"]: component["state"] for component in payload["components"]}
+    assert states["camera"] == "ready"
+
+
 def test_server_publishes_ops_failure_and_cleans_up(tmp_path, monkeypatch):
     from openflight import server
 
@@ -310,7 +341,6 @@ def test_server_publishes_ops_failure_and_cleans_up(tmp_path, monkeypatch):
         "argv",
         [
             "openflight-server",
-            "--no-camera",
             "--no-logging",
             "--startup-status-file",
             str(status_path),
@@ -363,7 +393,6 @@ def test_server_publishes_specific_ti_recovery(
         "argv",
         [
             "openflight-server",
-            "--no-camera",
             "--no-logging",
             "--iwr6843",
             "--startup-status-file",

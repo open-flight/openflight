@@ -9,7 +9,6 @@ from typing import List, Optional
 
 from openflight.gspro.messages import (
     BallData,
-    ClubData,
     ShotDataOptions,
     ShotPayload,
     build_heartbeat,
@@ -42,8 +41,9 @@ _GSPRO_FIELDS = [
 
 class GSProCodec:
     """OpenConnect V1 wire format (used by GSPro and by OpenGolfSim's
-    OpenConnect plugin). ``name`` is the connector/display target — "gspro" for
-    GSPro, "opengolfsim" when this codec drives OGS over its OpenConnect plugin.
+    OpenConnect plugin, and by PAR-TEE). ``name`` is the connector/display
+    target — "gspro" for GSPro, "opengolfsim" when this codec drives OGS over its
+    OpenConnect plugin, "partee" when it drives the PAR-TEE app.
     """
 
     def __init__(
@@ -71,10 +71,7 @@ class GSProCodec:
                 VLA=round(resolved.vla, 1),
                 CarryDistance=round(resolved.carry_yards, 1),
             ),
-            ClubData=ClubData(
-                Speed=round(resolved.club_speed_mph, 1) if has_club_speed else 0.0,
-                Path=round(resolved.club_path_deg, 1),
-            ),
+            ClubData=self._measured_club_fields(resolved, has_club_speed),
             ShotDataOptions=ShotDataOptions(
                 ContainsBallData=True,
                 ContainsClubData=has_club_speed,
@@ -84,6 +81,21 @@ class GSProCodec:
             ),
         )
         return serialize_payload(payload)
+
+    @staticmethod
+    def _measured_club_fields(resolved: ResolvedShot, has_club_speed: bool) -> dict[str, float]:
+        """Only the club fields this shot actually has.
+
+        The full ClubData schema defaults AngleOfAttack, FaceToTarget, Lie, Loft,
+        Path, etc. to 0.0, and GSPro displays those zeros (and derives face-to-path
+        and similar from them) as if they were measured. Send club speed (0.0 with
+        ContainsClubData false when absent) and path only when the resolver did not
+        have to fill it in.
+        """
+        club = {"Speed": round(resolved.club_speed_mph, 1) if has_club_speed else 0.0}
+        if resolved.provenance.get("club_path") != "estimated":
+            club["Path"] = round(resolved.club_path_deg, 1)
+        return club
 
     def parse_inbound(self, frame: bytes) -> List[InboundEvent]:
         """Parse an inbound OpenConnectV1 response frame into domain events."""

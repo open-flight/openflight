@@ -13,10 +13,10 @@ import pytest
 
 from openflight import server as server_module
 from openflight.camera.replay import ReplayNotFoundError, ReplayPreparationError
+from openflight.clubs import ClubType
 from openflight.iwr6843 import Calibration
 from openflight.kld7.types import KLD7Angle
-from openflight.launch_monitor import ClubType, Shot
-from openflight.ops243 import UART_BAUD_COMMANDS
+from openflight.launch_monitor import Shot
 from openflight.power import PowerState
 from openflight.server import (
     MockLaunchMonitor,
@@ -28,6 +28,7 @@ from openflight.server import (
     swing_speed_to_dict,
     swing_speed_to_shot_dict,
 )
+from openflight.shot_stream import HEARTBEAT_FRAME, SSE_MIMETYPE, ShotStreamBroker
 from openflight.swing_speed import SwingSpeedEvent
 
 
@@ -400,10 +401,6 @@ class TestShutdownCleanup:
         monkeypatch.setattr(server_module, "kld7_horizontal", GoodKLD7())
         monkeypatch.setattr(server_module, "iwr6843_runtime", None)
         monkeypatch.setattr(server_module, "shutdown_cleanup_started", False)
-        monkeypatch.setattr(
-            server_module, "stop_camera_thread", lambda: calls.append("camera_thread")
-        )
-        monkeypatch.setattr(server_module, "camera", None)
         monkeypatch.setattr(server_module, "stop_monitor", lambda: calls.append("stop_monitor"))
 
         server_module._cleanup_hardware_for_shutdown()
@@ -411,7 +408,6 @@ class TestShutdownCleanup:
         assert calls == [
             "kld7_vertical.stop",
             "kld7_horizontal.stop",
-            "camera_thread",
             "stop_monitor",
         ]
 
@@ -423,14 +419,12 @@ class TestShutdownCleanup:
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
         monkeypatch.setattr(server_module, "iwr6843_runtime", None)
         monkeypatch.setattr(server_module, "shutdown_cleanup_started", False)
-        monkeypatch.setattr(server_module, "stop_camera_thread", lambda: calls.append("camera"))
-        monkeypatch.setattr(server_module, "camera", None)
         monkeypatch.setattr(server_module, "stop_monitor", lambda: calls.append("monitor"))
 
         first_request_owned_cleanup = server_module._cleanup_hardware_for_shutdown()
         duplicate_request_owned_cleanup = server_module._cleanup_hardware_for_shutdown()
 
-        assert calls == ["camera", "monitor"]
+        assert calls == ["monitor"]
         assert first_request_owned_cleanup is True
         assert duplicate_request_owned_cleanup is False
 
@@ -444,8 +438,6 @@ class TestShutdownCleanup:
             SimpleNamespace(stop=lambda: calls.append("iwr6843")),
         )
         monkeypatch.setattr(server_module, "shutdown_cleanup_started", False)
-        monkeypatch.setattr(server_module, "camera", None)
-        monkeypatch.setattr(server_module, "stop_camera_thread", lambda: None)
         monkeypatch.setattr(server_module, "stop_monitor", lambda: calls.append("ops243"))
 
         server_module._cleanup_hardware_for_shutdown()
@@ -521,6 +513,11 @@ class TestIWR6843ShotIntegration:
         """Production capture must always request the firmware-frozen boundary ring immediately."""
         captured = {}
         calibration = Calibration.identity()
+        monkeypatch.setattr(
+            server_module,
+            "PHONE_ORIENTATION_CALIBRATION_PATH",
+            tmp_path / "missing-phone-orientation.json",
+        )
 
         class FakeCaptureMonitor:
             def __init__(self, **kwargs):
@@ -569,6 +566,11 @@ class TestIWR6843ShotIntegration:
         club path relative to boresight instead of the target line.
         """
         calibration = Calibration.identity()
+        monkeypatch.setattr(
+            server_module,
+            "PHONE_ORIENTATION_CALIBRATION_PATH",
+            tmp_path / "missing-phone-orientation.json",
+        )
 
         class FakeCaptureMonitor:
             def __init__(self, **kwargs):
@@ -1062,7 +1064,7 @@ class TestSessionErrorLogging:
         class FailingTracker:
             orientation = "vertical"
 
-            def snapshot_buffer(self, include_radc_payload=False):
+            def snapshot_buffer(self):
                 raise RuntimeError("snapshot failed")
 
             def get_angle_for_shot(self, **kwargs):
@@ -1076,8 +1078,6 @@ class TestSessionErrorLogging:
 
         monkeypatch.setattr(server_module, "kld7_vertical", FailingTracker())
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -1157,139 +1157,6 @@ class TestSessionErrorLogging:
 class TestKLD7Initialization:
     """Tests for K-LD7 startup wiring."""
 
-    def _radc_args(self, enabled: bool) -> SimpleNamespace:
-        return SimpleNamespace(
-            experimental_kld7_radc_tuning=enabled,
-            experimental_kld7_speed_tolerance=8.0,
-            experimental_kld7_centroid_floor=0.65,
-            experimental_kld7_spectrum_source="sum12",
-            experimental_kld7_ops_bin_tol=12,
-            experimental_kld7_ops_bin_penalty=4.0,
-            experimental_kld7_ops_anchored_min_snr=2.5,
-            experimental_kld7_vertical_impact_energy=2.5,
-            experimental_kld7_horizontal_impact_energy=1.4,
-            experimental_kld7_horizontal_retry_impact_energy=0.35,
-            experimental_kld7_horizontal_angle_limit=30.0,
-        )
-
-    def test_radc_tuning_args_ignored_without_experimental_gate(self):
-        """Experimental RADC values must not affect startup unless gated."""
-        kwargs = server_module._kld7_radc_tuning_kwargs(self._radc_args(enabled=False))
-
-        assert kwargs == server_module._DEFAULT_KLD7_RADC_TUNING
-
-    def test_radc_tuning_args_used_with_experimental_gate(self):
-        """The gated path should pass replay-discovered parameters through."""
-        kwargs = server_module._kld7_radc_tuning_kwargs(self._radc_args(enabled=True))
-
-        assert kwargs == {
-            "radc_speed_tolerance_mph": 8.0,
-            "radc_centroid_floor_frac": 0.65,
-            "radc_spectrum_source": "sum12",
-            "radc_ops_bin_outlier_tol": 12,
-            "radc_ops_bin_outlier_penalty": 4.0,
-            "radc_ops_anchored_peak_min_snr": 2.5,
-            "radc_vertical_impact_energy_threshold": 2.5,
-            "radc_horizontal_impact_energy_threshold": 1.4,
-            "radc_horizontal_retry_impact_energy_threshold": 0.35,
-            "radc_horizontal_angle_limit_deg": 30.0,
-        }
-
-    @pytest.mark.parametrize(
-        ("raw_logging_enabled", "radc_tuning_enabled", "expected"),
-        [
-            (False, False, False),
-            (True, False, True),
-            (False, True, True),
-            (True, True, True),
-        ],
-    )
-    def test_raw_radc_logging_enabled_for_any_kld7_experiment(
-        self,
-        monkeypatch,
-        raw_logging_enabled,
-        radc_tuning_enabled,
-        expected,
-    ):
-        """Any K-LD7 experiment path should preserve raw RADC for replay."""
-        monkeypatch.setattr(
-            server_module,
-            "experimental_kld7_raw_radc_logging",
-            raw_logging_enabled,
-        )
-        monkeypatch.setattr(server_module, "experimental_kld7_radc_tuning", radc_tuning_enabled)
-
-        assert server_module._experimental_kld7_raw_radc_logging_enabled() is expected
-
-    def test_session_start_config_records_kld7_experiment_provenance(self, monkeypatch):
-        """Session logs should preserve exact experiment settings for replay."""
-        tuning = {
-            "radc_speed_tolerance_mph": 8.0,
-            "radc_centroid_floor_frac": 0.25,
-            "radc_spectrum_source": "sum12",
-            "radc_ops_bin_outlier_tol": 12,
-            "radc_ops_bin_outlier_penalty": 4.0,
-            "radc_ops_anchored_peak_min_snr": 2.5,
-            "radc_vertical_impact_energy_threshold": 2.5,
-            "radc_horizontal_impact_energy_threshold": 1.4,
-            "radc_horizontal_retry_impact_energy_threshold": 0.35,
-            "radc_horizontal_angle_limit_deg": 30.0,
-        }
-        monkeypatch.setattr(server_module, "experimental_kld7_raw_radc_logging", True)
-        monkeypatch.setattr(server_module, "experimental_kld7_radc_tuning", True)
-        monkeypatch.setattr(server_module, "active_kld7_radc_tuning", tuning)
-
-        config = server_module._session_start_config()
-
-        assert config["min_speed"] == server_module.radar_config["min_speed"]
-        assert config["kld7_experiments"] == {
-            "trackman_calibration_enabled": False,
-            "trackman_calibration_model": None,
-            "raw_radc_payload_logging_enabled": True,
-            "raw_radc_payload_logging_requested": True,
-            "radc_tuning_enabled": True,
-            "radc_tuning_params": tuning,
-        }
-
-    def test_start_monitor_writes_kld7_experiment_provenance(self, monkeypatch):
-        """The session_start row should include K-LD7 experiment settings."""
-        started = {}
-
-        class FakeSessionLogger:
-            def start_session(self, **kwargs):
-                started.update(kwargs)
-
-            def end_session(self):
-                pass
-
-        tuning = {
-            "radc_speed_tolerance_mph": 8.0,
-            "radc_centroid_floor_frac": 0.25,
-            "radc_spectrum_source": "sum12",
-            "radc_ops_bin_outlier_tol": 12,
-            "radc_ops_bin_outlier_penalty": 4.0,
-            "radc_ops_anchored_peak_min_snr": 2.5,
-            "radc_vertical_impact_energy_threshold": 2.5,
-            "radc_horizontal_impact_energy_threshold": 1.4,
-            "radc_horizontal_retry_impact_energy_threshold": 0.35,
-            "radc_horizontal_angle_limit_deg": 30.0,
-        }
-        monkeypatch.setattr(server_module, "monitor", None)
-        monkeypatch.setattr(server_module, "camera", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "get_session_logger", lambda: FakeSessionLogger())
-        monkeypatch.setattr(server_module, "experimental_kld7_raw_radc_logging", True)
-        monkeypatch.setattr(server_module, "experimental_kld7_radc_tuning", True)
-        monkeypatch.setattr(server_module, "active_kld7_radc_tuning", tuning)
-
-        server_module.start_monitor(mock=True, trigger_type="sound")
-
-        assert started["config"]["kld7_experiments"]["trackman_calibration_enabled"] is False
-        assert started["config"]["kld7_experiments"]["raw_radc_payload_logging_enabled"] is True
-        assert started["config"]["kld7_experiments"]["raw_radc_payload_logging_requested"] is True
-        assert started["config"]["kld7_experiments"]["radc_tuning_params"] == tuning
-        server_module.stop_monitor()
-
     def test_start_monitor_applies_cli_debug_mode(self, monkeypatch):
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
@@ -1300,8 +1167,7 @@ class TestKLD7Initialization:
         assert server_module.debug_mode is True
         server_module.stop_monitor()
 
-    def test_init_kld7_passes_radc_tuning_parameters(self, monkeypatch):
-        """Server startup should forward experimental replay knobs to KLD7Tracker."""
+    def test_init_kld7_uses_stable_runtime_defaults(self, monkeypatch):
         import openflight.kld7 as kld7_package
 
         created = []
@@ -1329,16 +1195,6 @@ class TestKLD7Initialization:
             orientation="horizontal",
             angle_offset_deg=1.5,
             base_freq=2,
-            radc_speed_tolerance_mph=8.0,
-            radc_centroid_floor_frac=0.65,
-            radc_spectrum_source="sum12",
-            radc_ops_bin_outlier_tol=12,
-            radc_ops_bin_outlier_penalty=4.0,
-            radc_ops_anchored_peak_min_snr=2.5,
-            radc_vertical_impact_energy_threshold=2.5,
-            radc_horizontal_impact_energy_threshold=1.4,
-            radc_horizontal_retry_impact_energy_threshold=0.35,
-            radc_horizontal_angle_limit_deg=30.0,
         )
 
         assert ok is True
@@ -1350,47 +1206,11 @@ class TestKLD7Initialization:
             "angle_offset_deg": 1.5,
             "base_freq": 2,
             "buffer_seconds": 6.0,
-            "radc_speed_tolerance_mph": 8.0,
-            "radc_centroid_floor_frac": 0.65,
-            "radc_spectrum_source": "sum12",
-            "radc_ops_bin_outlier_tol": 12,
-            "radc_ops_bin_outlier_penalty": 4.0,
-            "radc_ops_anchored_peak_min_snr": 2.5,
-            "radc_vertical_impact_energy_threshold": 2.5,
-            "radc_horizontal_impact_energy_threshold": 1.4,
-            "radc_horizontal_retry_impact_energy_threshold": 0.35,
-            "radc_horizontal_angle_limit_deg": 30.0,
             "vertical_estimator": "naive",
             "mount_tilt_deg": 18.0,
             "ball_distance_ft": 5.5,
             "vertical_flight_window_net_distance_ft": 10.0,
         }
-
-    def test_init_kld7_defaults_to_legacy_vertical_estimator(self, monkeypatch):
-        """Plain --kld7 should use the legacy bearing-average path unless opted in."""
-        import openflight.kld7 as kld7_package
-
-        created = []
-
-        class FakeKLD7Tracker:
-            def __init__(self, **kwargs):
-                self.kwargs = kwargs
-                created.append(self)
-
-            def connect(self):
-                return True
-
-            def start(self):
-                pass
-
-        monkeypatch.setattr(kld7_package, "KLD7Tracker", FakeKLD7Tracker)
-        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
-        monkeypatch.setattr(server_module, "kld7_vertical", None)
-        monkeypatch.setattr(server_module, "kld7_horizontal", None)
-
-        assert server_module.init_kld7(port="/dev/test-kld7") is True
-
-        assert created[0].kwargs["vertical_estimator"] == "naive"
 
 
 class TestStaticRoutes:
@@ -1426,6 +1246,76 @@ class TestStaticRoutes:
         assert b'<div id="root"></div>' in response.data
 
 
+class TestShotStreamRoute:
+    """Tests for the Server-Sent Events shot endpoint used by the iOS app."""
+
+    @staticmethod
+    def _shot_data(ball_speed=151.4):
+        return {
+            "timestamp": "2026-07-29T19:42:10",
+            "club": "driver",
+            "ball_speed_mph": ball_speed,
+            "club_speed_mph": None,
+            "smash_factor": None,
+            "estimated_carry_yards": 264,
+            "launch_angle_vertical": None,
+            "launch_angle_horizontal": None,
+            "spin_rpm": None,
+            "club_path_deg": None,
+            "spin_axis_deg": None,
+        }
+
+    def test_stream_replays_session_shots_as_sse(self, monkeypatch):
+        """A phone that connects mid-session gets the session's shots immediately."""
+        broker = ShotStreamBroker(heartbeat_interval_s=0.01)
+        monitor = MockLaunchMonitor()
+        monitor._shots.append(
+            Shot(
+                ball_speed_mph=151.4,
+                timestamp=datetime(2026, 7, 29, 19, 42, 10),
+                club=ClubType.DRIVER,
+                shot_number=1,
+            )
+        )
+        monkeypatch.setattr(server_module, "monitor", monitor)
+        monkeypatch.setattr(server_module, "phone_shot_cache", server_module.PhoneShotCache())
+        monkeypatch.setattr(server_module, "shot_stream", broker)
+
+        response = server_module.app.test_client().get("/api/shots/stream")
+        try:
+            assert response.status_code == 200
+            assert response.mimetype == SSE_MIMETYPE
+            assert response.headers["Cache-Control"] == "no-cache"
+
+            frames = response.response
+            assert next(frames).decode("utf-8") == HEARTBEAT_FRAME
+
+            frame = next(frames).decode("utf-8")
+            while not frame.startswith("event: shot\n"):  # state events come first
+                frame = next(frames).decode("utf-8")
+            event = json.loads(frame.split("data: ", 1)[1])
+            assert frame.startswith(f"event: shot\nid: {event['event_id']}\ndata: ")
+            assert event["schema_version"] == 2
+            assert event["ball_speed_mph"] == 151.4
+        finally:
+            response.close()
+
+        assert broker.subscriber_count == 0
+
+    def test_stream_refuses_clients_beyond_the_limit(self, monkeypatch):
+        """The threaded dev server must not be swamped by stream connections."""
+        broker = ShotStreamBroker(heartbeat_interval_s=0.01, max_subscribers=1)
+        monkeypatch.setattr(server_module, "shot_stream", broker)
+        client = server_module.app.test_client()
+
+        first = client.get("/api/shots/stream")
+        try:
+            second = client.get("/api/shots/stream")
+            assert second.status_code == 503
+        finally:
+            first.close()
+
+
 class TestShotToDict:
     """Tests for shot_to_dict conversion."""
 
@@ -1438,8 +1328,10 @@ class TestShotToDict:
             club=ClubType.DRIVER,
         )
 
+        raw = shot.to_dict()
         result = shot_to_dict(shot)
 
+        assert set(result) == set(raw) - {"mode", "readings", "readings_count"}
         assert result["ball_speed_mph"] == 150.5
         assert result["club_speed_mph"] == 103.2
         assert result["club"] == "driver"
@@ -1540,10 +1432,75 @@ class TestShotToDict:
             host_timestamp_ns=np.arange(8, dtype=np.int64),
             trigger_host_timestamp_ns=np.int64(3),
         )
+        monkeypatch.setattr(ball_flight, "estimate_horizontal_launch", fake_estimate)
+        monkeypatch.setattr(
+            server_module,
+            "iwr6843_runtime",
+            SimpleNamespace(
+                calibration=SimpleNamespace(
+                    tee_range_m=1.524,
+                    radar_height_m=0.15875,
+                    tee_ball_height_m=0.04,
+                )
+            ),
+        )
+        monkeypatch.setattr(
+            server_module,
+            "camera_capture_config",
+            {
+                "shot_analysis_enabled": True,
+                "mount_height_m": 0.20955,
+                "lateral_offset_m": 0.0762,
+                "horizontal_offset_deg": -0.45,
+                "roll_correction_deg": 2.8,
+                "mirror_horizontal": True,
+                "width": 640,
+                "height": 400,
+            },
+        )
+        shot = Shot(
+            ball_speed_mph=110.0,
+            timestamp=datetime.now(),
+            launch_angle_vertical=32.0,
+            launch_angle_vertical_source="radar",
+            launch_angle_horizontal=17.9,
+            launch_angle_horizontal_confidence=0.8,
+            launch_angle_horizontal_source="radar",
+            iwr6843_horizontal_deg=17.9,
+            iwr6843_horizontal_confidence=0.8,
+            iwr6843_ball_range_evidence=object(),
+        )
+        capture = SimpleNamespace(valid=True, path=tmp_path)
+
+        reference_ball = object()
+        server_module._fuse_camera_ball_flight(shot, capture, reference_ball=reference_ball)
+
+        assert shot.launch_angle_horizontal == 0.6
+        assert shot.launch_angle_horizontal_source == "camera_assisted_experimental"
+        assert shot.experimental_camera_horizontal_status == "camera_assisted_high"
+        assert shot.iwr6843_horizontal_deg == 17.9
+        assert estimate_call["geometry"].horizontal_offset_deg == -0.45
+        assert estimate_call["geometry"].camera_lateral_offset_m == 0.0762
+        assert estimate_call["geometry"].roll_correction_deg == 2.8
+        assert estimate_call["geometry"].horizontal_pixel_sign == -1.0
+        assert estimate_call["reference_ball"] is reference_ball
+        assert estimate_call["vertical_deg"] == 32.0
+        assert estimate_call["vertical_source"] == "radar"
+
+    def test_legacy_camera_fusion_remains_default(self, monkeypatch, tmp_path):
+        from openflight.camera import ball_flight
+
+        estimate_call = {}
+
+        def fake_legacy_estimate(*_args, **kwargs):
+            estimate_call.update(kwargs)
+            return ball_flight.CameraBallEstimate(status="rejected_track_support")
+
+        monkeypatch.setattr(ball_flight, "estimate_camera_ball_flight", fake_legacy_estimate)
         monkeypatch.setattr(
             ball_flight,
-            "estimate_camera_ball_flight",
-            fake_estimate,
+            "estimate_horizontal_launch",
+            lambda *_args, **_kwargs: pytest.fail("opt-in estimator should not run"),
         )
         monkeypatch.setattr(
             server_module,
@@ -1561,43 +1518,33 @@ class TestShotToDict:
             "camera_capture_config",
             {
                 "mount_height_m": 0.20955,
-                "lateral_offset_m": 0.0762,
-                "horizontal_offset_deg": -0.45,
-                "roll_correction_deg": 2.8,
-                "mirror_horizontal": True,
                 "width": 640,
                 "height": 400,
             },
         )
-        ball_flight_tracker = object()
-        monkeypatch.setattr(
-            server_module,
-            "camera_ball_flight_reference_tracker",
-            ball_flight_tracker,
-        )
+        tracker = object()
+        monkeypatch.setattr(server_module, "camera_ball_flight_reference_tracker", tracker)
+        archive = {
+            "frames": np.zeros((8, 4, 4), dtype=np.uint8),
+            "host_timestamp_ns": np.arange(8, dtype=np.int64),
+            "trigger_host_timestamp_ns": np.int64(3),
+        }
+        (tmp_path / "frames.npz").touch()
+        range_evidence = object()
         shot = Shot(
             ball_speed_mph=110.0,
             timestamp=datetime.now(),
-            launch_angle_horizontal=17.9,
-            launch_angle_horizontal_confidence=0.8,
-            launch_angle_horizontal_source="radar",
-            iwr6843_horizontal_deg=17.9,
-            iwr6843_horizontal_confidence=0.8,
-            iwr6843_ball_range_evidence=object(),
+            iwr6843_ball_range_evidence=range_evidence,
         )
-        capture = SimpleNamespace(valid=True, path=tmp_path)
 
-        server_module._fuse_camera_ball_flight(shot, capture)
+        server_module._fuse_camera_ball_flight(
+            shot,
+            SimpleNamespace(valid=True, path=tmp_path),
+            archive,
+        )
 
-        assert shot.launch_angle_horizontal == 0.6
-        assert shot.launch_angle_horizontal_source == "camera_assisted_experimental"
-        assert shot.experimental_camera_horizontal_status == "camera_assisted_high"
-        assert shot.iwr6843_horizontal_deg == 17.9
-        assert estimate_call["geometry"].horizontal_offset_deg == -0.45
-        assert estimate_call["geometry"].camera_lateral_offset_m == 0.0762
-        assert estimate_call["geometry"].roll_correction_deg == 2.8
-        assert estimate_call["geometry"].horizontal_pixel_sign == -1.0
-        assert estimate_call["ball_tracker"] is ball_flight_tracker
+        assert estimate_call["range_evidence"] is range_evidence
+        assert estimate_call["ball_tracker"] is tracker
 
     def test_live_fusion_without_camera_preserves_radar_horizontal(self):
         shot = Shot(
@@ -1621,6 +1568,11 @@ class TestShotToDict:
 
     def test_live_camera_fusion_loads_capture_archive_once(self, monkeypatch, tmp_path):
         """Horizontal and club delivery should share one NPZ decode per shot."""
+        monkeypatch.setattr(
+            server_module,
+            "camera_capture_config",
+            {"shot_analysis_enabled": True},
+        )
         np.savez(
             tmp_path / "frames.npz",
             frames=np.zeros((8, 4, 4), dtype=np.uint8),
@@ -1638,24 +1590,76 @@ class TestShotToDict:
 
         monkeypatch.setattr(np, "load", counted_load)
         fused_archives = []
+        reference_ball = object()
+        monkeypatch.setattr(
+            "openflight.camera.club_motion.detect_impact_reference_ball",
+            lambda *_args, **_kwargs: reference_ball,
+        )
         monkeypatch.setattr(
             server_module,
             "_fuse_camera_ball_flight",
-            lambda _shot, _capture, archive: fused_archives.append(archive),
+            lambda _shot, _capture, archive, *, reference_ball: fused_archives.append(
+                (archive, reference_ball)
+            ),
         )
         monkeypatch.setattr(
             server_module,
             "_fuse_camera_club_delivery",
-            lambda _shot, _capture, archive: fused_archives.append(archive),
+            lambda _shot, _capture, archive, *, reference_ball: fused_archives.append(
+                (archive, reference_ball)
+            ),
         )
         shot = Shot(ball_speed_mph=100.0, timestamp=datetime.now())
 
-        server_module._fuse_camera_measurements(shot, capture)
+        elapsed_ms = server_module._fuse_camera_measurements(shot, capture)
 
         assert loads == [tmp_path / "frames.npz"]
         assert len(fused_archives) == 2
-        assert fused_archives[0] is fused_archives[1]
-        assert fused_archives[0]["frames"].shape == (8, 4, 4)
+        assert fused_archives[0][0] is fused_archives[1][0]
+        assert fused_archives[0][0]["frames"].shape == (8, 4, 4)
+        assert fused_archives[0][1] is reference_ball
+        assert fused_archives[1][1] is reference_ball
+        assert elapsed_ms >= 0.0
+
+    def test_live_camera_fusion_continues_when_impact_anchor_fails(self, monkeypatch):
+        monkeypatch.setattr(
+            server_module,
+            "camera_capture_config",
+            {"shot_analysis_enabled": True},
+        )
+        archive = {
+            "frames": np.zeros((20, 4, 4), dtype=np.uint8),
+            "host_timestamp_ns": np.arange(20, dtype=np.int64),
+            "trigger_host_timestamp_ns": np.int64(10),
+        }
+        monkeypatch.setattr(server_module, "_load_camera_capture_archive", lambda _capture: archive)
+        monkeypatch.setattr(
+            "openflight.camera.club_motion.detect_impact_reference_ball",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("opencv unavailable")),
+        )
+        reference_balls = []
+        monkeypatch.setattr(
+            server_module,
+            "_fuse_camera_ball_flight",
+            lambda _shot, _capture, _archive, *, reference_ball: reference_balls.append(
+                reference_ball
+            ),
+        )
+        monkeypatch.setattr(
+            server_module,
+            "_fuse_camera_club_delivery",
+            lambda _shot, _capture, _archive, *, reference_ball: reference_balls.append(
+                reference_ball
+            ),
+        )
+
+        elapsed_ms = server_module._fuse_camera_measurements(
+            Shot(ball_speed_mph=100.0, timestamp=datetime.now()),
+            SimpleNamespace(valid=True),
+        )
+
+        assert reference_balls == [None, None]
+        assert elapsed_ms >= 0.0
 
     def test_live_camera_fusion_withholds_dark_frames_and_preserves_iwr(self, monkeypatch):
         runtime = SimpleNamespace(camera_analysis_eligible=False)
@@ -1768,10 +1772,6 @@ class TestSessionStateClub:
         monkeypatch.setattr(server_module, "monitor", monitor)
         monkeypatch.setattr(server_module, "mock_mode", True)
         monkeypatch.setattr(server_module, "debug_mode", False)
-        monkeypatch.setattr(server_module, "camera", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
-        monkeypatch.setattr(server_module, "camera_streaming", False)
-        monkeypatch.setattr(server_module, "ball_detected", False)
         monkeypatch.setattr(server_module, "power_monitor", None)
         monkeypatch.setattr(server_module, "_emit_sim_snapshot", lambda: None)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -1893,8 +1893,6 @@ class TestSwingSpeedMode:
                 session["clock_sync"] = kwargs
 
         monkeypatch.setattr(server_module, "monitor", None)
-        monkeypatch.setattr(server_module, "camera", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: FakeSessionLogger())
         monkeypatch.setattr(
             "openflight.swing_speed.SwingSpeedMonitor",
@@ -1943,8 +1941,6 @@ class TestSwingSpeedMode:
                 pass
 
         monkeypatch.setattr(server_module, "monitor", None)
-        monkeypatch.setattr(server_module, "camera", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: FakeSessionLogger())
 
         server_module.start_monitor(
@@ -2426,9 +2422,7 @@ class TestProfileSocketHandlers:
 
         assert self._last_snapshot(emitted)["active_profile_id"] == first.id
 
-    def test_set_active_profile_with_unknown_id_broadcasts_unchanged_snapshot(
-        self, store, emitted
-    ):
+    def test_set_active_profile_with_unknown_id_broadcasts_unchanged_snapshot(self, store, emitted):
         before = store.get_active().id
 
         server_module.handle_set_active_profile({"profile_id": "ghost"})
@@ -2870,153 +2864,6 @@ class TestKLD7BufferUnderfillWarning:
         assert not warns
 
 
-class TestKLD7RawPayloadWarning:
-    """TrackMan experiments should warn when replay payloads are missing."""
-
-    def test_raw_payload_warning_disabled_when_not_expected(self, caplog):
-        import logging
-
-        from openflight.server import _warn_if_kld7_raw_payload_missing
-
-        with caplog.at_level(logging.WARNING, logger="openflight.server"):
-            _warn_if_kld7_raw_payload_missing(
-                "vertical",
-                [{"timestamp": 1.0, "has_radc": True}],
-                raw_payload_expected=False,
-            )
-
-        warns = [r for r in caplog.records if "raw RADC replay payload" in r.message]
-        assert not warns
-
-    def test_missing_raw_payload_warns_when_expected(self, caplog):
-        import logging
-
-        from openflight.server import _warn_if_kld7_raw_payload_missing
-
-        with caplog.at_level(logging.WARNING, logger="openflight.server"):
-            _warn_if_kld7_raw_payload_missing(
-                "vertical",
-                [{"timestamp": 1.0, "has_radc": True}],
-                raw_payload_expected=True,
-            )
-
-        warns = [r for r in caplog.records if "raw RADC replay payload missing" in r.message]
-        assert warns
-        assert "0/1 RADC frames have radc_b64" in warns[0].message
-
-    def test_partial_raw_payload_warns_when_expected(self, caplog):
-        import logging
-
-        from openflight.server import _warn_if_kld7_raw_payload_missing
-
-        with caplog.at_level(logging.WARNING, logger="openflight.server"):
-            _warn_if_kld7_raw_payload_missing(
-                "horizontal",
-                [
-                    {"timestamp": 1.0, "radc_b64": "AQID"},
-                    {"timestamp": 2.0, "has_radc": True},
-                ],
-                raw_payload_expected=True,
-            )
-
-        warns = [r for r in caplog.records if "raw RADC replay payload incomplete" in r.message]
-        assert warns
-        assert "1/2 RADC frames have radc_b64" in warns[0].message
-
-    def test_complete_raw_payload_ignores_non_radc_frames(self, caplog):
-        import logging
-
-        from openflight.server import _warn_if_kld7_raw_payload_missing
-
-        with caplog.at_level(logging.WARNING, logger="openflight.server"):
-            _warn_if_kld7_raw_payload_missing(
-                "vertical",
-                [
-                    {"timestamp": 1.0},
-                    {"timestamp": 2.0, "has_radc": True, "radc_b64": "AQID"},
-                ],
-                raw_payload_expected=True,
-            )
-
-        warns = [r for r in caplog.records if "raw RADC replay payload" in r.message]
-        assert not warns
-
-    def test_wrong_size_raw_payload_warns_when_expected(self, caplog):
-        import logging
-
-        from openflight.server import _warn_if_kld7_raw_payload_missing
-
-        with caplog.at_level(logging.WARNING, logger="openflight.server"):
-            _warn_if_kld7_raw_payload_missing(
-                "vertical",
-                [
-                    {
-                        "timestamp": 1.0,
-                        "has_radc": True,
-                        "radc_b64": "AQID",
-                        "radc_payload_bytes": 3,
-                        "radc_payload_valid": False,
-                    },
-                ],
-                raw_payload_expected=True,
-            )
-
-        warns = [r for r in caplog.records if "raw RADC replay payload invalid" in r.message]
-        assert warns
-        assert "1/1 payloads" in warns[0].message
-
-    def test_no_radc_frames_warns_when_raw_payload_expected(self, caplog):
-        import logging
-
-        from openflight.server import _warn_if_kld7_raw_payload_missing
-
-        with caplog.at_level(logging.WARNING, logger="openflight.server"):
-            _warn_if_kld7_raw_payload_missing(
-                "horizontal",
-                [{"timestamp": 1.0}],
-                raw_payload_expected=True,
-            )
-
-        warns = [r for r in caplog.records if "buffer has no RADC frames" in r.message]
-        assert warns
-
-
-class TestKLD7PostShotSnapshotWarning:
-    """TrackMan replay snapshots should include frames after the OPS impact timestamp."""
-
-    def test_no_post_shot_frames_warns_when_expected(self, caplog):
-        import logging
-
-        from openflight.server import _warn_if_kld7_snapshot_lacks_post_shot_frames
-
-        with caplog.at_level(logging.WARNING, logger="openflight.server"):
-            _warn_if_kld7_snapshot_lacks_post_shot_frames(
-                "vertical",
-                [{"timestamp": 99.9, "has_radc": True}, {"timestamp": 100.0, "has_radc": True}],
-                100.0,
-                raw_payload_expected=True,
-            )
-
-        warns = [r for r in caplog.records if "no frames after shot timestamp" in r.message]
-        assert warns
-
-    def test_post_shot_frames_do_not_warn(self, caplog):
-        import logging
-
-        from openflight.server import _warn_if_kld7_snapshot_lacks_post_shot_frames
-
-        with caplog.at_level(logging.WARNING, logger="openflight.server"):
-            _warn_if_kld7_snapshot_lacks_post_shot_frames(
-                "vertical",
-                [{"timestamp": 99.9, "has_radc": True}, {"timestamp": 100.1, "has_radc": True}],
-                100.0,
-                raw_payload_expected=True,
-            )
-
-        warns = [r for r in caplog.records if "no frames after shot timestamp" in r.message]
-        assert not warns
-
-
 class TestKLD7PostShotCaptureDelay:
     """Live K-LD7 extraction should include post-impact frames."""
 
@@ -3057,9 +2904,13 @@ class TestOnShotDetected:
             self.camera_captures = []
             self.all_shots_logged = threading.Event()
 
-        def log_shot(self, **shot_data):
+        def log_shot(self, shot, pipeline_ms=None):
             self.stats["shots_detected"] += 1
-            shot_data.setdefault("shot_number", self.stats["shots_detected"])
+            shot_data = shot.to_dict()
+            if shot_data["shot_number"] is None:
+                shot_data["shot_number"] = self.stats["shots_detected"]
+            if pipeline_ms is not None:
+                shot_data["pipeline_ms"] = pipeline_ms
             self.shots.append(shot_data)
             if len(self.shots) == 4:
                 self.all_shots_logged.set()
@@ -3093,8 +2944,6 @@ class TestOnShotDetected:
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "kld7_vertical", None)
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "camera_capture_runtime", None)
         monkeypatch.setattr(server_module, "ball_speed_correction_enabled", False)
         monkeypatch.setattr(server_module, "calculated_spin_enabled", False)
@@ -3169,8 +3018,6 @@ class TestOnShotDetected:
         monkeypatch.setattr(server_module, "iwr6843_runtime", BlockingRuntime())
         monkeypatch.setattr(server_module, "kld7_vertical", None)
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "camera_capture_runtime", None)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
@@ -3259,7 +3106,8 @@ class TestOnShotDetected:
             server_module,
             "_enrich_shot_from_optional_hardware",
             lambda shot: (
-                enrichment_calls.append(shot.timestamp) or server_module._ShotEnrichmentResult()
+                enrichment_calls.append(shot.timestamp)
+                or server_module._ShotEnrichmentResult(camera_analysis_ms=123.45)
             ),
         )
 
@@ -3270,6 +3118,7 @@ class TestOnShotDetected:
 
         assert enrichment_calls == [shot.timestamp]
         self._assert_finalized_once(emitted, session_log)
+        assert session_log.shots[0]["pipeline_ms"]["camera_analysis"] == 123.5
 
     def test_camera_only_enrichment_uses_provisional_then_final_events(self, monkeypatch):
         emitted = []
@@ -3603,8 +3452,8 @@ class TestOnShotDetected:
 
         original_log_shot = session_log.log_shot
 
-        def log_shot(**shot_data):
-            original_log_shot(**shot_data)
+        def log_shot(shot, pipeline_ms=None):
+            original_log_shot(shot, pipeline_ms)
             if len(session_log.shots) == 1:
                 first_shot_logged.set()
             if len(session_log.shots) == shot_count:
@@ -3693,7 +3542,7 @@ class TestOnShotDetected:
         class StubTracker:
             orientation = "vertical"
 
-            def snapshot_buffer(self, include_radc_payload=False):
+            def snapshot_buffer(self):
                 return []
 
             def get_angle_for_shot(
@@ -3711,8 +3560,6 @@ class TestOnShotDetected:
 
         emitted = []
         monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -3735,125 +3582,13 @@ class TestOnShotDetected:
         assert ("club", 1234.5) in calls
         assert emitted
 
-    def test_radc_tuning_logs_raw_kld7_payloads_without_calibration(self, monkeypatch):
-        """Tuning-only experiments still need raw RADC buffers for replay."""
-        snapshot_calls = []
-
-        class StubTracker:
-            orientation = "vertical"
-
-            def snapshot_buffer(self, include_radc_payload=False):
-                snapshot_calls.append(include_radc_payload)
-                return [{"timestamp": 1000.0, "has_radc": True, "radc_b64": "AQID"}]
-
-            def get_angle_for_shot(
-                self, shot_timestamp=None, ball_speed_mph=None, impact_timestamp=None, **kwargs
-            ):
-                return KLD7Angle(vertical_deg=12.0, confidence=0.8, num_frames=2)
-
-            def get_club_angle(self, club_speed_mph=None, shot_timestamp=None):
-                return None
-
-            def reset(self):
-                return None
-
-        logged_buffers = []
-
-        class StubSessionLogger:
-            @property
-            def stats(self):
-                return {"shots_detected": 0}
-
-            def log_kld7_buffer(self, **kwargs):
-                logged_buffers.append(kwargs)
-
-        monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
-        monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
-        monkeypatch.setattr(server_module, "monitor", None)
-        monkeypatch.setattr(server_module, "debug_mode", False)
-        monkeypatch.setattr(server_module, "experimental_kld7_radc_tuning", True)
-        monkeypatch.setattr(server_module, "get_session_logger", lambda: StubSessionLogger())
-        monkeypatch.setattr(server_module.socketio, "emit", lambda *args, **kwargs: None)
-
-        shot = Shot(
-            ball_speed_mph=150.0,
-            club_speed_mph=100.0,
-            timestamp=datetime.now(),
-            impact_timestamp=1234.5,
-            club=ClubType.DRIVER,
-        )
-
-        on_shot_detected(shot)
-        self._wait_for_finalization_coordinator_idle()
-
-        assert snapshot_calls == [True]
-        assert logged_buffers[0]["buffer_frames"][0]["radc_b64"] == "AQID"
-        assert logged_buffers[0]["raw_payload_expected"] is True
-
-    def test_experiment_warns_when_snapshot_lacks_raw_payloads(self, monkeypatch, caplog):
-        """A TrackMan run should warn immediately if future replay will fail."""
-        import logging
-
-        class StubTracker:
-            orientation = "vertical"
-
-            def snapshot_buffer(self, include_radc_payload=False):
-                assert include_radc_payload is True
-                return [{"timestamp": 1000.0, "has_radc": True}]
-
-            def get_angle_for_shot(
-                self, shot_timestamp=None, ball_speed_mph=None, impact_timestamp=None, **kwargs
-            ):
-                return KLD7Angle(vertical_deg=12.0, confidence=0.8, num_frames=2)
-
-            def get_club_angle(self, club_speed_mph=None, shot_timestamp=None):
-                return None
-
-            def reset(self):
-                return None
-
-        class StubSessionLogger:
-            @property
-            def stats(self):
-                return {"shots_detected": 0}
-
-            def log_kld7_buffer(self, **kwargs):
-                return None
-
-        monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
-        monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
-        monkeypatch.setattr(server_module, "monitor", None)
-        monkeypatch.setattr(server_module, "debug_mode", False)
-        monkeypatch.setattr(server_module, "experimental_kld7_raw_radc_logging", True)
-        monkeypatch.setattr(server_module, "experimental_kld7_radc_tuning", False)
-        monkeypatch.setattr(server_module, "get_session_logger", lambda: StubSessionLogger())
-        monkeypatch.setattr(server_module.socketio, "emit", lambda *args, **kwargs: None)
-
-        shot = Shot(
-            ball_speed_mph=150.0,
-            club_speed_mph=100.0,
-            timestamp=datetime.now(),
-            impact_timestamp=1234.5,
-            club=ClubType.DRIVER,
-        )
-
-        with caplog.at_level(logging.WARNING, logger="openflight.server"):
-            on_shot_detected(shot)
-            self._wait_for_finalization_coordinator_idle()
-
-        assert any("raw RADC replay payload missing" in r.message for r in caplog.records)
-
     def test_implausible_kld7_angle_falls_back_to_estimate(self, monkeypatch):
         """Radar angles that conflict with club+speed should not override the estimate."""
 
         class StubTracker:
             orientation = "vertical"
 
-            def snapshot_buffer(self, include_radc_payload=False):
+            def snapshot_buffer(self):
                 return []
 
             def get_angle_for_shot(
@@ -3865,8 +3600,6 @@ class TestOnShotDetected:
                 return None
 
         monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -3907,8 +3640,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -3951,8 +3682,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -4027,8 +3756,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: StubSessionLogger())
@@ -4109,8 +3836,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: StubSessionLogger())
@@ -4130,9 +3855,9 @@ class TestOnShotDetected:
         assert shot.launch_angle_vertical_source == "radar"
         assert shot.launch_angle_confidence == pytest.approx(0.67)
         assert shot.angle_source == "radar"
-        assert logged_shots[0]["launch_angle_vertical"] == pytest.approx(19.9)
-        assert logged_shots[0]["launch_angle_vertical_source"] == "radar"
-        assert logged_shots[0]["angle_source"] == "radar"
+        assert logged_shots[0]["shot"].launch_angle_vertical == pytest.approx(19.9)
+        assert logged_shots[0]["shot"].launch_angle_vertical_source == "radar"
+        assert logged_shots[0]["shot"].angle_source == "radar"
         assert logged_buffers[0]["ball_angle"]["selection_reason"] == "low_confidence_accept"
         assert logged_buffers[0]["ball_angle"]["acceptance_path"] == "low_confidence"
         assert logged_buffers[0]["ball_angle"]["radc_selection"] == {
@@ -4176,8 +3901,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: StubSessionLogger())
@@ -4214,7 +3937,7 @@ class TestOnShotDetected:
         class StubHorizontalTracker:
             orientation = "horizontal"
 
-            def snapshot_buffer(self, include_radc_payload=False):
+            def snapshot_buffer(self):
                 return []
 
             def get_angle_for_shot(
@@ -4230,8 +3953,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", None)
         monkeypatch.setattr(server_module, "kld7_horizontal", StubHorizontalTracker())
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -4250,51 +3971,6 @@ class TestOnShotDetected:
         assert shot.launch_angle_vertical == pytest.approx(20.5)
         assert shot.launch_angle_horizontal == pytest.approx(1.5)
         assert shot.launch_angle_vertical_source == "estimated"
-        assert shot.launch_angle_horizontal_source == "radar"
-
-    def test_radc_tuning_horizontal_limit_accepts_wider_trackman_angle(self, monkeypatch):
-        """Experimental RADC tuning can widen the server-side horizontal guard."""
-
-        class StubHorizontalTracker:
-            orientation = "horizontal"
-
-            def snapshot_buffer(self, include_radc_payload=False):
-                return []
-
-            def get_angle_for_shot(
-                self, shot_timestamp=None, ball_speed_mph=None, impact_timestamp=None, **kwargs
-            ):
-                return KLD7Angle(horizontal_deg=16.1, confidence=0.68, num_frames=3)
-
-            def get_club_angle(self, club_speed_mph=None, shot_timestamp=None):
-                return None
-
-            def reset(self):
-                return None
-
-        tuning = dict(server_module._DEFAULT_KLD7_RADC_TUNING)
-        tuning["radc_horizontal_angle_limit_deg"] = 30.0
-        monkeypatch.setattr(server_module, "kld7_vertical", None)
-        monkeypatch.setattr(server_module, "kld7_horizontal", StubHorizontalTracker())
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
-        monkeypatch.setattr(server_module, "monitor", None)
-        monkeypatch.setattr(server_module, "debug_mode", False)
-        monkeypatch.setattr(server_module, "experimental_kld7_radc_tuning", True)
-        monkeypatch.setattr(server_module, "active_kld7_radc_tuning", tuning)
-        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
-        monkeypatch.setattr(server_module.socketio, "emit", lambda *args, **kwargs: None)
-
-        shot = Shot(
-            ball_speed_mph=100.0,
-            timestamp=datetime.now(),
-            club=ClubType.IRON_7,
-        )
-
-        on_shot_detected(shot)
-        self._wait_for_finalization_coordinator_idle()
-
-        assert shot.launch_angle_horizontal == pytest.approx(16.1)
         assert shot.launch_angle_horizontal_source == "radar"
 
     def test_low_confidence_horizontal_radar_falls_back_to_neutral(self, monkeypatch):
@@ -4319,8 +3995,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", None)
         monkeypatch.setattr(server_module, "kld7_horizontal", StubHorizontalTracker())
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -4372,8 +4046,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", None)
         monkeypatch.setattr(server_module, "kld7_horizontal", StubHorizontalTracker())
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: StubSessionLogger())
@@ -4426,8 +4098,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", None)
         monkeypatch.setattr(server_module, "kld7_horizontal", StubHorizontalTracker())
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: StubSessionLogger())
@@ -4480,8 +4150,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", None)
         monkeypatch.setattr(server_module, "kld7_horizontal", StubHorizontalTracker())
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: StubSessionLogger())
@@ -4522,8 +4190,6 @@ class TestOnShotDetected:
 
         monkeypatch.setattr(server_module, "kld7_vertical", StubVerticalTracker())
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -4566,6 +4232,100 @@ class TestOnShotDetected:
         assert shot.launch_angle_vertical == pytest.approx(20.5)
         assert shot.launch_angle_horizontal == pytest.approx(0.0)
 
+    def test_ble_publish_survives_websocket_failure(self, monkeypatch):
+        """A broken web client must not suppress the independent BLE transport."""
+        published = []
+        publisher = SimpleNamespace(
+            publish_shot=lambda shot_data, **_kwargs: published.append(shot_data)
+        )
+
+        monkeypatch.setattr(server_module, "monitor", None)
+        monkeypatch.setattr(server_module, "sim_connectors", [])
+        monkeypatch.setattr(server_module, "ble_publisher", publisher)
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+        monkeypatch.setattr(
+            server_module.socketio,
+            "emit",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("socket closed")),
+        )
+
+        shot = Shot(
+            ball_speed_mph=100.0,
+            timestamp=datetime.now(),
+            club=ClubType.IRON_7,
+            mode="mock",
+        )
+
+        on_shot_detected(shot)
+        _wait_for_shot_finalization_idle()
+
+        assert len(published) == 1
+        assert published[0]["ball_speed_mph"] == 100.0
+
+    def test_shot_stream_publish_survives_websocket_failure(self, monkeypatch):
+        """A broken web client must not suppress the independent network transport."""
+        broker = ShotStreamBroker()
+        subscriber = broker.subscribe()
+
+        monkeypatch.setattr(server_module, "monitor", None)
+        monkeypatch.setattr(server_module, "sim_connectors", [])
+        monkeypatch.setattr(server_module, "ble_publisher", None)
+        monkeypatch.setattr(server_module, "shot_stream", broker)
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+        monkeypatch.setattr(
+            server_module.socketio,
+            "emit",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("socket closed")),
+        )
+
+        on_shot_detected(
+            Shot(
+                ball_speed_mph=100.0,
+                timestamp=datetime.now(),
+                club=ClubType.IRON_7,
+                mode="mock",
+            )
+        )
+        _wait_for_shot_finalization_idle()
+
+        streamed = json.loads(subscriber.get_nowait())
+        assert streamed["schema_version"] == 2
+        assert streamed["ball_speed_mph"] == 100.0
+
+    def test_shot_stream_failure_does_not_break_shot_processing(self, monkeypatch):
+        """A raising broker must not escape into the shot pipeline."""
+        forwarded = []
+
+        class BrokenBroker:
+            def publish(self, _shot_data):
+                raise RuntimeError("stream is wedged")
+
+        monkeypatch.setattr(server_module, "monitor", None)
+        monkeypatch.setattr(server_module, "ble_publisher", None)
+        monkeypatch.setattr(server_module, "shot_stream", BrokenBroker())
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "emit", lambda *_a, **_k: None)
+        monkeypatch.setattr(
+            server_module,
+            "_forward_shot_to_simulators",
+            lambda shot: forwarded.append(shot),
+        )
+
+        on_shot_detected(
+            Shot(
+                ball_speed_mph=100.0,
+                timestamp=datetime.now(),
+                club=ClubType.IRON_7,
+                mode="mock",
+            )
+        )
+        _wait_for_shot_finalization_idle()
+
+        assert len(forwarded) == 1
+
     def test_implausible_club_aoa_is_rejected(self, monkeypatch):
         """A +31° club AoA is physically impossible and should be discarded."""
 
@@ -4588,8 +4348,6 @@ class TestOnShotDetected:
                 return None
 
         monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -4627,8 +4385,6 @@ class TestOnShotDetected:
                 return None
 
         monkeypatch.setattr(server_module, "kld7_vertical", StubTracker())
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -4666,8 +4422,6 @@ class TestOnShotDetected:
         monkeypatch.setattr(server_module, "iwr6843_runtime", None)
         monkeypatch.setattr(server_module, "kld7_vertical", None)
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -4738,14 +4492,29 @@ class TestBatteryConfiguration:
             parser.parse_args(["--battery", "unknown"])
 
 
+def test_kld7_device_symlinks_supply_stable_defaults(tmp_path):
+    (tmp_path / "kld7_vertical").touch()
+    (tmp_path / "kld7_horizontal").touch()
+    args = argparse.Namespace(
+        kld7=True,
+        kld7_port=None,
+        kld7_horizontal=False,
+        kld7_horizontal_port=None,
+    )
+
+    server_module._apply_kld7_device_defaults(args, tmp_path)
+
+    assert args.kld7_port == str(tmp_path / "kld7_vertical")
+    assert args.kld7_horizontal is True
+    assert args.kld7_horizontal_port == str(tmp_path / "kld7_horizontal")
+
+
 class TestCarryComputation:
     """Tests for the ballistic carry path in on_shot_detected."""
 
     def _patch_environment(self, monkeypatch):
         monkeypatch.setattr(server_module, "kld7_vertical", None)
         monkeypatch.setattr(server_module, "kld7_horizontal", None)
-        monkeypatch.setattr(server_module, "camera_tracker", None)
-        monkeypatch.setattr(server_module, "camera_enabled", False)
         monkeypatch.setattr(server_module, "monitor", None)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
@@ -4995,9 +4764,322 @@ class TestOpsBaudValidation:
         # the operator guessing which of five the radar accepts.
         assert "230400" in err and "9600" in err
 
-    @pytest.mark.parametrize("good", [9600, 19200, 57600, 115200, 230400])
-    def test_every_api_supported_baud_is_accepted(self, good):
-        """The guard must admit exactly the rates the radar has a command for --
-        a stricter check would reject a legitimate fallback to 115200, which the
-        flag's own help text tells operators to use."""
-        assert good in UART_BAUD_COMMANDS
+
+class TestHardwareTriggerPlumbing:
+    """Server-side forwarding and validation for the opt-in trigger mode."""
+
+    def test_server_cli_accepts_trigger_speed_alias(self, monkeypatch):
+        """The Pi's --trigger-speed spelling reaches hardware trigger setup."""
+        captured = {}
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "openflight-server",
+                "--mock",
+                "--no-logging",
+                "--trigger",
+                "hardware",
+                "--trigger-speed",
+                "10",
+            ],
+        )
+        monkeypatch.setattr(
+            server_module,
+            "start_monitor",
+            lambda **kwargs: captured.update(kwargs),
+        )
+        monkeypatch.setattr(server_module, "load_sim_config", lambda: [])
+        monkeypatch.setattr(server_module, "build_connectors", lambda *args, **kwargs: [])
+        monkeypatch.setattr(server_module, "init_session_logger", lambda **kwargs: None)
+        monkeypatch.setattr(server_module, "_cleanup_hardware_for_shutdown", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "run", lambda *args, **kwargs: None)
+
+        server_module.main()
+
+        assert captured["trigger_type"] == "hardware"
+        assert captured["trigger_kwargs"]["trigger_threshold_mph"] == 10.0
+
+    def test_server_cli_forwards_hardware_flags_and_preserves_sound_alias(self, monkeypatch):
+        """Argparse selects the new kwargs only for hardware mode."""
+        captured = {}
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "openflight-server",
+                "--mock",
+                "--no-logging",
+                "--trigger",
+                "hardware",
+                "--trigger-threshold",
+                "31",
+                "--trigger-magnitude",
+                "52",
+                "--pre-trigger-segments",
+                "20",
+            ],
+        )
+        monkeypatch.setattr(
+            server_module,
+            "start_monitor",
+            lambda **kwargs: captured.update(kwargs),
+        )
+        monkeypatch.setattr(server_module, "load_sim_config", lambda: [])
+        monkeypatch.setattr(server_module, "build_connectors", lambda *args, **kwargs: [])
+        monkeypatch.setattr(server_module, "init_session_logger", lambda **kwargs: None)
+        monkeypatch.setattr(server_module, "_cleanup_hardware_for_shutdown", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "run", lambda *args, **kwargs: None)
+
+        server_module.main()
+
+        assert captured["trigger_type"] == "hardware"
+        assert captured["sample_rate_ksps"] == 30
+        assert captured["trigger_kwargs"] == {
+            "trigger_threshold_mph": 31.0,
+            "trigger_magnitude": 52,
+            "pre_trigger_segments": 20,
+        }
+
+        captured.clear()
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "openflight-server",
+                "--mock",
+                "--no-logging",
+                "--trigger",
+                "sound",
+                "--sound-pre-trigger",
+                "18",
+            ],
+        )
+        server_module.main()
+
+        assert captured["trigger_type"] == "sound"
+        assert captured["trigger_kwargs"] == {"pre_trigger_segments": 18}
+
+    @pytest.mark.parametrize("trigger", ["speed"])
+    def test_server_cli_does_not_reuse_sound_pre_trigger_for_other_triggers(
+        self, monkeypatch, trigger
+    ):
+        """Non-sound strategies keep their constructor pre-trigger defaults."""
+        captured = {}
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "openflight-server",
+                "--mock",
+                "--no-logging",
+                "--trigger",
+                trigger,
+                "--sound-pre-trigger",
+                "16",
+            ],
+        )
+        monkeypatch.setattr(
+            server_module,
+            "start_monitor",
+            lambda **kwargs: captured.update(kwargs),
+        )
+        monkeypatch.setattr(server_module, "load_sim_config", lambda: [])
+        monkeypatch.setattr(server_module, "build_connectors", lambda *args, **kwargs: [])
+        monkeypatch.setattr(server_module, "init_session_logger", lambda **kwargs: None)
+        monkeypatch.setattr(server_module, "_cleanup_hardware_for_shutdown", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "run", lambda *args, **kwargs: None)
+
+        server_module.main()
+
+        assert captured["trigger_type"] == trigger
+        assert captured["trigger_kwargs"] == {}
+
+    def test_start_monitor_forwards_hardware_trigger_kwargs(self, monkeypatch):
+        """The server passes threshold, magnitude, split, and sample rate through."""
+        captured = {}
+
+        class FakeMonitor:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            def connect(self):
+                captured["connected"] = True
+
+            def start(self, **kwargs):
+                captured["started"] = kwargs
+
+            def stop(self):
+                captured["stopped"] = True
+
+            def disconnect(self):
+                captured["disconnected"] = True
+
+        monkeypatch.setattr("openflight.rolling_buffer.RollingBufferMonitor", FakeMonitor)
+        monkeypatch.setattr(server_module, "monitor", None)
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+
+        server_module.start_monitor(
+            port="/dev/ops",
+            trigger_type="hardware",
+            sample_rate_ksps=30,
+            trigger_kwargs={
+                "trigger_threshold_mph": 25.0,
+                "trigger_magnitude": 40,
+                "pre_trigger_segments": 6,
+            },
+        )
+
+        assert captured["port"] == "/dev/ops"
+        assert captured["trigger_type"] == "hardware"
+        assert captured["sample_rate_ksps"] == 30
+        assert captured["trigger_threshold_mph"] == 25.0
+        assert captured["trigger_magnitude"] == 40
+        assert captured["pre_trigger_segments"] == 6
+        assert captured["connected"] is True
+
+        server_module.stop_monitor()
+
+    def test_start_monitor_rejects_non_30_ksps_hardware_mode(self, monkeypatch):
+        """Hardware mode must not start with an untested sample rate."""
+        monkeypatch.setattr(server_module, "monitor", None)
+
+        with pytest.raises(ValueError, match="30 ksps"):
+            server_module.start_monitor(
+                trigger_type="hardware",
+                sample_rate_ksps=25,
+            )
+
+
+class TestBallisticCarryPrecedence:
+    """Finalization is the single writer of carry_spin_adjusted.
+
+    The simulator owns carry whenever it can run; the spin table owns it
+    otherwise. Anything already on the shot is replaced either way.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _isolate_finalization(self, monkeypatch):
+        server_module._reset_shot_sequence()
+        monkeypatch.setattr(server_module, "monitor", None)
+        monkeypatch.setattr(server_module, "kld7_vertical", None)
+        monkeypatch.setattr(server_module, "kld7_horizontal", None)
+        monkeypatch.setattr(server_module, "camera_capture_runtime", None)
+        monkeypatch.setattr(server_module, "ball_speed_correction_enabled", False)
+        monkeypatch.setattr(server_module, "calculated_spin_enabled", False)
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "sim_connectors", [])
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "emit", lambda *_args, **_kwargs: None)
+        yield
+        _wait_for_shot_finalization_idle()
+
+    @staticmethod
+    def _shot(*, launch_angle: float | None, prefilled_carry: float | None) -> Shot:
+        # Field report, 2026-09-23: a 7-iron where the kiosk showed the 119 yd
+        # spin-table number while the simulator and a commercial launch
+        # monitor both landed near 143 yd.
+        return Shot(
+            ball_speed_mph=104.2,
+            club_speed_mph=83.7,
+            timestamp=datetime(2026, 9, 23, 12, 0, 0),
+            impact_timestamp=100.0,
+            club=ClubType.IRON_7,
+            spin_rpm=5164.0,
+            spin_confidence=0.9,
+            launch_angle_vertical=launch_angle,
+            launch_angle_confidence=0.9 if launch_angle is not None else None,
+            carry_spin_adjusted=prefilled_carry,
+            mode="rolling-buffer",
+        )
+
+    def test_simulator_overrides_prefilled_table_carry(self, monkeypatch):
+        monkeypatch.setattr(server_module, "ballistics_enabled", True)
+        shot = self._shot(launch_angle=19.1, prefilled_carry=119.2)
+
+        server_module._finalize_shot_detected(shot, emit_event="shot")
+
+        expected = server_module.simulate(server_module.resolve_launch(shot)).carry_yards
+        assert shot.carry_spin_adjusted == pytest.approx(expected)
+        assert shot.carry_spin_adjusted != pytest.approx(119.2)
+        assert shot.carry_spin_adjusted > 135.0
+
+    def test_table_fallback_replaces_prefilled_carry_when_ballistics_disabled(self, monkeypatch):
+        monkeypatch.setattr(server_module, "ballistics_enabled", False)
+        shot = self._shot(launch_angle=19.1, prefilled_carry=999.0)
+
+        server_module._finalize_shot_detected(shot, emit_event="shot")
+
+        expected = server_module.estimate_carry_with_spin(
+            104.2, 5164.0, ClubType.IRON_7, club_speed_mph=83.7
+        )
+        assert shot.carry_spin_adjusted == pytest.approx(expected)
+
+    def test_table_fallback_replaces_prefilled_carry_without_launch_angle(self, monkeypatch):
+        monkeypatch.setattr(server_module, "ballistics_enabled", True)
+        monkeypatch.setattr(server_module, "_ensure_user_facing_launch_angles", lambda _shot: None)
+        shot = self._shot(launch_angle=None, prefilled_carry=999.0)
+
+        server_module._finalize_shot_detected(shot, emit_event="shot")
+
+        assert shot.carry_spin_adjusted is not None
+        assert shot.carry_spin_adjusted != pytest.approx(999.0)
+        assert 0 < shot.carry_spin_adjusted < 200
+
+    @pytest.mark.parametrize(
+        ("offset_from_floor", "uses_measured_spin"),
+        [(0.0, True), (-0.01, False)],
+    )
+    def test_table_fallback_spin_gate_matches_monitor_reliability(
+        self, monkeypatch, offset_from_floor, uses_measured_spin
+    ):
+        """The fallback trusts measured spin on the same floor SpinResult.is_reliable uses."""
+        from openflight.launch_monitor import SPIN_CONFIDENCE_RELIABLE
+        from openflight.rolling_buffer.types import SpinResult
+
+        confidence = SPIN_CONFIDENCE_RELIABLE + offset_from_floor
+        assert (
+            SpinResult(spin_rpm=5164, confidence=confidence, snr=10.0, quality="medium").is_reliable
+            is uses_measured_spin
+        )
+
+        monkeypatch.setattr(server_module, "ballistics_enabled", False)
+        shot = self._shot(launch_angle=19.1, prefilled_carry=None)
+        shot.spin_confidence = confidence
+
+        server_module._finalize_shot_detected(shot, emit_event="shot")
+
+        measured = server_module.estimate_carry_with_spin(
+            104.2, 5164.0, ClubType.IRON_7, club_speed_mph=83.7
+        )
+        optimal = server_module.estimate_carry_with_spin(
+            104.2,
+            server_module.get_optimal_spin_for_ball_speed(104.2, ClubType.IRON_7),
+            ClubType.IRON_7,
+            club_speed_mph=83.7,
+        )
+        assert measured != pytest.approx(optimal)
+        expected = measured if uses_measured_spin else optimal
+        assert shot.carry_spin_adjusted == pytest.approx(expected)
+
+    def test_table_fallback_fills_empty_carry(self, monkeypatch):
+        monkeypatch.setattr(server_module, "ballistics_enabled", False)
+        shot = self._shot(launch_angle=19.1, prefilled_carry=None)
+
+        server_module._finalize_shot_detected(shot, emit_event="shot")
+
+        assert shot.carry_spin_adjusted is not None
+        assert shot.carry_spin_adjusted > 0
+
+    def test_simulator_carry_reaches_sim_connectors(self, monkeypatch):
+        monkeypatch.setattr(server_module, "ballistics_enabled", True)
+        forwarded = []
+        monkeypatch.setattr(server_module, "_forward_shot_to_simulators", forwarded.append)
+        shot = self._shot(launch_angle=19.1, prefilled_carry=None)
+
+        server_module._finalize_shot_detected(shot, emit_event="shot")
+
+        assert forwarded == [shot]
+        resolved = server_module.resolve_shot(forwarded[0], server_module.SimPlayerState())
+        assert resolved.carry_yards == pytest.approx(shot.carry_spin_adjusted)
+        assert resolved.carry_yards > 135.0

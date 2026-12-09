@@ -13,7 +13,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from openflight.launch_monitor import ClubType
+from openflight.clubs import ClubType
 
 from .geometry import (
     GEOM_BALL_ABOVE_RADAR_FT,
@@ -1901,7 +1901,7 @@ def extract_launch_angle(
                     "[RADC] OPS-bin penalty: %d/%d frames (%.0f%%) > %d "
                     "bins from expected bin %d (peak bins: %s, weight "
                     "/%.1f). High rate suggests a radar mounting or "
-                    "clutter issue — see docs/kld7-troubleshooting.md.",
+                    "clutter issue — see docs/legacy/troubleshooting.md.",
                     penalty_count,
                     len(clean_bins),
                     pct,

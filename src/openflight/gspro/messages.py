@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import asdict, dataclass, field
-from typing import Optional
+from typing import Optional, Union
 
 
 @dataclass
@@ -46,6 +46,11 @@ class ShotDataOptions:
     IsHeartBeat: bool = False
 
 
+# A dict sends only the fields it holds: shots leave unmeasured club fields out
+# instead of sending the dataclass's 0.0 defaults as if they were measured.
+ClubFields = Union[ClubData, dict[str, float]]
+
+
 @dataclass
 class ShotPayload:
     """Top-level OpenConnectV1 shot or heartbeat payload."""
@@ -55,7 +60,7 @@ class ShotPayload:
     ShotNumber: int
     APIversion: str  # string "1", not int (per spec)
     BallData: BallData = field(default_factory=BallData)
-    ClubData: ClubData = field(default_factory=ClubData)
+    ClubData: ClubFields = field(default_factory=ClubData)
     ShotDataOptions: ShotDataOptions = field(default_factory=ShotDataOptions)
 
 

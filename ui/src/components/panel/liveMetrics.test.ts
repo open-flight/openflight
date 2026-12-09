@@ -5,7 +5,6 @@ import {
   LIVE_METRIC_COUNT,
   NO_VALUE,
   pinSelectedMetric,
-  shouldEnableLiveBallWarning,
   SWING_METRIC_COUNT,
   type LiveMetric,
 } from './liveMetrics';
@@ -108,6 +107,14 @@ describe('buildLiveMetrics', () => {
     expect(byId(metric, 'ball_speed')).toMatchObject({ value: '148.1', unit: 'km/h' });
     expect(byId(imperial, 'carry')).toMatchObject({ value: '214', unit: 'yds' });
     expect(byId(metric, 'carry')).toMatchObject({ value: '196', unit: 'm' });
+  });
+
+  it('keeps speeds in mph and shows carry in meters for the mph / m preset', () => {
+    const metrics = buildLiveMetrics(makeShot(), 'mphMeters', emptySwingStats);
+
+    expect(byId(metrics, 'ball_speed')).toMatchObject({ value: '92.0', unit: 'mph' });
+    expect(byId(metrics, 'club_speed').unit).toBe('mph');
+    expect(byId(metrics, 'carry')).toMatchObject({ value: '196', unit: 'm' });
   });
 
   it('prefers the spin-adjusted carry and marks model carry as estimated', () => {
@@ -288,22 +295,5 @@ describe('pinSelectedMetric', () => {
 
   it('handles an empty metric list', () => {
     expect(pinSelectedMetric([], 'ball_speed')).toEqual([]);
-  });
-});
-
-describe('shouldEnableLiveBallWarning', () => {
-  const cameraOn = { available: true, enabled: true };
-
-  it('is true only on the Live tab', () => {
-    expect(shouldEnableLiveBallWarning('live', cameraOn)).toBe(true);
-    expect(shouldEnableLiveBallWarning('stats', cameraOn)).toBe(false);
-    expect(shouldEnableLiveBallWarning('shots', cameraOn)).toBe(false);
-    expect(shouldEnableLiveBallWarning('camera', cameraOn)).toBe(false);
-    expect(shouldEnableLiveBallWarning('debug', cameraOn)).toBe(false);
-  });
-
-  it('is false when the camera is unavailable or disabled', () => {
-    expect(shouldEnableLiveBallWarning('live', { available: false, enabled: true })).toBe(false);
-    expect(shouldEnableLiveBallWarning('live', { available: true, enabled: false })).toBe(false);
   });
 });

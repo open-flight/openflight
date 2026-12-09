@@ -292,7 +292,8 @@ React UI (WebSocket) ──► Flask Server ──► RollingBufferMonitor ─�
 ### Key Modules
 
 - `ops243.py` - OPS243 radar driver, rolling buffer capture, I/Q processing
-- `launch_monitor.py` - Shot dataclass, ClubType enum, carry estimation
+- `clubs/` - Built-in club types and immutable physics defaults
+- `launch_monitor.py` - Shot dataclass and carry estimation
 - `rolling_buffer/` - Trigger strategies, I/Q processor, spin detection
 - `kld7/` - K-LD7 angle radar (deprecated hardware): RADC streaming, phase interferometry, dual-radar support
 - `kld7/radc.py` - FFT, CFAR detection, per-bin angle extraction from raw ADC
@@ -317,12 +318,11 @@ React UI (WebSocket) ──► Flask Server ──► RollingBufferMonitor ─�
 Logs written to `~/openflight_sessions/session_*.jsonl` with entry types:
 
 - `session_start`, `session_end` - Session metadata
-- `reading_accepted` - Individual radar readings
 - `shot_detected` - Detected shots with metrics (ball_speed, club_speed, spin_rpm, carry_spin_adjusted)
-- `iq_reading` - I/Q streaming detections with SNR/CFAR data
-- `iq_blocks` - Raw I/Q data for post-session analysis
 - `trigger_event` - Trigger accept/reject with latency (for rolling buffer mode)
 - `rolling_buffer_capture` - Raw I/Q samples (4096 each) for offline analysis
+- `kld7_buffer`, `iwr6843_capture`, `camera_capture` - Optional hardware evidence correlated by shot number
+- `connection`, `ops_clock_sync`, `config_change`, `power_status`, `error` - Runtime diagnostics
 
 ## Sound Trigger Hardware
 
@@ -338,7 +338,7 @@ SEN-14262 GND  → Pi GND (shared with OPS243-A)
 
 A through-hole resistor must be soldered into **R17** on the SEN-14262 to reduce preamp gain at 3.3V (47kΩ recommended, lower for noisy environments).
 
-See [docs/sound-trigger-wiring.md](docs/sound-trigger-wiring.md) for full instructions.
+See [docs/build/sound-trigger.md](docs/build/sound-trigger.md) for full instructions.
 
 **Trigger Latency:**
 | Trigger | Latency | Description |

@@ -33,7 +33,6 @@ import {
   trainingImplementSections,
   type PanelView,
 } from './components/panel';
-import { shouldEnableLiveBallWarning } from './components/panel/liveMetrics';
 import { filterShotsByProfile } from './types/shot';
 import type { Profile } from './types/profile';
 import { getClubName } from './data/clubs';
@@ -46,7 +45,7 @@ import './components/panel/panel.css';
 
 function AppContent() {
   const { t } = useI18n();
-  const { shutdown } = useSocket();
+  const { shutdown, sleepScreen } = useSocket();
   const { connected, mockMode, debugMode, latestSimShots, serverClub } = useSystemStore(
     useShallow((state) => ({
       connected: state.connected,
@@ -65,9 +64,8 @@ function AppContent() {
       shotVersion: state.shotVersion,
     }))
   );
-  const { cameraStatus, captureSettings, captureSettingsError } = useCameraStore(
+  const { captureSettings, captureSettingsError } = useCameraStore(
     useShallow((state) => ({
-      cameraStatus: state.cameraStatus,
       captureSettings: state.captureSettings,
       captureSettingsError: state.captureSettingsError,
     }))
@@ -209,6 +207,17 @@ function AppContent() {
     setPickerOpen(false);
   };
 
+  const handleSleepScreen = async () => {
+    setShowShutdown(false);
+
+    try {
+      await sleepScreen();
+    } catch (error) {
+      console.error('Unable to put screen to sleep:', error);
+      window.alert('Unable to put screen to sleep.');
+    }
+  };
+
   const handleShutdown = async () => {
     setShutdownState('pending');
     try {
@@ -230,7 +239,9 @@ function AppContent() {
   );
 
   if (isDisplayRoute) {
-    return <DisplayMode connected={connected} cameraStatus={cameraStatus} latestShot={latestShot} shots={shots} />;
+    return (
+      <DisplayMode connected={connected} captureSettings={captureSettings} latestShot={latestShot} shots={shots} />
+    );
   }
 
   const changeClubAction = (
@@ -282,7 +293,12 @@ function AppContent() {
       )}
 
       {showShutdown ? (
-        <ShutdownDialog state={shutdownState} onConfirm={handleShutdown} onCancel={closeShutdown} />
+        <ShutdownDialog
+          state={shutdownState}
+          onConfirm={handleShutdown}
+          onCancel={closeShutdown}
+          onSleep={handleSleepScreen}
+        />
       ) : null}
 
       {activeReplay ? (
@@ -310,8 +326,6 @@ function AppContent() {
                 selectedMetricId={heroMetricId}
                 onSelectMetric={setHeroMetricId}
                 isNewShot={profileIsNewShot}
-                ballDetectionEnabled={shouldEnableLiveBallWarning(currentView, cameraStatus)}
-                ballDetected={cameraStatus.ball_detected}
                 headerAction={liveHeaderActions}
               />
             </ShotProcessingArea>
@@ -353,12 +367,8 @@ function AppContent() {
         )}
         {currentView === 'camera' && (
           <CameraPanel
-            cameraStatus={cameraStatus}
-            clubLabel={activeImplementLabel}
             captureSettings={captureSettings}
             captureSettingsError={captureSettingsError}
-            onToggleCamera={() => socketService.toggleCamera()}
-            onToggleStream={() => socketService.toggleCameraStream()}
             onUpdateCaptureSettings={(settings) => socketService.setCameraCaptureSettings(settings)}
           />
         )}
@@ -375,10 +385,10 @@ function AppContent() {
                 readings={debugReadings}
                 shotLogs={debugShotLogs}
                 radarConfig={radarConfig}
-                cameraStatus={cameraStatus}
                 mockMode={mockMode}
                 onToggle={() => socketService.toggleDebug()}
                 onUpdateConfig={(config) => socketService.setRadarConfig(config)}
+                onReinitializeRadar={() => socketService.reinitializeRadar()}
                 triggerDiagnostics={triggerDiagnostics}
                 triggerStatus={triggerStatus}
               />
@@ -443,8 +453,6 @@ function AppContent() {
         onOpenMenu={() => setMenuOpen((open) => !open)}
         menuOpen={menuOpen}
         shotCount={profileShots.length}
-        cameraStreaming={cameraStatus.streaming}
-        ballDetected={cameraStatus.ball_detected}
         debugRecording={debugMode}
         brand={isLaunchDaddyMode ? <LaunchDaddyBrand /> : undefined}
         onShutdown={() => {

@@ -20,9 +20,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from openflight.camera.club_motion import ReferenceBall, detect_reference_ball
+from openflight.camera.club_motion import (
+    ReferenceBall,
+    detect_impact_frame,
+    detect_reference_ball,
+)
 from openflight.camera.geometry import deroll_normalized_offsets
-from openflight.launch_monitor import ClubType
+from openflight.clubs import ClubType
+from openflight.clubs.physics import get_club_physics
 
 # --- scene / mask constants -------------------------------------------------
 # Scene brightness gate: background 99.5th percentile. The 2026-08-07 session
@@ -325,9 +330,7 @@ def combine_approach_estimates(
     if preferred_path_estimate is not None:
         path_deg = preferred_path_estimate.path_deg
         values = np.asarray([estimate.path_deg for estimate in path_candidates])
-        path_mad = (
-            float(np.median(np.abs(values - path_deg))) if len(values) else None
-        )
+        path_mad = float(np.median(np.abs(values - path_deg))) if len(values) else None
         preferred_quality = (
             CHAINED_SPEED_RATIO_RANGE[0]
             <= preferred_path_estimate.speed_ratio_ops
@@ -338,9 +341,7 @@ def combine_approach_estimates(
             <= CHAINED_PATH_RANGE_DEG[1]
         )
         if preferred_quality and timing_plausible:
-            path_confidence = (
-                "high" if path_mad is not None and path_mad <= 2.0 else "medium"
-            )
+            path_confidence = "high" if path_mad is not None and path_mad <= 2.0 else "medium"
         else:
             path_confidence = "low"
     elif len(path_candidates) >= APPROACH_MIN_PATH_WINDOWS:
@@ -812,89 +813,6 @@ def _clubhead_pair_tracks(
     return np.stack((flat0[consensus], flat1[consensus]), axis=1), head_thickness
 
 
-def _clubhead_feature_tracks(
-    frames: np.ndarray,
-    background: np.ndarray,
-    ball,
-    *,
-    impact_idx: int,
-    bright_now: float,
-    dark_bg: float,
-) -> tuple[np.ndarray | None, float | None]:
-    """Track identical clubhead pixels from pre-impact through post-impact."""
-    import cv2  # pylint: disable=import-outside-toplevel
-
-    indexes = (impact_idx - 1, impact_idx, impact_idx + 1)
-    if indexes[0] < 0 or indexes[-1] >= len(frames):
-        return None, None
-    seed = frames[indexes[0]]
-    shaft_mask = _club_mask(seed, background, bright_now, dark_bg)
-    head = _head_end(shaft_mask, ball)
-    if head is None:
-        return None, None
-
-    difference = cv2.absdiff(seed, background.astype(np.uint8))
-    moving = (difference > 15).astype(np.uint8)
-    yy, xx = np.mgrid[0 : seed.shape[0], 0 : seed.shape[1]]
-    scale = _image_scale(seed.shape)
-    local_radius = max(24.0, 75.0 * scale)
-    feature_radius = max(14, round(38 * scale))
-    local = (xx - head[0]) ** 2 + (yy - head[1]) ** 2 <= local_radius**2
-    distance = cv2.distanceTransform(moving, cv2.DIST_L2, 5)
-    head_score = np.where(local, distance, 0.0)
-    center_y, center_x = np.unravel_index(np.argmax(head_score), head_score.shape)
-    head_thickness = float(head_score[center_y, center_x])
-    if head_thickness < 2.5:
-        return None, head_thickness
-    feature_mask = np.zeros_like(moving)
-    cv2.circle(feature_mask, (int(center_x), int(center_y)), feature_radius, 255, -1)
-    feature_mask[difference < 8] = 0
-
-    points0 = cv2.goodFeaturesToTrack(
-        seed,
-        maxCorners=100,
-        qualityLevel=0.005,
-        minDistance=2,
-        mask=feature_mask,
-        blockSize=3,
-    )
-    if points0 is None or len(points0) < 3:
-        return None, head_thickness
-
-    lk = {
-        "winSize": (31, 31),
-        "maxLevel": 3,
-        "criteria": (
-            cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT,
-            40,
-            0.005,
-        ),
-    }
-    first, middle, last = (frames[index] for index in indexes)
-    points1, status01, _error01 = cv2.calcOpticalFlowPyrLK(first, middle, points0, None, **lk)
-    if points1 is None:
-        return None, head_thickness
-    points2, status12, _error12 = cv2.calcOpticalFlowPyrLK(middle, last, points1, None, **lk)
-    if points2 is None:
-        return None, head_thickness
-    back, status20, _error20 = cv2.calcOpticalFlowPyrLK(last, first, points2, None, **lk)
-    if back is None:
-        return None, head_thickness
-
-    flat0 = points0.reshape(-1, 2)
-    flat1 = points1.reshape(-1, 2)
-    flat2 = points2.reshape(-1, 2)
-    valid = (
-        status01.reshape(-1).astype(bool)
-        & status12.reshape(-1).astype(bool)
-        & status20.reshape(-1).astype(bool)
-    )
-    valid &= np.linalg.norm(back.reshape(-1, 2) - flat0, axis=1) < 2.0
-    if int(valid.sum()) < 3:
-        return None, head_thickness
-    return np.stack((flat0[valid], flat1[valid], flat2[valid]), axis=1), head_thickness
-
-
 def estimate_chained_delivery(
     frames: np.ndarray,
     host_timestamp_ns: np.ndarray,
@@ -904,6 +822,7 @@ def estimate_chained_delivery(
     geometry: CameraDeliveryGeometry,
     ops_club_speed_mph: float | None,
     ball_tracker: ReferenceBallTracker | None = None,
+    reference_ball: ReferenceBall | None = None,
 ) -> ChainedDelivery:
     """Estimate final-approach club delivery from camera, IWR, and OPS."""
     if ops_club_speed_mph is None:
@@ -918,15 +837,17 @@ def estimate_chained_delivery(
     scene_p995, _ball_threshold, bright_now, dark_bg = _adaptive_thresholds(background)
     if scene_p995 < SCENE_P995_MIN:
         return ChainedDelivery(status="rejected_low_light", scene_p995=scene_p995)
-    try:
-        ball = detect_reference_ball(frames)
-    except ValueError:
-        ball = ball_tracker.fallback() if ball_tracker is not None else None
-        if ball is None:
-            return ChainedDelivery(status="rejected_no_ball", scene_p995=scene_p995)
-    else:
-        if ball_tracker is not None:
-            ball, _ball_source = ball_tracker.resolve(ball)
+    ball = reference_ball
+    if ball is None:
+        try:
+            ball = detect_reference_ball(frames)
+        except ValueError:
+            ball = ball_tracker.fallback() if ball_tracker is not None else None
+            if ball is None:
+                return ChainedDelivery(status="rejected_no_ball", scene_p995=scene_p995)
+        else:
+            if ball_tracker is not None:
+                ball, _ball_source = ball_tracker.resolve(ball)
     yy, xx = np.mgrid[0 : frames.shape[1], 0 : frames.shape[2]]
     image_scale = _image_scale(frames.shape)
     ball_zone_radius = max(50.0, BALL_ZONE_RADIUS_PX * image_scale)
@@ -1048,29 +969,6 @@ _IRON_OFFSET_ANCHORS: tuple[tuple[float, float], ...] = (
 )
 _DRIVER_OFFSET_DEG = 21.6
 
-_NOMINAL_LOFT_DEG: dict[ClubType, float] = {
-    ClubType.DRIVER: 10.5,
-    ClubType.WOOD_3: 15.0,
-    ClubType.WOOD_5: 18.0,
-    ClubType.WOOD_7: 21.0,
-    ClubType.HYBRID_3: 19.0,
-    ClubType.HYBRID_5: 22.0,
-    ClubType.HYBRID_7: 25.0,
-    ClubType.HYBRID_9: 28.0,
-    ClubType.IRON_2: 18.0,
-    ClubType.IRON_3: 21.0,
-    ClubType.IRON_4: 24.0,
-    ClubType.IRON_5: 27.0,
-    ClubType.IRON_6: 30.5,
-    ClubType.IRON_7: 34.0,
-    ClubType.IRON_8: 38.0,
-    ClubType.IRON_9: 42.0,
-    ClubType.PW: 46.0,
-    ClubType.GW: 50.0,
-    ClubType.SW: 54.0,
-    ClubType.LW: 58.0,
-}
-
 _IRON_LIKE = {
     ClubType.IRON_2,
     ClubType.IRON_3,
@@ -1133,7 +1031,7 @@ def aoa_offset_for_club(club: ClubType) -> tuple[float, str]:
     if measured is not None:
         return measured, "measured"
     if club in _IRON_LIKE or club is ClubType.UNKNOWN:
-        loft = _NOMINAL_LOFT_DEG.get(club, 34.0)
+        loft = get_club_physics(club).nominal_loft_deg
         lofts = np.array([anchor[0] for anchor in _IRON_OFFSET_ANCHORS])
         offsets = np.array([anchor[1] for anchor in _IRON_OFFSET_ANCHORS])
         offset = float(np.interp(loft, lofts, offsets))
@@ -1158,41 +1056,16 @@ def _detect_impact_index(
     *,
     trigger_index: int | None = None,
 ) -> int | None:
-    """Last frame the teed ball's core pixels are undisturbed (halo-robust).
-
-    Triggered captures only search the physically plausible contact window.
-    Otherwise, a late club/ball/background brightness match can look like the
-    teed ball and incorrectly move impact to the final frame.
-    """
-    radius = max(3, int(round(ball.diameter_px * BALL_PATCH_RADIUS_FRAC)))
-    yy, xx = np.mgrid[0 : frames.shape[1], 0 : frames.shape[2]]
-    disk = (xx - ball.x) ** 2 + (yy - ball.y) ** 2 <= radius * radius
-    reference = float(np.median(frames[:15], axis=0)[disk].mean())
-    means = np.array([float(frame[disk].mean()) for frame in frames])
-    present = np.abs(means - reference) < BALL_PRESENT_DELTA
-    indexes = np.nonzero(present)[0]
-    if len(indexes) == 0:
-        return None
-
-    if trigger_index is not None:
-        search_start = max(0, trigger_index - IMPACT_PRE_TRIGGER_MAX)
-        # Keep one following frame available for the chained delivery estimate.
-        search_end = min(len(frames) - 2, trigger_index + IMPACT_POST_TRIGGER_MAX)
-        indexes = indexes[(indexes >= search_start) & (indexes <= search_end)]
-        if len(indexes) == 0:
-            return None
-
-    # The first departure near the trigger is the teed ball leaving. Later
-    # present/absent transitions are club blur or the launched ball crossing
-    # the same patch. Untriggered replay retains the historical reverse scan.
-    candidates = indexes if trigger_index is not None else reversed(indexes)
-    for idx in candidates:
-        after = present[idx + 1 : idx + 3]
-        if len(after) == 2 and not after.any():
-            return int(idx)
-    if trigger_index is not None:
-        return None
-    return int(indexes[-1])
+    """Compatibility wrapper for shared impact-frame detection."""
+    return detect_impact_frame(
+        frames,
+        ball,
+        trigger_frame_index=trigger_index,
+        pre_trigger_max=IMPACT_PRE_TRIGGER_MAX,
+        post_trigger_max=IMPACT_POST_TRIGGER_MAX,
+        patch_radius_fraction=BALL_PATCH_RADIUS_FRAC,
+        present_delta=BALL_PRESENT_DELTA,
+    )
 
 
 def _club_mask(
