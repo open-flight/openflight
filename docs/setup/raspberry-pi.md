@@ -26,7 +26,13 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
 
 ### 1. Install Raspberry Pi OS and Dependencies
 
-Use Raspberry Pi Imager to flash **Raspberry Pi OS (64-bit)** to your SD card.
+!!! warning "Keep your OS updated"
+    OpenFlight is built for the **latest Raspberry Pi OS**, so keep your OS
+    updated. Today that is **Trixie** (Debian 13), which ships **Python 3.13**,
+    the version OpenFlight requires. Older images such as Bookworm (Python
+    3.11) are not supported: reflash with Trixie rather than upgrading in place.
+
+Use Raspberry Pi Imager to flash **Raspberry Pi OS (64-bit) Trixie** to your SD card.
 
 <details markdown="1">
 <summary>Tip: no microSD card reader? Flash through the Pi itself</summary>
