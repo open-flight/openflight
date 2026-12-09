@@ -22,13 +22,7 @@ openflight_python_meets_min() {
 
 openflight_python_install_hint() {
     cat <<'EOF'
-OpenFlight is built for the latest Raspberry Pi OS, so keep your OS updated.
-It needs Python 3.13 or newer, the Python that ships with Raspberry Pi OS
-Trixie (Debian 13). Older images (Bookworm, Python 3.11) are not supported.
-
-Raspberry Pi: flash Raspberry Pi OS (64-bit) Trixie with Raspberry Pi Imager,
-then run scripts/setup/setup.sh again.
-
+OpenFlight needs Python 3.13, from the latest Raspberry Pi OS (Trixie): keep your OS updated.
 Then confirm with: python3 --version
 EOF
 }

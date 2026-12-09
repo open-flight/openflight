@@ -27,10 +27,7 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
 ### 1. Install Raspberry Pi OS and Dependencies
 
 !!! warning "Keep your OS updated"
-    OpenFlight is built for the **latest Raspberry Pi OS**, so keep your OS
-    updated. Today that is **Trixie** (Debian 13), which ships **Python 3.13**,
-    the version OpenFlight requires. Older images such as Bookworm (Python
-    3.11) are not supported: reflash with Trixie rather than upgrading in place.
+    OpenFlight is built for the **latest Raspberry Pi OS** (Trixie, Python 3.13).
 
 Use Raspberry Pi Imager to flash **Raspberry Pi OS (64-bit) Trixie** to your SD card.
 
