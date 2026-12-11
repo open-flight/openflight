@@ -8,22 +8,42 @@ import json
 import logging
 import math
 import os
+import queue
 import random
 import statistics
 import sys
 import threading
 import time
+from collections import deque
+from dataclasses import dataclass, fields, replace
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from flask import Flask, Response, send_from_directory
+from flask import Flask, Response, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
 from flask_socketio import SocketIO
 
 from .ballistics import resolve_launch, simulate
+from .ble.protocol import (
+    FEATURES as PHONE_FEATURES,
+    build_club_event,
+    build_power_status_event,
+    build_profiles_event,
+    build_session_cleared_event,
+    build_shot_deleted_event,
+    build_shot_processing_event,
+    encode_shot_event,
+    stable_shot_event_id,
+)
+from .clubs import ClubType
+from .clubs.physics import (
+    SHOT_SIMULATION_DEFAULTS,
+    get_club_physics,
+    get_club_simulation_profile,
+)
 from .kld7.radc import DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
-from .launch_monitor import SPIN_CONFIDENCE_HIGH, ClubType, Shot
+from .launch_monitor import SPIN_CONFIDENCE_HIGH, SPIN_CONFIDENCE_RELIABLE, Shot, summarize_shots
 from .ops243 import (
     UART_BAUD_COMMANDS,
     Direction,
@@ -31,8 +51,18 @@ from .ops243 import (
     SpeedReading,
     set_show_raw_readings,
 )
+from .phone_catch_up import PhoneShotCache, normalize_last_event_id, select_catch_up
+from .phone_orientation import (
+    PhoneOrientationMeasurement,
+    PhoneOrientationValidationError,
+    load_phone_orientation_calibration,
+    save_phone_orientation_calibration,
+)
+from .power import SUPPORTED_BATTERY_PROVIDERS, PowerMonitor, PowerStatus
+from .profiles import ProfileStore
 from .rolling_buffer.monitor import estimate_carry_with_spin, get_optimal_spin_for_ball_speed
 from .session_logger import get_session_logger, init_session_logger, log_session_error
+from .shot_stream import SSE_MIMETYPE, ShotStreamBroker, ShotStreamFull
 from .sim import (
     IncompleteShotError,
     PlayerState as SimPlayerState,
@@ -46,32 +76,15 @@ from .sim import (
 )
 from .speed_correction import correct_ball_speed
 from .spin_estimate import calculated_spin_rpm
+from .startup_status import StartupStatusReporter, configured_startup_components
 from .swing_speed import SwingSpeedEvent
 
 # Configure logging
 logger = logging.getLogger(__name__)
 
-# Camera imports (optional)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_DIST_DIR = REPO_ROOT / "ui" / "dist"
 FRONTEND_SOURCE_DIR = REPO_ROOT / "ui"
-
-try:
-    import cv2
-
-    from .camera_tracker import CameraTracker
-
-    CV2_AVAILABLE = True
-except ImportError:
-    CV2_AVAILABLE = False
-    CameraTracker = None
-
-try:
-    from picamera2 import Picamera2
-
-    PICAMERA_AVAILABLE = True
-except ImportError:
-    PICAMERA_AVAILABLE = False
 
 
 app = Flask(__name__, static_folder=str(FRONTEND_DIST_DIR), static_url_path="")
@@ -80,12 +93,25 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 
 # Global state
 monitor = None
+power_monitor: Optional[PowerMonitor] = None
+battery_provider: str | None = None
 mock_mode: bool = False
 debug_mode: bool = False
 mock_swing_speed_mode: bool = False
 debug_log_file = None
 debug_log_path: Optional[Path] = None
-current_player_name: str = "Player 1"
+# Created lazily so importing the server (in tests, in tooling) never writes
+# to the real config directory.
+profile_store: Optional[ProfileStore] = None
+
+
+def get_profile_store() -> ProfileStore:
+    """The profile roster. Single source of truth for the active selection."""
+    global profile_store  # pylint: disable=global-statement
+    if profile_store is None:
+        profile_store = ProfileStore()
+    return profile_store
+
 
 TRAINING_IMPLEMENT_LABELS = {
     "driver": "Driver",
@@ -120,12 +146,19 @@ TRAINING_IMPLEMENT_LABELS = {
 # K-LD7 angle radars (vertical = launch angle, horizontal = club path)
 kld7_vertical = None
 kld7_horizontal = None
-experimental_kld7_radc_tuning: bool = False
-experimental_kld7_raw_radc_logging: bool = False
 
 # TI IWR6843 L3 rolling-buffer capture + LCMF-v1 launch angle.
 iwr6843_runtime = None
 iwr6843_runtime_config: dict = {"enabled": False}
+camera_capture_runtime = None
+camera_capture_config: dict = {"enabled": False}
+camera_replay_manager = None
+camera_reference_ball_tracker = None
+camera_ball_flight_reference_tracker = None
+PHONE_ORIENTATION_CALIBRATION_PATH = (
+    Path.home() / ".config" / "openflight" / "iwr6843_phone_orientation.json"
+)
+_iwr6843_calibration_lock = threading.Lock()
 
 # Optional LIS3DH enclosure orientation used to compensate TI mount tilt.
 inclinometer_service = None
@@ -148,51 +181,279 @@ sim_connectors: List = []
 # ShotNumber field and every shot comes back 501 "Bad format".
 sim_player_state = SimPlayerState(shot_counter=initial_shot_counter())
 
-_DEFAULT_KLD7_RADC_TUNING = {
-    "radc_speed_tolerance_mph": 10.0,
-    "radc_centroid_floor_frac": 0.5,
-    "radc_spectrum_source": "f1a",
-    "radc_ops_bin_outlier_tol": 25,
-    "radc_ops_bin_outlier_penalty": 10.0,
-    "radc_ops_anchored_peak_min_snr": 5.0,
-    "radc_vertical_impact_energy_threshold": 3.0,
-    "radc_horizontal_impact_energy_threshold": 1.85,
-    "radc_horizontal_retry_impact_energy_threshold": 0.5,
-    "radc_horizontal_angle_limit_deg": DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG,
-}
-active_kld7_radc_tuning: dict = dict(_DEFAULT_KLD7_RADC_TUNING)
+# Optional Bluetooth Low Energy publisher for the iOS app.
+ble_publisher = None
 
-# Camera state
-camera: Optional["Picamera2"] = None
-camera_tracker: Optional["CameraTracker"] = None
-camera_enabled: bool = False
-camera_streaming: bool = False
-camera_thread: Optional[threading.Thread] = None
-camera_stop_event: Optional[threading.Event] = None
-ball_detected: bool = False
-ball_detection_confidence: float = 0.0
-latest_frame: Optional[bytes] = None
-frame_lock = threading.Lock()
+# One Pi-owned selection is shared by the browser UI and every phone/tablet.
+# Monitors start on driver, and successful changes update this value atomically
+# before being fanned out over all enabled transports.
+active_club = ClubType.DRIVER
+club_selection_lock = threading.Lock()
+
+# Network shot delivery for phone apps. Always available: it exposes the same
+# shots the browser UI already broadcasts over WebSocket, so it adds no reach
+# beyond the existing HTTP server.
+shot_stream = ShotStreamBroker()
+
+# The exact bytes last sent per shot, so a reconnecting phone's catch-up
+# (BLE and network alike) replays what it would have received live.
+phone_shot_cache = PhoneShotCache()
+
 shutdown_lock = threading.Lock()
 shutdown_cleanup_started = False
+# One active hardware job plus two waiting shots is enough for normal golf
+# cadence without allowing a stuck peripheral to consume memory indefinitely.
+_SHOT_ENRICHMENT_QUEUE_CAPACITY = 2
+_SHOT_ENRICHMENT_DEADLINE_S = 20.0
+# Active hardware work, the two queued jobs, and one overflow result. If more
+# shots arrive, fail the oldest optional enrichment closed so OPS finalization
+# can keep advancing without retaining an unbounded number of full Shot objects.
+_SHOT_FINALIZATION_CAPACITY = _SHOT_ENRICHMENT_QUEUE_CAPACITY + 2
+shot_enrichment_queue: queue.Queue[tuple[Shot, str, float | None]] = queue.Queue(
+    maxsize=_SHOT_ENRICHMENT_QUEUE_CAPACITY
+)
+shot_enrichment_task = None
+shot_enrichment_task_lock = threading.Lock()
+_shot_sequence_number = 0
+_shot_sequence_lock = threading.Lock()
+_shot_callback_lock = threading.Lock()
+_shot_finalization_lock = threading.Lock()
+_shot_finalization_condition = threading.Condition(_shot_finalization_lock)
+_shot_finalization_order: deque[int] = deque()
+_shot_finalization_registered: dict[int, "_RegisteredShotFinalization"] = {}
+_shot_finalization_ready: dict[int, "_PendingShotFinalization"] = {}
+_shot_finalization_running = False
+_shot_finalization_worker: threading.Thread | None = None
+
+
+@dataclass(frozen=True)
+class _ShotEnrichmentResult:
+    """Optional hardware outputs needed by required shot finalization."""
+
+    iwr6843_ms: float | None = None
+    kld7_ms: float | None = None
+    camera_capture_ms: float | None = None
+    camera_analysis_ms: float | None = None
+    # Why optional hardware was skipped for this shot (``deadline``,
+    # ``capacity``, ``queue_full``, ``worker_unavailable``); None when it ran.
+    skipped_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class _PendingShotFinalization:
+    """A completed enrichment waiting for its detection-order publication turn."""
+
+    shot: Shot
+    emit_event: str
+    initial_ui_ms: float | None
+    enrichment: _ShotEnrichmentResult
+
+
+@dataclass(frozen=True)
+class _RegisteredShotFinalization:
+    """OPS-only fallback retained until optional enrichment reaches its deadline."""
+
+    shot: Shot
+    emit_event: str
+    initial_ui_ms: float | None
+    deadline_monotonic: float | None
+
+
+def _assign_shot_number(shot: Shot) -> None:
+    """Give a shot one stable session identity before any async work starts."""
+    global _shot_sequence_number  # pylint: disable=global-statement
+
+    with _shot_sequence_lock:
+        if shot.shot_number is None:
+            _shot_sequence_number += 1
+            shot.shot_number = _shot_sequence_number
+        else:
+            _shot_sequence_number = max(_shot_sequence_number, shot.shot_number)
+
+
+def _reset_shot_sequence() -> None:
+    """Start shot identities at one for a newly started logging session."""
+    global _shot_sequence_number  # pylint: disable=global-statement
+    global _shot_finalization_running  # pylint: disable=global-statement
+
+    with _shot_sequence_lock:
+        _shot_sequence_number = 0
+    with _shot_finalization_condition:
+        _shot_finalization_order.clear()
+        _shot_finalization_registered.clear()
+        _shot_finalization_ready.clear()
+        _shot_finalization_running = False
+        _shot_finalization_condition.notify_all()
+
+
+def _register_shot_for_finalization(
+    shot: Shot,
+    *,
+    emit_event: str = "shot_update",
+    initial_ui_ms: float | None = None,
+    needs_watchdog: bool = False,
+) -> None:
+    """Record callback order and the bounded OPS-only fallback for a shot."""
+    if shot.shot_number is None:
+        raise ValueError("shot must have a stable number before registration")
+    with _shot_finalization_condition:
+        if shot.shot_number in _shot_finalization_registered:
+            raise ValueError(f"shot #{shot.shot_number} is already registered")
+        _shot_finalization_order.append(shot.shot_number)
+        _shot_finalization_registered[shot.shot_number] = _RegisteredShotFinalization(
+            shot=shot,
+            emit_event=emit_event,
+            initial_ui_ms=initial_ui_ms,
+            deadline_monotonic=(
+                time.monotonic() + _SHOT_ENRICHMENT_DEADLINE_S if needs_watchdog else None
+            ),
+        )
+        _ensure_shot_finalization_worker_locked()
+        _shot_finalization_condition.notify_all()
+
+
+def _ensure_shot_finalization_worker_locked() -> None:
+    """Start the exclusive finalization worker; caller holds the condition lock."""
+    global _shot_finalization_worker  # pylint: disable=global-statement
+
+    if _shot_finalization_worker is not None and _shot_finalization_worker.is_alive():
+        return
+    _shot_finalization_worker = threading.Thread(
+        target=_shot_finalization_worker_loop,
+        name="shot-finalization",
+        daemon=True,
+    )
+    _shot_finalization_worker.start()
+
+
+def _shot_finalization_worker_loop() -> None:
+    """Exclusively finalize ready, overdue, or capacity-evicted shots in order."""
+    global _shot_finalization_running  # pylint: disable=global-statement
+    global _shot_finalization_worker  # pylint: disable=global-statement
+
+    current_thread = threading.current_thread()
+    try:
+        while True:
+            with _shot_finalization_condition:
+                while True:
+                    if not _shot_finalization_order:
+                        _shot_finalization_running = False
+                        if _shot_finalization_worker is current_thread:
+                            _shot_finalization_worker = None
+                        _shot_finalization_condition.notify_all()
+                        return
+
+                    next_shot_number = _shot_finalization_order[0]
+                    registered = _shot_finalization_registered[next_shot_number]
+                    pending = _shot_finalization_ready.get(next_shot_number)
+                    deadline_expired = (
+                        registered.deadline_monotonic is not None
+                        and time.monotonic() >= registered.deadline_monotonic
+                    )
+                    over_capacity = len(_shot_finalization_order) > _SHOT_FINALIZATION_CAPACITY
+                    if pending is not None or deadline_expired or over_capacity:
+                        _shot_finalization_order.popleft()
+                        del _shot_finalization_registered[next_shot_number]
+                        _shot_finalization_ready.pop(next_shot_number, None)
+                        _shot_finalization_running = True
+                        _shot_finalization_condition.notify_all()
+                        break
+
+                    _shot_finalization_running = False
+                    wait_timeout_s = None
+                    if registered.deadline_monotonic is not None:
+                        wait_timeout_s = max(
+                            0.0,
+                            registered.deadline_monotonic - time.monotonic(),
+                        )
+                    _shot_finalization_condition.wait(timeout=wait_timeout_s)
+
+            if pending is None:
+                reason = "deadline" if deadline_expired else "coordinator capacity"
+                logger.warning(
+                    "[SERVER] Shot #%d optional enrichment exceeded %s; finalizing OPS-only",
+                    next_shot_number,
+                    reason,
+                )
+                pending = _PendingShotFinalization(
+                    shot=registered.shot,
+                    emit_event=registered.emit_event,
+                    initial_ui_ms=registered.initial_ui_ms,
+                    enrichment=_ShotEnrichmentResult(
+                        skipped_reason="deadline" if deadline_expired else "capacity"
+                    ),
+                )
+            elif pending.shot is not registered.shot:
+                for shot_field in fields(Shot):
+                    setattr(
+                        registered.shot,
+                        shot_field.name,
+                        getattr(pending.shot, shot_field.name),
+                    )
+                pending = replace(pending, shot=registered.shot)
+
+            try:
+                _finalize_shot_detected(
+                    pending.shot,
+                    emit_event=pending.emit_event,
+                    initial_ui_ms=pending.initial_ui_ms,
+                    enrichment=pending.enrichment,
+                )
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                logger.error(
+                    "[SERVER] Ordered shot finalization failed: %s",
+                    error,
+                    exc_info=True,
+                )
+                log_session_error(
+                    "Ordered shot finalization failed",
+                    component="server",
+                    context={
+                        "stage": "ordered_finalization",
+                        "shot_number": pending.shot.shot_number,
+                        "ball_speed_mph": pending.shot.ball_speed_mph,
+                    },
+                    exc=error,
+                )
+            finally:
+                with _shot_finalization_condition:
+                    _shot_finalization_running = False
+                    _shot_finalization_condition.notify_all()
+    finally:
+        with _shot_finalization_condition:
+            _shot_finalization_running = False
+            if _shot_finalization_worker is current_thread:
+                _shot_finalization_worker = None
+            _shot_finalization_condition.notify_all()
+
+
+def _shot_number_for_log(shot: Shot, session_log) -> int:
+    """Use detection identity, retaining compatibility for direct helper calls."""
+    if shot.shot_number is not None:
+        return shot.shot_number
+    return session_log.stats.get("shots_detected", 0) + 1
 
 
 def _run_shutdown_step(name: str, callback) -> None:
     """Run one shutdown step without preventing later hardware cleanup."""
+    started = time.monotonic()
     try:
         callback()
     except Exception:
         logger.warning("[SERVER] Shutdown cleanup failed during %s", name, exc_info=True)
+    finally:
+        elapsed_ms = (time.monotonic() - started) * 1000
+        logger.info("[SERVER] Shutdown step %s completed in %.1fms", name, elapsed_ms)
 
 
-def _cleanup_hardware_for_shutdown() -> None:
-    """Stop hardware resources in an order that leaves serial devices reusable."""
+def _cleanup_hardware_for_shutdown() -> bool:
+    """Stop hardware resources and report whether this caller owned cleanup."""
     global shutdown_cleanup_started  # pylint: disable=global-statement
 
     with shutdown_lock:
         if shutdown_cleanup_started:
             logger.info("[SERVER] Shutdown cleanup already started")
-            return
+            return False
         shutdown_cleanup_started = True
 
     if kld7_vertical:
@@ -203,76 +464,29 @@ def _cleanup_hardware_for_shutdown() -> None:
         _run_shutdown_step("inclinometer stop", inclinometer_service.stop)
     if iwr6843_runtime:
         _run_shutdown_step("IWR6843 stop", iwr6843_runtime.stop)
-
-    _run_shutdown_step("camera thread stop", stop_camera_thread)
-    if camera:
-        _run_shutdown_step("camera stop", camera.stop)
-        _run_shutdown_step("camera close", camera.close)
+    if power_monitor:
+        _run_shutdown_step("battery monitor stop", power_monitor.stop)
+    if camera_capture_runtime:
+        _run_shutdown_step("camera capture stop", camera_capture_runtime.stop)
+    if ble_publisher:
+        _run_shutdown_step("BLE publisher stop", ble_publisher.stop)
 
     _run_shutdown_step("launch monitor stop", stop_monitor)
 
     for connector in sim_connectors:
         _run_shutdown_step(f"simulator connector stop ({connector.name})", connector.stop)
 
+    return True
+
 
 def _shutdown_process_after_delay(delay_s: float = 0.5) -> None:
     """Give the HTTP/WebSocket response time to flush, then clean up and exit."""
     time.sleep(delay_s)
-    _cleanup_hardware_for_shutdown()
+    if not _cleanup_hardware_for_shutdown():
+        return
     logger.info("[SERVER] Goodbye")
     os._exit(0)
 
-
-# Baseline launch angles by club (TrackMan data)
-# Format: (avg_launch_deg, avg_ball_speed_mph, deg_per_mph_deviation)
-_CLUB_LAUNCH_MODEL = {
-    ClubType.DRIVER: (11.0, 143, 0.15),
-    ClubType.WOOD_3: (12.5, 135, 0.18),
-    ClubType.WOOD_5: (14.0, 128, 0.20),
-    ClubType.WOOD_7: (15.5, 122, 0.20),
-    ClubType.HYBRID_3: (13.5, 123, 0.22),
-    ClubType.HYBRID_5: (15.0, 118, 0.22),
-    ClubType.HYBRID_7: (16.5, 112, 0.25),
-    ClubType.HYBRID_9: (18.0, 106, 0.25),
-    ClubType.IRON_2: (13.0, 120, 0.25),
-    ClubType.IRON_3: (14.5, 118, 0.25),
-    ClubType.IRON_4: (16.0, 114, 0.28),
-    ClubType.IRON_5: (17.5, 110, 0.28),
-    ClubType.IRON_6: (19.0, 105, 0.30),
-    ClubType.IRON_7: (20.5, 100, 0.30),
-    ClubType.IRON_8: (23.0, 94, 0.30),
-    ClubType.IRON_9: (25.5, 88, 0.30),
-    ClubType.PW: (28.0, 82, 0.30),
-    ClubType.GW: (30.0, 76, 0.30),
-    ClubType.SW: (32.0, 73, 0.30),
-    ClubType.LW: (35.0, 70, 0.30),
-    ClubType.UNKNOWN: (18.0, 120, 0.25),
-}
-
-# Optimal smash factor by club type (ball_speed / club_speed)
-_OPTIMAL_SMASH = {
-    ClubType.DRIVER: 1.48,
-    ClubType.WOOD_3: 1.44,
-    ClubType.WOOD_5: 1.42,
-    ClubType.WOOD_7: 1.42,
-    ClubType.HYBRID_3: 1.39,
-    ClubType.HYBRID_5: 1.38,
-    ClubType.HYBRID_7: 1.37,
-    ClubType.HYBRID_9: 1.36,
-    ClubType.IRON_2: 1.37,
-    ClubType.IRON_3: 1.36,
-    ClubType.IRON_4: 1.35,
-    ClubType.IRON_5: 1.35,
-    ClubType.IRON_6: 1.34,
-    ClubType.IRON_7: 1.34,
-    ClubType.IRON_8: 1.33,
-    ClubType.IRON_9: 1.33,
-    ClubType.PW: 1.25,
-    ClubType.GW: 1.23,
-    ClubType.SW: 1.22,
-    ClubType.LW: 1.20,
-    ClubType.UNKNOWN: 1.35,
-}
 
 # Max smash factor adjustment in degrees (clamped to prevent floor-dependence)
 _MAX_SMASH_ADJ_LOW = -3.0  # max degrees to subtract for thin/toe hits
@@ -322,19 +536,18 @@ def estimate_launch_angle(
 
     Returns (vertical_angle, confidence).
     """
-    avg_launch, avg_speed, deg_per_mph = _CLUB_LAUNCH_MODEL.get(club, (18.0, 120, 0.25))
+    physics = get_club_physics(club)
 
     # Slower than average → higher launch, faster → lower launch
-    speed_delta = ball_speed_mph - avg_speed
-    adjustment = -speed_delta * deg_per_mph
+    speed_delta = ball_speed_mph - physics.average_ball_speed_mph
+    adjustment = -speed_delta * physics.launch_deg_per_mph
 
     confidence = 0.2
 
     # Smash factor adjustment: compare actual smash to optimal for this club
     if club_speed_mph is not None and club_speed_mph > 0:
         smash_factor = ball_speed_mph / club_speed_mph
-        optimal_smash = _OPTIMAL_SMASH.get(club, 1.35)
-        smash_delta = smash_factor - optimal_smash
+        smash_delta = smash_factor - physics.optimal_smash
 
         if smash_delta < 0:
             smash_adj = max(_MAX_SMASH_ADJ_LOW, smash_delta * 100 * _SMASH_DEG_PER_HUNDREDTH_LOW)
@@ -357,7 +570,7 @@ def estimate_launch_angle(
         else:
             confidence = 0.35
 
-    launch_angle = max(5.0, round(avg_launch + adjustment, 1))
+    launch_angle = max(5.0, round(physics.optimal_launch_deg + adjustment, 1))
 
     return (launch_angle, confidence)
 
@@ -591,7 +804,7 @@ def _select_horizontal_radar_launch(kld7_angle, horizontal_limit: float) -> tupl
 
 
 def _ensure_user_facing_launch_angles(shot: Shot) -> None:
-    """Guarantee emitted shots have launch angles without overwriting measurements."""
+    """Provide a vertical estimate without inventing a horizontal measurement."""
     estimated: tuple[float, float] | None = None
 
     if shot.launch_angle_vertical is None:
@@ -613,6 +826,12 @@ def _ensure_user_facing_launch_angles(shot: Shot) -> None:
         )
 
     if shot.launch_angle_horizontal is None:
+        camera_capture_enabled = bool(camera_capture_config.get("enabled"))
+        if iwr6843_runtime is not None or camera_capture_enabled:
+            logger.info("[SERVER] Horizontal angle unavailable; no measured trajectory")
+            return
+        # Preserve the legacy neutral estimate for installations that have no
+        # horizontal-capable TI/camera pipeline at all.
         shot.launch_angle_horizontal = 0.0
         if shot.launch_angle_horizontal_confidence is None:
             if estimated is None:
@@ -699,87 +918,6 @@ def _warn_if_kld7_buffer_underfilled(orientation: str, frame_count: int) -> None
         )
 
 
-def _warn_if_kld7_raw_payload_missing(
-    orientation: str,
-    buffer_frames: list,
-    *,
-    raw_payload_expected: bool,
-) -> None:
-    """Log a WARNING when experimental replay logging lacks raw RADC bytes."""
-    if not raw_payload_expected or not buffer_frames:
-        return
-
-    radc_frames = sum(
-        1 for frame in buffer_frames if frame.get("has_radc") or frame.get("radc_b64")
-    )
-    if radc_frames == 0:
-        logger.warning(
-            "[SERVER] K-LD7 %s raw RADC replay payload missing: buffer has no RADC frames. "
-            "TrackMan replay will fail; verify RADC streaming.",
-            orientation,
-        )
-        return
-
-    payload_frames = sum(1 for frame in buffer_frames if frame.get("radc_b64"))
-    if payload_frames == radc_frames:
-        invalid_payload_frames = sum(
-            1
-            for frame in buffer_frames
-            if frame.get("radc_b64") and frame.get("radc_payload_valid") is False
-        )
-        if invalid_payload_frames:
-            logger.warning(
-                "[SERVER] K-LD7 %s raw RADC replay payload invalid: %d/%d payloads "
-                "have the wrong byte length. TrackMan replay will fail for those frames.",
-                orientation,
-                invalid_payload_frames,
-                payload_frames,
-            )
-        return
-
-    if payload_frames == 0:
-        logger.warning(
-            "[SERVER] K-LD7 %s raw RADC replay payload missing: 0/%d RADC frames have radc_b64. "
-            "TrackMan replay will fail; verify RADC streaming and raw payload logging.",
-            orientation,
-            radc_frames,
-        )
-        return
-
-    logger.warning(
-        "[SERVER] K-LD7 %s raw RADC replay payload incomplete: %d/%d RADC frames have radc_b64. "
-        "TrackMan replay may fail for some shots.",
-        orientation,
-        payload_frames,
-        radc_frames,
-    )
-
-
-def _warn_if_kld7_snapshot_lacks_post_shot_frames(
-    orientation: str,
-    buffer_frames: list,
-    shot_timestamp: float,
-    *,
-    raw_payload_expected: bool,
-) -> None:
-    """Warn when a TrackMan replay snapshot cannot contain post-impact ball frames."""
-    if not raw_payload_expected or not buffer_frames:
-        return
-    post_shot_frames = [
-        frame
-        for frame in buffer_frames
-        if frame.get("timestamp") is not None and float(frame["timestamp"]) > shot_timestamp
-    ]
-    if post_shot_frames:
-        return
-    logger.warning(
-        "[SERVER] K-LD7 %s snapshot has no frames after shot timestamp %.3f; "
-        "angle replay may be using pre-impact clutter.",
-        orientation,
-        shot_timestamp,
-    )
-
-
 def _kld7_angle_log_payload(
     angle,
     axis_field: str,
@@ -807,52 +945,16 @@ def _kld7_angle_log_payload(
     return payload
 
 
-def _experimental_kld7_raw_radc_logging_enabled() -> bool:
-    """Return whether K-LD7 buffers should include raw RADC payloads."""
-    return experimental_kld7_raw_radc_logging or experimental_kld7_radc_tuning
-
-
-def _kld7_radc_tuning_kwargs(args) -> dict:
-    """Return K-LD7 RADC extraction parameters for startup.
-
-    The experimental CLI knobs are intentionally ignored unless the
-    dedicated experiment gate is enabled. This keeps default/prod startup
-    behavior stable even if stale args are passed through a shell wrapper.
-    """
-    if not getattr(args, "experimental_kld7_radc_tuning", False):
-        return dict(_DEFAULT_KLD7_RADC_TUNING)
-
-    return {
-        "radc_speed_tolerance_mph": args.experimental_kld7_speed_tolerance,
-        "radc_centroid_floor_frac": args.experimental_kld7_centroid_floor,
-        "radc_spectrum_source": args.experimental_kld7_spectrum_source,
-        "radc_ops_bin_outlier_tol": args.experimental_kld7_ops_bin_tol,
-        "radc_ops_bin_outlier_penalty": args.experimental_kld7_ops_bin_penalty,
-        "radc_ops_anchored_peak_min_snr": args.experimental_kld7_ops_anchored_min_snr,
-        "radc_vertical_impact_energy_threshold": (args.experimental_kld7_vertical_impact_energy),
-        "radc_horizontal_impact_energy_threshold": (
-            args.experimental_kld7_horizontal_impact_energy
-        ),
-        "radc_horizontal_retry_impact_energy_threshold": (
-            args.experimental_kld7_horizontal_retry_impact_energy
-        ),
-        "radc_horizontal_angle_limit_deg": args.experimental_kld7_horizontal_angle_limit,
-    }
-
-
 def _session_start_config() -> dict:
-    """Return session-start config including experimental K-LD7 provenance."""
+    """Return hardware configuration recorded at session start."""
     config = radar_config.copy()
-    config["kld7_experiments"] = {
-        "trackman_calibration_enabled": False,
-        "trackman_calibration_model": None,
-        "raw_radc_payload_logging_enabled": _experimental_kld7_raw_radc_logging_enabled(),
-        "raw_radc_payload_logging_requested": experimental_kld7_raw_radc_logging,
-        "radc_tuning_enabled": experimental_kld7_radc_tuning,
-        "radc_tuning_params": dict(active_kld7_radc_tuning),
-    }
     config["iwr6843"] = dict(iwr6843_runtime_config)
+    config["camera_capture"] = dict(camera_capture_config)
     config["inclinometer"] = dict(inclinometer_runtime_config)
+    config["power"] = {
+        "enabled": battery_provider is not None,
+        "provider": battery_provider,
+    }
     return config
 
 
@@ -863,80 +965,34 @@ calculated_spin_enabled = False
 
 
 def shot_to_dict(shot: Shot) -> dict:
-    """Convert Shot to JSON-serializable dict."""
-    return {
-        "ball_speed_mph": round(shot.ball_speed_mph, 1),
-        "ball_speed_raw_mph": (
-            round(shot.ball_speed_raw_mph, 1) if shot.ball_speed_raw_mph else None
-        ),
-        "club_speed_mph": round(shot.club_speed_mph, 1) if shot.club_speed_mph else None,
-        "smash_factor": round(shot.smash_factor, 2) if shot.smash_factor else None,
-        "estimated_carry_yards": round(shot.estimated_carry_yards),
-        "carry_range": [
-            round(shot.estimated_carry_range[0]),
-            round(shot.estimated_carry_range[1]),
-        ],
-        "club": shot.club.value,
-        "player_name": shot.player_name,
-        "timestamp": shot.timestamp.isoformat(),
-        "peak_magnitude": shot.peak_magnitude,
-        # Launch angle data
-        "launch_angle_vertical": shot.launch_angle_vertical,
-        "launch_angle_horizontal": shot.launch_angle_horizontal,
-        "launch_angle_confidence": shot.launch_angle_confidence,
-        "launch_angle_vertical_confidence": shot.launch_angle_vertical_confidence,
-        "launch_angle_horizontal_confidence": shot.launch_angle_horizontal_confidence,
-        "launch_angle_vertical_source": shot.launch_angle_vertical_source,
-        "launch_angle_horizontal_source": shot.launch_angle_horizontal_source,
-        "angle_source": shot.angle_source,
-        "club_angle_deg": shot.club_angle_deg,
-        "club_path_deg": shot.club_path_deg,
-        "spin_axis_deg": shot.spin_axis_deg,
-        "inclinometer": shot.inclinometer,
-        # Spin data from rolling buffer mode
-        "spin_rpm": round(shot.spin_rpm) if shot.spin_rpm else None,
-        "spin_rpm_measured": (round(shot.spin_rpm_measured) if shot.spin_rpm_measured else None),
-        "spin_source": shot.spin_source,
-        "spin_method": shot.spin_method,
-        "spin_confidence": round(shot.spin_confidence, 2) if shot.spin_confidence else None,
-        "spin_quality": shot.spin_quality,
-        "spin_multipath_fade_hz": (
-            round(shot.spin_multipath_fade_hz, 2)
-            if shot.spin_multipath_fade_hz is not None
-            else None
-        ),
-        "spin_snr": round(shot.spin_snr, 2) if shot.spin_snr is not None else None,
-        "spin_modulation_depth": (
-            round(shot.spin_modulation_depth, 4) if shot.spin_modulation_depth is not None else None
-        ),
-        "spin_peak_freq_hz": (
-            round(shot.spin_peak_freq_hz, 2) if shot.spin_peak_freq_hz is not None else None
-        ),
-        "spin_candidate_rpm": (
-            round(shot.spin_peak_freq_hz * 60) if shot.spin_peak_freq_hz is not None else None
-        ),
-        "spin_seam_cycles": (
-            round(shot.spin_seam_cycles, 2) if shot.spin_seam_cycles is not None else None
-        ),
-        "spin_at_lower_rail": shot.spin_at_lower_rail,
-        "spin_at_upper_rail": shot.spin_at_upper_rail,
-        "spin_candidates": shot.spin_candidates,
-        "spin_phase_method": shot.spin_phase_method,
-        "spin_phase_rpm": round(shot.spin_phase_rpm) if shot.spin_phase_rpm else None,
-        "spin_phase_snr": (
-            round(shot.spin_phase_snr, 2) if shot.spin_phase_snr is not None else None
-        ),
-        "spin_phase_agreement_pct": (
-            round(shot.spin_phase_agreement_pct, 1)
-            if shot.spin_phase_agreement_pct is not None
-            else None
-        ),
-        "spin_phase_confirmed": shot.spin_phase_confirmed,
-        "spin_rejection_reason": shot.spin_rejection_reason,
-        "carry_spin_adjusted": round(shot.carry_spin_adjusted)
-        if shot.carry_spin_adjusted
-        else None,
-    }
+    """Return the UI shot schema with display-oriented rounding."""
+    data = shot.to_dict()
+    for log_only_field in ("mode", "readings", "readings_count"):
+        data.pop(log_only_field)
+    for field, digits in {
+        "ball_speed_mph": 1,
+        "ball_speed_raw_mph": 1,
+        "club_speed_mph": 1,
+        "smash_factor": 2,
+        "estimated_carry_yards": None,
+        "spin_rpm": None,
+        "spin_rpm_measured": None,
+        "spin_confidence": 2,
+        "spin_multipath_fade_hz": 2,
+        "spin_snr": 2,
+        "spin_modulation_depth": 4,
+        "spin_peak_freq_hz": 2,
+        "spin_candidate_rpm": None,
+        "spin_seam_cycles": 2,
+        "spin_phase_rpm": None,
+        "spin_phase_snr": 2,
+        "spin_phase_agreement_pct": 1,
+        "carry_spin_adjusted": None,
+    }.items():
+        if data[field] is not None:
+            data[field] = round(data[field], digits) if digits is not None else round(data[field])
+    data["carry_range"] = [round(value) for value in data["carry_range"]]
+    return data
 
 
 @app.route("/")
@@ -951,10 +1007,258 @@ def display():
     return send_from_directory(_react_app_dir(), "index.html")
 
 
+@app.route("/api/calibration/iwr6843/orientation", methods=["GET", "POST"])
+def api_iwr6843_orientation_calibration():
+    """Read or apply a gravity-referenced phone measurement to TI mount tilt."""
+    if iwr6843_runtime is None:
+        return {"error": "TI IWR6843 radar is not enabled"}, 409
+
+    if request.method == "GET":
+        return {
+            "status": "ready",
+            "configured_iwr_tilt_deg": round(math.degrees(iwr6843_runtime.calibration.tilt_rad), 4),
+            "azimuth_offset_deg": round(iwr6843_runtime.azimuth_offset_deg, 4),
+            "calibration": iwr6843_runtime_config.get("phone_orientation_calibration"),
+        }
+
+    return apply_iwr6843_orientation_calibration(request.get_json(silent=True))
+
+
+def apply_iwr6843_orientation_calibration(payload):  # pylint: disable=too-many-return-statements
+    """Validate, persist, and activate one phone orientation measurement."""
+    if iwr6843_runtime is None:
+        return {"error": "TI IWR6843 radar is not enabled"}, 409
+
+    try:
+        measurement = PhoneOrientationMeasurement.from_payload(payload)
+    except PhoneOrientationValidationError as error:
+        return {"error": str(error)}, 400
+
+    enclosure_pitch_deg = None
+    if inclinometer_service is not None:
+        try:
+            selection = inclinometer_service.wait_for_stable(timeout_s=2.0)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            logger.warning("[SERVER] Enclosure sensor failed during phone calibration: %s", error)
+            return {"error": "Could not read the enclosure sensor; try again"}, 409
+        if selection.snapshot is None:
+            return {
+                "error": (
+                    "The enclosure sensor is not stable "
+                    f"({selection.status}); keep the rig still and try again"
+                )
+            }, 409
+        enclosure_pitch_deg = float(selection.snapshot.calibrated_pitch_deg)
+
+    configured_tilt_deg = measurement.mount_tilt_deg - (enclosure_pitch_deg or 0.0)
+    if not -45.0 <= configured_tilt_deg <= 45.0:
+        return {"error": "Derived TI-to-enclosure tilt is outside the supported range"}, 400
+
+    record = {
+        "schema_version": 1,
+        "source": "ios_companion",
+        "configured_iwr_tilt_deg": configured_tilt_deg,
+        "enclosure_pitch_deg": enclosure_pitch_deg,
+        "azimuth_offset_deg": iwr6843_runtime.azimuth_offset_deg,
+        "measurement": measurement.to_dict(),
+        "applied_at": datetime.now().astimezone().isoformat(),
+    }
+
+    try:
+        with _iwr6843_calibration_lock:
+            save_phone_orientation_calibration(record, PHONE_ORIENTATION_CALIBRATION_PATH)
+            calibration_meta = dict(iwr6843_runtime.calibration.meta)
+            calibration_meta["phone_orientation_calibration"] = record
+            iwr6843_runtime.calibration = replace(
+                iwr6843_runtime.calibration,
+                tilt_rad=math.radians(configured_tilt_deg),
+                meta=calibration_meta,
+            )
+            iwr6843_runtime_config.update(
+                {
+                    "tilt_deg": configured_tilt_deg,
+                    "tilt_source": "ios_companion",
+                    "phone_orientation_calibration": record,
+                }
+            )
+    except OSError as error:
+        logger.warning("[SERVER] Failed to persist phone orientation: %s", error, exc_info=True)
+        return {"error": "OpenFlight could not save the calibration"}, 500
+
+    session_logger = get_session_logger()
+    if session_logger:
+        session_logger.log_config_change(
+            {"iwr6843": dict(iwr6843_runtime_config)},
+            source="ios_companion",
+        )
+    response = {
+        "status": "applied",
+        "persistent": True,
+        "measured_mount_tilt_deg": measurement.mount_tilt_deg,
+        "enclosure_pitch_deg": enclosure_pitch_deg,
+        "configured_iwr_tilt_deg": configured_tilt_deg,
+        "roll_deg": measurement.roll_deg,
+        "azimuth_offset_deg": iwr6843_runtime.azimuth_offset_deg,
+    }
+    socketio.emit("iwr6843_orientation_calibrated", response)
+    logger.info(
+        "[SERVER] Applied iOS phone calibration: measured tilt %.3fdeg, "
+        "enclosure pitch %s, configured TI tilt %.3fdeg",
+        measurement.mount_tilt_deg,
+        f"{enclosure_pitch_deg:.3f}deg" if enclosure_pitch_deg is not None else "not enabled",
+        configured_tilt_deg,
+    )
+    return response, 200
+
+
+def apply_club_selection(payload):
+    """Set the club used to tag and process future shots."""
+    global active_club  # pylint: disable=global-statement
+    if not isinstance(payload, dict):
+        return {"error": "Club selection must be a JSON object"}, 400
+    club_name = payload.get("club")
+    try:
+        club = ClubType(club_name)
+    except (TypeError, ValueError):
+        valid = ", ".join(item.value for item in ClubType if item is not ClubType.UNKNOWN)
+        return {"error": f"Unknown club; choose one of: {valid}"}, 400
+    if club is ClubType.UNKNOWN:
+        return {"error": "Unknown is not a selectable club"}, 400
+
+    with club_selection_lock:
+        # Without a monitor (startup, or tests) the selection is still recorded
+        # and broadcast, as the Socket.IO handler always did; the monitor picks
+        # up later changes once it exists.
+        if monitor is not None:
+            try:
+                monitor.set_club(club)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.exception("[SERVER] Failed to set club to %s", club.value)
+                return {"error": "OpenFlight could not change the club"}, 500
+        active_club = club
+        response = {"status": "applied", "club": club.value}
+        _broadcast_club_selection(club)
+    logger.info("[SERVER] Club changed to %s", club.value)
+    return response, 200
+
+
+def current_club_selection(_payload=None):
+    """Return the Pi-owned club without changing monitor state."""
+    with club_selection_lock:
+        club_value = active_club.value
+    return {"status": "current", "club": club_value}, 200
+
+
+def _broadcast_club_selection(club: ClubType) -> None:
+    """Fan one authoritative club update out over every active transport."""
+    club_data = {"club": club.value}
+    try:
+        socketio.emit("club_changed", club_data)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.warning("[SERVER] Failed to broadcast club over WebSocket", exc_info=True)
+    try:
+        shot_stream.publish_club(club.value)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.warning("[SERVER] Failed to broadcast club over network stream", exc_info=True)
+    if ble_publisher is not None:
+        try:
+            ble_publisher.publish_club(club.value)
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("[SERVER] Failed to broadcast club over BLE", exc_info=True)
+
+
+def dispatch_phone_control_command(command_type, payload):
+    """Route a BLE phone command through the Socket.IO operations.
+
+    Each command calls the same function its Socket.IO counterpart does, so the
+    kiosk and every other client see identical broadcasts.
+
+    BLE has no authentication, so it is read-and-select only: profile add,
+    rename and remove, ``clear_session`` and ``delete_shot`` stay on
+    Socket.IO. Phones still hear about those changes through the
+    ``profiles``, ``session_cleared`` and ``shot_deleted`` events.
+
+    The one exception is ``iwr6843_orientation_calibration``: it validates a
+    phone measurement and persists the derived TI mount tilt, so a bonded or
+    nearby phone can change saved radar configuration.
+    """
+    handlers = {
+        "iwr6843_orientation_calibration": apply_iwr6843_orientation_calibration,
+        "set_club": apply_club_selection,
+        "get_club": current_club_selection,
+        "get_profiles": request_profiles,
+        "set_active_profile": apply_active_profile,
+        "get_power_status": current_power_status,
+    }
+    handler = handlers.get(command_type)
+    if handler is None:
+        return {"error": f"Unsupported phone command: {command_type}"}, 400
+    return handler(payload)
+
+
+def _phone_state_events() -> list[dict]:
+    """Current club, profiles and power, as seeded to a new stream client."""
+    with club_selection_lock:
+        club_value = active_club.value
+    events = [build_club_event(club_value)]
+    try:
+        events.append(build_profiles_event(get_profile_store().snapshot()))
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.warning("[SERVER] Could not read profiles for the shot stream", exc_info=True)
+    if power_monitor is not None and power_monitor.status is not None:
+        events.append(build_power_status_event(power_monitor.status.to_dict()))
+    return events
+
+
+@app.route("/api/club", methods=["GET", "POST"])
+def api_club_selection():
+    """Read or set the active club over the network (HTTP)."""
+    if request.method == "GET":
+        return current_club_selection()
+    return apply_club_selection(request.get_json(silent=True))
+
+
 @app.route("/<path:path>")
 def static_files(path):
     """Serve static files."""
     return send_from_directory(app.static_folder, path)
+
+
+BACKLIGHT_ROOT = Path("/sys/class/backlight")
+
+
+def find_backlight(root: Optional[Path] = None) -> Optional[Path]:
+    """The display's brightness file: OPENFLIGHT_BACKLIGHT_PATH, else a detected one.
+
+    The DSI panel backlight's name depends on the display and connector
+    (panel_backlight@0 on a Raspberry Pi Touch Display 2), so prefer any
+    panel_backlight* before other backlights. Keep in step with
+    scripts/touchscreen/screen_wake.py, which cannot import this package.
+    """
+    configured = os.environ.get("OPENFLIGHT_BACKLIGHT_PATH")
+    if configured:
+        return Path(configured)
+    candidates = sorted((root or BACKLIGHT_ROOT).glob("*/brightness"))
+    panels = [path for path in candidates if path.parent.name.startswith("panel_backlight")]
+    return (panels or candidates or [None])[0]
+
+
+@app.route("/api/screen/sleep", methods=["POST"])
+def api_screen_sleep():
+    """Switch off the display without stopping OpenFlight."""
+    backlight = find_backlight()
+
+    try:
+        if backlight is None or not backlight.exists():
+            return jsonify({"error": "Display backlight not found"}), 404
+
+        backlight.write_text("0\n")
+        logger.info("[SERVER] Screen backlight switched off")
+        return jsonify({"status": "sleeping"}), 200
+
+    except OSError:
+        logger.exception("[SERVER] Unable to switch off screen")
+        return jsonify({"error": "Unable to control backlight"}), 500
 
 
 @app.route("/api/shutdown", methods=["POST"])
@@ -965,75 +1269,134 @@ def api_shutdown():
     return {"status": "shutting_down"}, 200
 
 
-# Camera functions
-def init_camera(
-    model_path: str = None,
-    roboflow_model_id: str = None,
-    roboflow_api_key: str = None,
-    imgsz: int = 256,
-    use_hough: bool = True,  # Default to Hough detection
-    hough_param2: int = 33,
-    hough_param1: int = 48,
-    hough_min_radius: int = 4,
-    hough_max_radius: int = 43,
-    hough_min_dist: int = 266,
-):
-    """Initialize camera and ball tracker (Hough, YOLO, or Roboflow)."""
-    global camera, camera_tracker, camera_enabled  # pylint: disable=global-statement
-
-    if not CV2_AVAILABLE:
-        print("OpenCV not available - camera disabled")
-        return False
-
-    if not PICAMERA_AVAILABLE:
-        print("picamera2 not available - camera disabled")
-        return False
-
+def init_camera_capture(
+    *,
+    output_dir: str | Path,
+    gpio_pin: int,
+    width: int,
+    height: int,
+    fps: float,
+    pre_ms: float,
+    post_ms: float,
+    exposure_us: int,
+    gain: float,
+    stream: str,
+    rotate_180: bool,
+    mirror_horizontal: bool,
+    roll_correction_deg: float,
+    scaler_crop: tuple[int, int, int, int] | None,
+    mount_height_m: float,
+    lateral_offset_m: float,
+    horizontal_offset_deg: float,
+    use_gpio_trigger: bool,
+    shot_analysis_enabled: bool = False,
+) -> bool:
+    """Initialize passive high-speed camera capture for offline alignment."""
+    global camera_capture_runtime, camera_capture_config  # pylint: disable=global-statement
+    global camera_replay_manager  # pylint: disable=global-statement
+    global camera_reference_ball_tracker  # pylint: disable=global-statement
+    global camera_ball_flight_reference_tracker  # pylint: disable=global-statement
     try:
-        # Initialize PiCamera with optimized settings for speed
-        camera = Picamera2()
-        config = camera.create_video_configuration(
-            main={"size": (640, 480), "format": "RGB888"},
-            buffer_count=2,  # Balance between latency and stability
-            controls={"FrameRate": 60},  # Higher FPS for ball tracking
+        from .camera.capture_runtime import CameraCaptureRuntime, CameraCaptureSettings
+
+        settings = CameraCaptureSettings(
+            width=width,
+            height=height,
+            fps=fps,
+            pre_ms=pre_ms,
+            post_ms=post_ms,
+            exposure_us=exposure_us,
+            gain=gain,
+            stream=stream,
+            rotate_180=rotate_180,
+            mirror_horizontal=mirror_horizontal,
+            roll_correction_deg=roll_correction_deg,
+            scaler_crop=scaler_crop,
+            gpio_pin=gpio_pin,
+            auto_exposure_state_path=(
+                Path.home() / ".config" / "openflight" / "camera-exposure.json"
+            ),
         )
-        camera.configure(config)
-        camera.start()
-        time.sleep(0.5)
+        camera_capture_runtime = CameraCaptureRuntime(
+            output_dir=output_dir,
+            settings=settings,
+            use_gpio_trigger=use_gpio_trigger,
+        )
+        camera_capture_runtime.start()
+        settings = camera_capture_runtime.settings
+        from .camera.replay import CameraReplayManager
 
-        # Initialize tracker - default to Hough + ByteTrack
-        if roboflow_model_id:
-            camera_tracker = CameraTracker(
-                roboflow_model_id=roboflow_model_id,
-                roboflow_api_key=roboflow_api_key,
-                imgsz=imgsz,
-                use_hough=False,
-            )
-        elif not use_hough and model_path and os.path.exists(model_path):
-            camera_tracker = CameraTracker(
-                model_path=model_path,
-                imgsz=imgsz,
-                use_hough=False,
-            )
-        else:
-            camera_tracker = CameraTracker(
-                use_hough=True,
-                hough_param2=hough_param2,
-                hough_param1=hough_param1,
-                hough_min_radius=hough_min_radius,
-                hough_max_radius=hough_max_radius,
-                hough_min_dist=hough_min_dist,
-            )
+        camera_replay_manager = CameraReplayManager(output_dir)
+        from openflight.camera.club_delivery import (  # noqa: PLC0415
+            ReferenceBallTracker,
+        )
 
-        # Auto-enable camera when initialized
-        camera_enabled = True
+        camera_reference_ball_tracker = ReferenceBallTracker()
+        camera_ball_flight_reference_tracker = ReferenceBallTracker()
+        camera_capture_config = {
+            "enabled": True,
+            "shot_analysis_enabled": shot_analysis_enabled,
+            "output_dir": str(Path(output_dir).expanduser()),
+            "gpio_pin_bcm": gpio_pin,
+            "trigger_source": "gpio" if use_gpio_trigger else "iwr6843_fanout",
+            "width": settings.width,
+            "height": settings.height,
+            "fps": settings.fps,
+            "pre_ms": settings.pre_ms,
+            "post_ms": settings.post_ms,
+            "pre_frames": settings.pre_frames,
+            "post_frames": settings.post_frames,
+            "exposure_us": settings.exposure_us,
+            "gain": settings.gain,
+            "auto_exposure_enabled": settings.auto_exposure,
+            "stream": settings.stream,
+            "rotate_180": settings.rotate_180,
+            "mirror_horizontal": settings.mirror_horizontal,
+            "roll_correction_deg": settings.roll_correction_deg,
+            "scaler_crop": settings.scaler_crop,
+            "mount_height_m": mount_height_m,
+            "lateral_offset_m": lateral_offset_m,
+            "horizontal_offset_deg": horizontal_offset_deg,
+            "alignment_x_pct": 50.0,
+            "alignment_y_pct": 50.0,
+        }
+        logger.info("[SERVER] Camera capture initialized: %s", camera_capture_config)
         return True
-
-    except Exception as e:
-        print(f"Failed to initialize camera: {e}")
-        camera = None
-        camera_tracker = None
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.warning("[SERVER] Camera capture initialization failed: %s", error, exc_info=True)
+        log_session_error(
+            "Camera capture initialization failed",
+            component="camera_capture",
+            context={"output_dir": str(output_dir)},
+            exc=error,
+        )
+        camera_capture_runtime = None
+        camera_replay_manager = None
+        camera_reference_ball_tracker = None
+        camera_ball_flight_reference_tracker = None
+        camera_capture_config = {"enabled": False, "error": str(error)}
         return False
+
+
+def _resolve_iwr_mount_tilt(
+    calibration_tilt_deg: float,
+    *,
+    explicit_tilt_deg: float | None,
+) -> tuple[float, str, dict | None]:
+    """Resolve TI tilt with explicit CLI values taking highest precedence.
+
+    Also returns the saved phone calibration record when it supplied the tilt.
+    """
+    if explicit_tilt_deg is not None:
+        return float(explicit_tilt_deg), "command_line", None
+    try:
+        saved = load_phone_orientation_calibration(PHONE_ORIENTATION_CALIBRATION_PATH)
+    except (OSError, json.JSONDecodeError, PhoneOrientationValidationError) as error:
+        logger.warning("[SERVER] Ignoring invalid saved phone calibration: %s", error)
+        return float(calibration_tilt_deg), "calibration_file", None
+    if saved is not None:
+        return float(saved["configured_iwr_tilt_deg"]), "ios_companion", saved
+    return float(calibration_tilt_deg), "calibration_file", None
 
 
 def init_iwr6843(
@@ -1051,6 +1414,7 @@ def init_iwr6843(
     radar_height_m: float | None = None,
     ball_height_m: float = 0.04,
     azimuth_offset_deg: float = 0.0,
+    horizontal_phase_reference_rad: float | None = None,
     save_dumps: bool = False,
 ) -> bool:
     """Initialize GPIO-triggered TI capture and the frozen LCMF-v1 estimator."""
@@ -1071,8 +1435,13 @@ def init_iwr6843(
         calibration = Calibration.load(calibration_path)
         calibration.tee_range_m = tee_range_m
         calibration.tee_ball_height_m = ball_height_m
-        if tilt_deg is not None:
-            calibration.tilt_rad = math.radians(tilt_deg)
+        resolved_tilt_deg, tilt_source, phone_calibration = _resolve_iwr_mount_tilt(
+            math.degrees(calibration.tilt_rad),
+            explicit_tilt_deg=tilt_deg,
+        )
+        calibration.tilt_rad = math.radians(resolved_tilt_deg)
+        if phone_calibration is not None:
+            calibration.meta["phone_orientation_calibration"] = phone_calibration
         if radar_height_m is not None:
             calibration.meta["radar_height_m"] = radar_height_m
 
@@ -1082,6 +1451,11 @@ def init_iwr6843(
             port=port,
             gpio_pin=trigger_pin,
             save_dumps=save_dumps,
+            trigger_observers=(
+                [camera_capture_runtime.notify_trigger]
+                if camera_capture_runtime is not None
+                else None
+            ),
         )
         # OPS initialization can pulse the shared sound gate. Configure TI now,
         # but do not accept edges until the OPS trigger path is fully running.
@@ -1093,6 +1467,11 @@ def init_iwr6843(
             tx_order=resolved_order,
             capture_timeout_s=capture_timeout_s,
             azimuth_offset_deg=azimuth_offset_deg,
+            horizontal_phase_reference_rad=horizontal_phase_reference_rad,
+            # The supported normal-TX profiles have a measured positive TDM
+            # registration. Auto sign selection can choose the mirror solution
+            # in multipath and collapse the eight-element vertical channel.
+            tdm_sign_policy="positive",
         )
         iwr6843_runtime_config = {
             "enabled": True,
@@ -1104,15 +1483,20 @@ def init_iwr6843(
             "tee_slant_range_m": tee_range_m,
             "net_range_m": net_range_m,
             "tx_order": resolved_order,
+            "tdm_sign_policy": iwr6843_runtime.tdm_sign_policy,
             "tilt_deg": math.degrees(calibration.tilt_rad),
+            "tilt_source": tilt_source,
             "radar_height_m": calibration.radar_height_m,
             "ball_height_m": calibration.tee_ball_height_m,
             "azimuth_offset_deg": azimuth_offset_deg,
+            "horizontal_phase_reference_rad": horizontal_phase_reference_rad,
             "capture_timeout_s": capture_timeout_s,
             "freeze_delay_ms": 0.0,
             "raw_dump_saved": save_dumps,
             "output_dir": str(Path(output_dir).expanduser()),
         }
+        if phone_calibration is not None:
+            iwr6843_runtime_config["phone_orientation_calibration"] = phone_calibration
         logger.info(
             "[SERVER] IWR6843 initialized "
             "(port=%s, BCM%d, estimator=LCMF-v1, firmware boundary freeze)",
@@ -1131,6 +1515,14 @@ def init_iwr6843(
         iwr6843_runtime = None
         iwr6843_runtime_config = {"enabled": False, "error": str(error)}
         return False
+
+
+def _iwr6843_startup_recovery(error: object) -> str:
+    """Translate a known TI initialization failure into operator guidance."""
+    normalized_error = str(error or "").casefold()
+    if "press reset and retry" in normalized_error or "firmware may be wedged" in normalized_error:
+        return "Press RESET on the TI radar, then relaunch OpenFlight."
+    return "Check the TI radar USB and power connections, then relaunch OpenFlight."
 
 
 def init_inclinometer(*, zero_offset_deg: float, bus_number: int = 1, address: int = 0x18) -> bool:
@@ -1211,17 +1603,6 @@ def init_kld7(
     orientation="vertical",
     angle_offset_deg=0.0,
     base_freq=0,
-    radc_speed_tolerance_mph=10.0,
-    radc_centroid_floor_frac=0.5,
-    radc_spectrum_source="f1a",
-    radc_ops_bin_outlier_tol=25,
-    radc_ops_bin_outlier_penalty=10.0,
-    radc_ops_anchored_peak_min_snr=5.0,
-    radc_vertical_impact_energy_threshold=3.0,
-    radc_horizontal_impact_energy_threshold=1.85,
-    radc_horizontal_retry_impact_energy_threshold=0.5,
-    radc_horizontal_angle_limit_deg=DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG,
-    vertical_estimator="naive",
     mount_tilt_deg=18.0,
     ball_distance_ft=5.5,
     vertical_flight_window_net_distance_ft=10.0,
@@ -1241,19 +1622,7 @@ def init_kld7(
             angle_offset_deg=angle_offset_deg,
             base_freq=base_freq,
             buffer_seconds=6.0,
-            radc_speed_tolerance_mph=radc_speed_tolerance_mph,
-            radc_centroid_floor_frac=radc_centroid_floor_frac,
-            radc_spectrum_source=radc_spectrum_source,
-            radc_ops_bin_outlier_tol=radc_ops_bin_outlier_tol,
-            radc_ops_bin_outlier_penalty=radc_ops_bin_outlier_penalty,
-            radc_ops_anchored_peak_min_snr=radc_ops_anchored_peak_min_snr,
-            radc_vertical_impact_energy_threshold=radc_vertical_impact_energy_threshold,
-            radc_horizontal_impact_energy_threshold=(radc_horizontal_impact_energy_threshold),
-            radc_horizontal_retry_impact_energy_threshold=(
-                radc_horizontal_retry_impact_energy_threshold
-            ),
-            radc_horizontal_angle_limit_deg=radc_horizontal_angle_limit_deg,
-            vertical_estimator=vertical_estimator,
+            vertical_estimator="two_ray" if orientation == "vertical" else "naive",
             mount_tilt_deg=mount_tilt_deg,
             ball_distance_ft=ball_distance_ft,
             vertical_flight_window_net_distance_ft=vertical_flight_window_net_distance_ft,
@@ -1294,170 +1663,247 @@ def init_kld7(
         return False
 
 
-def camera_processing_loop():
-    """Background thread for camera processing."""
-    global ball_detected, ball_detection_confidence, latest_frame  # pylint: disable=global-statement
+@app.route("/api/camera/preview.jpg")
+def camera_capture_preview():
+    """Single still from the capture runtime's concurrent main stream.
 
-    while not camera_stop_event.is_set():
-        if not camera or not camera_enabled:
-            time.sleep(0.1)
-            continue
-
-        try:
-            frame = camera.capture_array()
-
-            # Run detection if tracker available
-            if camera_tracker:
-                detection = camera_tracker.process_frame(frame)
-                new_detected = detection is not None
-                new_confidence = detection.confidence if detection else 0.0
-
-                # Emit update if state changed
-                if (
-                    new_detected != ball_detected
-                    or abs(new_confidence - ball_detection_confidence) > 0.05
-                ):
-                    ball_detected = new_detected
-                    ball_detection_confidence = new_confidence
-                    socketio.emit(
-                        "ball_detection",
-                        {
-                            "detected": ball_detected,
-                            "confidence": round(ball_detection_confidence, 2),
-                        },
-                    )
-
-                # Get debug frame with overlay if streaming
-                if camera_streaming:
-                    frame = camera_tracker.get_debug_frame(frame)
-
-            # Encode frame for streaming
-            if camera_streaming:
-                # Convert RGB to BGR for cv2
-                frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-                _, jpeg = cv2.imencode(".jpg", frame_bgr, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                with frame_lock:
-                    latest_frame = jpeg.tobytes()
-
-        except Exception as e:
-            print(f"Camera processing error: {e}")
-            time.sleep(0.1)
+    Served from the processed YUV stream while the raw rolling buffer keeps
+    running, so shots are never missed while the camera tab polls this.
+    """
+    if camera_capture_runtime is None:
+        return "Camera capture not enabled", 404
+    jpeg = camera_capture_runtime.capture_preview_jpeg()
+    if jpeg is None:
+        return "Camera not running", 503
+    return Response(jpeg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
-def start_camera_thread():
-    """Start the camera processing thread."""
-    global camera_thread, camera_stop_event  # pylint: disable=global-statement
-
-    if camera_thread and camera_thread.is_alive():
-        return
-
-    camera_stop_event = threading.Event()
-    camera_thread = threading.Thread(target=camera_processing_loop, daemon=True)
-    camera_thread.start()
-    print("Camera processing thread started")
+@app.route("/api/camera/exposure-quality")
+def camera_capture_exposure_quality():
+    """Automatic exposure state derived from the latest impact-zone pixels."""
+    if camera_capture_runtime is None:
+        return jsonify({"sample_available": False, "status": "unavailable"}), 404
+    quality = camera_capture_runtime.exposure_quality()
+    quality["auto_exposure"] = camera_capture_runtime.auto_exposure_status()
+    return jsonify(quality)
 
 
-def stop_camera_thread():
-    """Stop the camera processing thread."""
-    global camera_thread, camera_stop_event  # pylint: disable=global-statement
+@app.route("/api/camera/replays/<replay_id>/prepare", methods=["GET", "POST"])
+def prepare_camera_replay(replay_id: str):
+    """Create a cached MP4 only after an explicit replay interaction."""
+    from .camera.replay import ReplayNotFoundError, ReplayPreparationError
 
-    if camera_stop_event:
-        camera_stop_event.set()
-    if camera_thread:
-        camera_thread.join(timeout=2.0)
-        camera_thread = None
+    if request.method != "POST":
+        return jsonify({"error": "Use POST to prepare a camera replay"}), 405
+    if camera_replay_manager is None:
+        return jsonify({"error": "Camera replay was not found"}), 404
+    try:
+        prepared = camera_replay_manager.prepare(replay_id)
+    except ReplayNotFoundError as error:
+        return jsonify({"error": str(error)}), 404
+    except ReplayPreparationError as error:
+        logger.warning("[CAMERA] Could not prepare replay %s: %s", replay_id, error)
+        log_session_error(
+            "Camera replay preparation failed",
+            component="camera_capture",
+            context={"replay_id": replay_id},
+            exc=error,
+        )
+        return jsonify({"error": str(error)}), 503
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.exception("[CAMERA] Unexpected replay preparation failure for %s", replay_id)
+        log_session_error(
+            "Camera replay preparation failed",
+            component="camera_capture",
+            context={"replay_id": replay_id},
+            exc=error,
+        )
+        return jsonify({"error": "Camera replay could not be prepared"}), 500
+
+    payload = dict(prepared.payload)
+    payload["video_url"] = f"/api/camera/replays/{replay_id}/video"
+    return jsonify(payload)
 
 
-def generate_mjpeg():
-    """Generator for MJPEG stream."""
-    while True:
-        if not camera_streaming:
-            break
+@app.route("/api/camera/replays/<replay_id>/video")
+def camera_replay_video(replay_id: str):  # pylint: disable=too-many-return-statements
+    """Stream a previously prepared replay with HTTP range support."""
+    from .camera.replay import (
+        ReplayNotFoundError,
+        ReplayNotReadyError,
+        ReplayPreparationError,
+    )
 
-        with frame_lock:
-            frame = latest_frame
+    if camera_replay_manager is None:
+        return jsonify({"error": "Camera replay was not found"}), 404
+    try:
+        video_path = camera_replay_manager.video_path(replay_id)
+    except ReplayNotFoundError as error:
+        return jsonify({"error": str(error)}), 404
+    except ReplayNotReadyError as error:
+        return jsonify({"error": str(error)}), 409
+    except ReplayPreparationError as error:
+        logger.warning("[CAMERA] Could not read replay %s: %s", replay_id, error)
+        return jsonify({"error": str(error)}), 503
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.exception("[CAMERA] Unexpected replay lookup failure for %s", replay_id)
+        log_session_error(
+            "Camera replay lookup failed",
+            component="camera_capture",
+            context={"replay_id": replay_id},
+            exc=error,
+        )
+        return jsonify({"error": "Camera replay video is unavailable"}), 500
+    try:
+        return send_file(video_path, mimetype="video/mp4", conditional=True, etag=True)
+    except OSError as error:
+        logger.warning("[CAMERA] Could not stream replay %s: %s", replay_id, error)
+        return jsonify({"error": "Camera replay video is unavailable"}), 503
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.exception("[CAMERA] Unexpected replay streaming failure for %s", replay_id)
+        log_session_error(
+            "Camera replay streaming failed",
+            component="camera_capture",
+            context={"replay_id": replay_id},
+            exc=error,
+        )
+        return jsonify({"error": "Camera replay video is unavailable"}), 500
 
-        if frame:
-            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
-        else:
-            time.sleep(0.03)
+
+def _camera_capture_settings_payload() -> dict:
+    """Return camera controls and capture state for the Camera tab."""
+    payload = dict(camera_capture_config)
+    payload["available"] = camera_capture_runtime is not None
+    payload.setdefault("alignment_x_pct", 50.0)
+    payload.setdefault("alignment_y_pct", 50.0)
+    if camera_capture_runtime is not None:
+        payload.update(camera_capture_runtime.status())
+        payload.update(camera_capture_runtime.vertical_crop_status())
+        payload["exposure_us"] = getattr(
+            camera_capture_runtime.settings,
+            "exposure_us",
+            payload.get("exposure_us"),
+        )
+        payload["gain"] = getattr(
+            camera_capture_runtime.settings,
+            "gain",
+            payload.get("gain"),
+        )
+        frame_period_us = round(1_000_000 / camera_capture_runtime.settings.fps)
+        payload["max_exposure_us"] = frame_period_us - 1
+    return payload
 
 
-@app.route("/camera/stream")
-def camera_stream():
-    """MJPEG stream endpoint."""
-    if not camera_enabled or not camera_streaming:
-        return "Camera not available", 503
-
-    return Response(generate_mjpeg(), mimetype="multipart/x-mixed-replace; boundary=frame")
+@socketio.on("get_camera_capture_settings")
+def handle_get_camera_capture_settings():
+    """Send current high-speed capture settings to the requesting UI."""
+    socketio.emit("camera_capture_settings", _camera_capture_settings_payload())
 
 
-@socketio.on("toggle_camera")
-def handle_toggle_camera():
-    """Toggle camera on/off."""
-    global camera_enabled  # pylint: disable=global-statement
+def _stream_deletion_catch_up(last_event_id) -> list[dict]:
+    """Missed deletions for a stream client, or none on failure."""
+    try:
+        return phone_deletion_catch_up(last_event_id)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.warning("[SERVER] Could not load missed deletions for the stream", exc_info=True)
+        return []
 
-    if not camera:
+
+def _stream_catch_up(last_event_id) -> list[tuple[str, bytes]] | None:
+    """Catch-up for a stream client, or ``None`` (latest-shot replay) on failure."""
+    try:
+        return phone_catch_up(last_event_id)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.warning("[SERVER] Could not load missed shots for the stream", exc_info=True)
+        return None
+
+
+@app.route("/api/shots/stream")
+def shots_stream():
+    """Stream completed shots to phones as Server-Sent Events.
+
+    Speaks schema 2, the only phone schema; ``?schema=2`` is accepted for
+    clients that name it. A client resumes with ``Last-Event-ID`` (or
+    ``?last_event_id=``) and is seeded with the session shots it missed, as
+    BLE ``hello`` does: missed deletions after the state events, then the
+    missed shots. ``OpenFlight-Features`` names the same features ``hello``
+    returns, so a phone can tell what this Pi supports.
+    """
+    if request.args.get("schema", "2") != "2":
+        return {"error": "Unsupported schema; use 2"}, 400
+    last_event_id = request.headers.get("Last-Event-ID") or request.args.get("last_event_id")
+    try:
+        subscriber = shot_stream.subscribe(
+            initial_events=_phone_state_events() + _stream_deletion_catch_up(last_event_id),
+            catch_up=_stream_catch_up(last_event_id),
+        )
+    except ShotStreamFull as exc:
+        logger.warning("[SERVER] Refused shot stream client: %s", exc)
+        return str(exc), 503
+
+    response = Response(shot_stream.frames(subscriber), mimetype=SSE_MIMETYPE)
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["X-Accel-Buffering"] = "no"
+    response.headers["OpenFlight-Features"] = ",".join(PHONE_FEATURES)
+    # Covers the case where the response is discarded without ever being
+    # iterated; unsubscribing twice is a no-op.
+    response.call_on_close(lambda: shot_stream.unsubscribe(subscriber))
+    return response
+
+
+@socketio.on("set_camera_capture_settings")
+def handle_set_camera_capture_settings(data):
+    """Apply live-safe camera controls and alignment-guide position."""
+    if camera_capture_runtime is None:
         socketio.emit(
-            "camera_status",
-            {"enabled": False, "available": False, "error": "Camera not initialized"},
+            "camera_capture_settings_error",
+            {"error": "High-speed camera capture is not running"},
+        )
+        return
+    if not isinstance(data, dict):
+        socketio.emit(
+            "camera_capture_settings_error",
+            {"error": "Camera settings must be an object"},
         )
         return
 
-    camera_enabled = not camera_enabled
-    socketio.emit(
-        "camera_status",
-        {
-            "enabled": camera_enabled,
-            "available": True,
-            "streaming": camera_streaming,
-        },
-    )
-    print(f"Camera {'enabled' if camera_enabled else 'disabled'}")
+    try:
+        if "exposure_us" in data or "gain" in data:
+            raise ValueError("Camera exposure and gain are managed automatically")
+        alignment_x_pct = float(
+            data.get("alignment_x_pct", camera_capture_config.get("alignment_x_pct", 50.0))
+        )
+        alignment_y_pct = float(
+            data.get("alignment_y_pct", camera_capture_config.get("alignment_y_pct", 50.0))
+        )
+        if not 0.0 <= alignment_x_pct <= 100.0:
+            raise ValueError("horizontal alignment must be between 0 and 100 percent")
+        if not 0.0 <= alignment_y_pct <= 100.0:
+            raise ValueError("vertical alignment must be between 0 and 100 percent")
 
+        crop_update = {}
+        if "vertical_offset_px" in data:
+            crop_update = camera_capture_runtime.update_vertical_crop(
+                int(data["vertical_offset_px"])
+            )
 
-@socketio.on("toggle_camera_stream")
-def handle_toggle_camera_stream():
-    """Toggle camera streaming on/off."""
-    global camera_streaming  # pylint: disable=global-statement
-
-    if not camera or not camera_enabled:
-        socketio.emit(
-            "camera_status",
+        camera_capture_config.update(
             {
-                "enabled": camera_enabled,
-                "available": camera is not None,
-                "streaming": False,
-                "error": "Camera not enabled",
-            },
+                **crop_update,
+                "alignment_x_pct": alignment_x_pct,
+                "alignment_y_pct": alignment_y_pct,
+            }
         )
-        return
-
-    camera_streaming = not camera_streaming
-    socketio.emit(
-        "camera_status",
-        {
-            "enabled": camera_enabled,
-            "available": True,
-            "streaming": camera_streaming,
-        },
-    )
-    print(f"Camera streaming {'started' if camera_streaming else 'stopped'}")
-
-
-@socketio.on("get_camera_status")
-def handle_get_camera_status():
-    """Get current camera status."""
-    socketio.emit(
-        "camera_status",
-        {
-            "enabled": camera_enabled,
-            "available": camera is not None,
-            "streaming": camera_streaming,
-            "ball_detected": ball_detected,
-            "ball_confidence": round(ball_detection_confidence, 2),
-        },
-    )
+        session_log = get_session_logger()
+        if session_log:
+            session_log.log_config_change(
+                {"camera_capture": dict(camera_capture_config)},
+                source="camera_ui",
+            )
+        socketio.emit("camera_capture_settings", _camera_capture_settings_payload())
+    except (KeyError, TypeError, ValueError, RuntimeError) as error:
+        logger.warning("[SERVER] Camera settings update rejected: %s", error)
+        socketio.emit("camera_capture_settings_error", {"error": str(error)})
 
 
 def start_debug_logging():
@@ -1524,7 +1970,6 @@ def log_debug_reading(reading: SpeedReading):
 
 def on_live_reading(reading: SpeedReading):
     """Callback for live radar readings - used in debug mode."""
-    # Log ALL readings first (before filtering) so we can debug direction issues
     if debug_mode:
         log_debug_reading(reading)
 
@@ -1539,12 +1984,6 @@ def on_live_reading(reading: SpeedReading):
                 "filtered": reading.direction != Direction.OUTBOUND,
             },
         )
-
-    # Filter out inbound readings for shot detection
-    # Note: shot filtering happens in launch_monitor.py but we also filter here
-    # for any UI purposes that need only outbound readings
-    if reading.direction != Direction.OUTBOUND:
-        return
 
 
 def _get_trigger_status() -> dict:
@@ -1583,6 +2022,33 @@ def _get_trigger_status() -> dict:
     }
 
 
+def _current_club_id() -> str:
+    """Club id the kiosk should restore after a reload."""
+    if monitor is None:
+        return ClubType.DRIVER.value
+    club = getattr(monitor, "_current_club", None)
+    if club is None:
+        return ClubType.DRIVER.value
+    return club.value if hasattr(club, "value") else str(club)
+
+
+def _session_state_payload(*, include_runtime_meta: bool = False) -> dict:
+    """Build the session_state event the UI applies on connect and refresh."""
+    payload = {
+        "stats": monitor.get_session_stats() if monitor else {},
+        "shots": _session_shots(),
+        "club": _current_club_id(),
+    }
+    if include_runtime_meta:
+        payload.update(
+            {
+                "mock_mode": mock_mode,
+                "debug_mode": debug_mode,
+            }
+        )
+    return payload
+
+
 def _session_shots() -> list[dict]:
     """Return current session rows in the UI's shot-shaped payload format."""
     from .swing_speed import SwingSpeedMonitor  # pylint: disable=import-outside-toplevel
@@ -1592,6 +2058,18 @@ def _session_shots() -> list[dict]:
     if isinstance(monitor, (SwingSpeedMonitor, MockSwingSpeedMonitor)):
         return [swing_speed_to_shot_dict(event) for event in monitor.get_events()]
     return [shot_to_dict(shot) for shot in monitor.get_shots()]
+
+
+def _unregister_camera_replay(shot: Shot) -> None:
+    """Revoke live replay access while preserving the session artifacts."""
+    replay = getattr(shot, "camera_replay", None)
+    replay_id = replay.get("id") if isinstance(replay, dict) else None
+    if not replay_id or camera_replay_manager is None:
+        return
+    try:
+        camera_replay_manager.unregister(replay_id)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.warning("[CAMERA] Could not unregister replay %s: %s", replay_id, error)
 
 
 def _delete_session_row(timestamp: str) -> bool:
@@ -1616,6 +2094,7 @@ def _delete_session_row(timestamp: str) -> bool:
         return False
     for index, shot in enumerate(shots):
         if shot.timestamp.isoformat() == timestamp:
+            _unregister_camera_replay(shot)
             del shots[index]
             return True
     return False
@@ -1644,27 +2123,53 @@ def _emit_sim_snapshot() -> None:
         )
 
 
+def _on_power_status(status: PowerStatus) -> None:
+    """Publish one battery reading to connected UI clients and phones."""
+    payload = status.to_dict()
+    socketio.emit("power_status", payload)
+    _publish_phone_event(build_power_status_event(payload))
+
+
+def current_power_status(_payload=None):
+    """Return the latest battery reading, as ``power_status`` carries it."""
+    if power_monitor is None:
+        return {"error": "Battery monitoring is not enabled"}, 409
+    status = power_monitor.status
+    if status is None:
+        return {"error": "No battery reading yet"}, 409
+    return status.to_dict(), 200
+
+
+def _log_power_status(status: PowerStatus) -> None:
+    """Write throttled battery telemetry into the active session log."""
+    session_log = get_session_logger()
+    if session_log:
+        session_log.log_power_status(status.to_dict())
+
+
+def start_power_monitor(provider: str) -> None:
+    """Start optional battery monitoring without blocking server startup."""
+    global power_monitor  # pylint: disable=global-statement
+    power_monitor = PowerMonitor(
+        provider=provider,
+        on_status=_on_power_status,
+        on_log=_log_power_status,
+    )
+    power_monitor.start()
+    logger.info("[POWER] Battery monitoring enabled with provider=%s", provider)
+
+
 @socketio.on("connect")
 def handle_connect():
     """Handle client connection."""
     print("Client connected")
     _emit_sim_snapshot()
+    _emit_profiles()
+    if power_monitor and power_monitor.status:
+        socketio.emit("power_status", power_monitor.status.to_dict())
+    socketio.emit("club_changed", {"club": active_club.value})
     if monitor:
-        stats = monitor.get_session_stats()
-        socketio.emit(
-            "session_state",
-            {
-                "stats": stats,
-                "shots": _session_shots(),
-                "mock_mode": mock_mode,
-                "debug_mode": debug_mode,
-                "camera_available": camera is not None,
-                "camera_enabled": camera_enabled,
-                "camera_streaming": camera_streaming,
-                "ball_detected": ball_detected,
-                "player_name": current_player_name,
-            },
-        )
+        socketio.emit("session_state", _session_state_payload(include_runtime_meta=True))
         socketio.emit("trigger_status", _get_trigger_status())
 
 
@@ -1683,25 +2188,81 @@ def handle_get_trigger_status():
 @socketio.on("set_club")
 def handle_set_club(data):
     """Handle club selection change."""
-    club_name = data.get("club", "driver")
-    try:
-        club = ClubType(club_name)
-        if monitor:
-            monitor.set_club(club)
-        socketio.emit("club_changed", {"club": club.value})
-    except ValueError:
-        pass
+    apply_club_selection(data)
 
 
-@socketio.on("set_player")
-def handle_set_player(data):
-    """Handle active player selection changes."""
-    global current_player_name  # pylint: disable=global-statement
+def _payload_dict(data) -> dict:
+    """Normalize a socket payload to a dict, ignoring anything else."""
+    return data if isinstance(data, dict) else {}
 
-    raw_name = data.get("player_name", "Player 1") if isinstance(data, dict) else "Player 1"
-    player_name = str(raw_name).strip()[:40] or "Player 1"
-    current_player_name = player_name
-    socketio.emit("player_changed", {"player_name": current_player_name})
+
+def _emit_profiles() -> None:
+    """Broadcast the authoritative roster + selection.
+
+    Sent after every mutation, including rejected ones, so a stale client
+    self-heals on the next round trip instead of needing an error event.
+    """
+    snapshot = get_profile_store().snapshot()
+    socketio.emit("profiles", snapshot)
+    _publish_phone_event(build_profiles_event(snapshot))
+
+
+def request_profiles(_payload=None):
+    """Broadcast the roster, as Socket.IO ``get_profiles`` does."""
+    _emit_profiles()
+    return {"status": "sent"}, 200
+
+
+def apply_active_profile(payload=None):
+    """Change which profile shots are attributed to, then broadcast the roster.
+
+    The roster goes out even when the id is unknown, so every client converges
+    on the unchanged selection.
+    """
+    store = get_profile_store()
+    applied = store.set_active(_payload_dict(payload).get("profile_id"))
+    _emit_profiles()
+    if not applied:
+        return {"error": "Unknown profile"}, 404
+    return {"status": "applied", "active_profile_id": store.get_active().id}, 200
+
+
+@socketio.on("get_profiles")
+def handle_get_profiles():
+    """Send the roster to a client that asked for it."""
+    request_profiles()
+
+
+@socketio.on("set_active_profile")
+def handle_set_active_profile(data=None):
+    """Change which profile shots are attributed to."""
+    apply_active_profile(data)
+
+
+@socketio.on("add_profile")
+def handle_add_profile(data=None):
+    """Add a profile and make it active."""
+    get_profile_store().add(_payload_dict(data).get("name"))
+    _emit_profiles()
+
+
+@socketio.on("rename_profile")
+def handle_rename_profile(data=None):
+    """Rename a profile. Its shots keep their id and stay attached."""
+    payload = _payload_dict(data)
+    get_profile_store().rename(payload.get("profile_id"), payload.get("name"))
+    _emit_profiles()
+
+
+@socketio.on("remove_profile")
+def handle_remove_profile(data=None):
+    """Delete a profile. Refused for the active, the last, or one with session rows."""
+    profile_id = str(_payload_dict(data).get("profile_id") or "").strip()
+    if profile_id and _profile_has_session_rows(profile_id):
+        _emit_profiles()
+        return
+    get_profile_store().remove(profile_id)
+    _emit_profiles()
 
 
 @socketio.on("set_training_implement")
@@ -1721,12 +2282,69 @@ def handle_set_training_implement(data):
     )
 
 
-@socketio.on("clear_session")
-def handle_clear_session():
-    """Clear all recorded shots."""
-    if monitor:
+def _profile_has_session_rows(profile_id: str) -> bool:
+    """True when the live session still has rows stamped with this profile."""
+    from .swing_speed import SwingSpeedMonitor  # pylint: disable=import-outside-toplevel
+
+    if not monitor or not profile_id:
+        return False
+
+    if isinstance(monitor, (SwingSpeedMonitor, MockSwingSpeedMonitor)):
+        return any(getattr(event, "profile_id", "") == profile_id for event in monitor.get_events())
+
+    if hasattr(monitor, "get_shots"):
+        return any(getattr(shot, "profile_id", "") == profile_id for shot in monitor.get_shots())
+    return False
+
+
+def _clear_profile_rows(profile_id: str) -> None:
+    """Remove one profile's shots or swing-speed reps from the active monitor.
+
+    Matching is exact on the id. The old name-keyed code folded case, so two
+    profiles whose names differed only in case cleared each other.
+    """
+    from .swing_speed import SwingSpeedMonitor  # pylint: disable=import-outside-toplevel
+
+    if not monitor or not profile_id:
+        return
+
+    if isinstance(monitor, (SwingSpeedMonitor, MockSwingSpeedMonitor)):
+        events = getattr(monitor, "_events", None)
+        if events is not None:
+            events[:] = [
+                event for event in events if getattr(event, "profile_id", "") != profile_id
+            ]
+        return
+
+    shots = getattr(monitor, "_shots", None)
+    if shots is not None:
+        removed = [shot for shot in shots if getattr(shot, "profile_id", "") == profile_id]
+        shots[:] = [shot for shot in shots if getattr(shot, "profile_id", "") != profile_id]
+        for shot in removed:
+            _unregister_camera_replay(shot)
+        return
+
+    if hasattr(monitor, "clear_session"):
         monitor.clear_session()
-        socketio.emit("session_cleared")
+
+
+def apply_clear_session(payload=None):
+    """Clear recorded rows for one profile (default: the active one)."""
+    raw_id = _payload_dict(payload).get("profile_id")
+    profile_id = str(raw_id).strip() if raw_id else get_profile_store().get_active().id
+    _clear_profile_rows(profile_id)
+    socketio.emit(
+        "session_cleared",
+        {"profile_id": profile_id, "shots": _session_shots()},
+    )
+    _publish_phone_event(build_session_cleared_event(profile_id))
+    return {"status": "cleared", "profile_id": profile_id}, 200
+
+
+@socketio.on("clear_session")
+def handle_clear_session(data=None):
+    """Clear recorded rows for one profile only."""
+    apply_clear_session(data)
 
 
 @socketio.on("upload_cloud")
@@ -1739,34 +2357,40 @@ def handle_upload_cloud():
 def handle_get_session():
     """Get current session data."""
     if monitor:
-        stats = monitor.get_session_stats()
-        socketio.emit(
-            "session_state",
-            {"stats": stats, "shots": _session_shots(), "player_name": current_player_name},
-        )
+        socketio.emit("session_state", _session_state_payload())
+
+
+def apply_delete_shot(payload):
+    """Delete one recorded shot or swing-speed rep, keyed by its timestamp."""
+    timestamp = payload.get("timestamp") if isinstance(payload, dict) else None
+    deleted = _delete_session_row(timestamp)
+
+    if not deleted:
+        socketio.emit("delete_shot_error", {"error": "Shot not found"})
+        return {"error": "Shot not found"}, 404
+
+    socketio.emit("session_state", _session_state_payload())
+    # Remembered so a phone that is away now hears of it when it reconnects.
+    phone_shot_cache.remember_deletion(timestamp)
+    _publish_phone_event(build_shot_deleted_event(timestamp))
+    return {"status": "deleted", "timestamp": timestamp}, 200
 
 
 @socketio.on("delete_shot")
 def handle_delete_shot(data):
     """Delete one recorded shot or swing-speed rep from the current session."""
-    timestamp = data.get("timestamp") if isinstance(data, dict) else None
-    deleted = _delete_session_row(timestamp)
-
-    if not deleted:
-        socketio.emit("delete_shot_error", {"error": "Shot not found"})
-        return
-
-    stats = monitor.get_session_stats() if monitor else {}
-    socketio.emit(
-        "session_state",
-        {"stats": stats, "shots": _session_shots(), "player_name": current_player_name},
-    )
+    apply_delete_shot(data)
 
 
 @socketio.on("simulate_shot")
-def handle_simulate_shot():
-    """Simulate a shot (only works in mock mode)."""
-    if monitor and isinstance(monitor, (MockLaunchMonitor, MockSwingSpeedMonitor)):
+def handle_simulate_shot(data=None):
+    """Simulate a shot (only works in mock mode).
+
+    ``{"fail": true}`` simulates a capture the radar could not process.
+    """
+    if isinstance(monitor, MockLaunchMonitor):
+        monitor.simulate_shot(fail=bool(_payload_dict(data).get("fail")))
+    elif isinstance(monitor, MockSwingSpeedMonitor):
         monitor.simulate_shot()
 
 
@@ -1806,6 +2430,35 @@ radar_config = {
     "min_magnitude": 0,
     "transmit_power": 0,
 }
+
+
+# Prevent concurrent recovery requests from issuing overlapping serial commands.
+_manual_radar_recovery_lock = threading.Lock()
+
+
+@socketio.on("reinitialize_radar")
+def handle_reinitialize_radar():
+    """Operator-requested OPS recovery; sound-trigger mode only, no flash writes."""
+    from .rolling_buffer.monitor import RollingBufferMonitor  # pylint: disable=import-outside-toplevel
+
+    if mock_mode or not isinstance(monitor, RollingBufferMonitor):
+        return {"ok": False, "message": "Recovery requires a real rolling-buffer radar"}
+    if getattr(monitor, "trigger_type", None) != "sound":
+        return {"ok": False, "message": "Recovery is available only in sound-trigger mode"}
+    if not _manual_radar_recovery_lock.acquire(blocking=False):
+        return {"ok": False, "message": "A radar recovery is already running"}
+    try:
+        logger.warning("[SERVER] Manual OPS radar reinitialisation requested from Debug menu")
+        monitor.reinitialize_radar()
+        return {
+            "ok": True,
+            "message": "Radar configuration sent. Test a sound trigger to verify recovery.",
+        }
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.exception("[SERVER] Manual OPS radar reinitialisation failed")
+        return {"ok": False, "message": f"Reinitialisation failed: {exc}"}
+    finally:
+        _manual_radar_recovery_lock.release()
 
 
 @socketio.on("get_radar_config")
@@ -1905,6 +2558,15 @@ def handle_shutdown():
     threading.Thread(target=_shutdown_process_after_delay, daemon=True).start()
 
 
+def on_shot_processing(state: str) -> None:
+    """Forward the rolling-buffer processing lifecycle to the UI."""
+    socketio.emit("shot_processing", {"state": state})
+    try:
+        _publish_phone_event(build_shot_processing_event(state))
+    except ValueError:
+        logger.warning("[SERVER] Ignoring invalid shot processing state %r", state)
+
+
 def _forward_shot_to_simulators(shot: Shot) -> None:
     """Resolve a shot once and fan it out to every connected simulator.
 
@@ -1979,8 +2641,9 @@ def _sim_on_status(target: str, event) -> None:
         logger.info("[sim] %s connected (%s:%s)", target, event.host, event.port)
     elif state == "reconnecting":
         logger.info(
-            "[sim] %s reconnecting — attempt %s, retry in %.0fs",
+            "[sim] %s reconnecting — %s; attempt %s, retry in %.0fs",
             target,
+            event.message or "disconnect reason unavailable",
             event.attempt,
             event.next_retry_in_s,
         )
@@ -2015,6 +2678,7 @@ def _sim_on_status(target: str, event) -> None:
 
 def _sim_on_inbound(target: str, event) -> None:
     """Apply an inbound simulator event (player/club update, error, ack)."""
+    global active_club  # pylint: disable=global-statement
     if isinstance(event, PlayerUpdate):
         sim_player_state.apply(event)
         club_value = sim_player_state.club.value
@@ -2028,12 +2692,17 @@ def _sim_on_inbound(target: str, event) -> None:
             sl.log_sim_player(target=target, handed=sim_player_state.handed, club=club_value)
         # The monitor owns current-club state for shot tagging and carry/spin
         # model selection; keep it in sync with the sim's canonical club.
-        if monitor is not None:
-            try:
-                monitor.set_club(sim_player_state.club)
-            except Exception:  # pylint: disable=broad-except
-                logger.exception("[sim] monitor.set_club failed")
-        socketio.emit("club_changed", {"club": club_value})
+        with club_selection_lock:
+            monitor_updated = True
+            if monitor is not None:
+                try:
+                    monitor.set_club(sim_player_state.club)
+                except Exception:  # pylint: disable=broad-except
+                    logger.exception("[sim] monitor.set_club failed")
+                    monitor_updated = False
+            if monitor_updated:
+                active_club = sim_player_state.club
+                _broadcast_club_selection(active_club)
     elif isinstance(event, SimError):
         logger.warning("[sim] ← %s error: %s", target, event.message)
         socketio.emit("sim_status", {"target": target, "state": "error", "message": event.message})
@@ -2192,10 +2861,12 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
         capture = shot_result.capture
         measurement = shot_result.measurement
         club_path = getattr(shot_result, "club_path", None)
+        if measurement is not None:
+            shot.iwr6843_ball_range_evidence = getattr(measurement, "range_evidence", None)
         session_log = get_session_logger()
         if session_log:
             session_log.log_iwr6843_capture(
-                shot_number=session_log.stats.get("shots_detected", 0) + 1,
+                shot_number=_shot_number_for_log(shot, session_log),
                 shot_timestamp=shot.impact_timestamp,
                 trigger_timestamp=(capture.trigger_timestamp if capture is not None else None),
                 capture_path=(str(capture.path) if capture and capture.path else None),
@@ -2216,14 +2887,29 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
 
         if capture is None:
             logger.warning("[SERVER] IWR6843 capture timed out; preserving OPS shot")
+            _emit_iwr6843_trigger_status(
+                shot,
+                state="error",
+                reason="no capture matched the OPS impact timestamp",
+            )
         elif not capture.valid:
             logger.warning(
                 "[SERVER] IWR6843 capture #%d failed: %s; preserving OPS shot",
                 capture.sequence,
                 capture.error,
             )
+            _emit_iwr6843_trigger_status(
+                shot,
+                state="error",
+                reason=capture.error or "invalid IWR6843 capture",
+            )
         elif measurement is None:
             logger.warning("[SERVER] IWR6843 capture had no LCMF measurement")
+            _emit_iwr6843_trigger_status(
+                shot,
+                state="rejected",
+                reason="no LCMF measurement",
+            )
         elif measurement.accepted:
             shot.launch_angle_vertical = measurement.angle_deg
             # Device-level provenance is retained in iwr6843_capture. The
@@ -2236,10 +2922,12 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             horizontal_confidence = getattr(measurement, "horizontal_confidence", None)
             horizontal_status = getattr(measurement, "horizontal_status", None)
             if horizontal_deg is not None:
-                shot.launch_angle_horizontal = horizontal_deg
-                shot.launch_angle_horizontal_confidence = horizontal_confidence_from(
+                shot.iwr6843_horizontal_deg = horizontal_deg
+                shot.iwr6843_horizontal_confidence = horizontal_confidence_from(
                     horizontal_confidence
                 )
+                shot.launch_angle_horizontal = horizontal_deg
+                shot.launch_angle_horizontal_confidence = shot.iwr6843_horizontal_confidence
                 shot.launch_angle_horizontal_source = "radar"
                 logger.info(
                     "[SERVER] IWR6843 TX2 horizontal proxy: %.2f° (coherence %.0f%%, status=%s)",
@@ -2255,24 +2943,60 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                 measurement.n_frames,
                 measurement.component_std_deg,
             )
+            _emit_iwr6843_trigger_status(
+                shot,
+                state="accepted",
+                reason="accepted",
+                angle_deg=measurement.angle_deg,
+            )
         else:
             logger.warning(
                 "[SERVER] IWR6843 LCMF-v1 withheld angle: %s",
                 measurement.status,
             )
-
-        # Club path is independent of the ball measurement's acceptance --
-        # it is derived from the club track and OPS club speed, not from
-        # LCMF-v1's vertical angle -- so it is published whenever the
-        # runtime produced one, even if the ball angle above was withheld.
-        if club_path is not None and club_path.accepted:
-            shot.club_path_deg = round(club_path.path_deg, 1)
-            logger.info(
-                "[SERVER] IWR6843 club path: %.2f° (confidence %.2f, %d frames)",
-                club_path.path_deg,
-                club_path.confidence or 0.0,
-                club_path.n_frames,
+            _emit_iwr6843_trigger_status(
+                shot,
+                state="rejected",
+                reason=measurement.status,
             )
+
+        # IWR club path/AoA remain experimental even when their internal
+        # quality gates accept them. Publish them through the normal UI path,
+        # but never populate the canonical club fields or silently label them
+        # as production radar measurements.
+        if club_path is not None:
+            shot.iwr6843_club_range_evidence = getattr(club_path, "range_evidence", None)
+            accepted_path = club_path.path_deg if club_path.accepted else None
+            candidate_path = (
+                accepted_path
+                if accepted_path is not None
+                else getattr(club_path, "candidate_path_deg", None)
+            )
+            candidate_attack = getattr(club_path, "candidate_attack_angle_deg", None)
+            candidate_path_status = getattr(club_path, "candidate_path_status", None)
+            shot.experimental_club_path_status = (
+                club_path.status
+                if accepted_path is not None
+                else (
+                    candidate_path_status
+                    if candidate_path_status not in (None, "candidate_available")
+                    else club_path.status
+                )
+            )
+            shot.experimental_attack_angle_status = (
+                getattr(club_path, "attack_angle_status", None) or club_path.status
+            )
+            if candidate_path is not None:
+                shot.experimental_club_path_deg = round(candidate_path, 1)
+            if candidate_attack is not None:
+                shot.experimental_attack_angle_deg = round(candidate_attack, 1)
+            if accepted_path is not None:
+                logger.info(
+                    "[SERVER] Experimental IWR6843 club path: %.2f° (confidence %.2f, %d frames)",
+                    accepted_path,
+                    club_path.confidence or 0.0,
+                    club_path.n_frames,
+                )
     except Exception as error:  # pylint: disable=broad-exception-caught
         logger.warning("[SERVER] IWR6843 processing error: %s", error, exc_info=True)
         log_session_error(
@@ -2285,21 +3009,379 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             },
             exc=error,
         )
+        _emit_iwr6843_trigger_status(shot, state="error", reason=str(error))
     return (time.time() - started) * 1000.0
 
 
-def on_shot_detected(shot: Shot):
-    """Callback when a shot is detected - emit to all clients."""
-    global ball_detected, ball_detection_confidence  # pylint: disable=global-statement
+def _emit_iwr6843_trigger_status(
+    shot: Shot,
+    *,
+    state: str,
+    reason: str,
+    angle_deg: float | None = None,
+) -> None:
+    """Enrich the existing OPS trigger row with the correlated TI result."""
+    iwr_status = {"state": state, "reason": reason}
+    if angle_deg is not None:
+        iwr_status["angle_deg"] = round(angle_deg, 2)
+    socketio.emit(
+        "trigger_diagnostic_update",
+        {
+            "timestamp": shot.timestamp.isoformat(),
+            "iwr6843": iwr_status,
+        },
+    )
 
-    shot.player_name = current_player_name
-    logger.info("[SERVER] Shot callback: %.1f mph", shot.ball_speed_mph)
+
+_CAMERA_ARCHIVE_UNSET = object()
+
+
+def _load_camera_capture_archive(camera_capture) -> dict[str, object] | None:
+    """Load one camera clip into memory for all per-shot estimators."""
+    if camera_capture is None or not camera_capture.valid or not camera_capture.path:
+        return None
+    frames_path = Path(camera_capture.path) / "frames.npz"
+    if not frames_path.exists():
+        return None
+
+    import numpy as np  # noqa: PLC0415  pylint: disable=import-outside-toplevel
+
+    try:
+        with np.load(frames_path) as archive:
+            return {name: archive[name] for name in archive.files}
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.warning("[SERVER] Camera capture archive could not be loaded: %s", error)
+        return None
+
+
+def _fuse_camera_club_delivery(
+    shot: Shot,
+    camera_capture,
+    camera_archive=_CAMERA_ARCHIVE_UNSET,
+    *,
+    reference_ball=None,
+) -> None:
+    """Impact-centered camera + IWR depth club delivery, experimentally."""
+    try:
+        from openflight.camera.club_delivery import (  # noqa: PLC0415
+            CameraDeliveryGeometry,
+            ChainedDelivery,
+            estimate_chained_delivery,
+        )
+
+        fused = ChainedDelivery(status="rejected_no_camera_capture")
+        if camera_capture is not None and camera_capture.valid and camera_capture.path:
+            frames_path = Path(camera_capture.path) / "frames.npz"
+            if frames_path.exists():
+                archive = (
+                    _load_camera_capture_archive(camera_capture)
+                    if camera_archive is _CAMERA_ARCHIVE_UNSET
+                    else camera_archive
+                )
+                if archive is None:
+                    fused = ChainedDelivery(status="rejected_missing_camera_frames")
+                else:
+                    trigger_index = (
+                        int(archive["pre_trigger_count"]) - 1
+                        if "pre_trigger_count" in archive
+                        else None
+                    )
+                    if iwr6843_runtime is None:
+                        fused = ChainedDelivery(status="rejected_no_iwr_runtime")
+                    else:
+                        calibration = iwr6843_runtime.calibration
+                        if calibration.tee_range_m is None:
+                            fused = ChainedDelivery(status="rejected_missing_tee_geometry")
+                        else:
+                            fused = estimate_chained_delivery(
+                                archive["frames"],
+                                archive["host_timestamp_ns"],
+                                trigger_index=trigger_index,
+                                range_evidence=shot.iwr6843_club_range_evidence,
+                                geometry=CameraDeliveryGeometry(
+                                    camera_height_m=float(camera_capture_config["mount_height_m"]),
+                                    radar_height_m=calibration.radar_height_m,
+                                    tee_range_m=float(calibration.tee_range_m),
+                                    ball_height_m=calibration.tee_ball_height_m,
+                                    camera_lateral_offset_m=float(
+                                        camera_capture_config.get("lateral_offset_m", 0.0)
+                                    ),
+                                    image_width_px=int(camera_capture_config["width"]),
+                                    image_height_px=int(camera_capture_config["height"]),
+                                    horizontal_pixel_sign=(
+                                        -1.0
+                                        if camera_capture_config.get("mirror_horizontal")
+                                        else 1.0
+                                    ),
+                                    roll_correction_deg=float(
+                                        camera_capture_config.get("roll_correction_deg", 0.0)
+                                    ),
+                                ),
+                                ops_club_speed_mph=shot.club_speed_mph,
+                                ball_tracker=camera_reference_ball_tracker,
+                                reference_ball=reference_ball,
+                            )
+            else:
+                fused = ChainedDelivery(status="rejected_missing_camera_frames")
+        shot.experimental_fused_attack_angle_deg = fused.attack_angle_deg
+        shot.experimental_fused_club_path_deg = fused.club_path_deg
+        shot.experimental_fused_status = fused.status
+        shot.experimental_fused_attack_angle_confidence = fused.attack_confidence_tier
+        shot.experimental_fused_club_path_confidence = fused.path_confidence_tier
+        shot.experimental_camera_trace_deg = None
+        shot.experimental_aoa_offset_source = "none_chained_3d"
+        logger.info(
+            "[SERVER] Camera/IWR chained club delivery: AoA %s path %s "
+            "(status=%s, features=%d, speed_ratio=%s, velocity_mad=%s mph, "
+            "path_windows=%d, path_mad=%s deg, impact_frame=%s)",
+            fused.attack_angle_deg,
+            fused.club_path_deg,
+            fused.status,
+            fused.n_features,
+            fused.speed_ratio_ops,
+            fused.velocity_mad_mph,
+            fused.path_window_count,
+            fused.path_window_mad_deg,
+            fused.impact_frame,
+        )
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        shot.experimental_fused_status = "error"
+        logger.warning("[SERVER] Camera club-delivery fusion error: %s", error, exc_info=True)
+        log_session_error(
+            "Camera club-delivery fusion failed",
+            component="camera_capture",
+            context={"stage": "club_delivery_fusion", "ball_speed_mph": shot.ball_speed_mph},
+            exc=error,
+        )
+
+
+def _fuse_camera_ball_flight(
+    shot: Shot,
+    camera_capture,
+    camera_archive=_CAMERA_ARCHIVE_UNSET,
+    *,
+    reference_ball=None,
+) -> None:
+    """Select experimental camera horizontal while preserving IWR fallback."""
+    try:
+        from openflight.camera.ball_flight import (  # noqa: PLC0415
+            CameraBallEstimate,
+            CameraBallGeometry,
+            estimate_camera_ball_flight,
+            estimate_horizontal_launch,
+            select_camera_assisted_horizontal,
+        )
+
+        estimate = CameraBallEstimate(status="rejected_no_camera_capture")
+        if camera_capture is not None and camera_capture.valid and camera_capture.path:
+            frames_path = Path(camera_capture.path) / "frames.npz"
+            if not frames_path.exists():
+                estimate = CameraBallEstimate(status="rejected_missing_camera_frames")
+            elif iwr6843_runtime is None:
+                estimate = CameraBallEstimate(status="rejected_no_iwr_runtime")
+            else:
+                calibration = iwr6843_runtime.calibration
+                if calibration.tee_range_m is None:
+                    estimate = CameraBallEstimate(status="rejected_missing_tee_geometry")
+                else:
+                    archive = (
+                        _load_camera_capture_archive(camera_capture)
+                        if camera_archive is _CAMERA_ARCHIVE_UNSET
+                        else camera_archive
+                    )
+                    if archive is None:
+                        estimate = CameraBallEstimate(status="rejected_missing_camera_frames")
+                    else:
+                        trigger_ns = int(archive["trigger_host_timestamp_ns"])
+                        geometry = CameraBallGeometry(
+                            camera_height_m=float(camera_capture_config["mount_height_m"]),
+                            radar_height_m=calibration.radar_height_m,
+                            tee_range_m=float(calibration.tee_range_m),
+                            ball_height_m=calibration.tee_ball_height_m,
+                            camera_lateral_offset_m=float(
+                                camera_capture_config.get("lateral_offset_m", 0.0)
+                            ),
+                            horizontal_offset_deg=float(
+                                camera_capture_config.get("horizontal_offset_deg", 0.0)
+                            ),
+                            roll_correction_deg=float(
+                                camera_capture_config.get("roll_correction_deg", 0.0)
+                            ),
+                            horizontal_pixel_sign=(
+                                -1.0 if camera_capture_config.get("mirror_horizontal") else 1.0
+                            ),
+                            image_width_px=int(camera_capture_config["width"]),
+                            image_height_px=int(camera_capture_config["height"]),
+                        )
+                        if camera_capture_config.get("shot_analysis_enabled", False):
+                            estimate = estimate_horizontal_launch(
+                                archive["frames"],
+                                archive["host_timestamp_ns"],
+                                trigger_ns=trigger_ns,
+                                geometry=geometry,
+                                ops_ball_speed_mph=shot.ball_speed_raw_mph or shot.ball_speed_mph,
+                                vertical_deg=shot.launch_angle_vertical,
+                                vertical_source=shot.launch_angle_vertical_source,
+                                reference_ball=reference_ball,
+                            )
+                        else:
+                            estimate = estimate_camera_ball_flight(
+                                archive["frames"],
+                                archive["host_timestamp_ns"],
+                                trigger_ns=trigger_ns,
+                                range_evidence=shot.iwr6843_ball_range_evidence,
+                                geometry=geometry,
+                                ops_ball_speed_mph=shot.ball_speed_raw_mph or shot.ball_speed_mph,
+                                iwr_vertical_deg=shot.launch_angle_vertical,
+                                ball_tracker=camera_ball_flight_reference_tracker,
+                            )
+
+        decision = select_camera_assisted_horizontal(
+            estimate,
+            iwr_horizontal_deg=shot.iwr6843_horizontal_deg,
+            iwr_confidence=shot.iwr6843_horizontal_confidence,
+        )
+        shot.experimental_camera_horizontal_deg = decision.camera_horizontal_deg
+        shot.experimental_camera_horizontal_confidence = (
+            decision.confidence
+            if decision.source in ("camera_assisted_experimental", "camera_only_experimental")
+            else None
+        )
+        shot.experimental_camera_horizontal_status = (
+            decision.status
+            if estimate.confidence_tier != "withheld"
+            else f"{decision.status}:{estimate.status}"
+        )
+        shot.experimental_camera_iwr_delta_deg = decision.camera_iwr_delta_deg
+        if decision.selected_deg is not None:
+            shot.launch_angle_horizontal = decision.selected_deg
+            shot.launch_angle_horizontal_confidence = decision.confidence
+            shot.launch_angle_horizontal_source = decision.source
+        logger.info(
+            "[SERVER] Camera-assisted horizontal: selected=%s camera=%s IWR=%s "
+            "delta=%s status=%s support=%d",
+            decision.selected_deg,
+            decision.camera_horizontal_deg,
+            decision.iwr_horizontal_deg,
+            decision.camera_iwr_delta_deg,
+            decision.status,
+            estimate.support,
+        )
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        shot.experimental_camera_horizontal_status = "error"
+        logger.warning("[SERVER] Camera ball-flight fusion error: %s", error, exc_info=True)
+        log_session_error(
+            "Camera ball-flight fusion failed",
+            component="camera_capture",
+            context={"stage": "ball_flight_fusion", "ball_speed_mph": shot.ball_speed_mph},
+            exc=error,
+        )
+
+
+def _fuse_camera_measurements(shot: Shot, camera_capture) -> float:
+    """Decode one camera clip and share it across all live estimators."""
+    analysis_started = time.perf_counter()
+    captured_auto_exposure = (
+        camera_capture.metadata.get("auto_exposure")
+        if camera_capture is not None
+        and isinstance(getattr(camera_capture, "metadata", None), dict)
+        else None
+    )
+    analysis_eligible = (
+        bool(captured_auto_exposure.get("analysis_eligible"))
+        if isinstance(captured_auto_exposure, dict)
+        else (
+            camera_capture_runtime.camera_analysis_eligible
+            if camera_capture_runtime is not None
+            else True
+        )
+    )
+    if not analysis_eligible:
+        shot.experimental_camera_horizontal_status = "rejected_lighting_quality"
+        shot.experimental_camera_horizontal_deg = None
+        shot.experimental_camera_horizontal_confidence = None
+        shot.experimental_camera_iwr_delta_deg = None
+        shot.experimental_fused_attack_angle_deg = None
+        shot.experimental_fused_club_path_deg = None
+        shot.experimental_fused_status = "rejected_lighting_quality"
+        shot.experimental_fused_attack_angle_confidence = "withheld"
+        shot.experimental_fused_club_path_confidence = "withheld"
+        logger.warning(
+            "[SERVER] Camera analysis withheld for lighting quality; using radar fallback"
+        )
+        return (time.perf_counter() - analysis_started) * 1000.0
+    camera_archive = _load_camera_capture_archive(camera_capture)
+    reference_ball = None
+    if camera_capture_config.get("shot_analysis_enabled", False) and camera_archive is not None:
+        try:
+            import numpy as np  # noqa: PLC0415  pylint: disable=import-outside-toplevel
+
+            from openflight.camera.club_motion import (  # noqa: PLC0415
+                detect_impact_reference_ball,
+            )
+
+            timestamps = np.asarray(camera_archive["host_timestamp_ns"], dtype=np.int64)
+            trigger_ns = int(camera_archive["trigger_host_timestamp_ns"])
+            trigger_frame = int(np.argmin(np.abs(timestamps - trigger_ns)))
+            reference_ball = detect_impact_reference_ball(
+                camera_archive["frames"],
+                trigger_frame_index=trigger_frame,
+            )
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            logger.warning("[SERVER] Impact-aware reference ball unavailable: %s", error)
+    _fuse_camera_ball_flight(
+        shot,
+        camera_capture,
+        camera_archive,
+        reference_ball=reference_ball,
+    )
+    _fuse_camera_club_delivery(
+        shot,
+        camera_capture,
+        camera_archive,
+        reference_ball=reference_ball,
+    )
+    elapsed_ms = (time.perf_counter() - analysis_started) * 1000.0
+    logger.info("[SERVER] Camera analysis: %.1fms", elapsed_ms)
+    return elapsed_ms
+
+
+def _attach_camera_replay(shot: Shot, camera_capture) -> None:
+    """Expose a matched raw clip without doing any video conversion."""
+    if (
+        camera_replay_manager is None
+        or camera_capture is None
+        or not camera_capture.valid
+        or not camera_capture.path
+    ):
+        return
+    try:
+        shot.camera_replay = camera_replay_manager.register(
+            camera_capture.path,
+            camera_capture.metadata,
+        )
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.warning("[CAMERA] Replay registration failed: %s", error)
+        log_session_error(
+            "Camera replay registration failed",
+            component="camera_capture",
+            context={"stage": "replay_registration"},
+            exc=error,
+        )
+
+
+def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
+    """Mutate a shot with available radar/camera measurements and timings."""
+    if shot.mode == "mock" and _mock_enrichment_enabled():
+        return _ShotEnrichmentResult(iwr6843_ms=monitor.enrich(shot))
 
     # Snapshot orientation before IWR capture can block, and select only data
     # timestamped before impact so impact vibration cannot bias the geometry.
     _snapshot_inclinometer_for_shot(shot)
     iwr6843_ms = _process_iwr6843_angle(shot)
     kld7_ms = None
+    camera_capture_ms = None
+    camera_analysis_ms = None
     # Process K-LD7 angle radars (vertical = launch angle, horizontal = club path)
     try:
         if shot.mode != "mock":
@@ -2311,23 +3393,8 @@ def on_shot_detected(shot: Shot):
 
             # --- Vertical K-LD7 (launch angle) ---
             if kld7_vertical:
-                raw_payload_expected = _experimental_kld7_raw_radc_logging_enabled()
-                if raw_payload_expected:
-                    raw_buffer = kld7_vertical.snapshot_buffer(include_radc_payload=True)
-                else:
-                    raw_buffer = kld7_vertical.snapshot_buffer()
+                raw_buffer = kld7_vertical.snapshot_buffer()
                 _warn_if_kld7_buffer_underfilled("vertical", len(raw_buffer))
-                _warn_if_kld7_raw_payload_missing(
-                    "vertical",
-                    raw_buffer,
-                    raw_payload_expected=raw_payload_expected,
-                )
-                _warn_if_kld7_snapshot_lacks_post_shot_frames(
-                    "vertical",
-                    raw_buffer,
-                    shot_ts,
-                    raw_payload_expected=raw_payload_expected,
-                )
                 kld7_angle = kld7_vertical.get_angle_for_shot(
                     shot_timestamp=shot_ts,
                     ball_speed_mph=shot.ball_speed_mph,
@@ -2398,7 +3465,7 @@ def on_shot_detected(shot: Shot):
 
                 if session_log and raw_buffer:
                     session_log.log_kld7_buffer(
-                        shot_number=session_log.stats.get("shots_detected", 0) + 1,
+                        shot_number=_shot_number_for_log(shot, session_log),
                         shot_timestamp=shot_ts,
                         orientation="vertical",
                         buffer_frames=raw_buffer,
@@ -2408,46 +3475,21 @@ def on_shot_detected(shot: Shot):
                             selection_details=vertical_selection_details,
                         ),
                         club_angle=_kld7_angle_log_payload(club_angle_v, "vertical_deg"),
-                        raw_payload_expected=raw_payload_expected,
                     )
 
                 kld7_vertical.reset()
 
             # --- Horizontal K-LD7 (club path / aim direction) ---
             if kld7_horizontal:
-                raw_payload_expected_h = _experimental_kld7_raw_radc_logging_enabled()
-                if raw_payload_expected_h:
-                    raw_buffer_h = kld7_horizontal.snapshot_buffer(include_radc_payload=True)
-                else:
-                    raw_buffer_h = kld7_horizontal.snapshot_buffer()
+                raw_buffer_h = kld7_horizontal.snapshot_buffer()
                 _warn_if_kld7_buffer_underfilled("horizontal", len(raw_buffer_h))
-                _warn_if_kld7_raw_payload_missing(
-                    "horizontal",
-                    raw_buffer_h,
-                    raw_payload_expected=raw_payload_expected_h,
-                )
-                _warn_if_kld7_snapshot_lacks_post_shot_frames(
-                    "horizontal",
-                    raw_buffer_h,
-                    shot_ts,
-                    raw_payload_expected=raw_payload_expected_h,
-                )
                 kld7_angle_h = kld7_horizontal.get_angle_for_shot(
                     shot_timestamp=shot_ts,
                     ball_speed_mph=shot.ball_speed_mph,
                 )
                 horizontal_selection_details = None
                 if kld7_angle_h and kld7_angle_h.horizontal_deg is not None:
-                    horizontal_limit = (
-                        float(
-                            active_kld7_radc_tuning.get(
-                                "radc_horizontal_angle_limit_deg",
-                                DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG,
-                            )
-                        )
-                        if experimental_kld7_radc_tuning
-                        else DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
-                    )
+                    horizontal_limit = DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
                     accepted_h, horizontal_selection_details = _select_horizontal_radar_launch(
                         kld7_angle_h, horizontal_limit
                     )
@@ -2495,7 +3537,7 @@ def on_shot_detected(shot: Shot):
 
                 if session_log and raw_buffer_h:
                     session_log.log_kld7_buffer(
-                        shot_number=session_log.stats.get("shots_detected", 0) + 1,
+                        shot_number=_shot_number_for_log(shot, session_log),
                         shot_timestamp=shot_ts,
                         orientation="horizontal",
                         buffer_frames=raw_buffer_h,
@@ -2505,7 +3547,6 @@ def on_shot_detected(shot: Shot):
                             selection_details=horizontal_selection_details,
                         ),
                         club_angle=_kld7_angle_log_payload(club_angle_h, "horizontal_deg"),
-                        raw_payload_expected=raw_payload_expected_h,
                     )
 
                 kld7_horizontal.reset()
@@ -2549,56 +3590,83 @@ def on_shot_detected(shot: Shot):
             exc=e,
         )
 
-    # Try to get launch angle from camera BEFORE emitting shot
-    # Skip camera for mock shots — they already have simulated launch angle
-    # Skip if K-LD7 already provided vertical angle
-    camera_data = None
+    camera_capture = None
     try:
-        if (
-            camera_tracker
-            and camera_enabled
-            and shot.mode != "mock"
-            and shot.launch_angle_vertical is None
-        ):
-            launch_angle = camera_tracker.calculate_launch_angle()
-            if launch_angle:
-                # Update shot object with launch angle data
-                shot.launch_angle_vertical = launch_angle.vertical
-                shot.launch_angle_horizontal = launch_angle.horizontal
-                shot.launch_angle_confidence = launch_angle.confidence
-                shot.launch_angle_vertical_confidence = launch_angle.confidence
-                shot.launch_angle_horizontal_confidence = launch_angle.confidence
-                shot.launch_angle_vertical_source = "camera"
-                shot.launch_angle_horizontal_source = "camera"
-                shot.angle_source = "camera"
-
-                camera_data = {
-                    "launch_angle_vertical": launch_angle.vertical,
-                    "launch_angle_horizontal": launch_angle.horizontal,
-                    "launch_angle_confidence": launch_angle.confidence,
-                    "positions_tracked": len(launch_angle.positions),
-                    "launch_detected": camera_tracker.launch_detected,
-                }
-                logger.info(
-                    "[SERVER] Angle source: camera (%.1f° V, %.1f° H, conf=%.0f%%)",
-                    launch_angle.vertical,
-                    launch_angle.horizontal,
-                    launch_angle.confidence * 100,
-                )
-
-            # Reset camera tracker for next shot
-            camera_tracker.reset()
-            ball_detected = False
-            ball_detection_confidence = 0.0
-    except Exception as e:
-        logger.warning("[SERVER] Camera processing error: %s", e, exc_info=True)
+        if camera_capture_runtime is not None and shot.mode != "mock":
+            camera_capture_start = time.time()
+            camera_capture = camera_capture_runtime.capture_for_shot(
+                shot.impact_timestamp,
+                timeout_s=2.0,
+            )
+            camera_capture_ms = (time.time() - camera_capture_start) * 1000.0
+            session_log = get_session_logger()
+            if session_log:
+                shot_number = _shot_number_for_log(shot, session_log)
+                if camera_capture is not None:
+                    session_log.log_camera_capture(
+                        shot_number=shot_number,
+                        shot_timestamp=shot.impact_timestamp,
+                        trigger_timestamp=camera_capture.trigger_timestamp,
+                        capture_path=str(camera_capture.path) if camera_capture.path else None,
+                        metadata=camera_capture.metadata,
+                        capture_error=camera_capture.error,
+                    )
+                    if camera_capture.valid:
+                        logger.info(
+                            "[SERVER] Camera capture #%d matched -> %s",
+                            camera_capture.sequence,
+                            camera_capture.path,
+                        )
+                    else:
+                        logger.warning(
+                            "[SERVER] Camera capture #%d failed: %s",
+                            camera_capture.sequence,
+                            camera_capture.error,
+                        )
+                else:
+                    session_log.log_camera_capture(
+                        shot_number=shot_number,
+                        shot_timestamp=shot.impact_timestamp,
+                        trigger_timestamp=None,
+                        capture_path=None,
+                        capture_error="no_matching_camera_capture",
+                    )
+                    logger.warning("[SERVER] No camera capture matched this shot")
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.warning("[SERVER] Camera capture matching error: %s", error, exc_info=True)
         log_session_error(
-            "Camera shot processing failed",
-            component="server",
-            context={"stage": "camera", "ball_speed_mph": shot.ball_speed_mph},
-            exc=e,
+            "Camera capture matching failed",
+            component="camera_capture",
+            context={"stage": "camera_capture_match", "ball_speed_mph": shot.ball_speed_mph},
+            exc=error,
         )
-        camera_data = None
+
+    _attach_camera_replay(shot, camera_capture)
+
+    if shot.mode != "mock":
+        camera_analysis_ms = _fuse_camera_measurements(shot, camera_capture)
+
+    return _ShotEnrichmentResult(
+        iwr6843_ms=iwr6843_ms,
+        kld7_ms=kld7_ms,
+        camera_capture_ms=camera_capture_ms,
+        camera_analysis_ms=camera_analysis_ms,
+    )
+
+
+def _finalize_shot_detected(
+    shot: Shot,
+    *,
+    emit_event: str,
+    initial_ui_ms: float | None = None,
+    enrichment: _ShotEnrichmentResult | None = None,
+) -> None:
+    """Apply required fallbacks, persist once, and publish the final shot."""
+    enrichment = enrichment or _ShotEnrichmentResult()
+    iwr6843_ms = enrichment.iwr6843_ms
+    kld7_ms = enrichment.kld7_ms
+    camera_capture_ms = enrichment.camera_capture_ms
+    camera_analysis_ms = enrichment.camera_analysis_ms
 
     # Always emit user-facing launch angles. Radar/camera measurements win;
     # rejected or missing axes fall back to conservative estimates.
@@ -2631,9 +3699,9 @@ def on_shot_detected(shot: Shot):
     # Compute carry. Prefer the physics simulator (drag + Magnus, RK4) when
     # ballistics is enabled and a vertical launch angle is available; fall
     # back to the table estimator otherwise (either ballistics disabled or
-    # angle missing → resolve_launch returns None).
-    _MIN_RELIABLE_SPIN_CONF = 0.6
-    if shot.carry_spin_adjusted is None and shot.mode != "mock":
+    # angle missing → resolve_launch returns None). This is the only place
+    # that writes carry_spin_adjusted for a live shot.
+    if shot.mode != "mock":
         conditions = resolve_launch(shot) if ballistics_enabled else None
         if conditions is not None:
             trajectory = simulate(conditions)
@@ -2649,7 +3717,7 @@ def on_shot_detected(shot: Shot):
                 shot.spin_rpm
                 and shot.spin_rpm > 0
                 and shot.spin_confidence is not None
-                and shot.spin_confidence >= _MIN_RELIABLE_SPIN_CONF
+                and shot.spin_confidence >= SPIN_CONFIDENCE_RELIABLE
             )
             spin_for_carry = (
                 shot.spin_rpm
@@ -2683,51 +3751,17 @@ def on_shot_detected(shot: Shot):
         session_log = get_session_logger()
         if session_log:
             session_log.log_shot(
-                ball_speed_mph=shot.ball_speed_mph,
-                club_speed_mph=shot.club_speed_mph,
-                smash_factor=shot.smash_factor,
-                estimated_carry_yards=shot.estimated_carry_yards,
-                club=shot.club.value,
-                peak_magnitude=shot.peak_magnitude,
-                readings_count=len(shot.readings),
-                readings=shot.readings_data,
-                spin_rpm=shot.spin_rpm,
-                spin_confidence=shot.spin_confidence,
-                spin_method=shot.spin_method,
-                spin_quality=shot.spin_quality,
-                spin_multipath_fade_hz=shot.spin_multipath_fade_hz,
-                spin_snr=shot.spin_snr,
-                spin_modulation_depth=shot.spin_modulation_depth,
-                spin_peak_freq_hz=shot.spin_peak_freq_hz,
-                spin_seam_cycles=shot.spin_seam_cycles,
-                spin_at_lower_rail=shot.spin_at_lower_rail,
-                spin_at_upper_rail=shot.spin_at_upper_rail,
-                spin_candidates=shot.spin_candidates,
-                spin_phase_method=shot.spin_phase_method,
-                spin_phase_rpm=shot.spin_phase_rpm,
-                spin_phase_snr=shot.spin_phase_snr,
-                spin_phase_agreement_pct=shot.spin_phase_agreement_pct,
-                spin_phase_confirmed=shot.spin_phase_confirmed,
-                spin_rejection_reason=shot.spin_rejection_reason,
-                carry_spin_adjusted=shot.carry_spin_adjusted,
-                mode=shot.mode,
-                launch_angle_vertical=shot.launch_angle_vertical,
-                launch_angle_horizontal=shot.launch_angle_horizontal,
-                launch_angle_confidence=shot.launch_angle_confidence,
-                launch_angle_vertical_confidence=shot.launch_angle_vertical_confidence,
-                launch_angle_horizontal_confidence=shot.launch_angle_horizontal_confidence,
-                launch_angle_vertical_source=shot.launch_angle_vertical_source,
-                launch_angle_horizontal_source=shot.launch_angle_horizontal_source,
-                angle_source=shot.angle_source,
-                club_angle_deg=shot.club_angle_deg,
-                club_path_deg=shot.club_path_deg,
-                spin_axis_deg=shot.spin_axis_deg,
-                impact_timestamp=shot.impact_timestamp,
-                player_name=shot.player_name,
-                inclinometer=shot.inclinometer,
+                shot=shot,
                 pipeline_ms={
+                    "initial_ui": (round(initial_ui_ms, 1) if initial_ui_ms is not None else None),
                     "iwr6843": (round(iwr6843_ms, 1) if iwr6843_ms is not None else None),
                     "kld7": round(kld7_ms, 1) if kld7_ms is not None else None,
+                    "camera_capture": (
+                        round(camera_capture_ms, 1) if camera_capture_ms is not None else None
+                    ),
+                    "camera_analysis": (
+                        round(camera_analysis_ms, 1) if camera_analysis_ms is not None else None
+                    ),
                 },
             )
     except Exception as e:
@@ -2740,10 +3774,11 @@ def on_shot_detected(shot: Shot):
         )
 
     # Emit shot with launch angle data included
+    shot_data = None
     try:
         shot_data = shot_to_dict(shot)
         stats = monitor.get_session_stats() if monitor else {}
-        socketio.emit("shot", {"shot": shot_data, "stats": stats})
+        socketio.emit(emit_event, {"shot": shot_data, "stats": stats})
 
         # Log shot info
         angle_str = ""
@@ -2760,10 +3795,19 @@ def on_shot_detected(shot: Shot):
         log_session_error(
             "WebSocket shot emit failed",
             component="server",
-            context={"stage": "emit_shot", "ball_speed_mph": shot.ball_speed_mph},
+            context={"stage": f"emit_{emit_event}", "ball_speed_mph": shot.ball_speed_mph},
             exc=e,
         )
-        return
+
+    # Phones get the final shot, marked final and carrying the event_id of any
+    # provisional shot published for it. Phone transports are independent of
+    # WebSocket delivery; a stalled client cannot affect recording or the UI.
+    if shot_data is not None:
+        _publish_phone_shot(
+            shot_data,
+            final=True,
+            enrichment=_final_phone_enrichment(emit_event, enrichment),
+        )
 
     # Forward to simulator connectors (optional)
     _forward_shot_to_simulators(shot)
@@ -2780,7 +3824,6 @@ def on_shot_detected(shot: Shot):
                     "smash_factor": shot_data["smash_factor"],
                     "peak_magnitude": shot_data["peak_magnitude"],
                 },
-                "camera": camera_data,
                 "club": shot_data["club"],
             }
 
@@ -2791,6 +3834,384 @@ def on_shot_detected(shot: Shot):
             socketio.emit("debug_shot", debug_log_entry)
         except Exception as e:
             print(f"[WARN] Debug logging error: {e}")
+
+
+def _finish_shot_detected(
+    shot: Shot,
+    *,
+    emit_event: str,
+    initial_ui_ms: float | None = None,
+) -> None:
+    """Attempt optional enrichment, then always perform required finalization."""
+    # Optional hardware may return after the coordinator has timed out this
+    # shot. Mutate a shallow dataclass copy so a late result cannot change the
+    # already-finalized OPS object retained by the monitor.
+    enriched_shot = replace(shot) if _has_slow_shot_enrichment(shot) else shot
+    enrichment = _ShotEnrichmentResult()
+    try:
+        enrichment = _enrich_shot_from_optional_hardware(enriched_shot)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.error("[SERVER] Deferred shot enrichment failed: %s", error, exc_info=True)
+        log_session_error(
+            "Deferred shot enrichment failed",
+            component="server",
+            context={"stage": "deferred_enrichment", "ball_speed_mph": shot.ball_speed_mph},
+            exc=error,
+        )
+
+    _queue_shot_finalization(
+        shot,
+        emit_event=emit_event,
+        initial_ui_ms=initial_ui_ms,
+        enrichment=enrichment,
+        final_shot=enriched_shot,
+    )
+
+
+def _queue_shot_finalization(
+    shot: Shot,
+    *,
+    emit_event: str,
+    initial_ui_ms: float | None,
+    enrichment: _ShotEnrichmentResult | None = None,
+    final_shot: Shot | None = None,
+) -> None:
+    """Record a ready shot for the exclusive finalization worker."""
+    _queue_ordered_shot_finalization(
+        _PendingShotFinalization(
+            shot=final_shot if final_shot is not None else shot,
+            emit_event=emit_event,
+            initial_ui_ms=initial_ui_ms,
+            enrichment=(enrichment if enrichment is not None else _ShotEnrichmentResult()),
+        ),
+        source_shot=shot,
+    )
+
+
+def _queue_ordered_shot_finalization(
+    pending: _PendingShotFinalization,
+    *,
+    source_shot: Shot,
+) -> None:
+    """Make a completed shot visible to the ordered finalization worker."""
+
+    shot_number = pending.shot.shot_number
+    if shot_number is None:
+        raise ValueError("shot must have a stable number before finalization")
+
+    with _shot_finalization_condition:
+        registered = _shot_finalization_registered.get(shot_number)
+        if registered is None or registered.shot is not source_shot:
+            logger.info(
+                "[SERVER] Ignoring late enrichment for finalized shot #%d",
+                shot_number,
+            )
+            return
+        if shot_number in _shot_finalization_ready:
+            logger.warning("[SERVER] Shot #%d is already waiting for finalization", shot_number)
+            return
+        _shot_finalization_ready[shot_number] = pending
+        _ensure_shot_finalization_worker_locked()
+        _shot_finalization_condition.notify_all()
+
+
+def _final_phone_enrichment(
+    emit_event: str,
+    enrichment: _ShotEnrichmentResult,
+) -> dict | None:
+    """Describe optional-hardware progress on a final phone shot.
+
+    Only shots that were published provisionally (``emit_event`` is
+    ``shot_update``) carry an ``enrichment`` object; the rest never waited.
+    """
+    if emit_event != "shot_update":
+        return None
+    if enrichment.skipped_reason:
+        return {"status": "skipped", "reason": enrichment.skipped_reason}
+    return {"status": "complete"}
+
+
+def _publish_phone_shot(
+    shot_data: dict,
+    *,
+    final: bool,
+    enrichment: dict | None,
+) -> None:
+    """Hand one shot to the BLE and SSE phone transports; never raises."""
+    try:
+        phone_shot_cache.remember(
+            stable_shot_event_id(shot_data),
+            encode_shot_event(shot_data, final=final, enrichment=enrichment),
+        )
+    except (KeyError, TypeError, ValueError):
+        logger.warning("[SERVER] Could not cache shot for phone catch-up", exc_info=True)
+    transports = [("network stream", shot_stream)]
+    if ble_publisher is not None:
+        transports.append(("BLE", ble_publisher))
+    for name, transport in transports:
+        try:
+            transport.publish_shot(shot_data, final=final, enrichment=enrichment)
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("[SERVER] Failed to queue shot over %s", name, exc_info=True)
+
+
+def phone_catch_up(last_event_id=None) -> list[tuple[str, bytes]]:
+    """The current-session shots a reconnecting phone missed, oldest first.
+
+    Shared by BLE ``hello`` and the network stream's ``Last-Event-ID``; see
+    ``openflight.phone_catch_up`` for the rule. The session decides which
+    shots exist, so cleared and deleted shots are never replayed. A shot is
+    replayed as the bytes last published for it, or rebuilt as a final shot
+    when that is no longer cached.
+    """
+    session = monitor
+    if session is None or not hasattr(session, "get_shots"):
+        return []
+    entries = []
+    for shot in session.get_shots():
+        try:
+            shot_data = shot_to_dict(shot)
+            event_id = stable_shot_event_id(shot_data)
+            payload = phone_shot_cache.get(event_id) or encode_shot_event(shot_data, final=True)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            logger.warning("[SERVER] Skipped a shot that could not be replayed", exc_info=True)
+            continue
+        entries.append((event_id, payload))
+    return select_catch_up(entries, normalize_last_event_id(last_event_id))
+
+
+def phone_deletion_catch_up(last_event_id=None) -> list[dict]:
+    """``shot_deleted`` events a reconnecting phone missed, oldest first.
+
+    Shared by BLE ``hello`` and the network stream; sent before the catch-up
+    shots. See ``openflight.phone_catch_up`` for the rule.
+    """
+    return [
+        build_shot_deleted_event(timestamp)
+        for timestamp in phone_shot_cache.deletions_since(normalize_last_event_id(last_event_id))
+    ]
+
+
+def _publish_phone_event(event: dict) -> None:
+    """Hand one event to the BLE and SSE phone transports; never raises."""
+    transports = [("network stream", shot_stream)]
+    if ble_publisher is not None:
+        transports.append(("BLE", ble_publisher))
+    for name, transport in transports:
+        try:
+            transport.publish_event(event)
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("[SERVER] Failed to queue event over %s", name, exc_info=True)
+
+
+def _emit_initial_ops_shot(shot: Shot) -> bool:
+    """Publish immediately available OPS metrics before slow enrichments."""
+    try:
+        shot_data = shot_to_dict(shot)
+        stats = monitor.get_session_stats() if monitor else {}
+        pending = {}
+        if iwr6843_runtime is not None:
+            pending["iwr6843"] = True
+        if camera_capture_runtime is not None:
+            pending["camera"] = True
+        socketio.emit(
+            "shot",
+            {
+                "shot": shot_data,
+                "stats": stats,
+                "pending": pending,
+            },
+        )
+        # Phones get the same provisional shot. The final one follows
+        # from _finalize_shot_detected with the same event_id.
+        _publish_phone_shot(shot_data, final=False, enrichment={"status": "pending"})
+        return True
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.error("[SERVER] Failed to emit initial OPS shot: %s", error, exc_info=True)
+        log_session_error(
+            "Initial WebSocket shot emit failed",
+            component="server",
+            context={"stage": "emit_initial_shot", "ball_speed_mph": shot.ball_speed_mph},
+            exc=error,
+        )
+        return False
+
+
+def _emit_ops_enrichment_skipped(shot: Shot, *, reason: str) -> None:
+    """Immediately clear provisional hardware progress when admission fails."""
+    skipped_hardware = []
+    if iwr6843_runtime is not None:
+        skipped_hardware.append("iwr6843")
+    if camera_capture_runtime is not None:
+        skipped_hardware.append("camera")
+    try:
+        socketio.emit(
+            "shot_update",
+            {
+                "shot": shot_to_dict(shot),
+                "stats": monitor.get_session_stats() if monitor else {},
+                "pending": {},
+                "enrichment": {
+                    "status": "skipped",
+                    "reason": reason,
+                    "hardware": skipped_hardware,
+                },
+            },
+        )
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.warning(
+            "[SERVER] Failed to clear skipped shot enrichment status: %s",
+            error,
+            exc_info=True,
+        )
+
+
+def _mock_enrichment_enabled() -> bool:
+    """Whether the mock monitor simulates optional hardware (``--mock-enrichment-ms``)."""
+    return getattr(monitor, "enrichment_ms", 0) > 0 and hasattr(monitor, "enrich")
+
+
+def _has_slow_shot_enrichment(shot: Shot) -> bool:
+    """Whether optional hardware can add seconds to this shot callback."""
+    if shot.mode == "mock":
+        return _mock_enrichment_enabled()
+    return iwr6843_runtime is not None or camera_capture_runtime is not None
+
+
+def _drain_shot_enrichment_queue() -> None:
+    """Finish deferred shots in detection order, one hardware consumer at a time."""
+    global shot_enrichment_task  # pylint: disable=global-statement
+
+    while True:
+        try:
+            shot, emit_event, initial_ui_ms = shot_enrichment_queue.get_nowait()
+        except queue.Empty:
+            with shot_enrichment_task_lock:
+                if shot_enrichment_queue.empty():
+                    shot_enrichment_task = None
+                    return
+            continue
+
+        try:
+            _finish_shot_detected(
+                shot,
+                emit_event=emit_event,
+                initial_ui_ms=initial_ui_ms,
+            )
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            logger.error("[SERVER] Deferred shot finalization failed: %s", error, exc_info=True)
+            log_session_error(
+                "Deferred shot finalization failed",
+                component="server",
+                context={"stage": "deferred_finalization", "ball_speed_mph": shot.ball_speed_mph},
+                exc=error,
+            )
+        finally:
+            shot_enrichment_queue.task_done()
+
+
+def _defer_shot_enrichment(
+    shot: Shot,
+    *,
+    emit_event: str,
+    initial_ui_ms: float | None,
+) -> None:
+    """Queue optional hardware work without blocking the OPS capture callback."""
+    global shot_enrichment_task  # pylint: disable=global-statement
+
+    with shot_enrichment_task_lock:
+        shot_enrichment_queue.put_nowait((shot, emit_event, initial_ui_ms))
+        if shot_enrichment_task is not None:
+            return
+        try:
+            # Reserve the slot while the task starts. The worker needs the same
+            # lock before clearing it, which closes the fast-finish race.
+            shot_enrichment_task = True
+            task = socketio.start_background_task(_drain_shot_enrichment_queue)
+            shot_enrichment_task = task
+        except Exception:
+            shot_enrichment_task = None
+            queued_shot, _event, _latency = shot_enrichment_queue.get_nowait()
+            shot_enrichment_queue.task_done()
+            if queued_shot is not shot:
+                raise RuntimeError("shot enrichment queue lost FIFO ordering") from None
+            raise
+
+
+def on_shot_detected(shot: Shot) -> None:
+    """Serialize detection order before publishing or queueing a shot."""
+    with _shot_callback_lock:
+        _handle_shot_detected(shot)
+
+
+def _handle_shot_detected(shot: Shot) -> None:
+    """Publish OPS metrics promptly, then enrich optional hardware data."""
+    _assign_shot_number(shot)
+    active_profile = get_profile_store().get_active()
+    shot.profile_id = active_profile.id
+    shot.profile_name = active_profile.name
+    logger.info("[SERVER] Shot callback: %.1f mph", shot.ball_speed_mph)
+
+    if not _has_slow_shot_enrichment(shot):
+        _register_shot_for_finalization(
+            shot,
+            emit_event="shot",
+            initial_ui_ms=None,
+        )
+        _finish_shot_detected(shot, emit_event="shot")
+        return
+
+    emitted = _emit_initial_ops_shot(shot)
+    initial_ui_ms = None
+    if emitted and shot.impact_timestamp is not None:
+        initial_ui_ms = max(0.0, (time.time() - shot.impact_timestamp) * 1000.0)
+        logger.info(
+            "[SERVER] Initial OPS metrics emitted %.0fms after impact; "
+            "hardware enrichment continues in background",
+            initial_ui_ms,
+        )
+    final_event = "shot_update" if emitted else "shot"
+    _register_shot_for_finalization(
+        shot,
+        emit_event=final_event,
+        initial_ui_ms=initial_ui_ms,
+        needs_watchdog=True,
+    )
+    try:
+        _defer_shot_enrichment(
+            shot,
+            emit_event=final_event,
+            initial_ui_ms=initial_ui_ms,
+        )
+    except queue.Full:
+        logger.warning(
+            "[SERVER] Shot enrichment queue is full (%d waiting); "
+            "skipping optional hardware for shot #%d",
+            _SHOT_ENRICHMENT_QUEUE_CAPACITY,
+            shot.shot_number,
+        )
+        if emitted:
+            _emit_ops_enrichment_skipped(shot, reason="queue_full")
+        _queue_shot_finalization(
+            shot,
+            emit_event=final_event,
+            initial_ui_ms=initial_ui_ms,
+            enrichment=_ShotEnrichmentResult(skipped_reason="queue_full"),
+        )
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        logger.warning(
+            "[SERVER] Could not defer shot enrichment: %s",
+            error,
+            exc_info=True,
+        )
+        if emitted:
+            _emit_ops_enrichment_skipped(shot, reason="worker_unavailable")
+        _queue_shot_finalization(
+            shot,
+            emit_event=final_event,
+            initial_ui_ms=initial_ui_ms,
+            enrichment=_ShotEnrichmentResult(skipped_reason="worker_unavailable"),
+        )
 
 
 def swing_speed_to_dict(event: SwingSpeedEvent) -> dict:
@@ -2804,7 +4225,8 @@ def swing_speed_to_dict(event: SwingSpeedEvent) -> dict:
         "peak_magnitude": event.peak_magnitude,
         "training_implement": event.training_implement,
         "training_implement_label": event.training_implement_label,
-        "player_name": event.player_name,
+        "profile_id": event.profile_id,
+        "profile_name": event.profile_name,
         "unit": event.unit,
         "mode": event.mode,
     }
@@ -2821,7 +4243,8 @@ def swing_speed_to_shot_dict(event: SwingSpeedEvent) -> dict:
         "estimated_carry_yards": 0,
         "carry_range": [0, 0],
         "club": event.training_implement_label,
-        "player_name": event.player_name,
+        "profile_id": event.profile_id,
+        "profile_name": event.profile_name,
         "timestamp": event.timestamp.isoformat(),
         "peak_magnitude": event.peak_magnitude,
         "launch_angle_vertical": None,
@@ -2866,7 +4289,9 @@ def swing_speed_to_shot_dict(event: SwingSpeedEvent) -> dict:
 
 def on_swing_speed_detected(event: SwingSpeedEvent):
     """Handle swing speed training reps and emit them to connected clients."""
-    event.player_name = current_player_name
+    active_profile = get_profile_store().get_active()
+    event.profile_id = active_profile.id
+    event.profile_name = active_profile.name
     event_data = swing_speed_to_dict(event)
     shot_data = swing_speed_to_shot_dict(event)
     stats = monitor.get_session_stats() if monitor else {}
@@ -2882,13 +4307,14 @@ def on_swing_speed_detected(event: SwingSpeedEvent):
 def start_monitor(
     port: Optional[str] = None,
     mock: bool = False,
-    trigger_type: str = "polling",
+    trigger_type: str = "sound",
     debug: bool = False,
     trigger_kwargs: Optional[dict] = None,
     sample_rate_ksps: int = 30,
     swing_speed_mode: bool = False,
     swing_speed_kwargs: Optional[dict] = None,
     ops_baud: Optional[int] = None,
+    mock_enrichment_ms: float = 0.0,
 ):
     """
     Start the monitor in launch monitor or swing speed mode.
@@ -2896,11 +4322,16 @@ def start_monitor(
     Args:
         port: Serial port for radar
         mock: Run in mock mode without radar
-        trigger_type: Trigger strategy (sound, speed, polling)
+        trigger_type: Trigger strategy (hardware, sound, speed, or polling)
         debug: Enable verbose debug output
         ops_baud: Target UART baud when the OPS243 is on the GPIO header
+        mock_enrichment_ms: In mock mode, simulate optional hardware taking this
+            long, so shots go provisional then final (0 disables)
     """
-    global monitor, mock_mode, mock_swing_speed_mode, radar_config  # pylint: disable=global-statement
+    global monitor, mock_mode, mock_swing_speed_mode, debug_mode, radar_config
+
+    if trigger_type == "hardware" and sample_rate_ksps != 30:
+        raise ValueError("Hardware trigger mode requires a 30 ksps sample rate")
 
     # Stop any existing monitor first
     if monitor is not None:
@@ -2908,14 +4339,14 @@ def start_monitor(
         stop_monitor()
 
     mock_mode = mock
-    mock_swing_speed_mode = mock and swing_speed_mode
-
-    if mock_swing_speed_mode:
+    mock_swing_speed_mode = bool(mock and swing_speed_mode)
+    debug_mode = debug
+    if mock and swing_speed_mode:
         monitor = MockSwingSpeedMonitor(**(swing_speed_kwargs or {}))
         print("[MODE] Mock swing speed training mode")
     elif mock:
         # Mock mode for testing without radar
-        monitor = MockLaunchMonitor()
+        monitor = MockLaunchMonitor(enrichment_ms=mock_enrichment_ms)
     elif swing_speed_mode:
         from .swing_speed import SwingSpeedMonitor
 
@@ -2940,6 +4371,7 @@ def start_monitor(
         )
 
     monitor.connect()
+    _reset_shot_sequence()
 
     if swing_speed_mode:
         swing_config = swing_speed_kwargs or {}
@@ -2963,8 +4395,8 @@ def start_monitor(
         session_logger.start_session(
             radar_port=port if not mock else "mock",
             firmware_version=radar_info.get("Version"),
-            camera_enabled=camera is not None,
-            camera_model="hough" if (camera_tracker and camera_tracker.use_hough) else None,
+            camera_enabled=camera_capture_runtime is not None,
+            camera_model="capture" if camera_capture_runtime is not None else None,
             config=_session_start_config(),
             mode="swing-speed" if swing_speed_mode else ("mock" if mock else "rolling-buffer"),
             trigger_type=None if swing_speed_mode or mock else trigger_type,
@@ -3025,11 +4457,27 @@ def start_monitor(
             shot_callback=on_shot_detected,
             live_callback=on_live_reading,
             diagnostic_callback=on_trigger_diagnostic,
+            processing_callback=on_shot_processing,
         )
         if iwr6843_runtime is not None:
             iwr6843_runtime.capture_monitor.arm()
     else:
-        monitor.start(shot_callback=on_shot_detected, live_callback=on_live_reading)
+        monitor.start(  # pylint: disable=unexpected-keyword-arg
+            shot_callback=on_shot_detected,
+            live_callback=on_live_reading,
+            processing_callback=on_shot_processing,
+        )
+
+
+def _cloud_raw_uploads_enabled() -> bool:
+    """True when this Pi has opted in to raw cloud uploads. Never raises."""
+    try:
+        from .cloud.config import load_config
+
+        config = load_config()
+        return bool(config and config.is_active() and config.upload_raw)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return False
 
 
 def _fire_cloud_push(session_logger):
@@ -3125,88 +4573,26 @@ def stop_monitor():
 
 
 class MockLaunchMonitor:
-    """Mock launch monitor for UI development without radar hardware."""
+    """Mock launch monitor for UI development without radar hardware.
 
-    # TrackMan averages for amateur golfers: (avg_ball_speed, std_dev, smash_factor)
-    _CLUB_BALL_SPEEDS = {
-        ClubType.DRIVER: (143, 12, 1.45),
-        ClubType.WOOD_3: (135, 10, 1.42),
-        ClubType.WOOD_5: (128, 10, 1.40),
-        ClubType.WOOD_7: (122, 9, 1.40),
-        ClubType.HYBRID_3: (123, 9, 1.39),
-        ClubType.HYBRID_5: (118, 9, 1.37),
-        ClubType.HYBRID_7: (112, 8, 1.35),
-        ClubType.HYBRID_9: (106, 8, 1.33),
-        ClubType.IRON_2: (120, 9, 1.35),
-        ClubType.IRON_3: (118, 9, 1.35),
-        ClubType.IRON_4: (114, 8, 1.33),
-        ClubType.IRON_5: (110, 8, 1.31),
-        ClubType.IRON_6: (105, 7, 1.29),
-        ClubType.IRON_7: (100, 7, 1.27),
-        ClubType.IRON_8: (94, 6, 1.25),
-        ClubType.IRON_9: (88, 6, 1.23),
-        ClubType.PW: (82, 5, 1.21),
-        ClubType.GW: (76, 5, 1.20),
-        ClubType.SW: (73, 5, 1.19),
-        ClubType.LW: (70, 5, 1.18),
-        ClubType.UNKNOWN: (120, 15, 1.35),
-    }
+    Like the rolling-buffer radar it reports ``capturing`` then ``calculating``
+    to ``processing_callback`` (and ``failed`` for ``simulate_shot(fail=True)``).
+    With ``enrichment_ms`` it also stands in for IWR6843/camera hardware: shots
+    are recorded without horizontal launch, club path and spin axis, and
+    ``enrich`` supplies them after that delay, so mock shots go provisional then
+    final through the real enrichment pipeline.
+    """
 
-    # Spin rates (avg_rpm, std_dev) — drivers: low spin, wedges: high spin
-    _CLUB_SPIN = {
-        ClubType.DRIVER: (2700, 400),
-        ClubType.WOOD_3: (3200, 400),
-        ClubType.WOOD_5: (3700, 400),
-        ClubType.WOOD_7: (4200, 500),
-        ClubType.HYBRID_3: (3800, 400),
-        ClubType.HYBRID_5: (4200, 500),
-        ClubType.HYBRID_7: (4600, 500),
-        ClubType.HYBRID_9: (5000, 500),
-        ClubType.IRON_2: (3800, 400),
-        ClubType.IRON_3: (4100, 400),
-        ClubType.IRON_4: (4500, 500),
-        ClubType.IRON_5: (5000, 500),
-        ClubType.IRON_6: (5500, 600),
-        ClubType.IRON_7: (6000, 600),
-        ClubType.IRON_8: (7000, 700),
-        ClubType.IRON_9: (7800, 800),
-        ClubType.PW: (8500, 800),
-        ClubType.GW: (9200, 900),
-        ClubType.SW: (9800, 1000),
-        ClubType.LW: (10200, 1000),
-        ClubType.UNKNOWN: (5000, 800),
-    }
-
-    # Launch angles in degrees (avg, std_dev) — drivers: low, wedges: high
-    _CLUB_LAUNCH = {
-        ClubType.DRIVER: (11.0, 2.0),
-        ClubType.WOOD_3: (12.5, 2.0),
-        ClubType.WOOD_5: (14.0, 2.0),
-        ClubType.WOOD_7: (15.5, 2.0),
-        ClubType.HYBRID_3: (13.5, 2.0),
-        ClubType.HYBRID_5: (15.0, 2.0),
-        ClubType.HYBRID_7: (16.5, 2.0),
-        ClubType.HYBRID_9: (18.0, 2.5),
-        ClubType.IRON_2: (13.0, 2.0),
-        ClubType.IRON_3: (14.5, 2.0),
-        ClubType.IRON_4: (16.0, 2.0),
-        ClubType.IRON_5: (17.5, 2.0),
-        ClubType.IRON_6: (19.0, 2.5),
-        ClubType.IRON_7: (20.5, 2.5),
-        ClubType.IRON_8: (23.0, 3.0),
-        ClubType.IRON_9: (25.5, 3.0),
-        ClubType.PW: (28.0, 3.0),
-        ClubType.GW: (30.0, 3.5),
-        ClubType.SW: (32.0, 4.0),
-        ClubType.LW: (35.0, 4.0),
-        ClubType.UNKNOWN: (18.0, 3.0),
-    }
-
-    def __init__(self):
+    def __init__(self, *, enrichment_ms: float = 0.0, processing_step_s: float = 0.15):
         """Initialize mock monitor."""
+        if enrichment_ms < 0:
+            raise ValueError("Mock enrichment delay must not be negative")
+        self.enrichment_ms = enrichment_ms
+        self.processing_step_s = processing_step_s
         self._shots: List[Shot] = []
         self._running = False
         self._shot_callback = None
+        self._processing_callback = None
         self._current_club = ClubType.DRIVER
 
     def connect(self):
@@ -3217,9 +4603,10 @@ class MockLaunchMonitor:
         """Disconnect from mock radar."""
         self.stop()
 
-    def start(self, shot_callback=None, live_callback=None):  # pylint: disable=unused-argument
+    def start(self, shot_callback=None, live_callback=None, processing_callback=None):  # pylint: disable=unused-argument
         """Start mock monitoring."""
         self._shot_callback = shot_callback
+        self._processing_callback = processing_callback
         self._running = True
         print("Mock monitor started - simulate shots via WebSocket")
 
@@ -3227,28 +4614,111 @@ class MockLaunchMonitor:
         """Stop mock monitoring."""
         self._running = False
 
-    def simulate_shot(self, ball_speed: float = None):
-        """Simulate a shot for testing using realistic TrackMan-based values."""
-        avg_speed, std_dev, smash = self._CLUB_BALL_SPEEDS.get(self._current_club, (120, 15, 1.35))
+    def _notify_processing(self, state: str, *, pause: bool = True) -> None:
+        """Report a processing state; UI errors must not break the simulated shot."""
+        if self._processing_callback is None:
+            return
+        try:
+            self._processing_callback(state)
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("[MOCK] Processing callback failed", exc_info=True)
+        if pause and self.processing_step_s > 0:
+            time.sleep(self.processing_step_s)
+
+    @staticmethod
+    def _simulated_direction(confidence: float) -> dict:
+        """Horizontal launch, club path and spin axis: what IWR6843/camera measure."""
+        defaults = SHOT_SIMULATION_DEFAULTS
+        launch_h = random.gauss(0, defaults.horizontal_launch_std_dev_deg)
+        return {
+            "launch_angle_horizontal": round(launch_h, 1),
+            "launch_angle_horizontal_confidence": confidence,
+            "launch_angle_horizontal_source": "mock",
+            "club_path_deg": round(
+                random.uniform(-defaults.club_path_max_abs_deg, defaults.club_path_max_abs_deg),
+                1,
+            ),
+            "spin_axis_deg": round(
+                launch_h
+                - random.uniform(
+                    -defaults.spin_axis_error_max_abs_deg,
+                    defaults.spin_axis_error_max_abs_deg,
+                ),
+                1,
+            ),
+        }
+
+    def enrich(self, shot: Shot) -> float:
+        """Simulate optional hardware: wait ``enrichment_ms``, then add direction.
+
+        Returns the elapsed milliseconds, as the hardware timings are reported.
+        """
+        started = time.monotonic()
+        time.sleep(self.enrichment_ms / 1000.0)
+        confidence = shot.launch_angle_confidence or SHOT_SIMULATION_DEFAULTS.confidence_min
+        for field, value in self._simulated_direction(confidence).items():
+            setattr(shot, field, value)
+        return (time.monotonic() - started) * 1000.0
+
+    def simulate_shot(self, ball_speed: float = None, *, fail: bool = False):
+        """Simulate a shot for testing using realistic TrackMan-based values.
+
+        ``fail`` simulates a capture the radar could not process: ``failed`` is
+        reported and no shot is recorded (returns ``None``).
+        """
+        self._notify_processing("capturing")
+        self._notify_processing("calculating", pause=not fail)
+        if fail:
+            self._notify_processing("failed", pause=False)
+            return None
+
+        physics = get_club_physics(self._current_club)
+        profile = get_club_simulation_profile(self._current_club)
+        defaults = SHOT_SIMULATION_DEFAULTS
 
         if ball_speed is None:
-            ball_speed = max(50, min(200, random.gauss(avg_speed, std_dev)))
+            ball_speed = max(
+                defaults.min_ball_speed_mph,
+                min(
+                    defaults.max_ball_speed_mph,
+                    random.gauss(
+                        physics.average_ball_speed_mph,
+                        profile.ball_speed_std_dev_mph,
+                    ),
+                ),
+            )
 
-        smash_factor = smash + random.uniform(-0.03, 0.03)
+        smash_factor = profile.average_smash + random.uniform(
+            -defaults.smash_variation, defaults.smash_variation
+        )
         club_speed = ball_speed / smash_factor
 
-        # Generate spin
-        avg_spin, spin_std = self._CLUB_SPIN.get(self._current_club, (5000, 800))
-        spin_rpm = max(1000, random.gauss(avg_spin, spin_std))
+        spin_rpm = max(
+            defaults.min_spin_rpm,
+            random.gauss(profile.average_spin_rpm, profile.spin_std_dev_rpm),
+        )
 
-        # Generate launch angle (vertical always positive, minimum 5°)
-        avg_launch, launch_std = self._CLUB_LAUNCH.get(self._current_club, (18.0, 3.0))
-        launch_v = max(5.0, random.gauss(avg_launch, launch_std))
-        launch_h = random.gauss(0, 2.0)
-        launch_confidence = round(random.uniform(0.5, 0.95), 2)
+        launch_v = max(
+            defaults.min_launch_deg,
+            random.gauss(physics.optimal_launch_deg, profile.launch_std_dev_deg),
+        )
+        launch_confidence = round(
+            random.uniform(defaults.confidence_min, defaults.confidence_max), 2
+        )
+        # With simulated enrichment these arrive later, as from IWR6843/camera.
+        direction = (
+            {field: None for field in self._simulated_direction(launch_confidence)}
+            if self.enrichment_ms > 0
+            else self._simulated_direction(launch_confidence)
+        )
 
-        # Generate club angle of attack (negative for irons, near-zero for driver)
-        club_aoa = round(random.gauss(-4.0, 2.5), 1)
+        club_aoa = round(
+            random.gauss(
+                defaults.angle_of_attack_mean_deg,
+                defaults.angle_of_attack_std_dev_deg,
+            ),
+            1,
+        )
 
         shot = Shot(
             ball_speed_mph=ball_speed,
@@ -3256,19 +4726,15 @@ class MockLaunchMonitor:
             timestamp=datetime.now(),
             club=self._current_club,
             spin_rpm=spin_rpm,
-            spin_confidence=random.choice([0.3, 0.6, 0.7, 0.9]),
+            spin_confidence=random.choice(defaults.spin_confidence_choices),
             launch_angle_vertical=round(launch_v, 1),
-            launch_angle_horizontal=round(launch_h, 1),
             launch_angle_confidence=launch_confidence,
             launch_angle_vertical_confidence=launch_confidence,
-            launch_angle_horizontal_confidence=launch_confidence,
             launch_angle_vertical_source="mock",
-            launch_angle_horizontal_source="mock",
             angle_source="mock",
             club_angle_deg=club_aoa,
-            club_path_deg=round(random.uniform(-5.0, 5.0), 1),
-            spin_axis_deg=round(launch_h - random.uniform(-5.0, 5.0), 1),
             mode="mock",
+            **direction,
         )
 
         self._shots.append(shot)
@@ -3284,31 +4750,7 @@ class MockLaunchMonitor:
 
     def get_session_stats(self) -> dict:
         """Get session statistics."""
-        if not self._shots:
-            return {
-                "shot_count": 0,
-                "avg_ball_speed": 0,
-                "max_ball_speed": 0,
-                "min_ball_speed": 0,
-                "avg_club_speed": None,
-                "avg_smash_factor": None,
-                "avg_carry_est": 0,
-            }
-
-        ball_speeds = [s.ball_speed_mph for s in self._shots]
-        club_speeds = [s.club_speed_mph for s in self._shots if s.club_speed_mph]
-        smash_factors = [s.smash_factor for s in self._shots if s.smash_factor]
-
-        return {
-            "shot_count": len(self._shots),
-            "avg_ball_speed": statistics.mean(ball_speeds),
-            "max_ball_speed": max(ball_speeds),
-            "min_ball_speed": min(ball_speeds),
-            "std_dev": statistics.stdev(ball_speeds) if len(ball_speeds) > 1 else 0,
-            "avg_club_speed": statistics.mean(club_speeds) if club_speeds else None,
-            "avg_smash_factor": statistics.mean(smash_factors) if smash_factors else None,
-            "avg_carry_est": statistics.mean([s.estimated_carry_yards for s in self._shots]),
-        }
+        return summarize_shots(self._shots, mode="mock")
 
     def clear_session(self):
         """Clear all recorded shots."""
@@ -3481,6 +4923,28 @@ def _add_ballistics_arguments(parser):
     parser.set_defaults(ballistics=True)
 
 
+def _add_battery_arguments(parser):
+    """Add explicit battery-provider selection."""
+    parser.add_argument(
+        "--battery",
+        choices=SUPPORTED_BATTERY_PROVIDERS,
+        default=None,
+        help="Show battery and external-power status using the selected provider",
+    )
+
+
+def _apply_kld7_device_defaults(args, dev_root: Path = Path("/dev")) -> None:
+    """Preserve kiosk symlink discovery while keeping CLI policy in the server."""
+    vertical = dev_root / "kld7_vertical"
+    horizontal = dev_root / "kld7_horizontal"
+    if args.kld7 and args.kld7_port is None and vertical.exists():
+        args.kld7_port = str(vertical)
+    if args.kld7 and horizontal.exists():
+        args.kld7_horizontal = True
+    if args.kld7_horizontal and args.kld7_horizontal_port is None and horizontal.exists():
+        args.kld7_horizontal_port = str(horizontal)
+
+
 def main():
     """Run the server."""
     import argparse  # pylint: disable=import-outside-toplevel
@@ -3504,9 +4968,24 @@ def main():
         action="store_true",
         help="Run swing speed training mode with simulated reps and no OPS radar",
     )
+    parser.add_argument(
+        "--mock-enrichment-ms",
+        type=float,
+        default=0.0,
+        metavar="MS",
+        help=(
+            "With --mock, simulate IWR6843/camera enrichment taking MS milliseconds: "
+            "shots arrive provisional, then final with direction data (default: off)"
+        ),
+    )
     parser.add_argument("--host", default="0.0.0.0", help="Host to bind to (default: 0.0.0.0)")
     parser.add_argument(
         "--web-port", type=int, default=8080, help="Web server port (default: 8080)"
+    )
+    parser.add_argument(
+        "--startup-status-file",
+        default=None,
+        help="Write structured initialization progress for the optional kiosk splash",
     )
     parser.add_argument(
         "--debug", "-d", action="store_true", help="Enable verbose FFT/CFAR debug output"
@@ -3518,49 +4997,85 @@ def main():
         "--show-raw", action="store_true", help="Show raw radar readings in console (signed values)"
     )
     parser.add_argument(
-        "--no-camera", action="store_true", help="Disable camera (auto-enabled if available)"
+        "--camera-capture",
+        action="store_true",
+        help="Enable high-speed camera rolling-buffer capture and replay",
     )
     parser.add_argument(
-        "--camera-model",
+        "--camera-shot-analysis",
+        action="store_true",
+        help=(
+            "Enable camera capture with experimental impact-aware ball and club analysis "
+            "instead of the legacy camera analyzer"
+        ),
+    )
+    parser.add_argument("--camera-capture-width", type=int, default=640)
+    parser.add_argument("--camera-capture-height", type=int, default=400)
+    parser.add_argument("--camera-capture-fps", type=float, default=300.0)
+    parser.add_argument("--camera-capture-pre-ms", type=float, default=150.0)
+    parser.add_argument("--camera-capture-post-ms", type=float, default=50.0)
+    parser.add_argument(
+        "--camera-capture-exposure-us",
+        type=int,
+        default=1000,
+        help="Exposure seed used by the one-time startup calibration.",
+    )
+    parser.add_argument(
+        "--camera-capture-gain",
+        type=float,
+        default=4.0,
+        help="Analogue-gain seed used by the one-time startup calibration.",
+    )
+    parser.add_argument(
+        "--camera-capture-mount-height-m",
+        type=float,
+        default=0.20955,
+        help="Camera optical-center height above the hitting surface (default: 8.25 in).",
+    )
+    parser.add_argument(
+        "--camera-capture-horizontal-offset-deg",
+        type=float,
+        default=0.0,
+        help="Measured camera target-line correction added to horizontal launch angles.",
+    )
+    parser.add_argument(
+        "--camera-capture-lateral-offset-m",
+        type=float,
+        default=0.0,
+        help=(
+            "Camera optical-center lateral position relative to radar center in meters; "
+            "positive is target-right when looking downrange."
+        ),
+    )
+    parser.add_argument(
+        "--camera-capture-roll-deg",
+        type=float,
+        default=0.0,
+        help=(
+            "Clockwise image-roll correction applied to camera preview and geometry "
+            "without modifying saved raw frames."
+        ),
+    )
+    parser.add_argument(
+        "--camera-capture-stream",
+        choices=("raw", "main-y"),
+        default="raw",
+        help="Camera stream to persist (raw preserves OV9281 R8 detail; main-y is smaller).",
+    )
+    parser.add_argument(
+        "--camera-capture-scaler-crop",
         default=None,
-        help="Path to YOLO model for ball detection (uses Hough by default)",
+        help="Optional Picamera2 ScalerCrop as X,Y,W,H.",
     )
     parser.add_argument(
-        "--camera-imgsz",
-        type=int,
-        default=256,
-        help="YOLO inference input size (256 for speed, 640 for accuracy)",
+        "--camera-capture-rotate-180",
+        action="store_true",
+        help="Rotate saved camera frames 180 degrees.",
     )
     parser.add_argument(
-        "--hough-param2",
-        type=int,
-        default=33,
-        help="Hough accumulator threshold (lower = more sensitive, default 33)",
-    )
-    parser.add_argument(
-        "--hough-param1",
-        type=int,
-        default=48,
-        help="Canny edge threshold (lower = detects weaker edges, default 48)",
-    )
-    parser.add_argument(
-        "--hough-min-radius", type=int, default=4, help="Min ball radius in pixels (default 4)"
-    )
-    parser.add_argument(
-        "--hough-max-radius", type=int, default=43, help="Max ball radius in pixels (default 43)"
-    )
-    parser.add_argument(
-        "--hough-min-dist",
-        type=int,
-        default=266,
-        help="Min distance between detected circles in pixels (default 266)",
-    )
-    parser.add_argument(
-        "--roboflow-model",
-        help="Roboflow model ID (e.g., 'golfballdetector/10'). Uses Roboflow API instead of Hough.",
-    )
-    parser.add_argument(
-        "--roboflow-api-key", help="Roboflow API key (can also use ROBOFLOW_API_KEY env var)"
+        "--camera-capture-mirror-horizontal",
+        action="store_true",
+        help="Mirror saved frames left-to-right after mount rotation.",
     )
     parser.add_argument(
         "--session-location",
@@ -3571,19 +5086,54 @@ def main():
     parser.add_argument(
         "--log-dir", help="Directory for session logs (default: ~/openflight_sessions)"
     )
+    parser.add_argument(
+        "--profiles-path",
+        default=None,
+        help=(
+            "Path to profiles.json (default: OPENFLIGHT_PROFILES_PATH or "
+            "~/.config/openflight/profiles.json)"
+        ),
+    )
     parser.add_argument("--no-logging", action="store_true", help="Disable session logging")
+    _add_battery_arguments(parser)
     parser.add_argument(
         "--sim",
         action="store_true",
-        help="Enable simulator connectors from config/sim.json (GSPro / OpenGolfSim). "
+        help="Enable simulator connectors from config/sim.json (GSPro / OpenGolfSim / PAR-TEE). "
         "Off by default.",
     )
     _add_ballistics_arguments(parser)
     parser.add_argument(
+        "--ble",
+        action="store_true",
+        help="Advertise completed shots over Bluetooth LE for the OpenFlight iOS app",
+    )
+    parser.add_argument(
         "--trigger",
-        choices=["polling", "threshold", "speed", "sound"],
-        default="polling",
-        help="Trigger strategy (default: polling)",
+        choices=["hardware", "sound", "speed"],
+        default="sound",
+        help="Trigger strategy (default: sound)",
+    )
+    parser.add_argument(
+        "--trigger-threshold",
+        "--speed-trigger-threshold",
+        "--trigger-speed",
+        dest="trigger_threshold",
+        type=float,
+        default=None,
+        help="Internal or host speed-trigger threshold in mph (hardware default: 25)",
+    )
+    parser.add_argument(
+        "--trigger-magnitude",
+        type=int,
+        default=25,
+        help="OPS243 internal trigger magnitude SMn, 1-2000 (default: 25)",
+    )
+    parser.add_argument(
+        "--pre-trigger-segments",
+        type=int,
+        default=6,
+        help="Internal hardware-trigger pre-trigger segments S#n, 0-32 (default: 6)",
     )
     parser.add_argument(
         "--swing-speed",
@@ -3678,7 +5228,7 @@ def main():
     )
     parser.add_argument(
         "--iwr6843-config",
-        default="config/iwr6843_l3dump_vTX2_window53_12l18f.cfg",
+        default="config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg",
         help="TI RF config matching the flashed L3 firmware",
     )
     parser.add_argument(
@@ -3731,13 +5281,20 @@ def main():
     parser.add_argument(
         "--iwr6843-capture-timeout",
         type=float,
-        default=12.0,
-        help="Maximum seconds an OPS shot waits for its TI UART dump (default: 12)",
+        default=16.0,
+        help=(
+            "Maximum seconds an OPS shot waits for its TI UART dump "
+            "(default: 16). A 25-frame ring is 763,200 bytes, which takes "
+            "7.4 s at the saturated 1,041,667 baud link."
+        ),
     )
     parser.add_argument(
         "--iwr6843-output-dir",
         default=None,
-        help=("Raw TI dump directory when --debug is enabled (default: <session-log-dir>/iwr6843)"),
+        help=(
+            "Raw TI dump directory, used when --debug or cloud raw uploads "
+            "(openflight-cloud raw on) are enabled (default: <session-log-dir>/iwr6843)"
+        ),
     )
     parser.add_argument(
         "--iwr6843-azimuth-offset-deg",
@@ -3745,8 +5302,18 @@ def main():
         default=0.0,
         help=(
             "Azimuth of the radar boresight relative to the target line, in degrees. "
-            "Positive means boresight points right of the target line. Added to the "
-            "measured club path; 0 reports club path relative to boresight."
+            "Positive means boresight points right of the target line. Added to "
+            "measured horizontal launch and club path; 0 reports both relative "
+            "to boresight."
+        ),
+    )
+    parser.add_argument(
+        "--iwr6843-horizontal-phase-reference-rad",
+        type=float,
+        default=None,
+        help=(
+            "Static target-line phase measured by horizontal aim calibration. "
+            "Subtracted from the TX2 horizontal proxy before angle conversion."
         ),
     )
     parser.add_argument(
@@ -3783,7 +5350,7 @@ def main():
     parser.add_argument(
         "--kld7-mount-tilt",
         type=float,
-        default=None,
+        default=os.getenv("KLD7_MOUNT_TILT"),
         help=(
             "K-LD7 vertical radar mount tilt in degrees. REQUIRED with --kld7 — "
             "measure it with a phone inclinometer against the radar face; there is "
@@ -3840,90 +5407,28 @@ def main():
         default=0.0,
         help="K-LD7 horizontal angle offset in degrees (default: 0.0)",
     )
-    parser.add_argument(
-        "--kld7-raw-logging",
-        dest="experimental_kld7_raw_radc_logging",
-        action="store_true",
-        help=(
-            "Log raw K-LD7 RADC payloads (base64) in kld7_buffer session logs for "
-            "offline replay and the session reviewer, without changing live angle "
-            "extraction"
-        ),
-    )
-    parser.add_argument(
-        "--experimental-kld7-radc-tuning",
-        action="store_true",
-        help=("Enable temporary K-LD7 RADC extraction tuning parameters (off by default)"),
-    )
-    parser.add_argument(
-        "--experimental-kld7-speed-tolerance",
-        type=float,
-        default=10.0,
-        help="Experimental K-LD7 RADC speed tolerance in mph (default: 10.0)",
-    )
-    parser.add_argument(
-        "--experimental-kld7-centroid-floor",
-        type=float,
-        default=0.5,
-        help="Experimental K-LD7 RADC centroid floor fraction (default: 0.5)",
-    )
-    parser.add_argument(
-        "--experimental-kld7-spectrum-source",
-        choices=("f1a", "f2a", "f1b", "sum12", "sum1b", "sumall", "min12", "geom12"),
-        default="f1a",
-        help=(
-            "Experimental K-LD7 spectrum used for target-bin selection "
-            "(default: f1a; try sum12 for F1A+F2A non-coherent selection)"
-        ),
-    )
-    parser.add_argument(
-        "--experimental-kld7-ops-bin-tol",
-        type=int,
-        default=25,
-        help="Experimental K-LD7 RADC OPS-bin outlier tolerance (default: 25)",
-    )
-    parser.add_argument(
-        "--experimental-kld7-ops-bin-penalty",
-        type=float,
-        default=10.0,
-        help="Experimental K-LD7 RADC OPS-bin outlier penalty (default: 10.0)",
-    )
-    parser.add_argument(
-        "--experimental-kld7-ops-anchored-min-snr",
-        type=float,
-        default=5.0,
-        help="Experimental K-LD7 RADC OPS-anchored local peak minimum SNR (default: 5.0)",
-    )
-    parser.add_argument(
-        "--experimental-kld7-vertical-impact-energy",
-        type=float,
-        default=3.0,
-        help="Experimental vertical K-LD7 RADC impact energy threshold (default: 3.0)",
-    )
-    parser.add_argument(
-        "--experimental-kld7-horizontal-impact-energy",
-        type=float,
-        default=1.85,
-        help="Experimental horizontal K-LD7 RADC impact energy threshold (default: 1.85)",
-    )
-    parser.add_argument(
-        "--experimental-kld7-horizontal-retry-impact-energy",
-        type=float,
-        default=0.5,
-        help=("Experimental horizontal K-LD7 RADC retry impact energy threshold (default: 0.5)"),
-    )
-    parser.add_argument(
-        "--experimental-kld7-horizontal-angle-limit",
-        type=float,
-        default=DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG,
-        help="Experimental horizontal K-LD7 RADC angle acceptance limit in degrees (default: 15.0)",
-    )
     args = parser.parse_args()
+    _apply_kld7_device_defaults(args)
+    if args.camera_shot_analysis:
+        args.camera_capture = True
+
+    if args.trigger_threshold is not None and args.trigger_threshold < 0:
+        parser.error("--trigger-threshold must be non-negative")
+    if args.trigger == "hardware" and not 1 <= args.trigger_magnitude <= 2000:
+        parser.error("--trigger-magnitude must be between 1 and 2000")
+    if args.trigger == "hardware" and args.sample_rate != 30:
+        parser.error("--trigger hardware requires --sample-rate 30")
+    if args.trigger == "hardware" and not 0 <= args.pre_trigger_segments <= 32:
+        parser.error("--pre-trigger-segments must be between 0 and 32")
 
     # Mount tilt cannot be defaulted safely (a wrong value silently biases the
     # launch angle), so require it whenever the K-LD7 radars are enabled.
     if args.kld7 and args.kld7_mount_tilt is None:
         parser.error("--kld7-mount-tilt is required when --kld7 is passed")
+    if args.mock_enrichment_ms < 0:
+        parser.error("--mock-enrichment-ms must not be negative")
+    if args.mock_enrichment_ms > 0 and (not args.mock or args.mock_swing_speed):
+        parser.error("--mock-enrichment-ms requires --mock (launch monitor mode)")
     if args.mock_swing_speed:
         args.mock = True
         args.swing_speed = True
@@ -3940,10 +5445,31 @@ def main():
         parser.error("--inclinometer requires --iwr6843")
     if args.iwr6843 and args.mock:
         parser.error("--iwr6843 cannot be used with --mock")
-    if args.iwr6843 and args.trigger == "sound-gpio":
-        parser.error("--iwr6843 already owns BCM GPIO; use the default --trigger sound")
+    if args.camera_shot_analysis and args.mock:
+        parser.error("--camera-shot-analysis cannot be used with --mock")
+    if args.camera_capture and args.mock:
+        parser.error("--camera-capture cannot be used with --mock")
     if args.iwr6843 and (args.iwr6843_tee_m <= 0 or args.iwr6843_net_m <= 0):
         parser.error("--iwr6843-tee-m and --iwr6843-net-m must be positive")
+    if args.camera_capture and (
+        args.camera_capture_width <= 0
+        or args.camera_capture_height <= 0
+        or args.camera_capture_fps <= 0
+        or args.camera_capture_pre_ms <= 0
+        or args.camera_capture_post_ms <= 0
+        or args.camera_capture_exposure_us <= 0
+        or args.camera_capture_gain <= 0
+        or args.camera_capture_mount_height_m <= 0
+    ):
+        parser.error("--camera-capture dimensions, timing, exposure, and gain must be positive")
+    camera_capture_scaler_crop = None
+    if args.camera_capture_scaler_crop:
+        try:
+            from .camera.capture_runtime import parse_scaler_crop
+
+            camera_capture_scaler_crop = parse_scaler_crop(args.camera_capture_scaler_crop)
+        except ValueError as exc:
+            parser.error(f"--camera-capture-scaler-crop: {exc}")
     # The radar can only be moved to a rate it has an API command for, so an
     # unsupported value is refused by the hardware and leaves the link at
     # whatever answered -- a silent slow link, which presents as an
@@ -3951,12 +5477,9 @@ def main():
     if args.ops_baud is not None and args.ops_baud not in UART_BAUD_COMMANDS:
         supported = ", ".join(str(b) for b in sorted(UART_BAUD_COMMANDS))
         parser.error(f"--ops-baud must be one of {supported} (got {args.ops_baud})")
-    global experimental_kld7_radc_tuning
-    global experimental_kld7_raw_radc_logging
-    global active_kld7_radc_tuning
     global ballistics_enabled
-    experimental_kld7_raw_radc_logging = args.experimental_kld7_raw_radc_logging
-    experimental_kld7_radc_tuning = args.experimental_kld7_radc_tuning
+    global battery_provider
+    global profile_store
     global ball_speed_correction_enabled
     global ball_speed_correction_distance_ft
     global ball_speed_correction_ball_above_radar_ft
@@ -3970,8 +5493,22 @@ def main():
     global calculated_spin_enabled
     calculated_spin_enabled = args.calculated_spin
     ballistics_enabled = args.ballistics
-    kld7_radc_tuning_kwargs = _kld7_radc_tuning_kwargs(args)
-    active_kld7_radc_tuning = dict(kld7_radc_tuning_kwargs)
+    battery_provider = args.battery
+    profile_store = ProfileStore(args.profiles_path)
+    startup_status = StartupStatusReporter(
+        args.startup_status_file,
+        configured_startup_components(
+            mock=args.mock,
+            camera=args.camera_capture,
+            iwr6843=args.iwr6843,
+            inclinometer=args.inclinometer,
+            kld7=args.kld7,
+            kld7_horizontal=args.kld7_horizontal,
+            battery=bool(args.battery),
+            simulators=args.sim,
+        ),
+    )
+    startup_status.start("server", "Preparing OpenFlight server")
 
     # Configure logging - always show INFO and above for openflight modules
     # This ensures trigger events and important messages are visible
@@ -4018,9 +5555,23 @@ def main():
         set_show_raw_readings(True)
         print("Raw radar readings display ENABLED - signed speed values will be shown")
 
-    # Start the monitor
-    # Build trigger-specific kwargs (pre_trigger_segments always passed)
-    trigger_kwargs = {"pre_trigger_segments": args.sound_pre_trigger}
+    # Start the monitor. Keep sound-only settings out of the other strategies.
+    if args.trigger == "sound":
+        trigger_kwargs = {"pre_trigger_segments": args.sound_pre_trigger}
+    elif args.trigger == "hardware":
+        trigger_kwargs = {
+            "trigger_threshold_mph": (
+                args.trigger_threshold if args.trigger_threshold is not None else 25.0
+            ),
+            "trigger_magnitude": args.trigger_magnitude,
+            "pre_trigger_segments": args.pre_trigger_segments,
+        }
+    elif args.trigger == "speed":
+        trigger_kwargs = {}
+        if args.trigger_threshold is not None:
+            trigger_kwargs["min_trigger_speed_mph"] = args.trigger_threshold
+    else:
+        trigger_kwargs = {}
     swing_speed_kwargs = {
         "trigger_threshold_mph": args.swing_speed_threshold,
         "max_speed_mph": None if args.swing_speed_max <= 0 else args.swing_speed_max,
@@ -4032,35 +5583,43 @@ def main():
         "rejected_cooldown_ms": args.swing_speed_rejected_cooldown_ms,
     }
 
-    # Initialize camera BEFORE starting monitor (so session log is accurate)
-    if not args.no_camera:
-        # Determine if we should use Hough (default) or YOLO
-        use_hough = args.camera_model is None and args.roboflow_model is None
-
-        if init_camera(
-            model_path=args.camera_model,
-            roboflow_model_id=args.roboflow_model,
-            roboflow_api_key=args.roboflow_api_key,
-            imgsz=args.camera_imgsz,
-            use_hough=use_hough,
-            hough_param2=args.hough_param2,
-            hough_param1=args.hough_param1,
-            hough_min_radius=args.hough_min_radius,
-            hough_max_radius=args.hough_max_radius,
-            hough_min_dist=args.hough_min_dist,
+    if args.camera_capture:
+        startup_status.start("camera", "Connecting high-speed camera")
+        camera_capture_base = (
+            Path(args.log_dir).expanduser() if args.log_dir else Path.home() / "openflight_sessions"
+        )
+        camera_capture_output_dir = camera_capture_base / args.session_location / "camera"
+        if not init_camera_capture(
+            output_dir=camera_capture_output_dir,
+            gpio_pin=args.iwr6843_trigger_pin,
+            width=args.camera_capture_width,
+            height=args.camera_capture_height,
+            fps=args.camera_capture_fps,
+            pre_ms=args.camera_capture_pre_ms,
+            post_ms=args.camera_capture_post_ms,
+            exposure_us=args.camera_capture_exposure_us,
+            gain=args.camera_capture_gain,
+            mount_height_m=args.camera_capture_mount_height_m,
+            lateral_offset_m=args.camera_capture_lateral_offset_m,
+            horizontal_offset_deg=args.camera_capture_horizontal_offset_deg,
+            roll_correction_deg=args.camera_capture_roll_deg,
+            stream=args.camera_capture_stream,
+            rotate_180=args.camera_capture_rotate_180,
+            mirror_horizontal=args.camera_capture_mirror_horizontal,
+            scaler_crop=camera_capture_scaler_crop,
+            use_gpio_trigger=not args.iwr6843,
+            shot_analysis_enabled=args.camera_shot_analysis,
         ):
-            start_camera_thread()
+            print("Camera capture unavailable - running without high-speed camera capture")
+            startup_status.skip("camera", "High-speed camera unavailable; continuing")
         else:
-            print("Camera not available - running without camera")
-    else:
-        print("Camera disabled by --no-camera flag")
-
-    if experimental_kld7_raw_radc_logging:
-        print("Experimental K-LD7 raw RADC payload logging enabled")
-    if experimental_kld7_radc_tuning:
-        print(f"Experimental K-LD7 RADC tuning enabled: {kld7_radc_tuning_kwargs}")
+            print(f"Camera capture enabled: {camera_capture_output_dir}")
+            if args.camera_shot_analysis:
+                print("Impact-aware camera shot analysis: ENABLED")
+            startup_status.ready("camera", "High-speed camera connected")
 
     if args.iwr6843:
+        startup_status.start("ti", "Connecting TI radar")
         iwr_output_dir = (
             Path(args.iwr6843_output_dir).expanduser()
             if args.iwr6843_output_dir
@@ -4085,7 +5644,9 @@ def main():
             radar_height_m=args.iwr6843_radar_height_m,
             ball_height_m=args.iwr6843_ball_height_m,
             azimuth_offset_deg=args.iwr6843_azimuth_offset_deg,
-            save_dumps=args.debug,
+            horizontal_phase_reference_rad=args.iwr6843_horizontal_phase_reference_rad,
+            # Raw cloud uploads need the dumps on disk to send them.
+            save_dumps=args.debug or _cloud_raw_uploads_enabled(),
         ):
             calibration = iwr6843_runtime.calibration
             ball_speed_correction_distance_ft = args.iwr6843_tee_m * 3.28084
@@ -4098,45 +5659,59 @@ def main():
             )
             if args.debug:
                 print(f"IWR6843 raw dumps enabled: {iwr_output_dir}")
+            startup_status.ready("ti", "TI radar connected")
         else:
+            startup_status.error(
+                "ti",
+                "TI radar failed to initialize",
+                _iwr6843_startup_recovery(iwr6843_runtime_config.get("error")),
+            )
             print("ERROR: IWR6843 requested but failed to initialize. Exiting.")
+            _cleanup_hardware_for_shutdown()
             sys.exit(1)
 
     if args.inclinometer:
+        startup_status.start("inclinometer", "Connecting inclinometer")
         if not init_inclinometer(zero_offset_deg=args.inclinometer_zero_offset):
             print("WARNING: Inclinometer unavailable; continuing with configured IWR6843 tilt")
+            startup_status.skip("inclinometer", "Inclinometer unavailable; continuing")
+        else:
+            startup_status.ready("inclinometer", "Inclinometer connected")
 
     # Initialize K-LD7 angle radars (if enabled)
     if args.kld7:
+        startup_status.start("kld7_vertical", "Connecting K-LD7 launch radar")
         if init_kld7(
             port=args.kld7_port,
             orientation="vertical",
             angle_offset_deg=args.kld7_angle_offset,
             base_freq=0,
-            # The estimator is a fixed cascade: two_ray demodulation, falling
-            # back internally to the geometry fit and then naive averaging when
-            # two_ray refuses a shot. Not user-selectable.
-            vertical_estimator="two_ray",
             mount_tilt_deg=args.kld7_mount_tilt,
             ball_distance_ft=args.kld7_ball_distance,
             vertical_flight_window_net_distance_ft=args.net_distance,
-            **kld7_radc_tuning_kwargs,
         ):
             offset_str = (
                 f", offset: {args.kld7_angle_offset:+.1f}°" if args.kld7_angle_offset else ""
             )
             print(f"K-LD7 vertical radar enabled (launch angle{offset_str})")
+            startup_status.ready("kld7_vertical", "K-LD7 launch radar connected")
         else:
+            startup_status.error(
+                "kld7_vertical",
+                "K-LD7 launch radar failed to connect",
+                "Check the K-LD7 USB connection and power, then relaunch OpenFlight.",
+            )
             print("ERROR: K-LD7 vertical requested but failed to connect. Exiting.")
+            _cleanup_hardware_for_shutdown()
             sys.exit(1)
 
     if args.kld7_horizontal:
+        startup_status.start("kld7_horizontal", "Connecting K-LD7 path radar")
         if init_kld7(
             port=args.kld7_horizontal_port,
             orientation="horizontal",
             angle_offset_deg=args.kld7_horizontal_offset,
             base_freq=2,
-            **kld7_radc_tuning_kwargs,
         ):
             offset_str = (
                 f", offset: {args.kld7_horizontal_offset:+.1f}°"
@@ -4144,25 +5719,71 @@ def main():
                 else ""
             )
             print(f"K-LD7 horizontal radar enabled (club path{offset_str})")
+            startup_status.ready("kld7_horizontal", "K-LD7 path radar connected")
         else:
+            startup_status.error(
+                "kld7_horizontal",
+                "K-LD7 path radar failed to connect",
+                "Check the K-LD7 USB connection and power, then relaunch OpenFlight.",
+            )
             print("ERROR: K-LD7 horizontal requested but failed to connect. Exiting.")
+            _cleanup_hardware_for_shutdown()
             sys.exit(1)
 
-    start_monitor(
-        port=args.port,
-        mock=args.mock,
-        trigger_type=args.trigger,
-        debug=args.debug,
-        trigger_kwargs=trigger_kwargs,
-        sample_rate_ksps=args.sample_rate,
-        swing_speed_mode=args.swing_speed,
-        swing_speed_kwargs=swing_speed_kwargs,
-        ops_baud=args.ops_baud,
-    )
+    monitor_component = "monitor" if args.mock else "ops"
+    monitor_label = "shot simulator" if args.mock else "OPS radar"
+    startup_status.start(monitor_component, f"Starting {monitor_label}")
+    try:
+        start_monitor(
+            port=args.port,
+            mock=args.mock,
+            trigger_type=args.trigger,
+            debug=args.debug,
+            trigger_kwargs=trigger_kwargs,
+            sample_rate_ksps=args.sample_rate,
+            swing_speed_mode=args.swing_speed,
+            swing_speed_kwargs=swing_speed_kwargs,
+            ops_baud=args.ops_baud,
+            mock_enrichment_ms=args.mock_enrichment_ms,
+        )
+    except Exception:
+        monitor_recovery = (
+            "Relaunch OpenFlight and check the terminal log."
+            if args.mock
+            else "Check the OPS radar USB and power connections, then relaunch OpenFlight."
+        )
+        startup_status.error(
+            monitor_component,
+            f"{'Shot simulator' if args.mock else 'OPS radar'} failed to initialize",
+            monitor_recovery,
+        )
+        _cleanup_hardware_for_shutdown()
+        raise
+    startup_status.ready(monitor_component, f"{monitor_label.capitalize()} ready")
+
+    if battery_provider:
+        startup_status.start("battery", "Starting power monitor")
+        start_power_monitor(battery_provider)
+        print(f"Battery monitoring: ENABLED ({battery_provider})")
+        startup_status.ready("battery", "Power monitor ready")
+
+    global ble_publisher  # pylint: disable=global-statement
+    if args.ble:
+        from .ble import BleShotPublisher  # pylint: disable=import-outside-toplevel
+
+        ble_publisher = BleShotPublisher(
+            command_handler=dispatch_phone_control_command,
+            catch_up_provider=phone_catch_up,
+            catch_up_events_provider=phone_deletion_catch_up,
+        )
+        ble_publisher.start()
+        print("Bluetooth LE enabled (advertising as OpenFlight)")
 
     # Simulator connectors (off unless --sim). Started after the monitor exists
     # so inbound club updates can call monitor.set_club().
     global sim_connectors  # pylint: disable=global-statement
+    if args.sim:
+        startup_status.start("simulators", "Connecting golf simulators")
     sim_cfgs = load_sim_config() if args.sim else []
     sim_connectors = build_connectors(
         sim_cfgs, on_status=_sim_on_status, on_inbound=_sim_on_inbound
@@ -4172,6 +5793,9 @@ def main():
         print(f"Simulator connector enabled: {connector.name} -> {connector.host}:{connector.port}")
     if args.sim and not sim_connectors:
         print("Simulator connectors enabled (--sim) but none are enabled in config/sim.json")
+        startup_status.skip("simulators", "No simulator connections are configured")
+    elif args.sim:
+        startup_status.ready("simulators", "Simulator connections started")
 
     if args.mock:
         print("Running in MOCK mode - no radar required")
@@ -4181,6 +5805,7 @@ def main():
 
     print(f"Server starting at http://{args.host}:{args.web_port}")
     print()
+    startup_status.start("server", "Starting OpenFlight server")
 
     try:
         # Note: Flask debug mode (reloader) is disabled to prevent duplicate processes

@@ -7,12 +7,14 @@ Based on OmniPreSense AN-027 Rolling Buffer application note.
 
 import json
 import logging
+from collections.abc import Iterator
 from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 from scipy.signal import butter, find_peaks, sosfiltfilt
 
-from ..launch_monitor import SPIN_CONFIDENCE_HIGH, ClubType
+from ..clubs import ClubType
+from ..launch_monitor import SPIN_CONFIDENCE_HIGH
 from .multitaper import estimate_multitaper_spin, repair_clipped_iq
 from .types import (
     ImpactEstimate,
@@ -32,7 +34,7 @@ class RollingBufferProcessor:
     Processes raw I/Q data from rolling buffer mode into speed and spin data.
 
     The processor implements:
-    1. Standard FFT processing (128-sample blocks, ~56 Hz equivalent)
+    1. Standard FFT processing (128-sample blocks, ~234 Hz equivalent)
     2. Overlapping FFT processing (32-sample steps, ~937 Hz)
     3. Secondary FFT for spin detection from speed oscillations
 
@@ -158,6 +160,8 @@ class RollingBufferProcessor:
     BALL_SPEED_MATCH_TOLERANCE_MPH = 3.0
     IMPACT_TRANSITION_MIN_DELTA_MPH = 15.0
     IMPACT_TRANSITION_MAX_GAP_MS = 25.0
+
+    ENABLE_CLUB_SPEED_SHADOW = False  # experimental; default OFF
 
     def __init__(self, sample_rate: int = 30000):
         """Initialize processor with pre-computed window function.
@@ -366,8 +370,10 @@ class RollingBufferProcessor:
 
         # FFT
         fft_result = np.fft.fft(complex_signal, self.FFT_SIZE)
-        magnitude = np.abs(fft_result)
+        return self._peaks_from_magnitude(np.abs(fft_result))
 
+    def _peaks_from_magnitude(self, magnitude: np.ndarray) -> List[Tuple[float, float, str]]:
+        """Outbound/inbound peaks above threshold from one FFT magnitude spectrum."""
         half = self.FFT_SIZE // 2
         dc_mask = self.DC_MASK_BINS
 
@@ -403,53 +409,98 @@ class RollingBufferProcessor:
 
         return results
 
-    def _process_capture(self, capture: IQCapture, step_size: int) -> SpeedTimeline:
-        """
-        Process capture with given step size.
+    def _iter_capture_windows(
+        self,
+        capture: IQCapture,
+        step_size: int,
+    ) -> Iterator[tuple[int, list[SpeedReading]]]:
+        """Yield each FFT window once with its extracted readings.
+
+        The production path needs both the 128-sample standard timeline and
+        the 32-sample overlapping timeline. Standard windows are an exact
+        subset of the overlapping windows, so exposing window boundaries lets
+        ``process_capture`` build both views without repeating FFT work.
 
         Args:
             capture: Raw I/Q capture from radar
             step_size: Samples between FFT windows (128=standard, 32=overlapping)
-
-        Returns:
-            SpeedTimeline with extracted speed readings
         """
-        i_data = np.array(capture.i_samples)
-        q_data = np.array(capture.q_samples)
+        i_data = np.asarray(capture.i_samples)
+        q_data = np.asarray(capture.q_samples)
 
-        readings = []
-        start = 0
+        if len(i_data) < self.WINDOW_SIZE:
+            return
 
-        while start + self.WINDOW_SIZE <= len(i_data):
-            i_block = i_data[start : start + self.WINDOW_SIZE]
-            q_block = q_data[start : start + self.WINDOW_SIZE]
+        # Window every block at once, then one batched FFT. Row-wise operations
+        # match _process_block exactly, so results are identical.
+        i_blocks = np.lib.stride_tricks.sliding_window_view(i_data, self.WINDOW_SIZE)[::step_size]
+        q_blocks = np.lib.stride_tricks.sliding_window_view(q_data, self.WINDOW_SIZE)[::step_size]
+        scale = self.VOLTAGE_REF / self.ADC_RANGE
+        i_windowed = (i_blocks - np.mean(i_blocks, axis=1, keepdims=True)) * scale
+        q_windowed = (q_blocks - np.mean(q_blocks, axis=1, keepdims=True)) * scale
+        complex_blocks = i_windowed * self.hanning_window + 1j * (q_windowed * self.hanning_window)
+        magnitudes = np.abs(np.fft.fft(complex_blocks, self.FFT_SIZE, axis=1))
 
-            peaks = self._process_block(i_block, q_block)
+        for row, magnitude in enumerate(magnitudes):
+            start = row * step_size
+            peaks = self._peaks_from_magnitude(magnitude)
             timestamp_ms = (start / self.SAMPLE_RATE) * 1000
-
-            for speed_mph, magnitude, direction in peaks:
-                readings.append(
+            yield (
+                start,
+                [
                     SpeedReading(
                         speed_mph=speed_mph,
-                        magnitude=magnitude,
+                        magnitude=peak_magnitude,
                         timestamp_ms=timestamp_ms,
                         direction=direction,
                     )
-                )
+                    for speed_mph, peak_magnitude, direction in peaks
+                ],
+            )
 
-            start += step_size
-
-        sample_rate_hz = self.SAMPLE_RATE / step_size
-
+    def _process_capture(self, capture: IQCapture, step_size: int) -> SpeedTimeline:
+        """Process a capture at one FFT window stride."""
+        readings = [
+            reading
+            for _start, window_readings in self._iter_capture_windows(capture, step_size)
+            for reading in window_readings
+        ]
         return SpeedTimeline(
             readings=readings,
-            sample_rate_hz=sample_rate_hz,
+            sample_rate_hz=self.SAMPLE_RATE / step_size,
             capture=capture,
         )
 
+    def _process_overlapping_with_standard(
+        self,
+        capture: IQCapture,
+    ) -> tuple[SpeedTimeline, SpeedTimeline]:
+        """Build standard and overlapping timelines from one FFT pass."""
+        standard_readings = []
+        overlapping_readings = []
+        for start, window_readings in self._iter_capture_windows(
+            capture,
+            self.STEP_SIZE_OVERLAP,
+        ):
+            overlapping_readings.extend(window_readings)
+            if start % self.STEP_SIZE_STANDARD == 0:
+                standard_readings.extend(window_readings)
+
+        standard = SpeedTimeline(
+            readings=standard_readings,
+            sample_rate_hz=self.SAMPLE_RATE / self.STEP_SIZE_STANDARD,
+            capture=capture,
+        )
+        overlapping = SpeedTimeline(
+            readings=overlapping_readings,
+            sample_rate_hz=self.SAMPLE_RATE / self.STEP_SIZE_OVERLAP,
+            capture=capture,
+        )
+        return standard, overlapping
+
     def process_standard(self, capture: IQCapture) -> SpeedTimeline:
         """
-        Process capture with standard non-overlapping blocks (~56 Hz).
+        Process capture with standard non-overlapping blocks (~234 Hz).
 
         Args:
             capture: Raw I/Q capture from radar
@@ -1781,7 +1832,7 @@ class RollingBufferProcessor:
         # NOT the maximum. A single FFT window with a noise spike at 200 mph
         # would poison max(), but mode-based detection ignores it because
         # the real ball signal appears consistently in many windows.
-        standard = self.process_standard(capture)
+        standard, timeline = self._process_overlapping_with_standard(capture)
         std_outbound = [r for r in standard.readings if r.is_outbound]
         if not std_outbound:
             logger.warning("[PROCESSOR] No outbound readings found")
@@ -1793,9 +1844,6 @@ class RollingBufferProcessor:
             ball_speed_mph,
             len(std_outbound),
         )
-
-        # Process with overlapping FFT for high-resolution timeline (needed for spin)
-        timeline = self.process_overlapping(capture)
 
         if not timeline.readings:
             logger.warning("[PROCESSOR] No valid readings extracted from capture")
@@ -1867,6 +1915,45 @@ class RollingBufferProcessor:
                 impact.timestamp_ms if impact.timestamp_ms is not None else float("nan"),
                 impact.reason,
             )
+
+        if self.ENABLE_CLUB_SPEED_SHADOW:
+            try:
+                from .club_speed_diagnostics import diagnose_club_speed
+
+                diagnostic = diagnose_club_speed(
+                    self, timeline, ball_speed_mph, ball_timestamp_ms,
+                    capture, club_type, current_mph=club_speed_mph, impact=impact,
+                )
+                logger.info(
+                    "[CLUB-SHADOW] status=%s agreement=%s three_way=%s "
+                    "spread=%s current=%s legacy=%s tracker=%s transition=%s "
+                    "review=%s ball_trigger_delay_ms=%s points=%d",
+                    diagnostic.status, diagnostic.agreement,
+                    diagnostic.three_way_agreement, diagnostic.three_way_spread_mph,
+                    diagnostic.current_mph, diagnostic.legacy_mph,
+                    diagnostic.tracker_mph, diagnostic.impact_transition_mph,
+                    diagnostic.review_candidate_mph,
+                    diagnostic.ball_trigger_delay_ms, diagnostic.tracker_points,
+                )
+                from .club_speed_stage4 import classify as classify_recovery
+
+                decision = classify_recovery({
+                    "current_mph": diagnostic.current_mph,
+                    "measured_ball_mph": ball_speed_mph,
+                    "legacy_mph": diagnostic.legacy_mph,
+                    "tracker_mph": diagnostic.tracker_mph,
+                    "transition_mph": diagnostic.impact_transition_mph,
+                    "ball_trigger_delay_ms": diagnostic.ball_trigger_delay_ms,
+                })
+                logger.info(
+                    "[CLUB-STAGE4] classification=%s evidence=%s candidate=%s "
+                    "terminal=%s delta=%s three_way=%s (advisory only)",
+                    decision.classification, decision.evidence,
+                    decision.candidate_mph, decision.terminal_agreement,
+                    decision.terminal_difference_mph, decision.three_way_agreement,
+                )
+            except Exception:
+                logger.exception("[CLUB-SHADOW] diagnostic failed; original speed unchanged")
 
         if expected_spin_rpm is None and expected_spin_for_ball_speed is not None:
             expected_spin_rpm = expected_spin_for_ball_speed(ball_speed_mph)

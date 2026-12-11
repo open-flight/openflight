@@ -1,5 +1,4 @@
 import { memo, useState } from 'react';
-import type { CameraStatus } from '../stores/useCameraStore';
 import type { DebugReading, RadarConfig, DebugShotLog } from '../types/socket';
 import type { TriggerDiagnostic, TriggerStatus } from '../types/shot';
 import './DebugPanel.css';
@@ -9,10 +8,10 @@ interface DebugPanelProps {
   readings: DebugReading[];
   shotLogs: DebugShotLog[];
   radarConfig: RadarConfig;
-  cameraStatus: CameraStatus;
   mockMode: boolean;
   onToggle: () => void;
   onUpdateConfig: (config: Partial<RadarConfig>) => void;
+  onReinitializeRadar: () => Promise<{ ok: boolean; message: string }>;
   triggerDiagnostics: TriggerDiagnostic[];
   triggerStatus: TriggerStatus;
 }
@@ -143,6 +142,14 @@ const TriggerRow = memo(function TriggerRow({ diag }: TriggerRowProps) {
         {diag.accepted && diag.ball_speed_mph && (
           <span className="trigger-row__ball-speed">{diag.ball_speed_mph.toFixed(0)} mph</span>
         )}
+        {diag.iwr6843 && (
+          <span className={`trigger-row__iwr trigger-row__iwr--${diag.iwr6843.state}`}>
+            TI {diag.iwr6843.state.toUpperCase()}
+            {diag.iwr6843.angle_deg !== undefined
+              ? ` ${diag.iwr6843.angle_deg.toFixed(1)}°`
+              : `: ${formatReason(diag.iwr6843.reason)}`}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -214,6 +221,15 @@ function LastTriggerCard({ diag }: { diag: TriggerDiagnostic | null }) {
         </div>
 
         <div className="last-trigger__reason">{formatReason(diag.reason)}</div>
+
+        {diag.iwr6843 && (
+          <div className={`last-trigger__iwr last-trigger__iwr--${diag.iwr6843.state}`}>
+            <strong>TI radar: {diag.iwr6843.state}</strong>
+            {diag.iwr6843.angle_deg !== undefined
+              ? ` at ${diag.iwr6843.angle_deg.toFixed(1)}°`
+              : ` — ${formatReason(diag.iwr6843.reason)}`}
+          </div>
+        )}
 
         <div className="last-trigger__data">
           <div className="last-trigger__speeds">
@@ -289,10 +305,25 @@ export function DebugPanel({
   radarConfig,
   mockMode,
   onUpdateConfig,
+  onReinitializeRadar,
   triggerDiagnostics,
   triggerStatus,
 }: DebugPanelProps) {
   const [activeTab, setActiveTab] = useState<DebugTab>('status');
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryResult, setRecoveryResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const requestRecovery = async () => {
+    if (recoveryBusy) return;
+    setRecoveryBusy(true);
+    setRecoveryResult(null);
+    try {
+      setRecoveryResult(await onReinitializeRadar());
+    } catch {
+      setRecoveryResult({ ok: false, message: 'Recovery request failed' });
+    } finally {
+      setRecoveryBusy(false);
+    }
+  };
   const isRollingBuffer = triggerStatus.mode === 'rolling-buffer';
   const isSwingSpeed = triggerStatus.mode === 'swing-speed';
   const tuningDisabled = mockMode && !isSwingSpeed;
@@ -334,6 +365,24 @@ export function DebugPanel({
         {activeTab === 'status' && (
           <>
             <SystemStatus status={triggerStatus} />
+            {isRollingBuffer && !mockMode && (
+              <div className="debug-panel__section">
+                <h4>Radar Recovery</h4>
+                <p className="debug-panel__hint">
+                  If sound triggering stops responding, reapply the OPS rolling-buffer settings without restarting
+                  OpenFlight. Do not use during a shot.
+                </p>
+                <button type="button" disabled={recoveryBusy} onClick={requestRecovery}>
+                  {recoveryBusy ? 'Reinitialising radar…' : 'Reinitialise Radar'}
+                </button>
+                {recoveryResult && (
+                  <p role="status" className="debug-panel__hint">
+                    {recoveryResult.ok ? 'Commands completed: ' : 'Recovery failed: '}
+                    {recoveryResult.message}
+                  </p>
+                )}
+              </div>
+            )}
             {isRollingBuffer && <LastTriggerCard diag={lastDiag} />}
             {!isRollingBuffer && triggerStatus.mode !== 'mock' && (
               <div className="debug-panel__section">

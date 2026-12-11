@@ -6,11 +6,16 @@
 # one-time hardware configuration interactively:
 #   - OPS243-A rolling buffer flash config
 #   - K-LD7 device naming + FTDI low-latency rules
+#   - Optional battery-provider telemetry
+#   - Optional charging for a RECHARGEABLE Pi 5 RTC backup battery
+#   - Optional LIS3DH inclinometer: I2C, and a check that +Y points at the ball
+#   - BlueZ config for the BLE phone app (no pairing prompts)
 #   - Auto-start on boot (systemd service)
 #   - Desktop shortcut
 #
 # Usage:
 #   ./scripts/setup/setup.sh                  # full interactive setup
+#   ./scripts/setup/setup.sh --ops-port <path> # use an explicit OPS243 device
 #   ./scripts/setup/setup.sh --deps-only      # install dependencies, skip hardware
 #   ./scripts/setup/setup.sh --non-interactive # no prompts (deps only)
 #
@@ -35,6 +40,7 @@ info() { echo -e "${BLUE}[OpenFlight]${NC} $1"; }
 
 INTERACTIVE=true
 DEPS_ONLY=false
+OPS_PORT=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -46,6 +52,14 @@ while [[ $# -gt 0 ]]; do
         --deps-only)
             DEPS_ONLY=true
             shift
+            ;;
+        --ops-port)
+            if [ -z "${2:-}" ]; then
+                error "--ops-port requires a device path"
+                exit 1
+            fi
+            OPS_PORT="$2"
+            shift 2
             ;;
         --help|-h)
             awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"
@@ -100,6 +114,21 @@ fi
 # Phase 1: Dependencies
 # ──────────────────────────────────────────────────────────────────────
 
+# Camera shot replay converts frames to H.264 only after the user selects
+# Replay. FFmpeg is a system binary, so it cannot be managed by uv.
+if [[ "$PLATFORM" == "pi" ]]; then
+    if command -v ffmpeg &> /dev/null; then
+        log "FFmpeg found ✓"
+    else
+        log "Installing FFmpeg for camera shot replay..."
+        sudo apt-get update
+        sudo apt-get install -y ffmpeg
+        log "FFmpeg installed ✓"
+    fi
+elif ! command -v ffmpeg &> /dev/null; then
+    warn "FFmpeg not found. It is required only for on-demand camera shot replay."
+fi
+
 # Check for Python 3.9+
 log "Checking Python version..."
 if command -v python3 &> /dev/null; then
@@ -118,18 +147,15 @@ else
     exit 1
 fi
 
-# Check for Node.js
+# Check for Node.js (Electron 44's npm installer requires 22.12+)
+# shellcheck source=../require-node.sh
+source "$SCRIPT_DIR/../require-node.sh"
 log "Checking Node.js..."
-if command -v node &> /dev/null; then
-    NODE_VERSION=$(node --version)
-    log "Node.js $NODE_VERSION found ✓"
+if openflight_node_meets_min; then
+    log "Node.js $(openflight_node_version) found ✓"
 else
-    error "Node.js not found. Please install Node.js 18+"
-    if [ "$PLATFORM" == "pi" ]; then
-        info "On Raspberry Pi, run: sudo apt install nodejs npm"
-    elif [ "$PLATFORM" == "macos" ]; then
-        info "On macOS, run: brew install node"
-    fi
+    error "Node.js $OPENFLIGHT_MIN_NODE+ required, found $(openflight_node_version 2>/dev/null || echo none)"
+    openflight_node_install_hint
     exit 1
 fi
 
@@ -161,9 +187,9 @@ log "Activated virtual environment"
 # Install Python dependencies
 log "Installing Python dependencies..."
 if command -v uv &> /dev/null; then
-    uv pip install -e ".[ui,analysis]"
+    uv pip install -e ".[ui,analysis,ble]"
 else
-    pip install -e ".[ui,analysis]"
+    pip install -e ".[ui,analysis,ble]"
 fi
 # Camera dependencies are disabled for the radar-only production path.
 # If camera support returns, re-enable the optional camera extra in
@@ -191,7 +217,7 @@ log "UI built ✓"
 cd ..
 
 # Make scripts executable
-chmod +x scripts/*.sh scripts/setup/*.sh
+chmod +x scripts/*.sh scripts/setup/*.sh scripts/battery/*/*.sh
 
 # Run tests to verify installation
 log "Running tests to verify installation..."
@@ -215,22 +241,26 @@ if [ "$PLATFORM" == "pi" ] && [ "$DEPS_ONLY" == "false" ] && [ "$INTERACTIVE" ==
     # --- OPS243-A rolling buffer flash config ---
     echo ""
     if confirm "Configure the OPS243-A radar now? (it must be plugged in)" "Y"; then
+        OPS_ARGS=()
+        if [ -n "$OPS_PORT" ]; then
+            OPS_ARGS=(--port "$OPS_PORT")
+        fi
         log "Saving rolling buffer mode to the radar's flash memory..."
-        if python scripts/hardware-test/test_rolling_buffer_persist.py --setup; then
+        if python scripts/hardware-test/test_rolling_buffer_persist.py --setup "${OPS_ARGS[@]}"; then
             echo ""
-            info "Now power cycle the radar: unplug its USB cable, wait 3 seconds,"
-            info "and plug it back in. (This works around a firmware bug — one time only.)"
-            read -r -p "Press Enter after plugging it back in... " _
+            info "Now power cycle the radar: disconnect its power, wait 3 seconds,"
+            info "and reconnect it. (This works around a firmware bug — one time only.)"
+            read -r -p "Press Enter after powering it back on... " _
             sleep 2
             log "Verifying (make a sharp sound near the sound detector when asked)..."
-            if python scripts/hardware-test/test_rolling_buffer_persist.py --test; then
+            if python scripts/hardware-test/test_rolling_buffer_persist.py --test "${OPS_ARGS[@]}"; then
                 log "OPS243-A configured ✓"
             else
-                warn "Verification failed. See docs/raspberry-pi-setup.md → Radar Setup."
+                warn "Verification failed. See docs/setup/raspberry-pi.md → Troubleshooting."
             fi
         else
             warn "Radar configuration failed — is the OPS243-A plugged in?"
-            warn "You can re-run this script, or see docs/raspberry-pi-setup.md."
+            warn "You can re-run this script, or see docs/setup/raspberry-pi.md."
         fi
     else
         info "Skipped. Run later with:"
@@ -245,6 +275,74 @@ if [ "$PLATFORM" == "pi" ] && [ "$DEPS_ONLY" == "false" ] && [ "$INTERACTIVE" ==
         info "Skipped. Run later with: ./scripts/setup/setup_kld7_devices.sh"
     fi
 
+    # --- Geekworm X1202/X1206 power telemetry ---
+    echo ""
+    if confirm "Do you have a Geekworm X1202 or X1206 UPS to set up?" "N"; then
+        # Not fatal: the I2C and battery overlays are written before the
+        # taskbar package, so a panel failure must not skip the shutdown offer.
+        if "$PROJECT_DIR/scripts/battery/geekworm/setup.sh"; then
+            info "Reboot before verifying Geekworm telemetry with:"
+            info "    ./scripts/battery/geekworm/setup.sh --verify"
+        else
+            warn "Geekworm setup did not finish. Fix the error above, then rerun:"
+            warn "    ./scripts/battery/geekworm/setup.sh"
+        fi
+        # The guard waits quietly until the battery driver loads after reboot.
+        if confirm "Power the Pi off automatically when the UPS battery runs low? (the cells are unprotected)" "Y"; then
+            "$PROJECT_DIR/scripts/battery/install_battery_guard.sh" \
+                || warn "Low-battery shutdown install failed. Rerun: ./scripts/battery/install_battery_guard.sh"
+        else
+            info "Skipped. Run later with: ./scripts/battery/install_battery_guard.sh"
+        fi
+    else
+        info "Skipped. Run later with: ./scripts/battery/geekworm/setup.sh"
+    fi
+
+    # --- RTC backup battery charging (Pi 5) ---
+    echo ""
+    info "An RTC battery keeps log times correct offline. RECHARGEABLE only — never a CR2032."
+    if confirm "Do you have a RECHARGEABLE RTC battery (e.g. the official one) fitted?" "N"; then
+        "$SCRIPT_DIR/enable_rtc_battery_charging.sh" \
+            || warn "RTC battery charging was not enabled. Run later with: ./scripts/setup/enable_rtc_battery_charging.sh"
+    else
+        info "Skipped. If you fit a rechargeable RTC battery later, run:"
+        info "    ./scripts/setup/enable_rtc_battery_charging.sh"
+    fi
+
+    # --- LIS3DH inclinometer (optional) ---
+    echo ""
+    if confirm "Do you have an LIS3DH inclinometer to set up?" "N"; then
+        info "Mount it flat in the LEFT floor bay (looking downrange) on M2.5 inserts."
+        info "Point the board's Y arrow at the ball: the I2 / A1-A3 / SDO / CS pin row"
+        info "faces downrange. Then positive Y is tilt-back, the sign OpenFlight uses,"
+        info "so nothing needs flipping. Picture: docs/build/inclinometer.md"
+        if command -v raspi-config > /dev/null && [ "$(sudo raspi-config nonint get_i2c)" != "0" ]; then
+            log "Enabling I2C..."
+            sudo raspi-config nonint do_i2c 0
+        fi
+        if [ ! -e /dev/i2c-1 ]; then
+            warn "/dev/i2c-1 is not there yet. Reboot, then check the mounting with:"
+            warn "    uv run python scripts/hardware-test/check_lis3dh_orientation.py"
+        elif python scripts/hardware-test/check_lis3dh_orientation.py; then
+            log "LIS3DH mounted with +Y toward the ball ✓"
+        else
+            warn "The LIS3DH check did not pass. Fix the mounting, then re-run:"
+            warn "    uv run python scripts/hardware-test/check_lis3dh_orientation.py"
+        fi
+    else
+        info "Skipped. See docs/build/inclinometer.md."
+    fi
+
+    # --- Bluetooth (BLE phone app) ---
+    echo ""
+    if "$SCRIPT_DIR/configure_bluetooth.sh" --check > /dev/null 2>&1; then
+        log "Bluetooth already configured for the phone app ✓"
+    elif confirm "Configure Bluetooth for the iPhone app? (stops repeated pairing prompts; restarts bluetooth)" "Y"; then
+        "$SCRIPT_DIR/configure_bluetooth.sh" || warn "Bluetooth configuration failed. See docs/ios-ble.md → Troubleshooting."
+    else
+        info "Skipped. Run later with: ./scripts/setup/configure_bluetooth.sh"
+    fi
+
     # --- Auto-start service ---
     echo ""
     if confirm "Start OpenFlight automatically on boot?" "N"; then
@@ -257,17 +355,14 @@ if [ "$PLATFORM" == "pi" ] && [ "$DEPS_ONLY" == "false" ] && [ "$INTERACTIVE" ==
         log "Service installed and enabled ✓ (starts on next boot)"
         info "Manage it with: sudo systemctl {start|stop|status} openflight"
     else
-        info "Skipped. See docs/raspberry-pi-setup.md → Auto-Start on Boot."
+        info "Skipped. See docs/setup/raspberry-pi.md → Auto-Start on Boot."
     fi
 
     # --- Desktop shortcut ---
     echo ""
     if confirm "Add an OpenFlight shortcut to the desktop?" "N"; then
-        mkdir -p "$HOME/Desktop"
-        sed -e "s|/home/coleman/openflight|$PROJECT_DIR|g" \
-            "$SCRIPT_DIR/OpenFlight.desktop" > "$HOME/Desktop/OpenFlight.desktop"
-        chmod +x "$HOME/Desktop/OpenFlight.desktop"
-        log "Desktop shortcut added ✓"
+        "$SCRIPT_DIR/install_desktop_launcher.sh"
+        log "Desktop shortcut setup complete ✓"
     fi
 
     # --- Cloud sync (opt-in) ---
@@ -307,7 +402,7 @@ if [ "$PLATFORM" == "pi" ] && [ "$DEPS_ONLY" == "false" ] && [ "$INTERACTIVE" ==
         info "Check sync state any time with: openflight-cloud status"
     else
         info "Skipped. Enable later by re-running this script, or see"
-        info "    docs/cloud-sync.md"
+        info "    docs/using/cloud-sync.md"
     fi
 elif [ "$PLATFORM" == "pi" ]; then
     info "Skipping hardware setup ($([ "$INTERACTIVE" == "false" ] && echo "non-interactive" || echo "--deps-only"))."
@@ -326,6 +421,7 @@ echo ""
 log "Start OpenFlight:"
 echo "    ./scripts/start-kiosk.sh                # Default: rolling buffer + sound trigger"
 echo "    ./scripts/start-kiosk.sh --kld7         # With K-LD7 angle radars"
+echo "    ./scripts/start-kiosk.sh --battery geekworm  # With Geekworm battery display"
 echo "    ./scripts/start-kiosk.sh --mock         # Mock mode (no hardware)"
 echo ""
 log "Then open http://localhost:8080 (or use the touchscreen)."
@@ -335,6 +431,6 @@ echo "    openflight-cloud link                   # pair this Pi with FlightWeb"
 echo "    openflight-cloud status                 # linked? queued? parked?"
 echo "    openflight-cloud push --dry-run         # see exactly what would upload"
 echo ""
-log "For details and troubleshooting, see docs/raspberry-pi-setup.md"
-log "For cloud sync details, see docs/cloud-sync.md"
+log "For details and troubleshooting, see docs/setup/raspberry-pi.md"
+log "For cloud sync details, see docs/using/cloud-sync.md"
 echo ""

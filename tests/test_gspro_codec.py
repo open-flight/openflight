@@ -1,8 +1,8 @@
 """Tests for gspro.codec — OpenConnectV1 wire serialization + inbound parsing."""
 import json
 
+from openflight.clubs import ClubType
 from openflight.gspro.codec import GSProCodec
-from openflight.launch_monitor import ClubType
 from openflight.sim.types import PlayerUpdate, ResolvedShot, ShotAck, SimError
 
 
@@ -105,3 +105,24 @@ def test_name_defaults_to_gspro_and_is_configurable():
     assert GSProCodec().name == "gspro"
     # OGS reaches this same OpenConnect codec under its own target name.
     assert GSProCodec(name="opengolfsim").name == "opengolfsim"
+
+
+def test_build_shot_sends_only_measured_club_fields():
+    """Unmeasured club fields are left out instead of sent as 0.0 (GSPro shows
+    zeros as real readings); an estimated path is dropped too."""
+    p = _build(GSProCodec(), _resolved(provenance={"club_path": "estimated"}))
+    assert p["ClubData"] == {"Speed": 110.0}
+    p = _build(GSProCodec(), _resolved(provenance={"club_path": "measured"}))
+    assert p["ClubData"] == {"Speed": 110.0, "Path": 0.5}
+
+
+def test_build_shot_wire_holds_only_measured_club_fields_compactly():
+    """The trimmed ClubData goes out through the one compact serializer (no re-encode)."""
+    wire = GSProCodec().build_shot(_resolved(provenance={"club_path": "measured"}))
+    assert b'"ClubData":{"Speed":110.0,"Path":0.5},' in wire
+    assert b" " not in wire
+    wire = GSProCodec().build_shot(
+        _resolved(club_speed_mph=None, provenance={"club_path": "estimated"})
+    )
+    assert b'"ClubData":{"Speed":0.0},' in wire
+    assert b'"ContainsClubData":false' in wire

@@ -22,7 +22,9 @@ import math
 from dataclasses import dataclass
 from typing import Literal, Optional
 
-from .launch_monitor import SPIN_CONFIDENCE_HIGH, ClubType, Shot
+from .clubs import ClubType
+from .clubs.physics import CLUB_PHYSICS
+from .launch_monitor import SPIN_CONFIDENCE_HIGH, Shot
 
 MPH_TO_MPS = 0.44704
 MPS_TO_MPH = 1.0 / MPH_TO_MPS
@@ -36,18 +38,28 @@ BALL_RADIUS_M = 0.02135
 BALL_AREA_M2 = math.pi * BALL_RADIUS_M ** 2
 AIR_DENSITY_STD = 1.225  # kg/m³ at sea level, 15 °C ISA
 
-# Cd = CD_BASE + CD_SPIN_COEFF * Sp
-#   Linear rise with spin parameter Sp = r·ω/v.
-# Cl = CL_SATURATION * Sp / (CL_HALF_SP + Sp)
-#   Hill-type saturating form: Cl → CL_SATURATION as Sp → ∞,
-#   reaches CL_SATURATION/2 at Sp = CL_HALF_SP.
-# These are simple parametric forms consistent with Bearman & Harvey (1976)
-# and Kensrud & Smith (2018) for dimpled balls past the drag crisis
-# (Re ~ 5e4–2e5), which covers the full range of realistic golf shots.
-CD_BASE = 0.205
-CD_SPIN_COEFF = 0.18
-CL_SATURATION = 0.32
-CL_HALF_SP = 0.15
+# Cd = CD_POLY[0] + CD_POLY[1]*Sp + CD_POLY[2]*Sp^2
+# Cl = CL_POLY[0] + CL_POLY[1]*Sp + CL_POLY[2]*Sp^2, clamped at >= 0
+#   Second-order polynomials in the spin parameter Sp = r*omega/v, the form
+#   Ferguson, McNally & McPhee (2022, ISEA 14, doi:10.5703/1288284317493)
+#   fitted to N=1040 shots (GCQuad launch conditions, FlightScope X3
+#   carry/apex/offline, Pro V1, Sp 0.02-0.75). The coefficients below are
+#   their published values, not re-fitted here.
+#   Lift peaks near Sp ~ 0.52 and turns over, as in Bearman & Harvey (1976)
+#   and Lyu, Kensrud & Smith (2018). The previous Hill-type saturating form
+#   was monotonic by construction, so no choice of its two constants could
+#   represent that peak, and it sat ~4 yd low on apex across every club.
+#   Beyond Sp = SP_FIT_MAX both curves are held at their end value rather
+#   than extrapolating a parabola into a region the fit never saw.
+#
+# Validation, TrackMan measured launch conditions in, simulated flight out,
+# Hill form (as re-fit in #229) -> this form:
+#   committed 24-shot capture:            carry RMSE 3.97 -> 2.90 yd
+#   independent 5-session 279-shot set:   carry RMSE 3.48 -> 1.98 yd,
+#                                         apex RMSE 4.41 -> 0.97 yd
+CD_POLY = (0.1304, 0.9287, -0.8259)
+CL_POLY = (0.0504, 1.2031, -1.1490)
+SP_FIT_MAX = 0.75
 
 # Exponential spin decay: ω(t) = ω₀·exp(-rate·t).
 # ~4%/s per Kiratidis & Leinweber (2018); small but matters over ~6 s flights.
@@ -68,27 +80,7 @@ SAMPLE_INTERVAL_S = 0.05
 # Club-typical spin (RPM) from TrackMan PGA Tour averages.
 # Used as fallback when measured spin is missing or low-confidence.
 CLUB_TYPICAL_SPIN_RPM: dict[ClubType, float] = {
-    ClubType.DRIVER: 2700,
-    ClubType.WOOD_3: 3500,
-    ClubType.WOOD_5: 4200,
-    ClubType.WOOD_7: 4800,
-    ClubType.HYBRID_3: 4400,
-    ClubType.HYBRID_5: 4900,
-    ClubType.HYBRID_7: 5300,
-    ClubType.HYBRID_9: 5800,
-    ClubType.IRON_2: 4000,
-    ClubType.IRON_3: 4500,
-    ClubType.IRON_4: 5000,
-    ClubType.IRON_5: 5400,
-    ClubType.IRON_6: 6000,
-    ClubType.IRON_7: 6500,
-    ClubType.IRON_8: 7500,
-    ClubType.IRON_9: 8500,
-    ClubType.PW: 9000,
-    ClubType.GW: 9500,
-    ClubType.SW: 10000,
-    ClubType.LW: 10500,
-    ClubType.UNKNOWN: 5000,
+    club: physics.typical_spin_rpm for club, physics in CLUB_PHYSICS.items()
 }
 
 
@@ -171,12 +163,18 @@ def resolve_launch(shot: Shot) -> Optional[LaunchConditions]:
     )
 
 
+def _poly(coeffs: tuple, sp: float) -> float:
+    return coeffs[0] + coeffs[1] * sp + coeffs[2] * sp * sp
+
+
 def _cd(sp: float) -> float:
-    return CD_BASE + CD_SPIN_COEFF * sp
+    return _poly(CD_POLY, min(sp, SP_FIT_MAX))
 
 
 def _cl(sp: float) -> float:
-    return CL_SATURATION * sp / (CL_HALF_SP + sp) if sp > 0 else 0.0
+    if sp <= 0:
+        return 0.0
+    return max(0.0, _poly(CL_POLY, min(sp, SP_FIT_MAX)))
 
 
 def _derivatives(
@@ -237,16 +235,46 @@ def _rk4_step(
     air_density: float,
     dt: float,
 ) -> tuple:
+    # Unrolled per component (no generator expressions); same operation order
+    # as the tuple(...) form so results are bit-identical.
+    half = 0.5 * dt
+    x, y, z, vx, vy, vz = state
     k1 = _derivatives(state, omega, axis, air_density)
-    s2 = tuple(state[i] + 0.5 * dt * k1[i] for i in range(6))
+    s2 = (
+        x + half * k1[0],
+        y + half * k1[1],
+        z + half * k1[2],
+        vx + half * k1[3],
+        vy + half * k1[4],
+        vz + half * k1[5],
+    )
     k2 = _derivatives(s2, omega, axis, air_density)
-    s3 = tuple(state[i] + 0.5 * dt * k2[i] for i in range(6))
+    s3 = (
+        x + half * k2[0],
+        y + half * k2[1],
+        z + half * k2[2],
+        vx + half * k2[3],
+        vy + half * k2[4],
+        vz + half * k2[5],
+    )
     k3 = _derivatives(s3, omega, axis, air_density)
-    s4 = tuple(state[i] + dt * k3[i] for i in range(6))
+    s4 = (
+        x + dt * k3[0],
+        y + dt * k3[1],
+        z + dt * k3[2],
+        vx + dt * k3[3],
+        vy + dt * k3[4],
+        vz + dt * k3[5],
+    )
     k4 = _derivatives(s4, omega, axis, air_density)
-    return tuple(
-        state[i] + (dt / 6.0) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i])
-        for i in range(6)
+    w = dt / 6.0
+    return (
+        x + w * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]),
+        y + w * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]),
+        z + w * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]),
+        vx + w * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3]),
+        vy + w * (k1[4] + 2 * k2[4] + 2 * k3[4] + k4[4]),
+        vz + w * (k1[5] + 2 * k2[5] + 2 * k3[5] + k4[5]),
     )
 
 

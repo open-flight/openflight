@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 from scipy.signal.windows import dpss
@@ -45,15 +46,20 @@ def repair_clipped_iq(
     return repaired, float(np.mean(clipped))
 
 
+@lru_cache(maxsize=32)
 def _polynomial_design(length: int, order: int = 3) -> np.ndarray:
     coordinate = np.linspace(-1.0, 1.0, length)
-    return np.column_stack([coordinate**degree for degree in range(order + 1)])
+    design = np.column_stack([coordinate**degree for degree in range(order + 1)])
+    design.setflags(write=False)
+    return design
 
 
-def _sine_columns(length: int, sample_rate_hz: float, frequency_hz: float) -> np.ndarray:
-    time_s = np.arange(length, dtype=np.float64) / sample_rate_hz
-    phase = 2.0 * np.pi * frequency_hz * time_s
-    return np.column_stack((np.sin(phase), np.cos(phase)))
+@lru_cache(maxsize=16)
+def _dpss_tapers(length: int, time_bandwidth: float, taper_count: int) -> np.ndarray:
+    """Cache immutable tapers reused by equal-length shot windows."""
+    tapers = dpss(length, time_bandwidth, Kmax=taper_count, sym=False)
+    tapers.setflags(write=False)
+    return tapers
 
 
 def _dominant_frequency(
@@ -89,13 +95,17 @@ def _remove_multipath_fade(
     best_frequency = fade_hint_hz
     best_residual: np.ndarray | None = None
     best_sse = math.inf
-    for fade_hz in np.arange(fade_low, fade_high + grid_step_hz / 2.0, grid_step_hz):
+    fade_grid = np.arange(fade_low, fade_high + grid_step_hz / 2.0, grid_step_hz)
+    # Sine/cos columns for the whole grid in one broadcast; each row uses the
+    # same arithmetic as building the columns one candidate at a time.
+    time_s = np.arange(len(envelope), dtype=np.float64) / sample_rate_hz
+    phase_1 = 2.0 * np.pi * fade_grid[:, None] * time_s
+    phase_2 = 2.0 * np.pi * (2.0 * fade_grid)[:, None] * time_s
+    sin_1, cos_1 = np.sin(phase_1), np.cos(phase_1)
+    sin_2, cos_2 = np.sin(phase_2), np.cos(phase_2)
+    for index, fade_hz in enumerate(fade_grid):
         design = np.column_stack(
-            (
-                polynomial,
-                _sine_columns(len(envelope), sample_rate_hz, fade_hz),
-                _sine_columns(len(envelope), sample_rate_hz, 2.0 * fade_hz),
-            )
+            (polynomial, sin_1[index], cos_1[index], sin_2[index], cos_2[index])
         )
         coefficients = np.linalg.lstsq(design, envelope, rcond=None)[0]
         residual = envelope - design @ coefficients
@@ -132,7 +142,7 @@ def estimate_multitaper_spin(
     polynomial = _polynomial_design(len(values))
     values = values - polynomial @ np.linalg.lstsq(polynomial, values, rcond=None)[0]
 
-    tapers = dpss(len(values), time_bandwidth, Kmax=taper_count, sym=False)
+    tapers = _dpss_tapers(len(values), time_bandwidth, taper_count)
     fft_size = max(8192, 1 << math.ceil(math.log2(len(values) * 8)))
     power = np.zeros(fft_size // 2 + 1, dtype=np.float64)
     for taper in tapers:

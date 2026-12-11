@@ -1,16 +1,28 @@
 """Tests for the ballistics flight simulator and launch resolution."""
 
+import math
 from datetime import datetime
 
 import pytest
 
 from openflight.ballistics import (
+    BALL_RADIUS_M,
+    CD_POLY,
+    CL_POLY,
     CLUB_TYPICAL_SPIN_RPM,
+    MPH_TO_MPS,
+    SP_FIT_MAX,
+    SPIN_DECAY_RATE,
     LaunchConditions,
+    _cd,
+    _cl,
+    _derivatives,
+    _poly,
     resolve_launch,
     simulate,
 )
-from openflight.launch_monitor import ClubType, Shot
+from openflight.clubs import ClubType
+from openflight.launch_monitor import Shot
 
 
 def _shot(**kwargs) -> Shot:
@@ -136,10 +148,17 @@ class TestSimulate:
         assert traj.points[-1].t == pytest.approx(traj.flight_time_s, rel=0.01)
 
     def test_spin_decays_over_flight(self):
-        traj = simulate(_driver(spin_rpm=3000))
+        initial_spin = 3000
+        traj = simulate(_driver(spin_rpm=initial_spin))
         final_spin = traj.points[-1].spin_rpm
-        # 4%/s for ~6s flight → ~80% of initial
-        assert 2300 < final_spin < 2900
+
+        # Assert the decay law itself rather than a hardcoded window, so the
+        # test stays valid when aero coefficients change the flight time.
+        expected = initial_spin * math.exp(-SPIN_DECAY_RATE * traj.flight_time_s)
+        assert final_spin == pytest.approx(expected, rel=1e-3)
+
+        # Sanity: spin must fall, but not collapse over a single flight.
+        assert 0.6 * initial_spin < final_spin < initial_spin
 
     def test_flight_time_reasonable(self):
         traj = simulate(_driver())
@@ -168,3 +187,112 @@ class TestSimulate:
     def test_total_distance_includes_rollout(self):
         traj = simulate(_driver())
         assert traj.total_yards > traj.carry_yards
+
+
+class TestAeroCoefficientSafeguards:
+    """Guards on the Cd/Cl quadratics outside their fitted range.
+
+    The Ferguson coefficients are fitted over Sp <= SP_FIT_MAX. Extrapolated
+    past it both parabolas turn over and cross zero (Cl above Sp ~1.09, Cd
+    above ~1.25), which would mean lift pulling the ball down and drag
+    *accelerating* it. Sp is recomputed every integration step from
+    r*omega/v, and v decays faster than spin, so a normal lob wedge reaches
+    Sp ~1.5 near apex - inside the negative-drag region. Holding both curves
+    at their end value is the guard; these tests are what make its removal
+    fail.
+    """
+
+    def test_zero_spin_produces_no_lift(self):
+        assert _cl(0.0) == 0.0
+
+    def test_lift_never_negative_above_fit_range(self):
+        # Raw Cl(1.5) is about -0.73; clamped it must not pull the ball down.
+        for sp in (SP_FIT_MAX, 1.0, 1.5, 3.0):
+            assert _cl(sp) >= 0.0, f"Cl({sp}) = {_cl(sp):.4f} is negative"
+
+    def test_drag_stays_positive_above_fit_range(self):
+        # Raw Cd crosses zero near Sp 1.25; negative drag is unphysical.
+        for sp in (SP_FIT_MAX, 1.3, 1.5, 3.0):
+            assert _cd(sp) > 0.0, f"Cd({sp}) = {_cd(sp):.4f} is not positive"
+
+    def test_both_curves_held_flat_above_fit_range(self):
+        # Beyond the fitted range the value is pinned to the endpoint, so the
+        # curves are constant there rather than continuing to fall.
+        for sp in (1.0, 1.5, 3.0):
+            assert _cd(sp) == pytest.approx(_cd(SP_FIT_MAX))
+            assert _cl(sp) == pytest.approx(_cl(SP_FIT_MAX))
+
+    def test_curves_unclamped_inside_fit_range(self):
+        # The guard must not disturb the fitted region it sits above.
+        for sp in (0.1, 0.25, 0.5):
+            assert _cd(sp) == pytest.approx(_poly(CD_POLY, sp))
+            assert _cl(sp) == pytest.approx(_poly(CL_POLY, sp))
+
+    def test_lob_wedge_reaches_clamped_region_in_flight(self):
+        """A real lob wedge drives Sp past the fitted range in flight.
+
+        This is why the clamp is not hypothetical: 55 mph / 40 deg /
+        10000 rpm peaks near Sp 1.5, where the raw parabola gives
+        Cd = -0.35 and Cl = -0.73. The clamp is what holds that at the
+        Sp 0.75 endpoint instead.
+
+        Note this asserts reachability, not the clamp's presence: removing
+        the clamp *lowers* peak Sp (less drag keeps the ball faster), so it
+        cannot serve as a red control. The coefficient tests above do that.
+        """
+        cond = LaunchConditions(
+            ball_speed_mph=55.0,
+            launch_angle_v=40.0,
+            launch_angle_h=0.0,
+            spin_rpm=10000,
+            spin_axis_deg=0.0,
+            spin_source="measured",
+        )
+        traj = simulate(cond)
+
+        # Recorded points are downsampled, so this is a lower bound on the
+        # true peak - which only makes the assertion stricter.
+        peak_sp = max(
+            BALL_RADIUS_M * (p.spin_rpm * 2 * math.pi / 60.0) / (p.speed_mph * MPH_TO_MPS)
+            for p in traj.points
+            if p.speed_mph > 1e-6
+        )
+        assert peak_sp > SP_FIT_MAX, (
+            f"lob wedge peak Sp {peak_sp:.2f} no longer exceeds {SP_FIT_MAX}; "
+            f"the clamp would be untested by any realistic shot"
+        )
+        assert 30.0 < traj.carry_yards < 90.0, (
+            f"lob wedge carry {traj.carry_yards:.1f} yd is not plausible"
+        )
+
+
+def _reference_rk4_step(state, omega, axis, air_density, dt):
+    """The generator-expression RK4 step that _rk4_step replaced (kept for equality)."""
+    k1 = _derivatives(state, omega, axis, air_density)
+    s2 = tuple(state[i] + 0.5 * dt * k1[i] for i in range(6))
+    k2 = _derivatives(s2, omega, axis, air_density)
+    s3 = tuple(state[i] + 0.5 * dt * k2[i] for i in range(6))
+    k3 = _derivatives(s3, omega, axis, air_density)
+    s4 = tuple(state[i] + dt * k3[i] for i in range(6))
+    k4 = _derivatives(s4, omega, axis, air_density)
+    return tuple(state[i] + (dt / 6.0) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]) for i in range(6))
+
+
+class TestRk4StepExactness:
+    """The unrolled RK4 step must be bit-identical to the reference step."""
+
+    @pytest.mark.parametrize("speed", [60.0, 120.0, 175.0])
+    @pytest.mark.parametrize("spin", [0.0, 2500.0, 9000.0])
+    @pytest.mark.parametrize("angle", [4.0, 18.0, 40.0])
+    def test_simulate_equals_reference_step(self, monkeypatch, speed, spin, angle):
+        conditions = LaunchConditions(
+            ball_speed_mph=speed,
+            launch_angle_v=angle,
+            launch_angle_h=2.5,
+            spin_rpm=spin,
+            spin_axis_deg=-8.0,
+            spin_source="measured",
+        )
+        new = simulate(conditions)
+        monkeypatch.setattr("openflight.ballistics._rk4_step", _reference_rk4_step)
+        assert simulate(conditions) == new
