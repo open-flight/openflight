@@ -84,6 +84,10 @@ class ShotRecord:
     environment: dict = field(default_factory=dict)  # temperature_c, pressure_hpa, ...
     tee_bin: int | None = None  # global bin the trigger was armed with
     notes: str = ""
+    # What the kiosk measured live (OPS speeds, spin, the host's launch angle
+    # and its channels, the board's verdict), keyed as LOGGED_FIELDS; empty
+    # for a record made without a session log. Scored by measure_logged.
+    logged: dict = field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
 
     def to_json(self) -> str:
@@ -120,6 +124,7 @@ class ShotRecord:
             environment=dict(raw.get("environment", {})),
             tee_bin=raw.get("tee_bin"),
             notes=raw.get("notes", ""),
+            logged=dict(raw.get("logged", {})),
         )
 
 
@@ -324,6 +329,66 @@ def measure_with_firmware(shot: DatasetShot, *, lib=None) -> dict[str, float | N
     return measured
 
 
+LOGGED_FIELDS = (
+    "ops_ball_speed_mph",  # raw OPS ball speed, before any correction
+    "ops_club_speed_mph",
+    "spin_rpm",
+    "spin_at_upper_rail",
+    "displayed_vla_deg",  # what the kiosk showed
+    "displayed_hla_deg",
+    "angle_source",  # "estimated", "iwr6843", ...
+    "lcmf_status",  # host LCMF-v1 (logged with --debug only)
+    "lcmf_vla_deg",
+    "lcmf_tracker_quality",
+    "lcmf_channels_deg",  # {"channel_two8_deg": ..., "channel_four4_path_tdm_deg": ...}
+    "onboard_verdict",  # the board's shot result
+    "onboard_ball_points",
+    "fire_source",
+    "fire_cause",
+    "club_setting",  # the club the kiosk was set to, which may not be the club hit
+    "pi_time",
+    "trackman_shot",
+)
+
+# Which launch angle measure_logged scores:
+# - "displayed": what the kiosk showed.
+# - "lcmf": the host's LCMF-v1 angle on an accepted track.
+# - "lcmf_two8": only the channel_two8 component, on accepted tracks the
+#   tracker did not rate "low". The candidate rule from the 2026-12-10
+#   TrackMan session (#383), kept here so every dataset can test it.
+VLA_SOURCES = ("displayed", "lcmf", "lcmf_two8")
+
+
+def _logged_vla(logged: dict, source: str) -> float | None:
+    if source == "displayed":
+        return logged.get("displayed_vla_deg")
+    accepted = str(logged.get("lcmf_status") or "").startswith("accepted")
+    if not accepted:
+        return None
+    if source == "lcmf":
+        return logged.get("lcmf_vla_deg")
+    if logged.get("lcmf_tracker_quality") == "low":
+        return None
+    return (logged.get("lcmf_channels_deg") or {}).get("channel_two8_deg")
+
+
+def measure_logged(shot: DatasetShot, *, vla_source: str = "displayed") -> dict[str, float | None]:
+    """What the kiosk measured live for the shot, in the reference fields' units.
+
+    Needs the record's ``logged`` block; a record without one measures
+    nothing. ``vla_source`` picks the launch angle (see VLA_SOURCES)."""
+    if vla_source not in VLA_SOURCES:
+        raise ValueError(f"vla_source must be one of {VLA_SOURCES}, not {vla_source!r}")
+    logged = shot.record.logged
+    measured: dict[str, float | None] = {name: None for name in REFERENCE_FIELDS}
+    measured["ball_speed_mph"] = logged.get("ops_ball_speed_mph")
+    measured["club_speed_mph"] = logged.get("ops_club_speed_mph")
+    measured["spin_rpm"] = logged.get("spin_rpm")
+    measured["vertical_launch_deg"] = _logged_vla(logged, vla_source)
+    measured["horizontal_launch_deg"] = logged.get("displayed_hla_deg")
+    return measured
+
+
 def format_field_stats(stats: Sequence[FieldStats], *, title: str) -> str:
     lines = [f"== {title}", f"{'field':<24} {'n':>4} {'bias':>8} {'mae':>7} {'rmse':>7} {'p95':>7}"]
     for s in stats:
@@ -346,6 +411,9 @@ __all__ = [
     "coverage",
     "field_stats",
     "format_field_stats",
+    "LOGGED_FIELDS",
+    "VLA_SOURCES",
+    "measure_logged",
     "measure_with_firmware",
     "validate_dataset",
     "DATASETS_DIR",
