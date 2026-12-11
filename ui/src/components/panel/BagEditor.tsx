@@ -191,16 +191,7 @@ function BagClubList({ bag, onEdit, onRemove }: BagClubListProps) {
   }
 
   return (
-    <div
-      className="bag-editor__list"
-      role="list"
-      ref={listRef}
-      onPointerDown={dragScroll.onPointerDown}
-      onPointerMove={dragScroll.onPointerMove}
-      onPointerUp={dragScroll.onPointerUp}
-      onPointerCancel={dragScroll.onPointerCancel}
-      onClickCapture={dragScroll.onClickCapture}
-    >
+    <div className="bag-editor__list" role="list" ref={listRef} {...dragScroll}>
       {bag.map((club) => {
         const name = getClubName(club.club);
         const makeModel = customClubMakeModel(club);
