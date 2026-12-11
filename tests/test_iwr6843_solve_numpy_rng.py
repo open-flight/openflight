@@ -8,20 +8,13 @@ does NOT reproduce this sequence -- see solve_tracking.c's file banner, item
 numpy's SeedSequence + PCG64 + Generator.choice(n, 2, replace=False) that
 DOES reproduce it, verified here bit-for-bit.
 
-Pinned dependency: verified against numpy 2.4.6 (this repo's .venv). numpy's
-choice()/SeedSequence/PCG64 source was read directly from the numpy/numpy
-GitHub repo at tag v2.4.0 (unchanged in 2.4.6 -- confirmed by the exact
-match below); the RNG streams these ports depend on are a numpy
-*compatibility guarantee* (PCG64's own docstring: "makes a guarantee that a
-fixed seed will always produce the same random integer stream"), but
-Generator.choice()'s ALGORITHM (as opposed to the underlying bit stream) is
-not under that same guarantee -- a future numpy could change the Floyd's-
-algorithm/hash-set/shuffle mechanics without breaking PCG64's own promise.
-test_pinned_numpy_version below fails loudly, with an explicit
-re-verification instruction, the moment the installed numpy stops being the
-version this port was checked against -- rather than relying on
-test_matches_numpy_choice_sequence's failure message (which would still
-catch a stream change, just less legibly) to carry that signal.
+Ported from numpy's source at tag v2.4.0; bit-exact on numpy 2.2.6, 2.4.6 and
+2.5.5. The RNG stream is a numpy compatibility guarantee (PCG64: "a fixed seed
+will always produce the same random integer stream"), but Generator.choice()'s
+algorithm is not, so a future numpy could change it. The tests below compare
+against whichever numpy is installed on every run, so such a change fails
+them with a re-verification instruction. There is no exact-version pin: CI
+installs the newest numpy, which no single pin can match on every Python.
 """
 
 from __future__ import annotations
@@ -32,8 +25,6 @@ import numpy as np
 import pytest
 
 from tests.test_iwr6843_solve_harness import SOLVE_DIR, build_solve_lib
-
-PINNED_NUMPY_VERSION = "2.4.6"
 
 # n values spanning solve_tracking's real corpus range (nOrder -- the total
 # detection count RANSAC draws pair indices from, read directly off
@@ -72,18 +63,13 @@ def lib(tmp_path_factory):
     return lib
 
 
-def test_pinned_numpy_version():
-    """This port's bit-exactness claim was verified against this exact numpy
-    version (see the module docstring). A version bump here means: rerun
-    test_matches_numpy_choice_sequence and test_matches_numpy_choice_full_ransac_sequence
-    below, and if either fails, re-derive solve_numpy_rng.c against the new
-    numpy source (numpy/random/_generator.pyx's choice(),
-    numpy/random/bit_generator.pyx's SeedSequence, numpy/random/src/pcg64/
-    pcg64.h) before bumping this constant."""
-    assert np.__version__ == PINNED_NUMPY_VERSION, (
-        f"numpy is {np.__version__}, but solve_numpy_rng.c's bit-exactness was only "
-        f"verified against {PINNED_NUMPY_VERSION}. Re-verify against the new version's "
-        "choice()/SeedSequence/PCG64 source before updating this pin."
+def _mismatch(where: str, drawn: tuple[int, int], expected: tuple[int, int]) -> str:
+    """Failure text: a mismatch means numpy changed choice(), not a flaky draw."""
+    return (
+        f"{where}: C drew {drawn}, numpy {np.__version__} drew {expected}. "
+        "Re-derive solve_numpy_rng.c against this numpy's source "
+        "(random/_generator.pyx choice(), random/bit_generator.pyx SeedSequence, "
+        "random/src/pcg64/pcg64.h)."
     )
 
 
@@ -101,10 +87,8 @@ def test_matches_numpy_choice_sequence(lib, seed, n):
     npy_rng = np.random.default_rng(seed)
     expected_first, expected_second = npy_rng.choice(n, 2, replace=False)
 
-    assert (i.value, j.value) == (int(expected_first), int(expected_second)), (
-        f"seed={seed} n={n}: C drew ({i.value}, {j.value}), "
-        f"numpy drew ({int(expected_first)}, {int(expected_second)})"
-    )
+    drawn, expected = (i.value, j.value), (int(expected_first), int(expected_second))
+    assert drawn == expected, _mismatch(f"seed={seed} n={n}", drawn, expected)
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -125,7 +109,7 @@ def test_matches_numpy_choice_full_ransac_sequence(lib, seed, n):
         j = ctypes.c_uint32()
         lib.solve_numpy_rng_pair(ctypes.byref(rng), n, ctypes.byref(i), ctypes.byref(j))
         expected_first, expected_second = npy_rng.choice(n, 2, replace=False)
-        assert (i.value, j.value) == (int(expected_first), int(expected_second)), (
-            f"seed={seed} n={n} iteration={iteration}: C drew ({i.value}, {j.value}), "
-            f"numpy drew ({int(expected_first)}, {int(expected_second)})"
+        drawn, expected = (i.value, j.value), (int(expected_first), int(expected_second))
+        assert drawn == expected, _mismatch(
+            f"seed={seed} n={n} iteration={iteration}", drawn, expected
         )
