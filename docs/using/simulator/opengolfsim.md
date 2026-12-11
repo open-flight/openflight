@@ -1,7 +1,7 @@
 # OpenGolfSim
 
 OpenFlight streams shots into [OpenGolfSim](https://opengolfsim.com/) through its
-built-in **Developer API** (TCP **3111**), which speaks the **OpenConnect V1**
+**OpenConnect plugin** (TCP **921**), which speaks the **OpenConnect V1**
 protocol — so the `opengolfsim` connector reuses the same shared codec as GSPro,
 just pointed at OGS and reported as "OpenGolfSim".
 
@@ -10,16 +10,19 @@ setup specific to OpenGolfSim.
 
 ## Requirements
 
-- **OpenGolfSim desktop app** with the **Developer API** launch-monitor device
-  selected (it listens on TCP 3111).
+- **OpenGolfSim desktop app** with the official
+  [OpenConnect plugin](https://github.com/OpenGolfSim/ogs-plugin-openconnect)
+  installed (it listens on TCP 921). The plugin's README lists the plugins
+  folder for Windows and macOS.
 - **Network reachability.** The machine running OpenFlight (e.g. the Raspberry
-  Pi) and the PC running OpenGolfSim must be on the same LAN, and OGS's 3111 must
+  Pi) and the PC running OpenGolfSim must be on the same LAN, and OGS's 921 must
   be reachable (mind the host firewall). You need the OpenGolfSim PC's IP.
 - No account/credentials are sent by OpenFlight — the API has no auth.
 
 ## Setup
 
-1. In OpenGolfSim, select the **Developer API** launch-monitor device (port 3111).
+1. Install the [OpenConnect plugin](https://github.com/OpenGolfSim/ogs-plugin-openconnect)
+   into OpenGolfSim's plugins folder and relaunch OGS.
 2. **Find the OpenGolfSim PC's IP** (e.g. `192.168.1.60`).
 3. **Configure OpenFlight.** Copy the example config if you haven't already:
    ```bash
@@ -29,7 +32,7 @@ setup specific to OpenGolfSim.
    ```jsonc
    {
      "connectors": [
-       { "type": "opengolfsim", "enabled": true, "host": "192.168.1.60", "port": 3111 }
+       { "type": "opengolfsim", "enabled": true, "host": "192.168.1.60", "port": 921 }
      ]
    }
    ```
@@ -53,36 +56,30 @@ OpenConnect V1 ball data (OGS computes carry itself; club/face data isn't sent):
 `TotalSpin` uses the measured value when high-confidence, otherwise a per-club
 model — the "Sent to OpenGolfSim" badges (debug mode) show which.
 
-## Club sync (needs a small OGS patch)
+## Club sync
 
-OGS's Developer API already replies with an OpenConnect `201 Player` block, but
-ships with a hardcoded `Club:"DR"` — the real club reaches the bundled driver
-via `setClub(clubId)` but isn't wired into the reply (confirmed against OGS's own
-source). A small local patch finishes it:
+The OpenConnect plugin sends a `201 Player` block with the club selected in
+OpenGolfSim when OpenFlight connects and again whenever the club changes.
+OpenFlight applies it to its club picker and carry/spin model. No patch is
+needed.
 
-1. Apply **`scripts/setup/opengolfsim/`** (this repo) to your local OGS — it
-   makes the Developer API send the *real* club in the `201`. See that folder's
-   `README.md` for `apply.sh` and the re-apply-after-update note.
-2. Relaunch OGS (with the Developer API device selected).
+> Club sync is **one-way: OGS → OpenFlight.** OpenConnect V1 has no command for
+> a device to set the club, so OpenFlight can't push its club choice to the
+> sim; the sim is the source of truth.
 
-With the patch, changing the club in OpenGolfSim pushes a `201 Player` that
-OpenFlight applies to its club picker and carry/spin model. Without it, shots
-still stream fine — you just set the club manually in OpenFlight.
-
-> Club sync is **one-way: OGS → OpenFlight.** OGS's API has no command for a
-> device to set the club, so OpenFlight can't push its club choice to the sim;
-> the sim is the source of truth. The durable fix is upstreaming the ~3-line
-> Developer-API change to OGS so no local patch is needed.
+The patch in `scripts/setup/opengolfsim/` is only for older OGS builds whose
+built-in Developer API on 3111 still accepted OpenConnect. OGS 1.21.2 no
+longer does.
 
 ## Troubleshooting
 
 - **Pill stays amber (connecting / reconnecting):** OpenFlight can't reach
-  `host:port`. Verify the Developer API device is selected in OGS, the IP is
-  correct, 3111 isn't firewalled, and you launched with `--sim`. ("Connecting"
+  `host:port`. Verify the OpenConnect plugin is installed and OGS is running, the
+  IP is correct, 921 isn't firewalled, and you launched with `--sim`. ("Connecting"
   means it has never connected yet; "reconnecting" means an established
   connection dropped.)
-- **Shots don't appear:** confirm OGS is on a hittable screen with the Developer
-  API connected. Check `sim_send` entries in the session log.
+- **Shots don't appear:** confirm OGS is on a hittable screen with the
+  launch monitor shown as connected. Check `sim_send` entries in the session log.
 - **First shot after connecting sometimes doesn't register:** the first shot on a
   fresh connection occasionally doesn't play in OGS while later shots do. This
   appears to depend on OpenGolfSim's screen/round state (it must be on a hittable
@@ -90,9 +87,10 @@ still stream fine — you just set the club manually in OpenFlight.
   `sim_send` entry in the session log; OGS replies, e.g. `Code 200 "Club Data
   received"`). Workaround: make sure OGS is on a hittable screen before you start,
   and/or hit a throwaway first shot.
-- **Club shows "DR" / doesn't follow OGS:** the club-sync patch isn't applied (or
-  an OGS update reverted it) — re-run `scripts/setup/opengolfsim/apply.sh`.
+- **Club shows "DR" / doesn't follow OGS:** the plugin reports `DR` until a
+  club is selected in OGS. Change the club in OGS once after connecting.
 
 ## References
 
-- [OpenGolfSim Developer API](https://help.opengolfsim.com/desktop/apis/)
+- [OpenGolfSim OpenConnect plugin](https://github.com/OpenGolfSim/ogs-plugin-openconnect)
+- [OpenGolfSim APIs](https://help.opengolfsim.com/desktop/apis/)

@@ -83,6 +83,17 @@ before reseating the boards.
 
 Run the checked-in setup script from the OpenFlight repository root:
 
+Update Raspberry Pi OS first. Raspberry Pi's kernel ships the overlay for
+these boards from 6.18.65 (`uname -r` shows the version), and the taskbar's
+battery plugin reads them from `wfplug-batt` 1.12:
+
+```bash
+sudo apt update && sudo apt full-upgrade
+sudo reboot
+```
+
+Then run the setup:
+
 ```bash
 sudo scripts/battery/geekworm/setup.sh
 sudo reboot
@@ -94,12 +105,15 @@ The script is safe to rerun. It performs these changes:
 1. Installs `i2c-tools` and `upower` when missing.
 2. Loads `i2c-dev` at boot for I2C diagnostics.
 3. Enables I2C in `/boot/firmware/config.txt`.
-4. Adds the native MAX17040 battery and active-high GPIO6 charger overlays.
+4. Adds Raspberry Pi's `geekworm-x120x` overlay: the MAX17040 fuel gauge and
+   the active-high GPIO6 charger, linked so the battery reports charging. On a
+   kernel older than 6.18.65 it warns you to update: until then the taskbar
+   shows no battery, but OpenFlight's kiosk still reads it directly.
 5. Sets `PSU_MAX_CURRENT=5000` in the Pi 5 bootloader EEPROM so Raspberry Pi OS
    recognizes the UPS as a 5A-capable supply.
 6. Sets `POWER_OFF_ON_HALT=1` so the UPS can remove power after Linux halts.
-7. On 64-bit Raspberry Pi OS Trixie, installs OpenFlight's patched `wfplug-batt`
-   package so the desktop panel reads the kernel's percentage.
+7. Checks that the taskbar's battery plugin is new enough to show the
+   percentage.
 
 Before changing boot or EEPROM configuration, the script writes timestamped
 backups. It reports every change and tells you when a reboot is required.
@@ -112,25 +126,16 @@ when the battery runs low, install the separate, optional
 
 ### Desktop Panel Compatibility
 
-The upstream Raspberry Pi battery panel calculates percentage from
-`charge_now/charge_full` or `energy_now/energy_full`. The standard MAX17040
-kernel driver exposes an already-calculated `capacity` percentage instead, so
-the unpatched panel displays 0% even though UPower and OpenFlight have valid
-data.
+Raspberry Pi's taskbar battery plugin reads the MAX17040's `capacity` from
+`wfplug-batt` 1.12 on
+([raspberrypi-ui/pplug-batt#17](https://github.com/raspberrypi-ui/pplug-batt/pull/17)),
+and the `geekworm-x120x` overlay gives it the charging state. OpenFlight no
+longer ships its own taskbar package. An older plugin shows 0%; `apt
+full-upgrade` replaces it.
 
-The setup script installs the ARM64 package in
-`scripts/battery/packages/`. It is built from Raspberry Pi's
-[`pplug-batt`](https://github.com/raspberrypi-ui/pplug-batt) source at commit
-`f4c18fbca9e1b752e35b6ea8a854676b4777de3b`, with the checked-in patch under
-`scripts/battery/patches/`. The patch adds support for the standard
-`/sys/class/power_supply/.../capacity` property, uses the charger's `online`
-property to distinguish plugged-in and unplugged states, and clamps full-charge
-overshoot to 100%. This avoids a false charging icon when the MAX17040 battery
-status is `Unknown` but the GPIO charger reports that external power is offline.
-
-This package affects only Raspberry Pi's desktop taskbar. OpenFlight's own
-battery display works without it. Use `--no-panel` if the Pi does not run the
-standard 64-bit Raspberry Pi desktop:
+The taskbar affects only Raspberry Pi's desktop. OpenFlight's own battery
+display works either way. Use `--no-panel` to skip the check on a Pi without
+the standard desktop:
 
 ```bash
 sudo scripts/battery/geekworm/setup.sh --no-panel
@@ -150,13 +155,19 @@ The setup script adds these settings under an `[all]` section when absent:
 
 ```ini
 dtparam=i2c_arm=on
-dtoverlay=i2c-sensor,max17040
-dtoverlay=gpio-charger,gpio=6,active_low=0,gpio_pull=down,type=mains
+dtoverlay=geekworm-x120x
 ```
 
-The first overlay binds Linux's `max17040_battery` driver to I2C address
-`0x36`. The second binds `gpio_charger` to GPIO6, where low means adapter
-failure and high means external power is good.
+The overlay binds Linux's `max17040_battery` driver to I2C address `0x36` and
+`gpio_charger` to GPIO6, where low means adapter failure and high means
+external power is good. It links the two, so the battery's `status` reads
+`Charging` or `Discharging`. Its `gpio` parameter moves the charger pin
+(default 6).
+
+A Pi set up by an earlier version of this script has two generic overlays
+instead (`dtoverlay=i2c-sensor,max17040` and a `dtoverlay=gpio-charger` line).
+Rerunning the script replaces them with `dtoverlay=geekworm-x120x`; keeping
+both would bind the fuel gauge twice.
 
 After reboot, the expected native devices are:
 
@@ -174,7 +185,8 @@ scripts/battery/geekworm/setup.sh --verify
 ```
 
 The command verifies the EEPROM settings, overlays, kernel modules, battery
-percentage and voltage, charger state, UPower data, and desktop panel package.
+percentage, voltage and status, charger state, UPower data, and the taskbar
+plugin's version.
 
 Manual checks are also useful:
 
@@ -194,8 +206,9 @@ Expected results:
 - I2C address `36` is present before the overlay binds it, or `UU` after it is
   owned by the kernel driver.
 - `capacity` is an integer near 0-100. Some MAX17040 readings briefly report
-  101 or 102 at full charge; OpenFlight and the patched panel display that as
-  100%.
+  101 or 102 at full charge; OpenFlight displays that as 100%, the taskbar as
+  reported.
+- `battery/status` is `Charging` or `Discharging`.
 - `voltage_now` is in microvolts, typically about 3,400,000-4,230,000.
 - `charger/online` changes from `1` to `0` when UPS input power is removed.
 - `get_throttled=0x0` means the Pi has no current or historical undervoltage or
@@ -227,9 +240,17 @@ draining them. An optional systemd service powers the Pi off before that
 happens. It runs independently of OpenFlight and works whether or not
 OpenFlight is running or started with `--battery`.
 
+`scripts/setup/setup.sh` offers it right after the UPS step, defaulting to yes.
+To install it on its own:
+
 ```bash
 scripts/battery/install_battery_guard.sh
 ```
+
+It reads the battery through the I2C fuel gauge and the GPIO6 charger overlay
+that `scripts/battery/geekworm/setup.sh` configures, so run that first. The
+service can be installed before the reboot: until the driver loads it reads
+nothing and does nothing.
 
 Every 20 seconds the service reads the kernel's battery and charger devices.
 When external power is offline and the battery is at or below **10%** or
@@ -303,16 +324,16 @@ the adapter is connected to the UPS input rather than the Pi USB-C socket.
 
 ### Raspberry Pi's Taskbar Says 0%
 
-OpenFlight and UPower may still be correct. Check the compatibility package:
+OpenFlight and UPower may still be correct. The taskbar plugin reads the
+battery from version 1.12:
 
 ```bash
 dpkg-query -W wfplug-batt
-dpkg -V wfplug-batt
-sudo scripts/battery/geekworm/setup.sh
+sudo apt update && sudo apt full-upgrade
 ```
 
-An OS update may replace the panel plugin with an upstream version. Rerunning
-the setup script restores the patched package when needed.
+A Pi set up before this change may still have OpenFlight's old
+`1.3+openflight4` build; the upgrade replaces it with the stock plugin.
 
 ### LEDs And Percentage Disagree
 
@@ -329,14 +350,7 @@ signal while an adapter is connected; verify the UPS input and pogo contact.
 ### Roll Back Pi Changes
 
 The setup script prints the boot-config and EEPROM backup paths it creates.
-Restore the appropriate backup, then reboot. To return to Raspberry Pi's
-unpatched repository package, first identify the repository version and then
-request that version explicitly:
-
-```bash
-apt-cache policy wfplug-batt
-sudo apt install --allow-downgrades wfplug-batt=<repository-version>
-```
+Restore the appropriate backup, then reboot.
 
 Removing the overlays disables native OS telemetry. OpenFlight can fall back to
 direct I2C/GPIO reads, but native devices are the supported Pi configuration.
