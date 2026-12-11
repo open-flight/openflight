@@ -5083,3 +5083,36 @@ class TestBallisticCarryPrecedence:
         resolved = server_module.resolve_shot(forwarded[0], server_module.SimPlayerState())
         assert resolved.carry_yards == pytest.approx(shot.carry_spin_adjusted)
         assert resolved.carry_yards > 135.0
+
+
+class TestFireCloudPush:
+    def test_logs_debug_on_exception(self, monkeypatch, caplog):
+        import logging
+
+        from openflight.server import _fire_cloud_push
+
+        def _bad_load():
+            raise RuntimeError("disk corrupted")
+
+        monkeypatch.setattr("openflight.cloud.config.load_config", _bad_load)
+        with caplog.at_level(logging.DEBUG):
+            _fire_cloud_push(None)
+
+        assert any(
+            "Cloud push trigger failed" in record.message and record.levelno == logging.DEBUG
+            for record in caplog.records
+        )
+
+
+class TestKld7AngleLimitConstant:
+    def test_default_horizontal_angle_limit_constant(self):
+        from openflight.kld7.radc import DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
+        from openflight.kld7.tracker import KLD7Tracker
+
+        assert DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG == 15.0
+        assert (
+            KLD7Tracker.radc_horizontal_angle_limit_deg == DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
+        )
+        assert server_module.DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG == (
+            DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
+        )

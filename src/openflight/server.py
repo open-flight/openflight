@@ -42,6 +42,7 @@ from .clubs.physics import (
     get_club_physics,
     get_club_simulation_profile,
 )
+from .kld7.radc import DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
 from .launch_monitor import SPIN_CONFIDENCE_HIGH, SPIN_CONFIDENCE_RELIABLE, Shot, summarize_shots
 from .ops243 import (
     UART_BAUD_COMMANDS,
@@ -1258,8 +1259,6 @@ def api_screen_sleep():
     except OSError:
         logger.exception("[SERVER] Unable to switch off screen")
         return jsonify({"error": "Unable to control backlight"}), 500
-
-
 
 
 @app.route("/api/shutdown", methods=["POST"])
@@ -3490,7 +3489,7 @@ def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
                 )
                 horizontal_selection_details = None
                 if kld7_angle_h and kld7_angle_h.horizontal_deg is not None:
-                    horizontal_limit = 15.0
+                    horizontal_limit = DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
                     accepted_h, horizontal_selection_details = _select_horizontal_radar_launch(
                         kld7_angle_h, horizontal_limit
                     )
@@ -4498,7 +4497,7 @@ def _fire_cloud_push(session_logger):
         if log_dir is not None:
             fire_push_async(config, log_dir=log_dir)
     except Exception:  # pylint: disable=broad-exception-caught
-        pass
+        logger.debug("[SERVER] Cloud push trigger failed", exc_info=True)
 
 
 def _run_cloud_push_for_ui():
