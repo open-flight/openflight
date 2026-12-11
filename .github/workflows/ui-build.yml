@@ -59,7 +59,7 @@ jobs:
         run: npm run format:check
         working-directory: ui
 
-  test:
+  unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -72,8 +72,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
         working-directory: ui
-      - name: Run unit tests
-        run: npm run test
+      - name: Unit tests
+        run: npm test
         working-directory: ui
 
   e2e:
