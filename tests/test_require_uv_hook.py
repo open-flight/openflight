@@ -39,6 +39,19 @@ def run_hook(command: str, tool_name: str = "Bash") -> subprocess.CompletedProce
         "FOO=1 pytest tests",
         "(pytest)",
         "git status\npytest",
+        # Prefixes that still run the tool.
+        "env PYTHONPATH=src pytest tests/ -q",
+        "env -i PATH=/usr/bin python3 x.py",
+        "time pytest",
+        "sudo pip install numpy",
+        "/usr/bin/python3 x.py",
+        ".venv/bin/pytest -q",
+        "if true; then pytest; fi",
+        "cat out.txt > log && ruff check src",
+        # Command substitution runs, even inside double quotes.
+        "echo $(pytest -q)",
+        'echo "$(python -V)"',
+        "echo `pytest -q`",
     ],
 )
 def test_blocks_bare_tools(command):
@@ -61,6 +74,15 @@ def test_blocks_bare_tools(command):
         "ls tests/pytest_helpers",
         "cat pyproject.toml",
         "",
+        # Literal text is not a command: heredoc bodies, quoted strings.
+        "git commit -q -F - <<'EOF'\nfix flaky test\n\npytest tests/ -q\nEOF",
+        "cat > notes.md <<EOF\npython scripts/foo.py\nEOF\nuv run pytest -q",
+        'git commit -m "speed up tests\n\npytest tests/ -q now takes 3s"',
+        "echo 'pytest tests/'",
+        "echo '$(pytest)'",
+        "uv run env FOO=1 pytest",
+        "echo python",
+        "echo 'unterminated",
     ],
 )
 def test_allows_uv_and_unrelated_commands(command):
