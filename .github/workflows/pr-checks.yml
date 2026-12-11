@@ -43,11 +43,16 @@ jobs:
               }
             }
 
-            // An unticked template checkbox is not content.
+            // Template checkboxes are not content: an unticked box says nothing,
+            // and the "No visible UI change" box (either state) is an opt-out,
+            // not a description of the testing done.
             const UNCHECKED_BOX = /^\s*[-*]\s+\[ \]\s.*$/gm;
+            const NO_VISIBLE_CHANGE_BOX =
+              /^\s*[-*]\s+\[([ xX])\]\s+\**No visible UI change\b.*$/gim;
             const stripped = (text) =>
               text
                 .replace(/<!--[\s\S]*?-->/g, "") // drop HTML comments
+                .replace(NO_VISIBLE_CHANGE_BOX, "")
                 .replace(UNCHECKED_BOX, "")
                 .replace(/\s+/g, " ")
                 .trim();
@@ -107,8 +112,9 @@ jobs:
                 visibleBody
               );
 
-            const noVisibleChangeTicked =
-              /^\s*[-*]\s+\[[xX]\]\s+\**No visible UI change\b/im.test(visibleBody);
+            const noVisibleChangeTicked = [
+              ...visibleBody.matchAll(NO_VISIBLE_CHANGE_BOX),
+            ].some((m) => m[1] !== " ");
 
             if (!uiChanged) {
               core.info("No UI changes detected; screenshot check skipped.");

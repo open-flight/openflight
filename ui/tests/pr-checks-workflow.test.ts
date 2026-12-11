@@ -69,6 +69,12 @@ describe('PR description completeness check', () => {
     expect(failure).not.toMatch(missingSection('Automated tests'));
   });
 
+  it('treats a section holding only the ticked box as empty', async () => {
+    const failure = await runCheck({ body: filledTemplate({ ticked: true, manual: '' }) });
+    expect(failure).toMatch(missingSection('Manual (human) testing'));
+    expect(failure).not.toContain('contains no images');
+  });
+
   it('requires images for UI changes when nothing opts out', async () => {
     expect(await runCheck({ body: filledTemplate() })).toContain('contains no images');
   });
