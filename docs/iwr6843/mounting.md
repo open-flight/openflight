@@ -44,6 +44,9 @@ noise and launch-angle benchmark at several distances
 - **Record the exact reading**, not a target value, and pass it as
   `--iwr6843-tee-m`.
 - **Keep one distance per session**, and say which in anything you share.
+- **Moved the unit? Tape again and restart** with the new `--iwr6843-tee-m`.
+  The tee is read once at startup and nothing detects a move, so a stale
+  value aims the self-trigger at the wrong range: it can miss every shot.
 
 The code's defaults still assume 1.575 m, so pass your own tee. The ball
 detector's banner may call a tee beyond 1.75 m "too far"; that is the old
