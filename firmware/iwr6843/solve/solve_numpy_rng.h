@@ -5,11 +5,9 @@
  * NOT reproduce numpy's draw sequence -- see solve_tracking.c's file banner,
  * item 1, for the empirical finding that motivated this file.
  *
- * Verified bit-exact against numpy 2.4.6 (installed in this repo's .venv;
- * source cross-checked against the numpy/numpy GitHub tag v2.4.0, whose
- * choice()/SeedSequence/PCG64 implementations are unchanged from 2.4.6's) --
- * see tests/test_iwr6843_solve_numpy_rng.py for the equivalence tests this
- * claim rests on, and its pinned-numpy-version guard test.
+ * Ported from numpy's source at tag v2.4.0; verified bit-exact on numpy
+ * 2.2.6, 2.4.6 and 2.5.5. tests/test_iwr6843_solve_numpy_rng.py compares it
+ * against the installed numpy on every run.
  *
  * WHAT IS PORTED, PRECISELY (all confirmed by reading numpy's actual source,
  * not assumed -- see the review URLs in solve_tracking.c's banner):
