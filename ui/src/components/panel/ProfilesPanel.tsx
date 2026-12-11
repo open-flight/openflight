@@ -60,11 +60,7 @@ export function ProfilesPanel({
         aria-label={t('profiles.rosterAria')}
         aria-busy={!loaded}
         ref={rosterRef}
-        onPointerDown={dragScroll.onPointerDown}
-        onPointerMove={dragScroll.onPointerMove}
-        onPointerUp={dragScroll.onPointerUp}
-        onPointerCancel={dragScroll.onPointerCancel}
-        onClickCapture={dragScroll.onClickCapture}
+        {...dragScroll}
       >
         {!loaded ? (
           <div className="profiles-panel__skeleton" aria-hidden="true" />

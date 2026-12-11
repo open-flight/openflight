@@ -88,34 +88,23 @@ The session-start configuration also records the selected provider.
 
 ## Raspberry Pi Taskbar Compatibility
 
-Raspberry Pi's `wfplug-batt` panel normally calculates percentage from charge
-or energy counters. Some standard Linux battery drivers expose an already
-calculated `capacity` value instead. OpenFlight's shared taskbar patch adds
-support for that standard property, reads the external supply's standard
-`online` state for the charging icon, and clamps full-charge overshoot to 100%.
-Reading `online` avoids showing a charging icon when a battery driver reports
-its charge state as `Unknown` while the external supply is disconnected.
+Raspberry Pi's `wfplug-batt` taskbar plugin reads a battery driver's
+standard `capacity` value from version 1.12
+([raspberrypi-ui/pplug-batt#17](https://github.com/raspberrypi-ui/pplug-batt/pull/17)),
+and takes the charging icon from the battery's `status`. An up-to-date
+Raspberry Pi OS needs no OpenFlight package for it.
 
 ![Raspberry Pi desktop showing the taskbar battery indicator](images/raspberry-pi-taskbar.png)
 
-The shared ARM64 Raspberry Pi OS Trixie package and source patch are stored at:
-
-```text
-scripts/battery/packages/
-scripts/battery/patches/
-```
-
-This compatibility package is not Geekworm-specific. A provider setup script
-may install it when that provider's Linux driver needs capacity-only support.
-It affects only the Raspberry Pi desktop panel; OpenFlight's UI reads the same
-Linux telemetry directly and does not require the panel package.
+The plugin affects only the Raspberry Pi desktop; OpenFlight's UI reads the
+same Linux telemetry directly.
 
 ## Adding A Provider
 
 Add hardware integrations under `src/openflight/power/providers/`, register the
 provider name and reader in `src/openflight/power/factory.py`, and add focused
 reader and factory tests. Provider-specific Pi provisioning belongs under
-`scripts/battery/<provider>/`, with its operator guide under `docs/battery/`.
+`scripts/battery/<provider>/`, with its operator guide under `docs/build/`.
 
 Keep provider readers read-only. Controlled shutdown stays a separate policy
 that first stops OpenFlight cleanly, asks Linux to halt, and only then allows

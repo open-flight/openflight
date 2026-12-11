@@ -3,25 +3,29 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BATTERY_SCRIPT_DIR="$(dirname "$SCRIPT_DIR")"
 BOOT_CONFIG="${OPENFLIGHT_GEEKWORM_BOOT_CONFIG:-/boot/firmware/config.txt}"
 MODULES_CONFIG="${OPENFLIGHT_GEEKWORM_MODULES_CONFIG:-/etc/modules-load.d/openflight-geekworm.conf}"
 POWER_SUPPLY_ROOT="${OPENFLIGHT_GEEKWORM_POWER_SUPPLY_ROOT:-/sys/class/power_supply}"
 PI_MODEL_PATH="${OPENFLIGHT_GEEKWORM_PI_MODEL_PATH:-/proc/device-tree/model}"
-PANEL_PACKAGE="$BATTERY_SCRIPT_DIR/packages/wfplug-batt_1.3+openflight4_arm64.deb"
-PANEL_PACKAGE_VERSION="1.3+openflight4"
-PANEL_PACKAGE_SHA256="55db8a460f99758f2dac9d509b29907e0e268ee88bbff4edb6adcee312046d5c"
+OVERLAY_DIR="${OPENFLIGHT_GEEKWORM_OVERLAY_DIR:-/boot/firmware/overlays}"
 TIMESTAMP="$(date +%Y%m%d-%H%M%S)"
 
 I2C_LINE="dtparam=i2c_arm=on"
-BATTERY_OVERLAY="dtoverlay=i2c-sensor,max17040"
-CHARGER_OVERLAY="dtoverlay=gpio-charger,gpio=6,active_low=0,gpio_pull=down,type=mains"
+# Raspberry Pi's own overlay for the X120x boards (kernel 6.18.65 and later):
+# the fuel gauge at 0x36 and the GPIO6 charger, linked so the battery reports
+# Charging or Discharging.
+X120X_OVERLAY="dtoverlay=geekworm-x120x"
+# What earlier versions of this script wrote; replaced by the overlay above.
+LEGACY_BATTERY_OVERLAY="dtoverlay=i2c-sensor,max17040"
+LEGACY_CHARGER_OVERLAY="dtoverlay=gpio-charger,gpio=6,active_low=0,gpio_pull=down,type=mains"
+# The first stock taskbar battery plugin that reads the kernel's capacity
+# (raspberrypi-ui/pplug-batt#17).
+PANEL_MIN_VERSION="1.12"
+UPDATE_HINT="Update Raspberry Pi OS: sudo apt update && sudo apt full-upgrade"
 
 VERIFY_ONLY=false
 NO_PANEL=false
 REBOOT_REQUIRED=false
-PANEL_RESTART_REQUIRED=false
 
 log() {
     printf '[Geekworm] %s\n' "$*"
@@ -43,10 +47,11 @@ Usage: scripts/battery/geekworm/setup.sh [--verify] [--no-panel]
 Configure native Linux telemetry for Geekworm X1202/X1206 UPS boards.
 
   --verify    Read-only verification after reboot
-  --no-panel  Do not install or verify the Raspberry Pi taskbar patch
+  --no-panel  Do not check the Raspberry Pi taskbar battery plugin
   -h, --help  Show this help
 
-The setup path does not install automatic-shutdown or charging-control services.
+It does not install charging control or the low-battery shutdown; the shutdown
+is scripts/battery/install_battery_guard.sh, which scripts/setup/setup.sh offers.
 EOF
 }
 
@@ -63,36 +68,63 @@ is_pi_5() {
     [[ -r "$PI_MODEL_PATH" ]] && grep -aq "Raspberry Pi 5" "$PI_MODEL_PATH"
 }
 
-os_codename() {
-    if [[ -r /etc/os-release ]]; then
-        awk -F= '$1 == "VERSION_CODENAME" { gsub(/"/, "", $2); print $2; exit }' \
-            /etc/os-release
-    fi
+kernel_has_x120x_overlay() {
+    [[ -f "$OVERLAY_DIR/geekworm-x120x.dtbo" ]]
 }
 
-panel_package_supported() {
-    [[ "$(dpkg --print-architecture 2>/dev/null || true)" == "arm64" ]] \
-        && [[ "$(os_codename)" == "trixie" ]]
+# True when this wfplug-batt version reads the kernel's capacity.
+panel_reads_capacity() {
+    local version="$1"
+
+    [[ -n "$version" ]] || return 1
+    [[ "$(printf '%s\n%s\n' "$PANEL_MIN_VERSION" "$version" | sort -V | head -n 1)" \
+        == "$PANEL_MIN_VERSION" ]]
+}
+
+# Replace the two lines earlier versions wrote with the X120x overlay, where
+# the battery line was, or drop them when the X120x line is already there:
+# both would bind the fuel gauge twice.
+replace_legacy_overlays() {
+    local config_path="$1"
+    local updated
+
+    updated="$(mktemp)"
+    awk -v battery="$LEGACY_BATTERY_OVERLAY" -v charger="$LEGACY_CHARGER_OVERLAY" \
+        -v x120x="$X120X_OVERLAY" '
+        FNR == NR { if ($0 == x120x) have = 1; next }
+        $0 == charger { next }
+        $0 == battery { if (!have) { print x120x; have = 1 } next }
+        { print }
+    ' "$config_path" "$config_path" > "$updated"
+    cat "$updated" > "$config_path"
+    rm -f "$updated"
 }
 
 update_boot_config() {
     local config_path="$1"
-    local conflicting_gpio
+    local conflicting
     local -a missing=()
 
     [[ -f "$config_path" ]] || die "Boot configuration not found: $config_path"
 
-    conflicting_gpio="$(
+    conflicting="$(
         grep -E '^[[:space:]]*dtoverlay=gpio-charger([,[:space:]]|$)' "$config_path" \
-            | grep -Fvx "$CHARGER_OVERLAY" || true
+            | grep -Fvx "$LEGACY_CHARGER_OVERLAY" || true
     )"
-    if [[ -n "$conflicting_gpio" ]]; then
-        die "A different gpio-charger overlay already exists: $conflicting_gpio"
+    if [[ -n "$conflicting" ]]; then
+        die "A different gpio-charger overlay already exists: $conflicting"
+    fi
+    conflicting="$(
+        grep -E '^[[:space:]]*dtoverlay=geekworm-x120x([,[:space:]]|$)' "$config_path" \
+            | grep -Fvx "$X120X_OVERLAY" || true
+    )"
+    if [[ -n "$conflicting" ]]; then
+        die "A different geekworm-x120x overlay already exists: $conflicting"
     fi
 
     grep -Fqx "$I2C_LINE" "$config_path" || missing+=("$I2C_LINE")
-    grep -Fqx "$BATTERY_OVERLAY" "$config_path" || missing+=("$BATTERY_OVERLAY")
-    grep -Fqx "$CHARGER_OVERLAY" "$config_path" || missing+=("$CHARGER_OVERLAY")
+    replace_legacy_overlays "$config_path"
+    grep -Fqx "$X120X_OVERLAY" "$config_path" || missing+=("$X120X_OVERLAY")
 
     if (( ${#missing[@]} == 0 )); then
         return 0
@@ -185,6 +217,11 @@ configure_boot_overlays() {
     local backup
 
     [[ -r "$BOOT_CONFIG" ]] || die "Cannot read $BOOT_CONFIG"
+    if ! kernel_has_x120x_overlay; then
+        warn "This kernel has no geekworm-x120x overlay (Raspberry Pi OS kernel 6.18.65 or later)."
+        warn "Until you update, only the taskbar shows no battery; OpenFlight's kiosk still does."
+        warn "$UPDATE_HINT"
+    fi
 
     current="$(mktemp)"
     updated="$(mktemp)"
@@ -235,49 +272,25 @@ configure_eeprom() {
     rm -f "$current" "$updated"
 }
 
-install_panel_package() {
-    local architecture
-    local actual_sha
-    local codename=""
+# The stock taskbar plugin reads the battery from wfplug-batt 1.12. OpenFlight
+# no longer ships its own build; an older plugin only needs an OS update.
+check_panel() {
     local installed_version=""
 
     if [[ "$NO_PANEL" == "true" ]]; then
-        log "Skipping Raspberry Pi taskbar patch (--no-panel)."
+        log "Skipping the Raspberry Pi taskbar check (--no-panel)."
         return
     fi
-
-    architecture="$(dpkg --print-architecture)"
-    if [[ "$architecture" != "arm64" ]]; then
-        warn "The bundled taskbar package supports arm64 only; found $architecture."
-        warn "OpenFlight battery telemetry will still work."
-        return
-    fi
-
-    codename="$(os_codename)"
-    if ! panel_package_supported; then
-        warn "The bundled taskbar package requires arm64 Raspberry Pi OS Trixie."
-        warn "Found architecture=$architecture codename=${codename:-unknown}; skipping the taskbar patch."
-        warn "OpenFlight battery telemetry will still work."
-        return
-    fi
-
-    [[ -f "$PANEL_PACKAGE" ]] || die "Panel package not found: $PANEL_PACKAGE"
-    actual_sha="$(sha256sum "$PANEL_PACKAGE" | awk '{print $1}')"
-    [[ "$actual_sha" == "$PANEL_PACKAGE_SHA256" ]] \
-        || die "Panel package checksum mismatch: $actual_sha"
 
     installed_version="$(dpkg-query -W -f='${Version}' wfplug-batt 2>/dev/null || true)"
-    if [[ "$installed_version" == "$PANEL_PACKAGE_VERSION" ]] \
-        && dpkg -V wfplug-batt >/dev/null 2>&1; then
-        log "Raspberry Pi taskbar patch is already installed."
-        return
+    if [[ -z "$installed_version" ]]; then
+        log "No Raspberry Pi taskbar battery plugin is installed; nothing to check."
+    elif panel_reads_capacity "$installed_version"; then
+        log "Taskbar battery plugin wfplug-batt $installed_version reads the battery."
+    else
+        warn "Taskbar battery plugin wfplug-batt $installed_version predates $PANEL_MIN_VERSION and shows 0%."
+        warn "$UPDATE_HINT. OpenFlight's own battery display works either way."
     fi
-
-    log "Installing Raspberry Pi taskbar battery compatibility support."
-    if ! as_root apt-get install -y "$PANEL_PACKAGE"; then
-        die "The bundled panel package is incompatible with this OS; rerun with --no-panel"
-    fi
-    PANEL_RESTART_REQUIRED=true
 }
 
 find_power_supply() {
@@ -301,20 +314,25 @@ verify_installation() {
     local capacity
     local voltage
     local online
-    local installed_version=""
+    local status
     local eeprom
     local line
 
     log "Verifying Geekworm Raspberry Pi configuration..."
 
-    for line in "$I2C_LINE" "$BATTERY_OVERLAY" "$CHARGER_OVERLAY"; do
+    for line in "$I2C_LINE" "$X120X_OVERLAY"; do
         if grep -Fqx "$line" "$BOOT_CONFIG" 2>/dev/null; then
             log "Boot setting present: $line"
         else
-            warn "Missing boot setting: $line"
+            warn "Missing boot setting: $line (rerun setup)"
             failures=$((failures + 1))
         fi
     done
+    if ! kernel_has_x120x_overlay; then
+        warn "This kernel has no geekworm-x120x overlay (Raspberry Pi OS kernel 6.18.65 or later)."
+        warn "Until you update, only the taskbar shows no battery; OpenFlight's kiosk still does."
+        warn "$UPDATE_HINT"
+    fi
 
     eeprom="$(rpi-eeprom-config 2>/dev/null || true)"
     for line in "PSU_MAX_CURRENT=5000" "POWER_OFF_ON_HALT=1"; do
@@ -344,7 +362,8 @@ verify_installation() {
     if [[ -n "$battery" && -r "$battery/capacity" && -r "$battery/voltage_now" ]]; then
         capacity="$(<"$battery/capacity")"
         voltage="$(<"$battery/voltage_now")"
-        log "Battery: capacity=${capacity}% voltage_now=${voltage}uV"
+        status="$(cat "$battery/status" 2>/dev/null || printf 'unreadable')"
+        log "Battery: capacity=${capacity}% voltage_now=${voltage}uV status=$status"
     else
         warn "Native Battery supply is unavailable under $POWER_SUPPLY_ROOT"
         failures=$((failures + 1))
@@ -367,18 +386,7 @@ verify_installation() {
         fi
     fi
 
-    if [[ "$NO_PANEL" != "true" ]] && panel_package_supported; then
-        installed_version="$(dpkg-query -W -f='${Version}' wfplug-batt 2>/dev/null || true)"
-        if [[ "$installed_version" == "$PANEL_PACKAGE_VERSION" ]] \
-            && dpkg -V wfplug-batt >/dev/null 2>&1; then
-            log "Taskbar package verified: wfplug-batt $installed_version"
-        else
-            warn "Taskbar package is not the verified OpenFlight build (found: ${installed_version:-missing})."
-            failures=$((failures + 1))
-        fi
-    elif [[ "$NO_PANEL" != "true" ]]; then
-        warn "Skipping taskbar package verification on this OS/architecture."
-    fi
+    check_panel
 
     if command -v vcgencmd >/dev/null 2>&1; then
         log "Pi power flags: $(vcgencmd get_throttled)"
@@ -429,13 +437,12 @@ main() {
     configure_i2c_module
     configure_boot_overlays
     configure_eeprom
-    install_panel_package
+    check_panel
 
-    log "No automatic-shutdown or charging-control service was installed."
+    log "No charging-control or low-battery shutdown service was installed."
+    log "For the shutdown, run: scripts/battery/install_battery_guard.sh"
     if [[ "$REBOOT_REQUIRED" == "true" ]]; then
         log "Reboot required. After reboot, run: scripts/battery/geekworm/setup.sh --verify"
-    elif [[ "$PANEL_RESTART_REQUIRED" == "true" ]]; then
-        log "Restart the desktop panel or reboot to load the taskbar update."
     else
         verify_installation
     fi
