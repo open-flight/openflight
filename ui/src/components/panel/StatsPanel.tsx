@@ -154,15 +154,7 @@ export function StatsPanel({ shots, activeClub, profileId, profileName, headerAc
       >
         {t('stats.all', { count: profileShots.length })}
       </button>
-      <div
-        className="panel-chips stats-panel__chip-scroll"
-        ref={chipRef}
-        onPointerDown={chipScroll.onPointerDown}
-        onPointerMove={chipScroll.onPointerMove}
-        onPointerUp={chipScroll.onPointerUp}
-        onPointerCancel={chipScroll.onPointerCancel}
-        onClickCapture={chipScroll.onClickCapture}
-      >
+      <div className="panel-chips stats-panel__chip-scroll" ref={chipRef} {...chipScroll}>
         {availableClubs.map((club) => (
           <button
             key={club}

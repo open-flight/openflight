@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   selections from simulators, phones and `/api/club` keep the selected custom
   club when it is already that type. See
   [Custom clubs](ios-ble.md#custom-clubs).
+- **`scripts/setup/setup.sh` offers the low-battery shutdown.** Answering yes
+  to the Geekworm X1202/X1206 question now also asks whether to install
+  `openflight-battery-guard.service` (default yes). A failed Geekworm step,
+  such as the taskbar package, warns instead of ending the setup run.
 - **Optional low-battery shutdown for UPS builds.**
   `scripts/battery/install_battery_guard.sh` installs a systemd service that,
   when external power is offline and the battery is at or below 10% or 3.40 V
@@ -49,8 +53,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the calibration JSON. This is the first BLE command that writes persisted
   configuration; see
   [Security and scope](ios-ble.md#security-and-scope).
+- **Help Needed page** listing the testing and development work that would help
+  most: the IWR6843 self-trigger, TrackMan 4 comparison sessions, cheaper
+  OPS243 firmware updates, newer OPS firmware features, the new radar front,
+  radome tests, automatic setup measurement, camera sensor fusion, the mobile
+  app, the software (SQLite storage and the open profile, club and history
+  PRs), and azimuth calibration; see
+  [Help Needed](development/help-needed.md).
+- **Current OmniPreSense notes checked into `docs/radar/`:** AN-010-AF (API,
+  September 2026), AN-013-H (code update, November 2026, which adds a UART
+  update for firmware older than 1.3.3) and AN-027-C (rolling buffer,
+  September 2026). The older AN-010-AD and AN-027-A stay, since the code cites
+  their page numbers. Plus a history page on the OPS243 internal trigger and
+  firmware updates; see
+  [OPS243 internal trigger and firmware updates](reference/ops243-firmware-history.md).
 
 ### Changed
+- **Geekworm X120x setup uses Raspberry Pi's own overlay and taskbar.** On
+  kernel 6.18.65 or later, `scripts/battery/geekworm/setup.sh` writes
+  `dtoverlay=geekworm-x120x`, which also reports Charging/Discharging, and
+  replaces the two generic overlays earlier versions wrote. On an older kernel
+  it warns to `apt full-upgrade`; only the taskbar needs it. The stock `wfplug-batt` reads the
+  battery from 1.12, so OpenFlight's patched taskbar package and its patch are
+  removed.
+- **OPS243 shots are handed over sooner.** The sound trigger returns an accepted
+  capture at once and runs the post-dump clock sync and re-arm on a helper thread,
+  about 1.35 s of serial work that no longer delays the shot.
+- **Per-shot compute is faster with unchanged results.** Ballistics, OPS243 FFT
+  windows and the multitaper fade search are batched or unrolled, and
+  `scripts/analysis/bench_compute.py` times the compute path on the current
+  machine.
+- **The interactive setup can configure an OPS243 on the Pi GPIO UART.**
+  Pass `--ops-port /dev/ttyAMA0` to `scripts/setup/setup.sh`; the selected
+  device is used for both rolling-buffer setup and post-power-cycle verification.
+- **Parts list: the Raspberry Pi Touch Display 2 is the core display.** Its
+  200 mm DSI ribbon and the female/male header jumpers are listed with it. The
+  cheaper Hosyond 7" DSI panel is the alternative, with the screen front to print
+  for each. The micro-USB cable row is gone (the IWR6843LEVM
+  kit includes one), as are the internal-trigger programmer and the filament
+  estimate. The IWR6843LEVM is now $172.
+- **IWR6843 measuring guide:** the antenna center is shown on TI's antenna
+  figure, a side and top diagram shows what each geometry argument measures,
+  and a warning says the defaults come from the old enclosure and must be
+  measured on your own unit; see
+  [Mount, aim, and measure](iwr6843/mounting.md#measure-the-geometry)
+  ([#339](https://github.com/open-flight/openflight/issues/339)).
+- **"Moving the OPS243 from USB to the Pi GPIO UART" is now "Connecting the
+  OPS243 to the Pi"**, with a note at the top for builds still on USB.
 - **The OPS sound-trigger hardware test defaults to the Pi GPIO UART.**
   `scripts/hardware-test/test_sound_trigger.py` now uses `/dev/ttyAMA0`
   when `--port` is omitted. For USB, pass the device explicitly, for example
@@ -69,6 +118,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Electron Kiosk Shell](electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 ### Fixed
+- **GSPro no longer shows unmeasured club fields as zero.** Shots send club speed,
+  plus club path only when it was measured, instead of the full club schema with
+  zero defaults.
 - **Simulator output tags estimated launch angles as estimated.** When the
   server fills in a launch angle before the sim fan-out, the resolver tagged
   it, and the carry built on it, as measured. It now reads the angle's source,
