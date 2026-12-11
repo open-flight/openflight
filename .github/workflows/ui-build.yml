@@ -83,11 +83,15 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
+      - name: Install lgpio build dependencies
+        # lgpio publishes wheels only up to CPython 3.12; newer Pythons build
+        # it from source, which links against the system liblgpio.
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends liblgpio-dev swig
       - name: Install backend dependencies
-        run: uv sync --python 3.12
+        run: uv sync --python 3.13
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:

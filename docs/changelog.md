@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [OPS243 internal trigger and firmware updates](reference/ops243-firmware-history.md).
 
 ### Changed
+- **OpenFlight requires Python 3.13 and the latest Raspberry Pi OS (Trixie).**
+  Keep your OS updated. Setup and the kiosk's camera start stop on an older one.
 - **Geekworm X120x setup uses Raspberry Pi's own overlay and taskbar.** On
   kernel 6.18.65 or later, `scripts/battery/geekworm/setup.sh` writes
   `dtoverlay=geekworm-x120x`, which also reports Charging/Discharging, and
