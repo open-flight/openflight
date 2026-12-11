@@ -145,8 +145,9 @@ will fail if:
   test changes — add the `no-tests-needed` label (and explain why in the description)
   for the rare PR where tests genuinely don't apply;
 - UI code under `ui/src/` changes but the description contains no images — add
-  screenshots of the change (drag and drop them into the description), or add the
-  `no-screenshots-needed` label (and explain why) if the change has no visible effect;
+  screenshots of the change (drag and drop them into the description), or, if the
+  change has no visible effect, tick the template's "No visible UI change" box (or a
+  maintainer adds the `no-screenshots-needed` label) and explain why;
 - the PR title doesn't follow the conventional format
   `<type>(optional scope): <description>` (allowed types: `feat`, `fix`, `docs`,
   `refactor`, `test`, `chore`, `perf`, `build`, `ci`, `style`, `revert`), e.g.
