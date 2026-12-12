@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import struct
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
@@ -33,7 +34,7 @@ from openflight.iwr6843.calibration import (
     antenna_range_m,
     resolve_calibration_path,
 )
-from openflight.iwr6843.dump import is_range_snapshot, parse_dump, range_data
+from openflight.iwr6843.dump import is_range_snapshot, parse_dump, parse_header, range_data
 from openflight.iwr6843.firmware_host import OBS_WAVELENGTH_M
 from openflight.iwr6843.labels import OBJECTS, Labels
 from openflight.iwr6843.swing_zone import (
@@ -55,7 +56,12 @@ class ViewerOptions:  # pylint: disable=too-many-instance-attributes
     """What the page lets you change before a run. None means "use the default"."""
 
     tee_bin: int | None = st.FIRMWARE_TRIGGER_DEFAULT_BIN  # None: from tee_range_m
-    dest_bin: int | None = st.FIRMWARE_TRIGGER_DEFAULT_BIN
+    # A locked ball's bin, as `--iwr6843-ball-detector follow` aims at it.
+    # None, the kiosk's default (ball detector off): the trigger aims at the tee.
+    dest_bin: int | None = None
+    # ball cfg followLeadBins (firmware 1.0.6, #386): with dest_bin, the
+    # trigger aims this many bins short of the ball.
+    follow_lead_bins: int = 0
     snr: float = st.FIRMWARE_TRIGGER_DEFAULT_SNR  # the trigger's (triggerCfg)
     stat: str = "peak"
     subbin: str = "parabolic"
@@ -74,7 +80,11 @@ class ViewerOptions:  # pylint: disable=too-many-instance-attributes
     # reference) for the elements, azimuth offset, range bias and radar
     # height, so positions are the board's; pitch_deg above still sets the tilt.
     board_calibration: bool = True
-    ball_height_m: float = 0.04
+    # The rig's mount (#431): the antenna centre and the resting ball centre
+    # above the ground, for the ball fit and the swing zone alike. None: the
+    # board calibration's (above), as the session log or manifest may set.
+    radar_height_m: float | None = None
+    ball_height_m: float | None = None
     # The swing zone (l3_zone.h); None keeps the firmware's starting value.
     zone_short_m: float | None = None
     zone_past_m: float | None = None
@@ -287,7 +297,51 @@ def board_for(options: ViewerOptions) -> BoardCalibration:
         if options.board_calibration
         else BoardCalibration.identity()
     )
-    return replace(board, pitch_deg=options.pitch_deg)
+    heights = {}
+    if options.radar_height_m is not None:
+        heights["radar_height_m"] = float(options.radar_height_m)
+    if options.ball_height_m is not None:
+        heights["tee_ball_height_m"] = float(options.ball_height_m)
+    return replace(board, pitch_deg=options.pitch_deg, **heights)
+
+
+# The ball fit's defaults (l3_ball_fit) when a height is outside the firmware's limits.
+_FIT_HEIGHTS = (
+    ("ball.fit.radarHeightM", "radar_height_m", BoardCalibration.radar_height_m),
+    ("ball.fit.teeBallHeightM", "ball_height_m", BoardCalibration.tee_ball_height_m),
+)
+
+
+def heights_used(board: BoardCalibration) -> dict:
+    """The radar and ball heights a replay uses: the board's when the
+    firmware's ``trackCfg fitGeom`` limits allow them, else the firmware's
+    default (``*_source`` "firmware default"; other sources come from
+    ``height_sources``)."""
+    overrides = board.tunable_overrides()
+    used = {}
+    for name, key, default in _FIT_HEIGHTS:
+        used[key] = overrides.get(name, default)
+        if name not in overrides:
+            used[key.replace("_height_m", "_source")] = "firmware default"
+    return used
+
+
+def height_sources(options: ViewerOptions, context_defaults: dict | None) -> dict:
+    """Where each height came from: "page" when the option was set by hand,
+    "session" when it matches what the session log or manifest offered, and
+    "board calibration" when unset."""
+    offered = context_defaults or {}
+    sources = {}
+    for key in ("radar_height_m", "ball_height_m"):
+        value = getattr(options, key)
+        if value is None:
+            source = "board calibration"
+        elif offered.get(key) is not None and math.isclose(float(offered[key]), float(value)):
+            source = "session"
+        else:
+            source = "page"
+        sources[key.replace("_height_m", "_source")] = source
+    return sources
 
 
 def zone_section(
@@ -303,8 +357,9 @@ def zone_section(
         max_height_m=options.zone_max_height_m,
     )
     lib = fr._default_library()  # pylint: disable=protected-access
-    tee_x = tee_forward_m(tee_bin * bin_width_m(), board.radar_height_m, options.ball_height_m)
-    cfg = zone.cfg(lib, tee_x, board.radar_height_m)
+    used = heights_used(board)  # the fit's heights, so the zone and the fit agree
+    tee_x = tee_forward_m(tee_bin * bin_width_m(), used["radar_height_m"], used["ball_height_m"])
+    cfg = zone.cfg(lib, tee_x, used["radar_height_m"])
     verdicts = check_points(lib, cfg, points)
     return {
         "cfg": zone_cfg_dict(cfg),
@@ -316,10 +371,12 @@ def zone_section(
 def replay_config(options: ViewerOptions) -> fr.ReplayConfig:
     """The firmware replay's settings for the page's options: the tracks and the
     placed labels both use these, so they share one golf frame."""
+    board = board_for(options)
     return fr.ReplayConfig(
-        **board_for(options).replay_overrides(),
+        **board.replay_overrides(),
         tee_bin=tee_bin_for(options),
         dest_bin=options.dest_bin,
+        follow_lead_bins=options.follow_lead_bins,
         snr=options.snr,
         stat=options.stat,
         subbin=options.subbin,
@@ -328,6 +385,8 @@ def replay_config(options: ViewerOptions) -> fr.ReplayConfig:
         ball_hypotheses=options.ball_hypotheses,
         band_bins=options.band_bins,
         ball_snr=options.ball_snr,
+        # The rig's heights for the ball fit, as trackCfg fitGeom gives the board (#431).
+        overrides=board.tunable_overrides(),
     )
 
 
@@ -395,6 +454,150 @@ def _guarded(builder, *args) -> dict:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def board_fire(meta: dict) -> dict | None:
+    """What the board says about its own fire (#386, #387), None without one.
+
+    A version 11 or 12 dump's fire record, when the board fired: why it fired,
+    the bin it aimed at and the configured tee. Version 12 adds the aim's
+    source (tee, ball or fallback), the locked ball's bin, the follow lead and
+    the frame-to-``Triggered`` time; on version 11 those are None.
+
+    The record's ``frame`` and its club points' frames count pre frames
+    captured (``gPreFramesCaptured``), and the board freezes on the fire, so
+    the fire is the last pre frame (``freeze_frame - 1``) and a point taken
+    ``n`` frames earlier is ``n`` dump frames before it. ``fire_frame`` and
+    each point's ``dump_frame`` are those dump indices; None, and the point
+    left out, when the dump cannot place them (no freeze frame, or the point
+    is older than the frames kept).
+    """
+    record = meta.get("fire_record")
+    if not record or not record.get("valid"):
+        return None
+    keys = (
+        "source",
+        "cause",
+        "dest_bin",
+        "tee_bin",
+        "dest_source",
+        "locked_bin",
+        "lead_bins",
+        "notice_us",
+        "snr",
+        "floor",
+        "threshold",
+        "track_why",
+        "leave_fired",
+        "offset_ms",
+    )
+    summary = {key: record.get(key) for key in keys}
+    freeze = fr.freeze_frame(meta)
+    fire_frame = freeze - 1 if freeze is not None and freeze > 0 else None
+    points = []
+    for point in record.get("points") or ():
+        if fire_frame is None:
+            break
+        dump_frame = fire_frame - (int(record["frame"]) - int(point["frame"]))
+        if 0 <= dump_frame <= fire_frame:
+            points.append(
+                {
+                    "dump_frame": dump_frame,
+                    "range_bin": point["range_bin"],
+                    "radial_velocity_mps": point["radial_velocity_mps"],
+                    "energy": point["energy"],
+                }
+            )
+    summary["fire_frame"] = fire_frame
+    summary["impact_ms"] = board_impact_ms(record, meta, fire_frame)
+    band = record.get("band")
+    summary["band"] = [band["lo_bin"], band["hi_bin"]] if band else None
+    # The trigger's region: approach bins short of the destination to past bins beyond.
+    summary["region"] = [
+        int(record["dest_bin"]) - int(record.get("approach_bins") or 0),
+        int(record["dest_bin"]) + int(record.get("past_bins") or 0),
+    ]
+    summary["trig_frames"] = record.get("trig_frames")
+    summary["horizon_ms"] = float(record.get("horizon_s") or 0.0) * 1000.0
+    for key in ("end_m", "end_min_mps", "leave_speed_mps", "leave_start_bin"):
+        summary[key] = record.get(key)
+    first = int(record.get("max_first_bin") or 0)
+    summary["max_stat"] = [[first + i, v] for i, v in enumerate(record.get("max_stat") or ())]
+    summary["points"] = points
+    summary["points_held"] = len(record.get("points") or ())
+    summary["version"] = int(meta.get("version", 0))
+    return _jsonable(summary)
+
+
+def fire_record_options(meta: dict) -> dict:
+    """Replay options from the dump's own fire record: what the board ran.
+
+    The tee bin and the SNR in force; with a locked ball the trigger aimed
+    at (follow mode), its bin and the follow lead. Version 12 says so with
+    ``dest_source``; on version 11 (firmware 1.0.5, no lead) an aim off the
+    tee bin is the locked ball. ``on`` mode locks a ball without aiming at
+    it, and the record has no lock then, so such a replay places the ball
+    at the tee. {} without a valid record.
+    """
+    record = meta.get("fire_record")
+    if not record or not record.get("valid"):
+        return {}
+    tee_bin = int(record["tee_bin"])
+    options = {"tee_bin": tee_bin, "follow_lead_bins": 0, "snr": float(record["snr"])}
+    if record.get("dest_source") is not None:
+        if record["dest_source"] == "ball" and record.get("locked_bin") is not None:
+            options["dest_bin"] = int(record["locked_bin"])
+            options["follow_lead_bins"] = int(record.get("lead_bins") or 0)
+    elif int(record["dest_bin"]) != tee_bin:
+        options["dest_bin"] = int(record["dest_bin"])
+    return options
+
+
+def _dump_fire_options(dump_path: Path) -> dict:
+    """``fire_record_options`` for a dump on disk; {} when its header doesn't parse."""
+    try:
+        return fire_record_options(parse_header(dump_path.read_bytes()))
+    except (OSError, ValueError, KeyError, struct.error):
+        return {}
+
+
+def board_impact_ms(record: dict, meta: dict, fire_frame: int | None) -> float | None:
+    """The impact the board's fire predicted, in ms on the dump's clock.
+
+    The board stamps frame ``k`` as ``k`` x its frame period, and the record's
+    ``frame`` is the fire frame's ``k``, so the impact sits ``impact_us`` less
+    that stamp (wrap-safe, as the firmware takes it) after the fire frame.
+    None when the dump has no frame period or cannot place the fire.
+    """
+    period = int(meta.get("frame_period_us") or 0)
+    if fire_frame is None or period <= 0 or record.get("impact_us") is None:
+        return None
+    stamps = fr.frame_timestamps_us(meta)
+    if not 0 <= fire_frame < len(stamps):
+        return None
+    fire_stamp = (int(record["frame"]) * period) & 0xFFFFFFFF
+    delta = (int(record["impact_us"]) - fire_stamp) & 0xFFFFFFFF
+    if delta >= 2**31:
+        delta -= 2**32
+    return (stamps[fire_frame] + delta) / 1000.0
+
+
+def clutter_section(meta: dict) -> dict | None:
+    """The board's clutter map (dump v10+): each bin's static return as the
+    idle frames saw it (mean and deviation, in the trigger statistic's
+    units), how many frames saw it, and the range window. None without one."""
+    clutter = meta.get("clutter_map")
+    if not clutter:
+        return None
+    first = int(clutter["first_bin"])
+    return {
+        "bins": [first + i for i in range(int(clutter["count"]))],
+        "avg": _jsonable(list(clutter["avg"])),
+        "dev": _jsonable(list(clutter["dev"])),
+        "seen": list(clutter["seen"]),
+        "updates": int(clutter["updates"]),
+        "window": meta.get("range_window"),
+    }
+
+
 def analyze_dump(raw: bytes, options: ViewerOptions | None = None) -> dict:
     """The whole page's data for one capture."""
     options = options or ViewerOptions()
@@ -413,6 +616,9 @@ def analyze_dump(raw: bytes, options: ViewerOptions | None = None) -> dict:
         "bin_width_m": width_m,
         # A saved capture's pre/post boundary: the frame the board froze on.
         "freeze_frame": fr.freeze_frame(meta),
+        "board_fire": board_fire(meta),
+        "clutter": clutter_section(meta),
+        "heights": {**height_sources(options, None), **heights_used(board_for(options))},
         "tee_bin": tee_bin_for(options),
         "options": asdict(options),
         "maps": frame_maps(meta, cube),
@@ -459,18 +665,20 @@ def session_context(dump_path: Path, search_dirs: list[Path] | None = None) -> d
 
     Looks through ``*.jsonl`` in the dump's folder, its parent and the
     parent's ``session_logs`` (or ``search_dirs``) for an ``iwr6843_capture``
-    whose ``capture_path`` names this file. The folder's manifest options
-    (``manifest_options``) override the session's for the keys it sets, and
-    alone make a context (``session_file`` None) when no session mentions the
-    dump. Returns None when neither exists.
+    whose ``capture_path`` names this file. The dump's own fire record (``fire_record_options``: what the board
+    ran) overrides the session's triggerCfg, and the folder's manifest
+    options (``manifest_options``) override both for the keys they set.
+    Either alone makes a context (``session_file`` None) when no session
+    mentions the dump. Returns None when none of the three exists.
     """
     context = _session_entry(dump_path, search_dirs)
+    board = _dump_fire_options(dump_path)
     manifest = manifest_options(dump_path)
-    if not manifest:
+    if not board and not manifest:
         return context
     if context is None:
         context = {"session_file": None, "defaults": {}}
-    context["defaults"] = {**context["defaults"], **manifest}
+    context["defaults"] = {**context["defaults"], **board, **manifest}
     return context
 
 
@@ -509,6 +717,9 @@ def _session_entry(dump_path: Path, search_dirs: list[Path] | None) -> dict | No
                 defaults["array_depth_m"] = float(iwr["array_depth_m"])
             if iwr.get("tilt_deg") is not None:
                 defaults["pitch_deg"] = float(iwr["tilt_deg"])
+            for key in ("radar_height_m", "ball_height_m"):  # the rig's mount (#431)
+                if iwr.get(key) is not None:
+                    defaults[key] = float(iwr[key])
             shot = next(
                 (
                     r
@@ -527,6 +738,7 @@ def _session_entry(dump_path: Path, search_dirs: list[Path] | None) -> dict | No
                 "ball_speed_mph": capture.get("ball_speed_mph"),
                 "trigger_delta_ms": capture.get("trigger_delta_ms"),
                 "capture_error": capture.get("capture_error"),
+                "trigger_aim": capture.get("trigger_aim"),
                 "measurement": capture.get("measurement"),
                 "shot": _jsonable(shot) if shot else None,
                 "defaults": defaults,
@@ -537,7 +749,13 @@ def _session_entry(dump_path: Path, search_dirs: list[Path] | None) -> dict | No
 __all__ = [
     "ViewerOptions",
     "analyze_dump",
+    "board_fire",
+    "board_impact_ms",
+    "clutter_section",
     "bin_width_m",
+    "fire_record_options",
+    "height_sources",
+    "heights_used",
     "firmware_section",
     "frame_maps",
     "parse_trigger_cfg",

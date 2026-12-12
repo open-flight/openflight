@@ -20,21 +20,21 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 
 | Component | Current value |
 |---|---|
-| Flash image | `firmware/releases/openflight_iwr6843_v1.0.5.bin` |
+| Flash image | `firmware/releases/openflight_iwr6843_v1.0.6.bin` |
 | Runtime configs | See [Choose A Profile](../iwr6843/index.md#choose-a-profile) |
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 520,452 bytes |
-| Flash SHA-256 | `0a2c9157055827fe084537be59e0cafb9d466db111311906dfc7e7216cd17d1d` |
+| Flash image size | 522,052 bytes |
+| Flash SHA-256 | `367cbccf2648af1db5c03d13e2d9747ffc4d8372bf7cf2f3ed81780088824a76` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
-| Release version | 1.0.5 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
+| Release version | 1.0.6 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
 
 Verify the checked-in image before flashing:
 
 ```bash
-sha256sum firmware/releases/openflight_iwr6843_v1.0.5.bin
+sha256sum firmware/releases/openflight_iwr6843_v1.0.6.bin
 ```
 
 After flashing, run the firmware CLI test suite on the Pi. It covers every
@@ -164,6 +164,20 @@ offset, the band, and then one `firept` line per club point, oldest first.
 `valid=0` means no fire since the rearm. The same record rides in the dump
 (version 11, `dump_format.h`), and the replay starts its trigger floor from it
 instead of cold (#387).
+
+Firmware 1.0.6 adds a `fireaim` line after it, and dumps become version 12
+with the same fields at the record's end (#386):
+
+| Field | Meaning |
+| --- | --- |
+| `dest` | Where the trigger aimed: `tee`, `ball` (the locked ball less the lead) or `fallback` (following, no lock) |
+| `locked` | The locked ball's bin; `-` without a lock |
+| `lead` | Bins short of the ball the trigger aimed (`ball cfg` follow lead) |
+| `noticeus` | Microseconds from the frame being stored to `Triggered` being queued; `-` when unknown |
+
+The host reads versions 11 and 12; a version 11 record reads with these
+fields empty. `stats` prints the same aim as
+`trig dest=<bin> source=<tee|ball|fallback> locked=<bin|-> lead=<bins> fallback=<frames>`.
 
 The crossing alone often never comes. On the 34 labelled swings the club's
 radar range when the ball leaves is 3-12 bins (median 7.4) short of the
@@ -951,8 +965,16 @@ when it indexes a frame (`l3_trig_region`). The host side does the same:
 ball                 status: state, bin, ratio, confidence, reason, window
 ball status          the same plus a balldbg line: centroid, width, persistence
 ball scan <bin> <n>  static power of n global bins, pre frames averaged
-ball cfg <enable> <follow> [minRatio stableUpdates buildUpdates]
+ball cfg <enable> <follow> [minRatio stableUpdates buildUpdates followLeadBins]
 ```
+
+`followLeadBins` (firmware 1.0.6, 0-8, default 0) aims the self-trigger that
+many range bins short of the locked ball. Only the aim moves: the band, the
+ball position, the impact fit and the ball track stay on the ball. A `-`
+keeps an optional value's default, so `ball cfg 1 1 - - - 2` sets the lead
+alone. The kiosk sends it with `--iwr6843-follow-lead-bins` (needs
+`--iwr6843-ball-detector follow`); at 0 it sends the plain `ball cfg 1 1`
+that older firmware takes.
 
 The detector is off by default: each poll holds the serial port, a
 sound-trigger edge that arrives meanwhile is dropped, and with a golfer over
@@ -1034,6 +1056,25 @@ task splice its reply into the notice. The host's `cmd()` in turn reads a
 reply through the prompt that ends it, not to the first `Done` or `Error`
 word, so a reply split across reads cannot leak into the next command's.
 
+Since firmware 1.0.6 (#386):
+
+| Rule | Why |
+| --- | --- |
+| `Triggered` is queued urgent (`l3_notice.c`): ahead of lines already waiting, never dropped for them | A queue of debug lines no longer delays the notice |
+| The `ball status` and `stats` replies yield to the notice task before each line | Equal priorities never switch on their own; a notice used to wait for the whole reply (~7.9 ms for `stats`), now at most one line |
+| A `Triggered` line can arrive inside a reply | The host's `cmd()` already keeps it for the listener |
+
+The ball tracker no longer holds a still return (#429, firmware 1.0.6):
+
+| Rule | Why |
+| --- | --- |
+| A confirmed track must keep moving away: its newest point at least `minDepartureMps` of range (less `stallToleranceBins`, 0.5) beyond its point `stallFrames` (2) points back | Two still returns a few bins apart (the golfer beside the tee) confirmed as a "departure" by jumping between them, then held the post scan while the ball flew past |
+| A stalled track is dropped (`why=stalled`) and the search starts again beyond its furthest point, on the same frame | From the tee it took the next still return; a frame later the post scan no longer reaches the ball |
+| A launch faster than `maxSpeedMps` (100 m/s) is refused | A track walking through noise fitted 132.8 m/s |
+
+`stallFrames 0` turns the rule off. Both are tunables (`ball.stallFrames`,
+`ball.stallToleranceBins`) for `scripts/analysis/fit_constants.py`.
+
 The detector has no hardware dependencies, so
 `tests/test_iwr6843_firmware_trigger.py` builds it with the host C compiler
 and drives synthetic swings, walkers, backswings and noise steps through it.
@@ -1099,7 +1140,7 @@ matching host-parser change and regression tests in the same commit.
 | `firmware/iwr6843/mss.cfg` | SYS/BIOS configuration |
 | `firmware/iwr6843/mss_linker.cmd` | Places the ring and optional scratch buffers in L3 RAM |
 | `firmware/Makefile` | Toolchain setup and production firmware build target |
-| `firmware/releases/` | Versioned release images (current: v1.0.5), plus test and bisect images |
+| `firmware/releases/` | Versioned release images (current: v1.0.6), plus test and bisect images |
 | `firmware/flash_iwr6843.py` | Pi-compatible IWR6843 ROM bootloader client |
 | `config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg` | Default wide IQ16 capture profile: 2 ms frames, Hann range window |
 | `config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg` | Wide IQ16 at 3 ms, the fallback to the 2 ms Hann default |
@@ -1378,7 +1419,7 @@ Leave the board in flash mode and run:
 
 ```bash
 uv run python firmware/flash_iwr6843.py \
-  firmware/releases/openflight_iwr6843_v1.0.5.bin \
+  firmware/releases/openflight_iwr6843_v1.0.6.bin \
   --port /dev/ttyUSB0
 ```
 
@@ -1556,10 +1597,10 @@ Also check:
 | Probe receives no ROM response | Wrong CP2105 interface or RESET timing | Use Enhanced/UARTA, type `READY`, then RESET only when prompted |
 | Flash fails after erase | Image transfer was interrupted | Leave flash mode enabled and rerun the full flash command; the ROM bootloader remains available |
 | No CLI after flashing | Board remains in flash mode or was not reset | Restore functional switches and press RESET |
-| Server rejects `captureFormat`, `iq8Scale`, or `phaseCaptureCfg` | Older firmware is flashed | Flash `openflight_iwr6843_v1.0.5.bin`, reset in functional mode, and retry |
+| Server rejects `captureFormat`, `iq8Scale`, or `phaseCaptureCfg` | Older firmware is flashed | Flash `openflight_iwr6843_v1.0.6.bin`, reset in functional mode, and retry |
 | Dump length differs from the selected profile | Wrong config, interrupted UART transfer, or stale process | Verify firmware SHA-256, use Enhanced/UARTA, stop serial owners, reset, and retry |
 | Dense profile reports sustained `hwa_missed`, `iq8_overrun`, or `iq8_edma_err` | The requested cadence exceeds processing time or EDMA packing failed | Return to the wide profile and inspect `stats`; do not trust descriptor cadence from a missed-frame run |
-| `openflight-firmware query` reports an unversioned image | The flashed image predates `stats version` | Flash `firmware/releases/openflight_iwr6843_v1.0.5.bin` (or build a versioned release) |
+| `openflight-firmware query` reports an unversioned image | The flashed image predates `stats version` | Flash `firmware/releases/openflight_iwr6843_v1.0.6.bin` (or build a versioned release) |
 | Build stops with `... already exists` | `firmware/VERSION` was not bumped since the last release | `make -C firmware bump-version PART=patch`, then rebuild |
 | First run works but restart hangs | Retired v1 image or incomplete shutdown | Flash the current release image and reset in functional mode |
 

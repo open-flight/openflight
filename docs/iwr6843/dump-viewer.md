@@ -35,6 +35,7 @@ it finds the log.
 | Range × time (Static) | The still scene | The resting ball and tee as bright vertical stripes |
 | Range × time (Lag-1 velocity) | Radial speed per bin, aliased as the firmware reads it | Fast balls wrap around; don't read speed off it directly |
 | **Trigger timeline** | Per frame: the watched bins' score, the noise floor and the threshold | The trigger fires where the score crosses the threshold |
+| Static scene | The board's clutter map (dump v10+) | What stood still in each bin: the golfer, the tee |
 | State lanes | What each firmware state machine did per frame | Why the club or ball track stopped ([read them](#read-the-state-lanes)) |
 | Down the line | The shot from behind the radar, with your labels when annotating | Side against downrange; whether a labelled ball the firmware missed flew where you expect |
 | Frame inspector | One frame's range profile and range-Doppler map | Step with ◀ ▶ or play |
@@ -56,14 +57,15 @@ The diamonds are the saved labels, the lines the firmware's tracks:
 - Red horizontal line: where the replay fired. Yellow: where the board froze
   its ring.
 
-The chips across the top summarise the replay: where the board froze
-(`freeze`), where the replay fires (`C trigger`), the club and ball points,
-and the launch.
+The chips across the top summarise the replay: where the board fired
+(`board fire`, firmware 1.0.5+), where the board froze (`freeze`), where the
+replay fires (`C trigger`), the club and ball points, and the launch.
 
 The settings on the left replay the capture with different firmware settings
 (trigger SNR, tee bin, band, heights). They start from what the board ran,
-taken from the session log; **Reset** goes back to those.
-Changing them never changes the dump.
+taken from the fire record or the session log; **Reset** goes back to those.
+Changing them never changes the dump. For which source wins, see
+[the CLI reference](../reference/cli.md#what-the-dump-viewer-replays-and-shows).
 
 ### Read the State Lanes
 
@@ -111,6 +113,7 @@ on a different frame from the board.
 | `tooslow` / `toofast` | Dropped: departs too slowly, or faster than any ball |
 | `tracked` / `coasted` | Followed this frame / missed it and carried on its prediction |
 | `lost` | The flight left the window or the track dropped |
+| `stalled` | Dropped: a confirmed track stopped moving away, as a still return does (#429). The search starts again beyond it |
 | `searching` | Hypotheses kept, none is the ball yet (ball search: hypotheses) |
 
 A fifth row, **retain**, appears only with the retention mirror on: why each

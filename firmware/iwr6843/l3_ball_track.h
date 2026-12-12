@@ -56,6 +56,13 @@ typedef struct {
      * impact time anchors the search instead (0: never). */
     uint32_t gateTolUs;
     float    anchorMaxSigmaUs;
+    /* A flying ball keeps moving away. A confirmed track whose newest point
+     * is not at least minDepartureMps' worth of range (less
+     * stallToleranceBins) beyond its point stallFrames points back is a still
+     * return (the golfer, the follow-through at rest): it is dropped and the
+     * search starts again (#429). 0 frames: never. */
+    uint32_t stallFrames;
+    float    stallToleranceBins;
     /* The ball's direction: the tee-anchored fit over every held point
      * (l3_ball_fit.h), once per shot by l3_ball_track_reconstruct. */
     l3_ball_fit_cfg_t fit;
@@ -87,6 +94,7 @@ enum {
     L3_BALL_TRACK_WHY_COASTED,
     L3_BALL_TRACK_WHY_LOST,        /* the flight left the window or the track dropped */
     L3_BALL_TRACK_WHY_SEARCHING,   /* hypotheses kept; none is the ball yet */
+    L3_BALL_TRACK_WHY_STALLED,     /* stopped moving away: a still return, dropped */
     L3_BALL_TRACK_WHY_COUNT
 };
 
@@ -99,6 +107,8 @@ typedef struct {
     uint8_t   done;               /* nothing more will be added: lost after confirmation */
     uint32_t  impactTimestampUs;
     float     originBin;          /* global bin of the ball at impact */
+    float     searchFromBin;      /* acquisition starts beyond this: originBin,
+                                   * raised past each stalled track (#429) */
     l3_vec3_t origin;             /* golf frame */
     l3_ball_anchor_t anchor;      /* the search's; originBin and impactTimestampUs stay the legacy ones */
     uint32_t  lastTargetIndex;    /* index into the last update's targets that was

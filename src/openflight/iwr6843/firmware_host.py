@@ -62,6 +62,7 @@ HOST_SOURCES = (
     "l3_timing.c",
     "l3_window.c",
     "l3_fire.c",
+    "l3_notice.c",
 )
 
 # l3_observation.h
@@ -170,6 +171,7 @@ BALL_TRACK_WHY_NAMES = (
     "coasted",
     "lost",
     "searching",
+    "stalled",
 )
 
 # l3_result.h
@@ -1040,7 +1042,8 @@ class FirePoint(ctypes.Structure):
 
 class FireRecord(ctypes.Structure):
     """``l3_fire_record_t``: the state the self-trigger fired from (packed, #387).
-    ``fire_record.FIRE_RECORD`` reads the same bytes from a version 11 dump."""
+    ``fire_record.FIRE_RECORD`` reads the same bytes from a version 12 dump
+    (version 11 holds everything before the aim tail)."""
 
     _pack_ = 1
     _fields_ = [
@@ -1074,6 +1077,44 @@ class FireRecord(ctypes.Structure):
         ("maxBins", ctypes.c_uint16),
         ("maxStat", ctypes.c_float * TRIG_MAX_BINS),
         ("point", FirePoint * TRACK_POINTS),
+        ("destSource", ctypes.c_uint8),
+        ("leadBins", ctypes.c_uint8),
+        ("lockedBin", ctypes.c_uint16),
+        ("noticeUs", ctypes.c_uint32),
+    ]
+
+
+# l3_trig_dest_t.source (l3_trigger.h)
+TRIG_DEST_TEE, TRIG_DEST_BALL, TRIG_DEST_FALLBACK = 0, 1, 2
+TRIG_FOLLOW_LEAD_MAX = 8
+TRIG_NO_BIN = 0xFFFF
+
+
+# l3_notice.h: the CLI notice queue (#386 step 9)
+NOTICE_LINES = 4
+NOTICE_LINE_BYTES = 160
+
+
+class NoticeQueue(ctypes.Structure):
+    """``l3_notice_queue_t``: lines the detect task queues for the notice task."""
+
+    _fields_ = [
+        ("line", (ctypes.c_char * NOTICE_LINE_BYTES) * NOTICE_LINES),
+        ("head", ctypes.c_uint32),
+        ("count", ctypes.c_uint32),
+        ("dropped", ctypes.c_uint32),
+        ("urgent", ctypes.c_uint32),
+    ]
+
+
+class TrigDest(ctypes.Structure):
+    """``l3_trig_dest_t``: where the self-trigger aims (#386)."""
+
+    _fields_ = [
+        ("bin", ctypes.c_uint32),
+        ("lockedBin", ctypes.c_uint32),
+        ("source", ctypes.c_uint8),
+        ("leadBins", ctypes.c_uint8),
     ]
 
 
@@ -1404,6 +1445,8 @@ class BallTrackCfg(ctypes.Structure):
         ("skipClubClaim", ctypes.c_uint32),
         ("gateTolUs", ctypes.c_uint32),
         ("anchorMaxSigmaUs", ctypes.c_float),
+        ("stallFrames", ctypes.c_uint32),
+        ("stallToleranceBins", ctypes.c_float),
         ("fit", BallFitCfg),
         ("hyps", BallHypsCfg),
         ("recover", ctypes.c_uint32),
@@ -1424,6 +1467,7 @@ class BallTrack(ctypes.Structure):
         ("done", ctypes.c_uint8),
         ("impactTimestampUs", ctypes.c_uint32),
         ("originBin", ctypes.c_float),
+        ("searchFromBin", ctypes.c_float),
         ("origin", Vec3),
         ("anchor", BallAnchor),
         ("lastTargetIndex", ctypes.c_uint32),
@@ -1864,6 +1908,11 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_trig_cfg_check": ([_P(TrigCfg)], ctypes.c_int32),
     "l3_trig_init": ([_P(Trig), _P(TrigCfg)], None),
     "l3_trig_region": ([_P(TrigCfg), _U32, _U32, _U32, _P(_U32), _P(_U32)], ctypes.c_int32),
+    "l3_trig_destination": (
+        [_U32, ctypes.c_uint8, ctypes.c_uint8, _U32, _U32, _P(TrigDest)],
+        None,
+    ),
+    "l3_trig_dest_name": ([ctypes.c_uint8], ctypes.c_char_p),
     "l3_trig_observe": ([_P(Trig), _U32, _U32, _U32, _P(BinObs), _U32], None),
     "l3_trig_threshold": ([_P(Trig)], _F32),
     "l3_trig_format_summary": ([_P(Trig), *_TEXT], ctypes.c_int32),
@@ -1932,7 +1981,12 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_fire_source_name": ([ctypes.c_uint8], ctypes.c_char_p),
     "l3_fire_record_format": ([_P(FireRecord), *_TEXT], ctypes.c_int32),
     "l3_fire_record_format_point": ([_P(FireRecord), _U32, *_TEXT], ctypes.c_int32),
+    "l3_fire_record_set_aim": ([_P(FireRecord), _P(TrigDest), _U32], None),
+    "l3_fire_record_format_aim": ([_P(FireRecord), *_TEXT], ctypes.c_int32),
     "l3_fire_record_size": ([], _U32),
+    "l3_notice_init": ([_P(NoticeQueue)], None),
+    "l3_notice_push": ([_P(NoticeQueue), ctypes.c_char_p, ctypes.c_uint8], ctypes.c_int32),
+    "l3_notice_pop": ([_P(NoticeQueue), *_TEXT], ctypes.c_int32),
     "l3_band_noise_update_span": (
         [_P(BandNoise), _U32, _U32, _U32, _U32, _P(BinObs), _U32],
         None,
@@ -2427,6 +2481,15 @@ __all__ = [
     "TrackPoint",
     "Trig",
     "TrigCfg",
+    "TrigDest",
+    "NoticeQueue",
+    "NOTICE_LINES",
+    "NOTICE_LINE_BYTES",
+    "TRIG_DEST_TEE",
+    "TRIG_DEST_BALL",
+    "TRIG_DEST_FALLBACK",
+    "TRIG_FOLLOW_LEAD_MAX",
+    "TRIG_NO_BIN",
     "TrigTrace",
     "build_firmware_library",
     "c_text",

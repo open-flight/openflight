@@ -61,6 +61,9 @@ TUNABLES: tuple[Tunable, ...] = (
     _t("ball", "originGateBins", "float", 2.0, 16.0, 2.0),
     _t("ball", "minDepartureBins", "float", 0.5, 3.0, 0.5),
     _t("ball", "launchPoints", "int", 3, 10, 1),
+    # #429: a confirmed track that stops moving away is a still return (0: off).
+    _t("ball", "stallFrames", "int", 0, 4, 1),
+    _t("ball", "stallToleranceBins", "float", 0.0, 1.5, 0.25),
     _t("ball", "core.gateBins", "float", 2.0, 12.0, 1.0),
     _t("ball", "core.maxMisses", "int", 0, 4, 1),
     _t("ball", "hyps.spawnBehindM", "float", 0.0, 0.2, 0.025),

@@ -7,7 +7,7 @@
 
 static const char *const kWhyNames[L3_BALL_TRACK_WHY_COUNT] = {
     "none", "unarmed", "nocandidate", "acquired", "confirmed", "tooslow", "toofast", "tracked",
-    "coasted", "lost", "searching"
+    "coasted", "lost", "searching", "stalled"
 };
 
 void l3_ball_track_cfg_defaults(l3_ball_track_cfg_t *cfg)
@@ -41,6 +41,10 @@ void l3_ball_track_cfg_defaults(l3_ball_track_cfg_t *cfg)
     cfg->skipClubClaim = 1U;
     cfg->gateTolUs = 15000U;          /* the gate is not the exact impact */
     cfg->anchorMaxSigmaUs = 3000.0F;
+    /* Two frames: a still return seen once more after confirming is dropped
+     * before it holds the post scan (Max and Mathijs's range sessions, #429). */
+    cfg->stallFrames = 2U;
+    cfg->stallToleranceBins = 0.5F;   /* the sub-bin peak's wander on a still return */
     l3_ball_fit_cfg_defaults(&cfg->fit);
 #if L3_BALL_HYPOTHESES
     l3_ball_hyps_cfg_defaults(&cfg->hyps);
@@ -84,6 +88,7 @@ void l3_ball_track_reset(l3_ball_track_t *track)
     track->why = L3_BALL_TRACK_WHY_NONE;
     track->impactTimestampUs = 0U;
     track->originBin = 0.0F;
+    track->searchFromBin = 0.0F;
     track->lastTargetIndex = L3_TRACK_NO_TARGET;
     memset(&track->origin, 0, sizeof(track->origin));
     memset(&track->anchor, 0, sizeof(track->anchor));
@@ -103,6 +108,7 @@ void l3_ball_track_arm(l3_ball_track_t *track, const l3_ball_anchor_t *anchor,
     l3_ball_track_reset(track);
     track->armed = 1U;
     track->originBin = anchor->acceptFromBin;
+    track->searchFromBin = anchor->acceptFromBin;
     track->origin = *origin;
     track->impactTimestampUs = anchor->gateUs;
     track->anchor = *anchor;
@@ -174,6 +180,29 @@ int32_t l3_ball_track_seed(l3_ball_track_t *track, const l3_target_obs_t *first,
     return l3_ball_track_confirm(track);
 }
 
+/* 1 when the newest point is not far enough beyond the one stallFrames points
+ * back for a ball still leaving at minDepartureMps (#429). */
+static int32_t l3_ball_track_stalled(const l3_ball_track_t *track)
+{
+    const l3_ball_track_cfg_t *cfg = &track->cfg;
+    l3_track_point_t newest;
+    l3_track_point_t older;
+    float seconds;
+    float needBins;
+
+    if (cfg->stallFrames == 0U || track->core.count <= cfg->stallFrames ||
+        cfg->core.binWidthM <= 0.0F) {
+        return 0;
+    }
+    if (!l3_track_point(&track->core, track->core.count - 1U, &newest) ||
+        !l3_track_point(&track->core, track->core.count - 1U - cfg->stallFrames, &older)) {
+        return 0;
+    }
+    seconds = (float)(newest.timestampUs - older.timestampUs) * 1.0e-6F;
+    needBins = cfg->minDepartureMps * seconds / cfg->core.binWidthM - cfg->stallToleranceBins;
+    return (newest.rangeBin - older.rangeBin) < needBins;
+}
+
 /* The most confident return in the origin gate at least displaceConfidence
  * and more confident than the unconfirmed first point, or -1: a smeared stray
  * taken first must not keep the ball, arriving behind it, from being offered
@@ -189,7 +218,7 @@ static int32_t l3_ball_track_displacer(const l3_ball_track_t *track,
         return -1;
     }
     for (i = 0U; i < n; i++) {
-        float beyond = targets[i].rangeBin - track->originBin;
+        float beyond = targets[i].rangeBin - track->searchFromBin;
 
         if (beyond < track->cfg.minDepartureBins || beyond > track->cfg.originGateBins ||
             targets[i].confidence < track->cfg.displaceConfidence ||
@@ -259,7 +288,7 @@ static int32_t l3_ball_track_step(l3_ball_track_t *track, const l3_target_obs_t 
          * reference (the origin, then the first point) are offered, which
          * excludes the impact echo, the resting club and the follow-through
          * behind the ball; the core then takes the most confident. */
-        float reference = track->core.active ? track->core.lastBin : track->originBin;
+        float reference = track->core.active ? track->core.lastBin : track->searchFromBin;
         float span = track->core.active ? track->cfg.core.gateBins : track->cfg.originGateBins;
 
         for (i = 0U; i < n && kept < L3_OBS_MAX_TARGETS; i++) {
@@ -308,6 +337,35 @@ static int32_t l3_ball_track_step(l3_ball_track_t *track, const l3_target_obs_t 
     }
     if (!track->confirmed) {
         return l3_ball_track_confirm(track);
+    }
+    if (l3_ball_track_stalled(track)) {
+        /* Not a flight: forget it and search again (not done), beyond its
+         * furthest point. The golfer stands beside the tee and the ball flies
+         * past them; from the tee the next still return would be taken again. */
+        l3_track_point_t point;
+        uint32_t k;
+
+        for (k = 0U; k < track->core.count; k++) {
+            if (l3_track_point(&track->core, k, &point) && point.rangeBin > track->searchFromBin) {
+                track->searchFromBin = point.rangeBin;
+            }
+        }
+        l3_track_reset(&track->core);
+        track->confirmed = 0U;
+        track->lastTargetIndex = L3_TRACK_NO_TARGET;
+        (void)l3_ball_track_note(track, L3_BALL_TRACK_WHY_STALLED, 0);
+        /* A ball already beyond it is taken on this frame: by the next, with
+         * nothing tracked, the post scan covers only the bins just beyond the
+         * band and the ball has flown past them. Recurses at most once: the
+         * new acquisition is unconfirmed, so it cannot stall. */
+        for (i = 0U; i < n; i++) {
+            float beyond = targets[i].rangeBin - track->searchFromBin;
+
+            if (beyond >= track->cfg.minDepartureBins && beyond <= track->cfg.originGateBins) {
+                return l3_ball_track_step(track, targets, n, frame, timestampUs, skipIndex);
+            }
+        }
+        return 0;
     }
     return l3_ball_track_note(track, L3_BALL_TRACK_WHY_TRACKED, 1);
 }
@@ -535,6 +593,11 @@ uint32_t l3_ball_track_launch(const l3_ball_track_t *track, l3_launch_t *out)
         return 0U;
     }
     l3_launch_from_delivery(&fit, track->impactTimestampUs, out);
+    if (out->speedMps > track->cfg.maxSpeedMps) {
+        /* Faster than any ball: a walk through noise, not a flight (#429). */
+        memset(out, 0, sizeof(*out));
+        return 0U;
+    }
     /* The direction is l3_ball_track_reconstruct's, once per shot. */
     out->hlaValid = 0U;
     out->vlaValid = 0U;

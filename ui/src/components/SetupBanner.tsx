@@ -6,6 +6,7 @@ type Tone = 'ok' | 'warn' | 'error';
 
 function tone(status: IWRSetupStatus): Tone {
   if (status.state === 'error') return 'error';
+  if (status.state === 'locked' && status.aim_warning) return 'warn';
   if (status.state === 'locked') {
     if (status.label === 'ideal') return 'ok';
     return status.ok ? 'warn' : 'error';
@@ -34,7 +35,12 @@ export function SetupBanner({ status }: SetupBannerProps) {
     headline = t('setup.ballAt', { range: status.range_m.toFixed(2) });
     const cm = String(Math.abs(status.move_cm ?? 0));
     const direction = (status.move_cm ?? 0) > 0 ? t('setup.closer') : t('setup.back');
-    if (status.label === 'ideal') {
+    if (status.aim_warning && status.aim_offset_bins != null) {
+      // The tape and the radar disagree on where the ball is (#386).
+      detail = t('setup.aimMismatch', {
+        bins: (status.aim_offset_bins > 0 ? '+' : '') + String(status.aim_offset_bins),
+      });
+    } else if (status.label === 'ideal') {
       detail = t('setup.ready');
     } else if (status.ok) {
       detail = t('setup.usableMove', { cm, direction });

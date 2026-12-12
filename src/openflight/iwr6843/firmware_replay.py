@@ -415,6 +415,10 @@ class ReplayConfig:
     stat: str = "peak"  # "peak" or "energy"
     subbin: str = "parabolic"  # how targets read their sub-bin range: "parabolic" or "centroid"
     dest_bin: int | None = None  # a locked ball's global bin; None uses the tee
+    # ball cfg followLeadBins (#386): with a locked ball, the trigger aims this
+    # many bins short of it (l3_trig_destination); the ball itself stays at
+    # dest_bin. Ignored without one, as on the board.
+    follow_lead_bins: int = 0
     loop_period_s: float | None = None  # None: n_tx x the shipped chirp period
     fft_size: int = DEFAULT_FFT_SIZE
     stop_at_fire: bool = False  # True: ignore frames after the trigger fires, as the board does
@@ -464,8 +468,25 @@ class ReplayConfig:
 
     @property
     def destination(self) -> int:
-        """The global bin the club is judged against: the locked ball, else the tee."""
+        """Where the ball is: the locked ball, else the tee. The trigger aims
+        ``follow_lead_bins`` short of a locked ball (``aim_bin``)."""
         return self.tee_bin if self.dest_bin is None else self.dest_bin
+
+
+def aim_bin(lib: ctypes.CDLL, config: ReplayConfig) -> fw.TrigDest:
+    """Where the board's trigger aims for ``config``: the firmware's own
+    l3_trig_destination, so the replay and the board cannot drift apart."""
+    dest = fw.TrigDest()
+    locked = config.dest_bin is not None
+    lib.l3_trig_destination(
+        config.tee_bin,
+        1 if locked else 0,
+        1 if locked else 0,
+        config.dest_bin if locked else 0,
+        config.follow_lead_bins,
+        ctypes.byref(dest),
+    )
+    return dest
 
 
 @dataclass(frozen=True)
@@ -1110,7 +1131,11 @@ def replay_dump(
     leave_cfg.binWidthM = RANGE_SPAN_M / config.fft_size
     leave = fw.Leave()
     lib.l3_leave_init(ctypes.byref(leave), ctypes.byref(leave_cfg))
+    # destination: where the ball is (band, ball position, fit, ball track);
+    # aim: where the trigger aims (its region, the crossing and end rules) --
+    # teeBin and placedBin in l3_considerSelfTrigger.
     destination = config.destination
+    aim = int(aim_bin(lib, config).bin)
     fit_cfg = fw.ImpactFitCfg()
     lib.l3_impact_fit_cfg_defaults(ctypes.byref(fit_cfg))
     fit_cfg.binWidthM = RANGE_SPAN_M / config.fft_size
@@ -1325,7 +1350,7 @@ def replay_dump(
             continue
         in_window = lib.l3_trig_region(
             ctypes.byref(trig_cfg),
-            destination,
+            aim,
             window_start,
             window_bins,
             ctypes.byref(first_local),
@@ -1373,7 +1398,7 @@ def replay_dump(
                 n_tx,
                 params,
                 trig,
-                destination,
+                aim,
                 band,
                 targets,
                 scan_cfg,
@@ -1391,7 +1416,7 @@ def replay_dump(
             scored_bins = scan.scored
         else:
             obs = bin_observations(cube, frame, first_local.value, count.value, n_tx)
-            lib.l3_trig_observe(ctypes.byref(trig), frame, destination, first_bin, obs, count.value)
+            lib.l3_trig_observe(ctypes.byref(trig), frame, aim, first_bin, obs, count.value)
             found, _, _ = _pre_impact_club_targets(
                 lib,
                 cube,
@@ -1480,7 +1505,7 @@ def replay_dump(
             club_reader,
             ctypes.byref(club_span),
             track.count,
-            destination * bin_width_m,
+            aim * bin_width_m,
             ctypes.byref(club_in),
         )
         club_now = fw.ImpactClub()
@@ -1489,7 +1514,7 @@ def replay_dump(
         if appended:
             club_now.rangeM = float(newest.rangeM)
             club_now.timeUs = int(newest.timestampUs)
-        club_now.ballRangeM = destination * bin_width_m
+        club_now.ballRangeM = aim * bin_width_m
         ranged = lib.l3_impact_update_range(
             ctypes.byref(impact), ctypes.byref(club_in), ctypes.byref(club_now), timestamp_us
         )
@@ -1740,7 +1765,7 @@ def _scan_pre_impact(  # pylint: disable=too-many-arguments,too-many-locals
     n_tx: int,
     params: fw.ObsParams,
     trig,
-    destination: int,
+    aim: int,  # where the trigger aims (aim_bin)
     band: fw.Band,
     targets: ctypes.Array,
     scan_cfg: fw.ScanCfg,
@@ -1790,7 +1815,7 @@ def _scan_pre_impact(  # pylint: disable=too-many-arguments,too-many-locals
         lib.l3_trig_observe(
             ctypes.byref(trig),
             frame,
-            destination,
+            aim,
             region_span.first,
             _span_obs(window_obs, window_start, region_span),
             region_span.count,
@@ -2592,6 +2617,7 @@ __all__ = [
     "LaunchSummary",
     "PointSummary",
     "ReplayConfig",
+    "aim_bin",
     "ReplayFrame",
     "ReplayResult",
     "RetainReplay",

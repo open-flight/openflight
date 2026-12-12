@@ -8,6 +8,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- No-ball verdict prototype (#425): `openflight.iwr6843.outward_line` looks for anything leaving the tee outward at ball speed in a dump's MTI map, and `scripts/analysis/no_ball_replay.py` scores it. Clean on labelled swings (0 of 71 real shots lost, 5 of 5 no-ball swings caught), not yet safe on range sessions, so nothing acts on it.
+- **IWR6843 firmware 1.0.6: `Triggered` goes out first (#386).** The
+  notice jumps ahead of debug lines already queued and is never dropped for
+  them (`l3_notice.c`), and the `ball status` and `stats` replies yield before
+  each line, so a notice waits for at most one line instead of a whole reply
+  (a `stats` reply took ~7.9 ms). The kiosk warns at
+  startup when the self-trigger runs with `--sound-pre-trigger` below 16.
+- **The dump viewer shows the board's fire record (#386):** why it fired,
+  the floor and threshold, where it aimed and the locked ball, the fire on
+  the timeline and the board's club points on the range map; and the
+  shot's `trigger_aim` from the session log.
+- **The dump viewer replays a dump as the board ran it (#386).** Its replay
+  no longer assumes a ball locked at bin 32: with no lock it aims at the
+  tee, like the kiosk's default `--iwr6843-ball-detector off`. A dump with a
+  fire record fills the tee bin, SNR, locked ball and follow lead from it
+  (a folder manifest still wins), and the form has a follow lead input.
+- **The dump viewer replays with the rig's mount heights (#431).** The ball
+  fit used the firmware defaults (radar 0.152 m, ball 0.04 m) whatever the
+  rig. It now takes the radar and ball heights from the page, then the
+  session log, then the board calibration; heights outside 0.02-0.6 m keep
+  the firmware's default, as the board does. The fit and the swing zone use
+  the same values, and a "mount" chip shows them and where each came from.
+- **The dump viewer shows more of what a dump carries.** A "Static scene"
+  card draws the board's clutter map (dump v10+: what stands still in each
+  bin), with the fire record's strongest return per bin since arming. From
+  the fire record: the board's predicted impact on the range map, its tee
+  band and trigger region, how many frames the floor was built over, and the
+  end and ball-leave rules.
+- **`trigger_dest_matrix.py --settings snr`** replays SNR 1, 2, 3, 5 and 7 at
+  the kiosk's bin, with and without club minimum confidence 0.4.
+- **A range correction for the self-trigger's aim (#386).** The calibration
+  JSON's `range_correction_m` (or `--iwr6843-range-correction-m`) aims the
+  trigger at tape + array depth + the board's range bias + the correction,
+  with no lead or offset. Without one the bin is unchanged (tape + 0.2 m
+  offset) and the startup log says so. Each shot's `iwr6843_capture` entry
+  and the dump manifest record the aim (`trigger_aim`); the setup banner and
+  the log warn when the locked ball sits more than a bin off the tape bin.
+  `scripts/analysis/tee_range_offset.py` measures the correction and
+  `scripts/analysis/trigger_dest_matrix.py` replays dumps at each aim.
+- **IWR6843 firmware source 1.0.6: a follow lead and the aim in the fire record
+  (#386).** `ball cfg` takes an eighth value, `followLeadBins` (0-8, default
+  0): following the ball detector, the self-trigger aims that many bins short
+  of the locked ball, while the ball itself stays where it was locked. The
+  fire record gains where the trigger aimed (`tee`, `ball` or `fallback`),
+  the locked bin, the lead and how long after its frame `Triggered` was
+  queued; `triggerLog fire` prints them as a `fireaim` line and dumps become
+  version 12. The host reads versions 11 and 12, the replay takes
+  `ReplayConfig.follow_lead_bins`, and the kiosk takes
+  `--iwr6843-follow-lead-bins` (default 0, which sends the same `ball cfg`
+  as before).
+- **IWR6843 firmware 1.0.6 ships in `firmware/releases/`.**
+  `openflight_iwr6843_v1.0.6.bin` (522,052 bytes, SHA-256 `367cbccf...4a76`)
+  carries the follow lead and the aim in the fire record (dump version 12),
+  the ball tracker that drops still returns (#429) and `Triggered` first.
+  The kiosk now asks for 1.0.6; `flash_iwr6843.py` flashes it by default.
 - **Labels in the dump viewer's down-the-line view.** With **Annotate tracks**
   on, the labelled ball and club are drawn beside the firmware's tracks, each
   point placed with the angles the firmware measures at its frame and range bin.
@@ -99,6 +154,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **IWR6843 ball tracker drops still returns (#429, firmware 1.0.6).** A track
+  that stops moving away (the golfer beside the tee) is dropped and the search
+  restarts beyond it, and a launch faster than any ball is refused. Replayed on
+  Max's and Mathijs's range sessions, 7 wrong ball speeds (0.4-18.6 m/s against
+  OPS 24-59 m/s) are gone and 2 shots now match OPS (47.1 vs 45.9, 21.1 vs
+  20.3 m/s); one labelled home swing gains its launch angles. One studio shot
+  moved away from OPS (34.0 to 20.6 m/s against 35.4).
 - **IWR6843 board tilt with an inclinometer.** The board was given only the
   configured tilt at startup. With an inclinometer, the phone calibration
   saves that tilt relative to the enclosure, so the board's own ball fit
