@@ -176,3 +176,11 @@ def test_parse_ball_status_reads_the_ball_angle_line_with_its_two_valid_keys():
     ).angle
     assert none.azimuth_deg is None and none.elevation_deg is None
     assert parse_ball_status(STATUS).angle is None, "older firmware prints no angle line"
+
+
+def test_parse_ball_status_reads_the_follow_lead_and_defaults_it_to_0():
+    """Firmware 1.0.6 prints lead= after follow=; older firmware does not."""
+    with_lead = STATUS.replace("follow=1", "follow=1 lead=2", 1)
+    assert "lead=2" in with_lead
+    assert parse_ball_status(with_lead).follow_lead_bins == 2
+    assert parse_ball_status(STATUS).follow_lead_bins == 0

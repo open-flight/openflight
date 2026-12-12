@@ -42,6 +42,7 @@ _STRUCT_FOR_ROOT = {
     "club": fw.TrackCfg,
     "fit": fw.ImpactFitCfg,
     "ball": fw.BallTrackCfg,
+    "scan": fw.ScanCfg,
 }
 
 

@@ -788,7 +788,9 @@ class TestIWR6843ShotIntegration:
         assert set(recorded) >= {"pitch_deg", "elem_phase_rad", "elem_gain"}
         server_module.iwr6843_runtime = None
 
-    def _init_with_ball_detector(self, monkeypatch, tmp_path, mode, emitted, restart_hooks=None):
+    def _init_with_ball_detector(
+        self, monkeypatch, tmp_path, mode, emitted, restart_hooks=None, follow_lead_bins=0
+    ):
         submitted = []
         calibration = Calibration.identity()
         hooks = [] if restart_hooks is None else restart_hooks
@@ -834,6 +836,7 @@ class TestIWR6843ShotIntegration:
             capture_timeout_s=12.0,
             ball_detector=mode,
             setup_poll_s=0.5,
+            follow_lead_bins=follow_lead_bins,
         )
         return submitted
 
@@ -861,10 +864,10 @@ class TestIWR6843ShotIntegration:
             assert poller.interval_s == 0.5
             configured = []
             radar = SimpleNamespace(
-                configure_ball=lambda enable, fol: configured.append((enable, fol))
+                configure_ball=lambda enable, fol, lead=0: configured.append((enable, fol, lead))
             )
             submitted[0][1](radar)
-            assert configured == [(True, follow)]
+            assert configured == [(True, follow, 0)]
             assert poller.running
             assert server_module.iwr6843_runtime_config["ball_detector"] == mode
             # A connecting client gets "no lock yet" until the first poll lands.
@@ -897,16 +900,39 @@ class TestIWR6843ShotIntegration:
         try:
             configured = []
             radar = SimpleNamespace(
-                configure_ball=lambda enable, fol: configured.append((enable, fol))
+                configure_ball=lambda enable, fol, lead=0: configured.append((enable, fol, lead))
             )
             submitted[0][1](radar)
             assert len(hooks) == 1
             hooks[0](radar)
-            assert configured == [(True, True), (True, True)]
+            assert configured == [(True, True, 0), (True, True, 0)]
             assert server_module.iwr6843_setup_poller.running
         finally:
             server_module._stop_iwr6843_setup_poller()
             server_module.iwr6843_runtime = None
+
+    def test_the_follow_lead_reaches_ball_cfg_and_the_runtime_config(self, monkeypatch, tmp_path):
+        hooks = []
+        submitted = self._init_with_ball_detector(
+            monkeypatch, tmp_path, "follow", [], restart_hooks=hooks, follow_lead_bins=2
+        )
+        try:
+            configured = []
+            radar = SimpleNamespace(
+                configure_ball=lambda enable, fol, lead=0: configured.append((enable, fol, lead))
+            )
+            submitted[0][1](radar)
+            hooks[0](radar)  # the restart sends the lead again
+            assert configured == [(True, True, 2), (True, True, 2)]
+            assert server_module.iwr6843_runtime_config["follow_lead_bins"] == 2
+        finally:
+            server_module._stop_iwr6843_setup_poller()
+            server_module.iwr6843_runtime = None
+
+    @pytest.mark.parametrize("mode", ["off", "on"])
+    def test_a_follow_lead_without_follow_is_refused(self, monkeypatch, tmp_path, mode):
+        with pytest.raises(ValueError, match="needs --iwr6843-ball-detector follow"):
+            self._init_with_ball_detector(monkeypatch, tmp_path, mode, [], follow_lead_bins=1)
 
     def test_the_ball_detector_off_registers_no_restart_hook(self, monkeypatch, tmp_path):
         hooks = []
@@ -923,8 +949,8 @@ class TestIWR6843ShotIntegration:
         submitted = self._init_with_ball_detector(monkeypatch, tmp_path, "on", emitted)
         try:
 
-            def refuse(enable, follow):
-                del enable, follow
+            def refuse(enable, follow, lead=0):
+                del enable, follow, lead
                 raise RuntimeError("ball cfg: not recognized")
 
             submitted[0][1](SimpleNamespace(configure_ball=refuse))
@@ -6497,6 +6523,70 @@ class TestSelfTriggerCli:
         assert exc_info.value.code == 2
         assert message in capsys.readouterr().err
 
+    def test_cli_range_correction_aims_at_the_tape_bin(self, monkeypatch, tmp_path):
+        """#386: a measured correction aims at tape + depth + bias + correction;
+        without one the bin is today's, and the aim says which."""
+        reference = json.loads(
+            Path("config/iwr6843_calibration_reference.json").read_text(encoding="utf-8")
+        )
+        cal = tmp_path / "iwr6843_calibration.json"
+        cal.write_text(json.dumps(reference), encoding="utf-8")
+        base = ("--iwr6843", "--iwr6843-self-trigger", "--iwr6843-tee-m", "1.8")
+        base += ("--iwr6843-array-depth-m", "0.016", "--iwr6843-cal", str(cal))
+        today = self._main_init_kwargs(monkeypatch, *base)["self_trigger"]
+        measured = self._main_init_kwargs(
+            monkeypatch, *base, "--iwr6843-range-correction-m", "0.03"
+        )["self_trigger"]
+
+        assert (today.tee_bin, today.aim.source, today.aim.tape_bin) == (41, "unmeasured", 40)
+        assert (measured.tee_bin, measured.aim.source) == (41, "measured")
+        assert measured.aim.range_bias_m == pytest.approx(0.066, abs=1e-3)
+
+        cal.write_text(json.dumps({**reference, "range_correction_m": -0.1}), encoding="utf-8")
+        from_cal = self._main_init_kwargs(monkeypatch, *base)["self_trigger"]
+        assert (from_cal.tee_bin, from_cal.aim.range_correction_m) == (38, -0.1)
+
+    @pytest.mark.parametrize(
+        ("argv", "message"),
+        [
+            (
+                ["--iwr6843", "--iwr6843-self-trigger", "--iwr6843-range-correction-m", "3"],
+                "range correction",
+            ),
+            (
+                ["--iwr6843", "--iwr6843-range-correction-m", "0.03"],
+                "--iwr6843-range-correction-m requires --iwr6843-self-trigger",
+            ),
+        ],
+    )
+    def test_cli_refuses_a_bad_range_correction(self, monkeypatch, capsys, argv, message):
+        monkeypatch.setattr(sys, "argv", ["openflight-server", *argv])
+
+        with pytest.raises(SystemExit) as exc_info:
+            server_module.main()
+
+        assert exc_info.value.code == 2
+        assert message in capsys.readouterr().err
+
+    def test_a_shot_records_the_runtime_aim_and_the_polls_lock(self, monkeypatch):
+        aim = {
+            "source": "unmeasured",
+            "trigger_bin": 41,
+            "tape_bin": 40,
+            "lead_bins": 2,
+            "offset_m": 0.2,
+            "range_bias_m": 0.066,
+            "range_correction_m": None,
+            "follow_lead_bins": 0,
+        }
+        monkeypatch.setattr(server_module, "iwr6843_runtime_config", {"trigger_aim": aim})
+        monkeypatch.setattr(server_module, "iwr6843_setup_poller", SimpleNamespace(locked_bin=43))
+        record = server_module._shot_trigger_aim(SimpleNamespace(fire_record=None))
+        assert (record["trigger_bin"], record["locked_bin"], record["mismatch_bins"]) == (41, 43, 3)
+
+        monkeypatch.setattr(server_module, "iwr6843_runtime_config", {"trigger_aim": None})
+        assert server_module._shot_trigger_aim(None) is None
+
     def test_the_tee_is_measured_from_the_face_and_the_array_sits_behind_it(self):
         args = _self_trigger_args(iwr6843_tee_m=1.575)
 
@@ -6608,7 +6698,8 @@ class TestSelfTriggerLatency:
 
         with caplog.at_level("INFO"):
             server_module._check_self_trigger_latency(
-                shot, SimpleNamespace(trigger_timestamp=100.0)  # Pi sent S!
+                shot,
+                SimpleNamespace(trigger_timestamp=100.0),  # Pi sent S!
             )
 
         (record,) = self._latency_records(caplog)
@@ -6823,7 +6914,6 @@ def test_shot_dict_carries_the_late_window_fields():
     assert data["descent_angle_deg"] == 40.0
     assert data["landing_angle_deg"] == 40.0
     assert data["landing_angle_source"] == "late_window_model_assisted"
-
 
 
 class TestIWR6843CaptureManifest:

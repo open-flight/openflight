@@ -214,7 +214,44 @@ ball cfg 1 1
 ```
 
 With no ball locked it falls back to the configured tee and counts the
-frames in `stats` (`trig dest=... source=tee fallback=N`).
+frames in `stats` (`trig dest=... source=fallback locked=- lead=0 fallback=N`).
+Firmware 1.0.6 takes a lead as the eighth value: `ball cfg 1 1 - - - 2` aims
+2 bins short of the locked ball (the kiosk: `--iwr6843-follow-lead-bins 2`).
+
+## Check the tape against the radar { #check-the-tape-against-the-radar }
+
+The tape says where the ball is from the enclosure front. The radar sees it
+further out: the array depth, the board's range bias (`range_bias_const_m`
+in the calibration, 0.066 m on the reference) and a leftover for each rig.
+On two rigs the resting ball sat about 0.10 m (2 bins) past tape + array
+depth.
+
+1. Run a session with `--debug` and a few shots with the ball placed and
+   left still before each swing.
+2. Measure where the radar saw the ball in each dump:
+
+    ```bash
+    uv run python scripts/analysis/tee_range_offset.py ~/openflight_sessions/iwr6843
+    ```
+
+    It reads the tape, the array depth and the calibration from the session
+    log. `--no-angle-gate` drops the direction check on a board whose
+    azimuth calibration is in doubt.
+
+3. Read the conclusion line: the offset past tape + array depth. Subtract
+   the calibration's `range_bias_const_m`; the rest is the range correction.
+4. Put it in the board's calibration JSON as `range_correction_m`, or pass
+   `--iwr6843-range-correction-m`.
+
+| Result | Meaning |
+| --- | --- |
+| No `range_correction_m` | The trigger keeps tape + 0.2 m offset; the log says so once at startup |
+| `range_correction_m` set | The trigger aims at tape + depth + bias + correction, no offset |
+| Banner: "The radar sees the ball +3 bins from the tee tape" | The ball detector locked more than a bin from that bin: check the tape, the depth and the correction |
+
+Every shot's `iwr6843_capture` entry in the session log carries
+`trigger_aim`: the trigger and tape bins, the locked bin, the leads, the
+offset and the correction.
 
 A swing that does not fire within `--swing-wait-s` (default 10 s) is not
 silent: the check prints the detector's raw-input trace and frame log, then a
@@ -289,7 +326,8 @@ tiles with MEASURED / ESTIMATED on each metric. Only `--debug` reads the
 ring back; then the log line `IWR6843 onboard <verdict>: ball ... vs OPS ...`
 puts the firmware's numbers beside the host LCMF-v1's, which are never
 published.
-While the ball detector is on (the default), the kiosk's setup banner
+While the ball detector is on (`--iwr6843-ball-detector on` or `follow`;
+the kiosk's default is `off`), the kiosk's setup banner
 shows the same `setup=` advice as the `ball status` line above, refreshed
 every second.
 

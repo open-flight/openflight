@@ -19,7 +19,7 @@ from openflight.iwr6843 import firmware_host as fw
 class Tunable:
     """One overridable constant and the box a sweep may search."""
 
-    root: str  # "trig", "club", "fit" or "ball": which config it lives in
+    root: str  # "trig", "club", "fit", "ball" or "scan": which config it lives in
     path: str  # dotted field path inside that config
     kind: str  # "int" or "float"
     low: float
@@ -61,6 +61,10 @@ TUNABLES: tuple[Tunable, ...] = (
     _t("ball", "originGateBins", "float", 2.0, 16.0, 2.0),
     _t("ball", "minDepartureBins", "float", 0.5, 3.0, 0.5),
     _t("ball", "launchPoints", "int", 3, 10, 1),
+    # #429: a confirmed track that stops moving away is a still return (0: off).
+    _t("ball", "stallFrames", "int", 0, 4, 1),
+    _t("ball", "stallToleranceBins", "float", 0.0, 1.5, 0.25),
+    _t("ball", "launchHeadTolBins", "float", 0.0, 3.0, 0.25),
     _t("ball", "core.gateBins", "float", 2.0, 12.0, 1.0),
     _t("ball", "core.maxMisses", "int", 0, 4, 1),
     _t("ball", "hyps.spawnBehindM", "float", 0.0, 0.2, 0.025),
@@ -86,6 +90,11 @@ TUNABLES: tuple[Tunable, ...] = (
     _t("fit", "minPoints", "int", 2, 5, 1),
     _t("fit", "ballMinMps", "float", 5.0, 30.0, 2.5),
     _t("fit", "clutterSigmas", "float", 0.0, 8.0, 0.5),  # 0: no clutter filter
+    # The scan plan with the tee band on (l3_scan.h): the bins a post-impact
+    # frame scores. Each bin costs R4F time (~73 us on 2026-09-30's triggerLog).
+    _t("scan", "postBins", "int", 4, 48, 2),
+    _t("scan", "postBehindBins", "int", 0, 8, 1),
+    _t("scan", "postClubBins", "int", 0, 16, 2),
 )
 BY_NAME: dict[str, Tunable] = {t.name: t for t in TUNABLES}
 
@@ -94,6 +103,7 @@ _DEFAULTS_FN = {
     "club": ("l3_track_cfg_defaults", fw.TrackCfg),
     "fit": ("l3_impact_fit_cfg_defaults", fw.ImpactFitCfg),
     "ball": ("l3_ball_track_cfg_defaults", fw.BallTrackCfg),
+    "scan": ("l3_scan_cfg_defaults", fw.ScanCfg),
 }
 
 

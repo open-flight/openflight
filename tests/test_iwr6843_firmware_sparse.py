@@ -160,7 +160,7 @@ def test_trigger_freeze_request_is_unchanged_by_the_new_detector():
         "gHwaFreezeRequests++;",
     ):
         assert line in freeze, line
-    assert 'l3_queueNotice("Triggered\\n");' in consider
+    assert 'l3_queueNoticeLine("Triggered\\n", 1U);' in consider
 
 
 def test_trigger_config_waits_for_a_frame_in_progress_before_resetting():
@@ -245,8 +245,8 @@ def test_detect_task_never_writes_the_cli_uart_itself():
 
     assert "CLI_write" not in consider
     assert "CLI_write" not in note
-    assert 'l3_queueNotice("Triggered\\n");' in consider
-    assert consider.index('l3_queueNotice("Triggered') < consider.index(
+    assert 'l3_queueNoticeLine("Triggered\\n", 1U);' in consider
+    assert consider.index('l3_queueNoticeLine("Triggered') < consider.index(
         "l3_noteTrigger(9U, gTrig.floor)"
     )
     assert "l3_queueNotice(line);" in note
@@ -263,10 +263,12 @@ def test_debug_cfg_answers_with_the_current_line_before_done():
 
 def test_notice_queue_writes_whole_lines_from_one_task():
     task = _function("static void l3_noticeTask(")
-    queue = _function("static void l3_queueNotice(")
+    queue = _function("static void l3_queueNoticeLine(")
 
-    assert 'CLI_write("%s", gNoticeLines[gNoticeHead]);' in task
-    assert "gNoticeDropped++;" in queue
+    # The queue itself is l3_notice.c (#386 step 9, test_iwr6843_firmware_notice.py).
+    assert 'CLI_write("%s", line);' in task
+    assert "l3_notice_push(&gNotices, text, urgent);" in queue
+    assert "gNotices.dropped++;" in queue  # no semaphore yet
     assert "Hwi_disable()" in queue and "Semaphore_post(gNoticeSemaphore);" in queue
 
 
@@ -366,7 +368,7 @@ def test_club_track_rides_the_trigger_pass_and_prints_from_trigger_log():
     assert update < extract < track
     assert consider.count("l3_verticalResidual(") == 0, "bins are scored once, by l3_scoreSpans"
     assert "gTrig.floor," in consider[extract:track], "targets use the trigger's floor"
-    assert "gClubTrackDest = teeBin;" in consider
+    assert "gClubTrackDest = placedBin;" in consider
     assert consider.rindex("gTrigBusy = 0U;") > track, "the track update is inside the busy window"
 
     assert "l3_track_reset(&gClubTrack);" in _function("static void l3_trigRearm(")
@@ -524,7 +526,7 @@ def test_the_ball_position_and_delivery_are_kept_every_frame_for_the_shot():
     assert "if (gTrigDestBall && gBallAngleValid) {" in consider
     assert "gBallAngle.azimuthValid ? gBallAngle.azimuthRad : 0.0F," in consider
     assert (
-        "l3_frames_observe(&gRadarCal, (float)teeBin * gClubTrack.cfg.binWidthM, 0.0F, 0.0F,\n"
+        "l3_frames_observe(&gRadarCal, (float)placedBin * gClubTrack.cfg.binWidthM, 0.0F, 0.0F,\n"
         "                              &gBallPosition);"
     ) in consider, "boresight when the ball has no measured direction"
     configure = _function("static void l3_clubTrackConfigure(")
@@ -657,7 +659,7 @@ def test_shot_machine_sees_every_pre_frame_and_arms_the_ball_tracker_at_impact()
     consider = _function("static void l3_considerSelfTrigger(")
     observe = _function("static void l3_shotObserve(")
 
-    assert "l3_shotObserve(teeBin, fired, impactUs);" in consider
+    assert "l3_shotObserve(placedBin, fired, impactUs);" in consider
     assert consider.index("l3_shotObserve(") < consider.index("if (!fired) {")
     assert "in.ballLocked = gTrigDestBall;" in observe
     assert "in.clubActive = gClubTrack.active;" in observe

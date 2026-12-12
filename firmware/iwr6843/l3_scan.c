@@ -110,20 +110,53 @@ static l3_span_t l3_scan_whole(int32_t first, uint32_t bins, uint32_t windowFirs
 
 void l3_scan_post(const l3_scan_cfg_t *cfg, uint32_t windowFirst, uint32_t windowCount,
                   const l3_band_t *band, uint8_t ballTracking, float ballPredicted,
-                  uint8_t clubTracking, float clubPredicted, l3_span_t *ball, l3_span_t *club)
+                  float ballSearchFrom, uint8_t clubTracking, float clubPredicted,
+                  l3_span_t *ball, l3_span_t *club)
 {
     int32_t start = l3_scan_floor(band->hiBin) + 1;
     int32_t first = start;
 
-    if (ballTracking) {
+    /* A ball predicted beyond the window has flown out of it and cannot be
+     * seen there: its span goes back to beyond the band, where a club leaving
+     * slower than the ball is found (it coasts up to maxMisses frames). */
+    if (ballTracking && l3_scan_floor(ballPredicted) < (int32_t)(windowFirst + windowCount)) {
         first = l3_scan_floor(ballPredicted) - (int32_t)cfg->postBehindBins;
         if (first < start) {
             first = start;
         }
+    } else if (!ballTracking && l3_scan_floor(ballSearchFrom) > start &&
+               l3_scan_floor(ballSearchFrom) < (int32_t)(windowFirst + windowCount)) {
+        /* The search moved out past a still return: score where it looks. */
+        first = l3_scan_floor(ballSearchFrom);
     }
     *ball = l3_scan_whole(first, cfg->postBins, windowFirst, windowCount);
     first = clubTracking ? l3_scan_floor(clubPredicted) - 1 : l3_scan_floor(band->hiBin) + 1;
     *club = l3_scan_whole(first, cfg->postClubBins, windowFirst, windowCount);
+}
+
+float l3_scan_post_floor(float leaveFloor, float trigFloor)
+{
+    if (leaveFloor > 0.0F && (!(trigFloor > 0.0F) || leaveFloor < trigFloor)) {
+        return leaveFloor;
+    }
+    return trigFloor;
+}
+
+void l3_swing_floor_update(l3_swing_floor_t *swing, uint8_t clubActive, float trigFloor)
+{
+    if (!clubActive) {
+        swing->valid = 0U;
+        return;
+    }
+    if (!swing->valid || trigFloor < swing->floor) {
+        swing->floor = trigFloor;
+    }
+    swing->valid = 1U;
+}
+
+float l3_swing_floor_value(const l3_swing_floor_t *swing, float trigFloor)
+{
+    return (swing->valid && swing->floor < trigFloor) ? swing->floor : trigFloor;
 }
 
 uint32_t l3_scan_merge(l3_span_t a, l3_span_t b, l3_span_t *out)

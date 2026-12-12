@@ -24,7 +24,12 @@ from pathlib import Path
 from flask import Flask, jsonify, request, send_file
 
 from openflight.iwr6843 import dump_viewer
-from openflight.iwr6843.dump_viewer import ViewerOptions, analyze_dump, session_context
+from openflight.iwr6843.dump_viewer import (
+    ViewerOptions,
+    analyze_dump,
+    height_sources,
+    session_context,
+)
 from openflight.iwr6843.labels import (
     LabelError,
     empty_labels,
@@ -103,7 +108,17 @@ def create_app(root: Path) -> Flask:
             path = resolve(str(body.get("path", "")))
             raw, name, ctx = path.read_bytes(), path.name, session_context(path)
             options = body.get("options") or {}
-        result = analyze_dump(raw, ViewerOptions.from_mapping(options))
+        parsed = ViewerOptions.from_mapping(options)
+        result = analyze_dump(raw, parsed)
+        # Where each height came from, now that the session's offer is known (#431).
+        offered = (ctx or {}).get("defaults")
+        result["heights"].update(
+            {
+                key: value
+                for key, value in height_sources(parsed, offered).items()
+                if result["heights"].get(key) != "firmware default"
+            }
+        )
         result["name"] = name
         result["context"] = ctx
         return app.response_class(json.dumps(result, allow_nan=False), mimetype="application/json")
