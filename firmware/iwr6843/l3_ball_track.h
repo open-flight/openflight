@@ -73,11 +73,6 @@ typedef struct {
      * ball out, the direction fit and the dump hold the ball alone; with
      * fewer after it, it stays held and only the launch skips it. 0: off. */
     float    launchHeadTolBins;
-    /* At RESULT every held point's angles are estimated again with the
-     * launch's speed (l3_ball_angles.h). A point whose Doppler speed is
-     * further than this from it is another mover in the ball's bin and loses
-     * its angles. 0: none dropped. */
-    float    angleDopplerTolMps;
     /* The ball's direction: the tee-anchored fit over every held point
      * (l3_ball_fit.h), once per shot by l3_ball_track_reconstruct. */
     l3_ball_fit_cfg_t fit;

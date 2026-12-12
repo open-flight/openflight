@@ -138,7 +138,8 @@ TUNABLES: tuple[Tunable, ...] = (
     _t("ball", "fit.minAccepted", "int", 3, 8, 1,
        "Ball fit: fewer kept angles gives no direction (the firmware clamps it to at least 3)."),
     _t("ball", "fit.maxAngleSigmaRad", "float", 0.01, 0.2, 0.01,
-       "Ball fit: either launch angle's 1-sigma beyond this is uncertain, no direction."),
+       "Ball fit: a VLA 1-sigma beyond this is uncertain, no direction; the HLA is reported "
+       "only when its own 1-sigma is inside it too."),
     _t("ball", "fit.maxRmsRad", "float", 0.05, 0.6, 0.05,
        "Ball fit: kept points' RMS beyond this is scatter, no direction."),
     # The firmware's trackCfg fitGeom limits (L3_FIT_GEOM_MIN_M/MAX_M): a

@@ -195,6 +195,20 @@ static float l3_ball_fit_nearer(const l3_ball_fit_pred_t *pred)
     return (pred->directSq <= pred->imageSq) ? pred->directSq : pred->imageSq;
 }
 
+/* The vertical part of a point's squared residual: the elevations of the
+ * measured direction and of the nearer prediction differ by dz / cos(el),
+ * z being sin(el). Never more than the whole residual. */
+static float l3_ball_fit_elevation_sq(const l3_ball_fit_obs_t *o, const l3_ball_fit_pred_t *pred)
+{
+    float nearer = l3_ball_fit_nearer(pred);
+    float z = (pred->directSq <= pred->imageSq) ? pred->p.z / o->r : pred->q.z / pred->qNorm;
+    float dz = o->m.z - z;
+    float cosSq = 1.0F - z * z;
+    float elSq = (cosSq > 1.0e-6F) ? dz * dz / cosSq : nearer;
+
+    return (elSq < nearer) ? elSq : nearer;
+}
+
 /* Sum over the points in use of w * huber(angle / sigma). */
 static float l3_ball_fit_cost(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *tee,
                               const l3_vec3_t *u, const l3_ball_fit_obs_t *obs, uint32_t n)
@@ -284,14 +298,15 @@ static uint32_t l3_ball_fit_search(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t
 }
 
 /* The direction's 1-sigma from the cost's curvature: a central-difference
- * Hessian in (HLA, VLA), inverted, scaled by the observed scatter's variance
- * relative to the assumed sigma. sumWSq is sum(w r^2) over the accepted angles,
- * r the angle to the nearer prediction. Returns 0 (and infinite sigmas) when the
- * curvature is not positive definite. */
+ * Hessian in (HLA, VLA), inverted, each angle scaled by its own axis'
+ * observed scatter relative to the assumed sigma. sumWEl and sumWAz are
+ * sum(w r^2) over the accepted angles, r the vertical and the horizontal part
+ * of the angle to the nearer prediction. Returns 0 (and infinite sigmas) when
+ * the curvature is not positive definite. */
 static uint32_t l3_ball_fit_sigmas(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *tee,
-                                   const l3_ball_fit_obs_t *obs, uint32_t n, float sumWSq,
-                                   uint32_t accepted, float hla, float vla, float *hlaSigma,
-                                   float *vlaSigma)
+                                   const l3_ball_fit_obs_t *obs, uint32_t n, float sumWEl,
+                                   float sumWAz, uint32_t accepted, float hla, float vla,
+                                   float *hlaSigma, float *vlaSigma)
 {
     float d = L3_BALL_FIT_CURV_STEP;
     float f[3][3];
@@ -299,7 +314,7 @@ static uint32_t l3_ball_fit_sigmas(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t
     float hvv;
     float hhv;
     float det;
-    float scale;
+    float unit;
     int32_t i;
     int32_t j;
 
@@ -320,14 +335,18 @@ static uint32_t l3_ball_fit_sigmas(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t
     if (!(hhh > 0.0F) || !(hvv > 0.0F) || !(det > 0.0F)) {
         return 0U;
     }
-    /* Weighted least squares: each accepted angle is two residual components
-     * (azimuth, elevation) and two parameters are fitted (hla, vla), so the
-     * unit-weight variance is sum(w r^2) / (2a - 2), a >= 3 (the minAccepted
-     * clamp). The weights' unit cancels against the curvature's. */
-    scale = sumWSq / (2.0F * (float)accepted - 2.0F) /
-            (cfg->angleSigmaRad * cfg->angleSigmaRad);
-    *hlaSigma = sqrtf(scale * hvv / det);
-    *vlaSigma = sqrtf(scale * hhh / det);
+    /* Weighted least squares, an axis at a time: the radar looks down the
+     * flight line, so the vertical residuals pin the VLA and the horizontal
+     * ones the HLA, and the two scatter very differently (the elevation is an
+     * 8-element beam, the azimuth one half-wavelength baseline: 1 to 2
+     * degrees against 3 to 8 on the 2026-12 TrackMan sessions). Pooled, the
+     * azimuth's scatter was charged to the VLA. Each axis has a residuals and
+     * one fitted parameter: its unit-weight variance is sum(w r^2) / (a - 1),
+     * a >= 3 (the minAccepted clamp). The weights' unit cancels against the
+     * curvature's. */
+    unit = 1.0F / (((float)accepted - 1.0F) * cfg->angleSigmaRad * cfg->angleSigmaRad);
+    *hlaSigma = sqrtf(sumWAz * unit * hvv / det);
+    *vlaSigma = sqrtf(sumWEl * unit * hhh / det);
     return 1U;
 }
 
@@ -353,6 +372,7 @@ uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
     float teeSq;
     float sumW = 0.0F;
     float sumWSq = 0.0F;
+    float sumWEl = 0.0F;
     l3_vec3_t u;
     uint32_t minAccepted = (cfg->minAccepted < L3_BALL_FIT_MIN_ANGLES) ? L3_BALL_FIT_MIN_ANGLES
                                                                        : cfg->minAccepted;
@@ -428,6 +448,7 @@ uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
         }
         sumW += obs[i].w;
         sumWSq += obs[i].w * l3_ball_fit_nearer(&pred);
+        sumWEl += obs[i].w * l3_ball_fit_elevation_sq(&obs[i], &pred);
         {
             float sepSq = (pred.qNorm > 0.0F)
                               ? 2.0F * (1.0F - l3_ball_fit_dot(&pred.p, &pred.q) /
@@ -444,8 +465,8 @@ uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
         }
     }
     out->rmsRad = sqrtf(sumWSq / sumW);
-    curved = l3_ball_fit_sigmas(cfg, &out->tee, obs, n, sumWSq, out->accepted, out->hlaRad, out->vlaRad,
-                                &out->hlaSigmaRad, &out->vlaSigmaRad);
+    curved = l3_ball_fit_sigmas(cfg, &out->tee, obs, n, sumWEl, sumWSq - sumWEl, out->accepted,
+                                out->hlaRad, out->vlaRad, &out->hlaSigmaRad, &out->vlaSigmaRad);
     out->evaluations += L3_BALL_FIT_CURV_EVALS;
     out->edges = l3_ball_fit_edges(cfg, out->hlaRad, out->vlaRad);
     if (out->edges != 0U) {
@@ -454,11 +475,11 @@ uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
     if (out->rmsRad > cfg->maxRmsRad) {
         return l3_ball_fit_fail(core, out, L3_BALL_FIT_WHY_SCATTER);
     }
-    if (!curved || out->hlaSigmaRad > cfg->maxAngleSigmaRad ||
-        out->vlaSigmaRad > cfg->maxAngleSigmaRad) {
+    if (!curved || out->vlaSigmaRad > cfg->maxAngleSigmaRad) {
         return l3_ball_fit_fail(core, out, L3_BALL_FIT_WHY_UNCERTAIN);
     }
     out->valid = 1U;
+    out->hlaValid = (uint8_t)(out->hlaSigmaRad <= cfg->maxAngleSigmaRad);
     out->why = L3_BALL_FIT_WHY_OK;
     return out->accepted;
 }

@@ -1136,12 +1136,22 @@ def shot_evidence(ctx: Context) -> list[str]:
     """What the shot machine, the trackers and the result say after a fire.
 
     ``triggerLog track`` (club track, delivery, angle, impact verdict),
-    ``triggerLog shot`` (machine, ball track, launch) and the first line of
+    ``triggerLog shot`` (machine, ball track, launch, settled angles) and the first line of
     ``triggerLog result`` (verdict, quality, smash). Empty on firmware without
     them. Read before rearming: the rearm resets all three.
     """
     lines: list[str] = []
-    prefixes = ("clubtrack", "delivery", "angle", "impact", "shot", "balltrack", "launch", "result")
+    prefixes = (
+        "clubtrack",
+        "delivery",
+        "angle",
+        "impact",
+        "shot",
+        "balltrack",
+        "launch",
+        "ballangles",
+        "result",
+    )
     for command in ("triggerLog track", "triggerLog shot", "triggerLog result"):
         reply = ctx.radar.cmd(command, 6.0)
         if "not recognized" in reply:

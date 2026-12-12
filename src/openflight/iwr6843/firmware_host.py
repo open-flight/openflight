@@ -404,11 +404,21 @@ class AngleJob(ctypes.Structure):
 L3_BALL_ANGLES_DEPTH = 32
 
 
+class BallAnglesSlot(ctypes.Structure):
+    """``l3_ball_angles_slot_t``: one ball point's channels."""
+
+    _fields_ = [
+        ("timestampUs", ctypes.c_uint32),
+        ("rangeBin", ctypes.c_float),
+        ("snapshot", AngleSnapshot),
+    ]
+
+
 class BallAngles(ctypes.Structure):
     """``l3_ball_angles_t``: every ball point's channels, kept for RESULT."""
 
     _fields_ = [
-        ("jobs", AngleJob * L3_BALL_ANGLES_DEPTH),
+        ("slots", BallAnglesSlot * L3_BALL_ANGLES_DEPTH),
         ("next", ctypes.c_uint32),
         ("count", ctypes.c_uint32),
     ]
@@ -422,8 +432,8 @@ class BallAnglesReport(ctypes.Structure):
         ("settled", ctypes.c_uint32),
         ("realiased", ctypes.c_uint32),
         ("added", ctypes.c_uint32),
-        ("dropped", ctypes.c_uint32),
         ("missing", ctypes.c_uint32),
+        ("dopplerMps", ctypes.c_float),
     ]
 
 
@@ -1482,7 +1492,6 @@ class BallTrackCfg(ctypes.Structure):
         ("stallFrames", ctypes.c_uint32),
         ("stallToleranceBins", ctypes.c_float),
         ("launchHeadTolBins", ctypes.c_float),
-        ("angleDopplerTolMps", ctypes.c_float),
         ("fit", BallFitCfg),
         ("hyps", BallHypsCfg),
         ("recover", ctypes.c_uint32),
@@ -1775,6 +1784,7 @@ class BallFit(ctypes.Structure):
         ("valid", ctypes.c_uint8),
         ("why", ctypes.c_uint8),
         ("edges", ctypes.c_uint8),
+        ("hlaValid", ctypes.c_uint8),
     ]
 
 
@@ -2200,12 +2210,13 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     # l3_ball_angles.h
     "l3_ball_angles_size": ([], _U32),
     "l3_ball_angles_init": ([_P(BallAngles)], None),
-    "l3_ball_angles_keep": ([_P(BallAngles), _U32, _P(AngleSnapshot)], None),
-    "l3_ball_angles_find": ([_P(BallAngles), _U32], _P(AngleJob)),
+    "l3_ball_angles_keep": ([_P(BallAngles), _U32, _F32, _P(AngleSnapshot)], None),
+    "l3_ball_angles_find": ([_P(BallAngles), _U32, _F32], _P(BallAnglesSlot)),
     "l3_ball_angles_settle": (
-        [_P(BallAngles), _P(RadarCal), _F32, _F32, _P(ClubTrack), _P(BallAnglesReport)],
+        [_P(BallAngles), _P(RadarCal), _F32, _P(ClubTrack), _P(BallAnglesReport)],
         _U32,
     ),
+    "l3_ball_angles_format": ([_P(BallAnglesReport), *_TEXT], ctypes.c_int32),
     "l3_ball_track_settle_angles": (
         [_P(BallTrack), _P(BallAngles), _P(RadarCal), _P(Launch), _P(BallAnglesReport)],
         _U32,

@@ -14,6 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registry (`uv run python -m openflight.iwr6843.tunables --docs`). A test
   fails when it falls behind the C defaults.
 - No-ball verdict prototype (#425): `openflight.iwr6843.outward_line` looks for anything leaving the tee outward at ball speed in a dump's MTI map, and `scripts/analysis/no_ball_replay.py` scores it. Clean on labelled swings (0 of 71 real shots lost, 5 of 5 no-ball swings caught), not yet safe on range sessions, so nothing acts on it.
+- **IWR6843 firmware 1.0.6: the board reports a launch angle on about twice
+  as many shots.** Three changes to the ball's angles. A ball faster than
+  62.7 m/s (140 mph) no longer takes a wrong TDM alias on every point. Every
+  ball point's channels are kept and its angles estimated again at RESULT
+  with the launch's speed naming the alias (`l3_ball_angles.c`): a track's
+  first points had too rough a range rate for it, and 16 of 38 such angles
+  on the TrackMan sessions were tens of degrees off. And the direction fit
+  judges the VLA on the elevations' scatter and the HLA on the azimuths'
+  instead of pooling them, so noisy azimuths cost the HLA, not the VLA.
+  Replayed over all 590 shared captures, the angles the kiosk would show
+  went from 59 to 119. Beside a monitor (TrackMan, TopTracer; 112 reference
+  shots) from 12 to 24, 15 of them within 2 degrees and 1 over 5, as before.
+  On the 2026-11-01 studio set 4 of the 5 shown are on tracks that the hand
+  labels say are not the ball. The HLA is now reported on fewer shots (64 to
+  55): only where the azimuths pin it. `triggerLog shot` prints a
+  `ballangles` line.
 - **IWR6843 firmware 1.0.6: `Triggered` goes out first (#386).** The
   notice jumps ahead of debug lines already queued and is never dropped for
   them (`l3_notice.c`), and the `ball status` and `stats` replies yield before
@@ -73,7 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ball tracker's post-impact floor, ball snr 2.5, the launch that starts on
   the ball's line and the track that holds the ball alone (#441), and the
   ball fit's
-  corrected sigmas with the 4 deg limit (#443).
+  corrected sigmas with the 4 deg limit (#443), and the ball angles settled
+  at RESULT with a sigma per launch angle.
   The kiosk now asks for 1.0.6; `flash_iwr6843.py` flashes it by default.
 - **Labels in the dump viewer's down-the-line view.** With **Annotate tracks**
   on, the labelled ball and club are drawn beside the firmware's tracks, each

@@ -727,6 +727,33 @@ def test_reconstruct_sets_the_direction_the_velocity_and_the_launch_position(lib
     )
 
 
+def test_reconstruct_reports_the_vla_alone_when_the_azimuths_do_not_pin_the_hla(lib):
+    """Each angle on its own sigma (l3_ball_fit.h): scattered azimuths cost
+    the HLA, not the VLA, and the velocity then lies on the flight line."""
+    ball, _ = fly(lib, speed=60.0, hla_deg=0.0, vla_deg=12.0, frames=8)
+    for index in range(8):
+        point = fw.TrackPoint()
+        assert lib.l3_track_point(ctypes.byref(ball.track.core), index, ctypes.byref(point)) == 1
+        skew = (10.0 if index % 2 else -10.0) * DEG
+        assert (
+            lib.l3_track_set_point_angles(
+                ctypes.byref(ball.track.core),
+                index,
+                point.azimuthRad + skew,
+                point.elevationRad,
+                fw.ANGLE_AZIMUTH | fw.ANGLE_ELEVATION,
+                1.0,
+            )
+            == 1
+        )
+    _, launch = ball.launch()
+    assert fw.BALL_FIT_WHY_NAMES[launch.angleWhy] == "ok"
+    assert launch.vlaValid and not launch.hlaValid
+    assert launch.vlaRad / DEG == pytest.approx(12.0, abs=1.0)
+    assert launch.hlaRad == 0.0 and launch.velocity.y == pytest.approx(0.0, abs=1e-6)
+    assert launch.velocity.z == pytest.approx(launch.speedMps * math.sin(launch.vlaRad), rel=1e-5)
+
+
 def test_reconstruct_on_an_unconfirmed_track_leaves_everything_unfiltered(lib):
     ball = Ball(lib)
     ball.arm()

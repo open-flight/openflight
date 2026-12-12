@@ -187,7 +187,7 @@ A test fails when this table and the firmware disagree. Regenerate it with
 | `ball.fit.angleSigmaRad` | 0.2094 (12°) | 0.02–0.6, step 0.02 | Ball fit: one point's angle scatter. |
 | `ball.fit.gateK` | 2.5 | 1–5, step 0.25 | Ball fit: a point further than gateK times angleSigmaRad from the fitted direction is rejected. |
 | `ball.fit.minAccepted` | 4 | 3–8, step 1 | Ball fit: fewer kept angles gives no direction (the firmware clamps it to at least 3). |
-| `ball.fit.maxAngleSigmaRad` | 0.06981 (4°) | 0.01–0.2, step 0.01 | Ball fit: either launch angle's 1-sigma beyond this is uncertain, no direction. |
+| `ball.fit.maxAngleSigmaRad` | 0.06981 (4°) | 0.01–0.2, step 0.01 | Ball fit: a VLA 1-sigma beyond this is uncertain, no direction; the HLA is reported only when its own 1-sigma is inside it too. |
 | `ball.fit.maxRmsRad` | 0.2618 (15°) | 0.05–0.6, step 0.05 | Ball fit: kept points' RMS beyond this is scatter, no direction. |
 | `ball.fit.radarHeightM` | 0.152 | 0.02–0.6, step 0.01 | Ball fit: antenna centre above the floor. The board takes it at runtime (`trackCfg fitGeom`). |
 | `ball.fit.teeBallHeightM` | 0.04 | 0.02–0.6, step 0.01 | Ball fit: ball centre above the floor at rest (`trackCfg fitGeom`). |

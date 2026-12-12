@@ -62,7 +62,6 @@ void l3_ball_track_cfg_defaults(l3_ball_track_cfg_t *cfg)
      * Uncapped: capping the skips at 1-3 lost Swisscanuck's long bad heads
      * (5 -> 2-3 of 17). */
     cfg->launchHeadTolBins = 0.5F;
-    cfg->angleDopplerTolMps = 3.0F;
     l3_ball_fit_cfg_defaults(&cfg->fit);
 #if L3_BALL_HYPOTHESES
     l3_ball_hyps_cfg_defaults(&cfg->hyps);
@@ -723,8 +722,7 @@ uint32_t l3_ball_track_settle_angles(l3_ball_track_t *track, const l3_ball_angle
     if (!track->confirmed || !launch->speedValid || !(launch->radialSpeedMps > 0.0F)) {
         return 0U;
     }
-    return l3_ball_angles_settle(kept, cal, launch->radialSpeedMps, track->cfg.angleDopplerTolMps,
-                                 &track->core, report);
+    return l3_ball_angles_settle(kept, cal, launch->radialSpeedMps, &track->core, report);
 }
 
 uint32_t l3_ball_track_reconstruct(l3_ball_track_t *track, l3_launch_t *launch)
@@ -752,13 +750,15 @@ uint32_t l3_ball_track_reconstruct(l3_ball_track_t *track, l3_launch_t *launch)
     if (!fit.valid) {
         return 0U;
     }
-    launch->hlaRad = fit.hlaRad;
+    /* The VLA is pinned; the HLA only when its own sigma says so, and the
+     * velocity then lies on the flight line (HLA 0). */
+    launch->hlaRad = fit.hlaValid ? fit.hlaRad : 0.0F;
     launch->vlaRad = fit.vlaRad;
-    launch->hlaValid = 1U;
+    launch->hlaValid = fit.hlaValid;
     launch->vlaValid = 1U;
     launch->launchPosition = fit.tee;
     if (launch->speedValid) {
-        l3_ball_fit_direction(fit.hlaRad, fit.vlaRad, &u);
+        l3_ball_fit_direction(launch->hlaRad, fit.vlaRad, &u);
         launch->velocity.x = launch->speedMps * u.x;
         launch->velocity.y = launch->speedMps * u.y;
         launch->velocity.z = launch->speedMps * u.z;

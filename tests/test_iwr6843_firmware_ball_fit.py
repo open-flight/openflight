@@ -316,13 +316,19 @@ def test_the_search_stays_inside_its_evaluation_budget(lib):
     assert fit.evaluations == 2 * 3 * 11 * 11 + 9
 
 
-def noisy_shots(lib, noise_deg, count, seed, **cfg):
+def noisy_shots(lib, noise_deg, count, seed, az_noise_deg=None, **cfg):
+    """Shots with Gaussian angle noise (the azimuth's own when given); yields
+    the fit and the error of the direction, both angles together."""
+    az_noise_deg = noise_deg if az_noise_deg is None else az_noise_deg
     rng = random.Random(seed)
     for _ in range(count):
         shot = Shot(lib, hla_deg=2.0, vla_deg=14.0, cfg=defaults(lib, **cfg))
         for index, truth in enumerate(shot.truth):
             shot.measure(
-                index, truth, az_err=rng.gauss(0, noise_deg) * DEG, el_err=rng.gauss(0, noise_deg) * DEG
+                index,
+                truth,
+                az_err=rng.gauss(0, az_noise_deg) * DEG,
+                el_err=rng.gauss(0, noise_deg) * DEG,
             )
         _, fit = shot.run()
         yield fit, math.hypot(fit.hlaRad / DEG - 2.0, fit.vlaRad / DEG - 14.0)
@@ -330,14 +336,52 @@ def noisy_shots(lib, noise_deg, count, seed, **cfg):
 
 def test_realistic_angle_scatter_never_reports_a_confident_wrong_direction(lib):
     """At the measured 12 deg scatter the geometry (the radar looks down the
-    flight line) cannot support a direction: the fit must say so, not guess."""
-    wrong = valid = 0
-    for fit, err in noisy_shots(lib, 12.0, 200, 20261002):
+    flight line) cannot support a direction: the fit must say so, not guess.
+    Each angle is reported on its own sigma."""
+    wrong = 0
+    for fit, _ in noisy_shots(lib, 12.0, 200, 20261002):
         if fit.valid:
-            valid += 1
-            assert fit.hlaSigmaRad <= 4.0 * DEG + 1e-6 and fit.vlaSigmaRad <= 4.0 * DEG + 1e-6
-            wrong += err > 9.0
+            assert fit.vlaSigmaRad <= 4.0 * DEG + 1e-6
+            wrong += abs(fit.vlaRad / DEG - 14.0) > 9.0
+        if fit.hlaValid:
+            assert fit.valid and fit.hlaSigmaRad <= 4.0 * DEG + 1e-6
+            wrong += abs(fit.hlaRad / DEG - 2.0) > 9.0
     assert wrong <= 10
+
+
+def test_the_azimuths_scatter_is_not_charged_to_the_vla(lib):
+    """The elevation is an 8-element beam, the azimuth one baseline: on the
+    2026-12 TrackMan sessions 1 to 2 degrees against 3 to 8. Pooled, the
+    azimuth's scatter put the VLA's sigma past the gate on 8 of 10 shots whose
+    VLA was within 1 degree. The VLA stands on the elevations' scatter, and the
+    HLA is simply not reported when the azimuths do not pin it."""
+    results = list(noisy_shots(lib, 1.0, 100, 20261213, az_noise_deg=10.0))
+    valid = [fit for fit, _ in results if fit.valid]
+    assert len(valid) >= 95
+    assert all(fit.vlaSigmaRad < 0.5 * fit.hlaSigmaRad for fit in valid)
+    assert sum(abs(fit.vlaRad / DEG - 14.0) > 3.0 * fit.vlaSigmaRad / DEG + 0.3 for fit in valid) <= 3
+    assert sum(fit.hlaValid for fit in valid) <= 10
+
+
+def test_each_angles_sigma_matches_its_own_scatter(lib):
+    """With the azimuth five times noisier than the elevation, each angle's
+    1-sigma band still holds about 68% of its errors."""
+    shots = 300
+    inside_h = inside_v = 0
+    for fit, _ in noisy_shots(lib, 1.0, shots, 20261214, az_noise_deg=5.0, maxAngleSigmaRad=1.0):
+        assert fit.valid and fit.hlaValid
+        inside_h += abs(fit.hlaRad / DEG - 2.0) <= fit.hlaSigmaRad / DEG
+        inside_v += abs(fit.vlaRad / DEG - 14.0) <= fit.vlaSigmaRad / DEG
+    assert 0.58 <= inside_h / shots <= 0.78
+    assert 0.58 <= inside_v / shots <= 0.78
+
+
+def test_a_failed_fit_pins_neither_angle(lib):
+    shot = Shot(lib, hla_deg=0.0, vla_deg=12.0)
+    _, fit = shot.run(origin=fw.Vec3(0.0, 0.0, 0.0))
+    assert (fit.valid, fit.hlaValid) == (0, 0)
+    _, fit = Shot(lib, hla_deg=3.0, vla_deg=12.0).run()
+    assert (fit.valid, fit.hlaValid) == (1, 1), "noise-free: both pinned"
 
 
 def test_the_sigmas_do_not_depend_on_the_confidences_unit(lib):
@@ -358,10 +402,10 @@ def test_the_sigmas_do_not_depend_on_the_confidences_unit(lib):
 
 
 def test_the_sigmas_match_the_scatter_of_the_fitted_direction(lib):
-    """Two residual components a point (azimuth, elevation) and two fitted
-    angles: the variance is sum(w r^2) / (2a - 2). The old rms^2 a / (a - 2)
-    overstated the sigma ~1.5x, so a 1-sigma band held ~87% of the errors and
-    the uncertain gate refused shots it could take."""
+    """One residual component a point and one fitted angle an axis: each
+    variance is sum(w r^2) / (a - 1) over its own axis. The old rms^2 a /
+    (a - 2) overstated the sigma ~1.5x, so a 1-sigma band held ~87% of the
+    errors and the uncertain gate refused shots it could take."""
     shots = 300
     inside_h = inside_v = 0
     rng = random.Random(20261212)

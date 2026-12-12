@@ -303,6 +303,7 @@ range impact fired=1 why=fired offsetms=3.22 t=23216 pending=2 passed=0 fired_n=
 shot state=result since=14 impact=23216 source=range origin=1.36,0.00,0.00 club=6 post=9 transitions=6
 balltrack armed=1 confirmed=1 done=1 why=lost count=7 origin=29.00 bin=60.03 impact=20000 acq=1 slow=0 fast=0 lost=4 post=9
 launch points=5 speed=61.00 radial=60.40 hla=2.00 vla=12.10 residualmm=5.60 conf=0.71 valid=shv
+ballangles held=7 settled=7 realiased=1 added=1 missing=0 doppler=60.52
 result v2 shot=1 verdict=valid valid=0x1ff quality=0x3ff impact=23216 source=range club=6 ball=7 smash=1.50 ready=1
 ```
 

@@ -531,6 +531,10 @@ static l3_profile_t        gProfile L3_HSRAM_DIAG;
  * MSS-only, and DATA_RAM (the heap included) is full. */
 #define L3_ANGLE_TASK_STACK_BYTES 2048U
 static l3_angle_queue_t gAngleQueue L3_HSRAM_DIAG;
+/* Every ball point's channels, for the angles RESULT settles
+ * (l3_ball_angles.h), and what settling did ("triggerLog shot"). */
+static l3_ball_angles_t gBallAngles L3_HSRAM_DIAG;
+static l3_ball_angles_report_t gBallAnglesReport L3_HSRAM_DIAG;
 static uint8_t gAngleTaskStack[L3_ANGLE_TASK_STACK_BYTES] L3_HSRAM_DIAG;
 static Semaphore_Handle gAngleSemaphore = NULL;
 static uint8_t             gProfileReady;
@@ -3473,6 +3477,8 @@ static void l3_trigRearm(void)
     l3_impact_fit_reset(&gImpactFit);
     l3_shot_rearm(&gShot);
     l3_ball_track_reset(&gBallTrack);
+    l3_ball_angles_init(&gBallAngles);
+    memset(&gBallAnglesReport, 0, sizeof(gBallAnglesReport));
     memset(&gLaunch, 0, sizeof(gLaunch));
     l3_fire_record_clear(&gFireRecord);
     gPostTimestampUs = 0U;
@@ -3553,6 +3559,8 @@ static void l3_clubTrackConfigure(void)
         gBallTrackCfg.fit.teeBallHeightM = gFitTeeBallHeightM;
     }
     l3_ball_track_init(&gBallTrack, &gBallTrackCfg);
+    l3_ball_angles_init(&gBallAngles);
+    memset(&gBallAnglesReport, 0, sizeof(gBallAnglesReport));
     l3_shot_cfg_defaults(&gShotCfg);
     gShotCfg.requireBall = gBallCfg.follow;
     if (gCapturePlan.postFrames > 0U) {
@@ -3800,20 +3808,28 @@ static void l3_considerBallTrack(uint32_t slot)
         /* The club's claim reaches the ball's history now: never recovered. */
         l3_ball_track_note_club(&gBallTrack, frameIndex, gClubTrack.lastTargetIndex);
     }
-    if (ballAppended && gBallTrack.lastTargetIndex < found && gBallTrack.core.count > 1U &&
+    if (ballAppended && gBallTrack.lastTargetIndex < found &&
         l3_track_point(&gBallTrack.core, gBallTrack.core.count - 1U, &newest)) {
         const l3_target_obs_t *hit = &targets[gBallTrack.lastTargetIndex];
 
         {
             l3_angle_obs_t angle;
             /* The fitted range rate, not the two-point difference, picks the
-             * TDM branch; the measured lag-1 phase stays the loop rotor. */
+             * TDM branch; the measured lag-1 phase stays the loop rotor. A
+             * track's first point has no rate yet: no estimate now. */
+            uint8_t rated = (uint8_t)(gBallTrack.core.count > 1U);
             float rateMps = l3_track_recent_rate(&gBallTrack.core) * gBallTrack.core.cfg.binWidthM;
 
+            if (rateMps == 0.0F) {
+                rateMps = newest.radialVelocityMps;
+            }
             l3_channelSnapshot(&frame, (uint32_t)hit->peakBin - frame.binStart,
-                               hit->dopplerPhaseRad,
-                               (rateMps != 0.0F) ? rateMps : newest.radialVelocityMps, &snapshot);
-            if (l3_angle_estimate(&gRadarCal, &snapshot, &angle)) {
+                               hit->dopplerPhaseRad, rated ? rateMps : 0.0F, &snapshot);
+            /* The rate is rough on a track's first points, and the alias with
+             * it: the channels are kept, and RESULT estimates every held
+             * point again with the launch's speed (l3_ball_angles.h). */
+            l3_ball_angles_keep(&gBallAngles, newest.timestampUs, newest.rangeBin, &snapshot);
+            if (rated && l3_angle_estimate(&gRadarCal, &snapshot, &angle)) {
                 uint8_t flags = 0U;
 
                 if (angle.azimuthValid) {
@@ -3892,7 +3908,11 @@ static void l3_considerBallTrack(uint32_t slot)
     if (gShot.state == L3_SHOT_RESULT && !gShotResultReady) {
         uint32_t reconstructTicks = Cycleprofiler_getTimeStamp();
 
-        /* Once per shot: the ball's direction from the tee (l3_ball_fit.h). */
+        /* Once per shot: every held point's angles with the launch's speed
+         * naming the alias (l3_ball_angles.h), then the ball's direction from
+         * the tee (l3_ball_fit.h). */
+        (void)l3_ball_track_settle_angles(&gBallTrack, &gBallAngles, &gRadarCal, &gLaunch,
+                                          &gBallAnglesReport);
         (void)l3_ball_track_reconstruct(&gBallTrack, &gLaunch);
         l3_profileStage(L3_PROF_RECONSTRUCT, reconstructTicks);
         l3_impactFitRun();
@@ -5658,6 +5678,8 @@ static int32_t l3_cli_triggerLog(int32_t argc, char *argv[])
         (void)l3_ball_track_format_status(&gBallTrack, line, sizeof(line));
         CLI_write("%s post=%u\n", line, (unsigned)gPostFramesScored);
         (void)l3_launch_format(&gLaunch, line, sizeof(line));
+        CLI_write("%s\n", line);
+        (void)l3_ball_angles_format(&gBallAnglesReport, line, sizeof(line));
         CLI_write("%s\n", line);
         for (index = 0U; l3_track_point(&gBallTrack.core, index, &point); index++) {
             (void)l3_track_format_point(&point, (uint32_t)gBallTrack.originBin, line,
