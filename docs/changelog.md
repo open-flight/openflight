@@ -83,7 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--iwr6843-follow-lead-bins` (default 0, which sends the same `ball cfg`
   as before).
 - **IWR6843 firmware 1.0.6 ships in `firmware/releases/`.**
-  `openflight_iwr6843_v1.0.6.bin` (522,692 bytes, SHA-256 `4c3c5be4...b1a3`)
+  `openflight_iwr6843_v1.0.6.bin` (523,908 bytes, SHA-256 `7f28ef67...3b9f`)
   carries the follow lead and the aim in the fire record (dump version 12),
   the ball tracker that drops still returns (#429), `Triggered` first, the
   ball tracker's post-impact floor, ball snr 2.5, the launch that starts on

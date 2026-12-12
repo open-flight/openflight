@@ -25,8 +25,8 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 522,692 bytes |
-| Flash SHA-256 | `4c3c5be42d32f6963c23c84da85b71144a8cf298626ec70651887fc5ad96b1a3` |
+| Flash image size | 523,908 bytes |
+| Flash SHA-256 | `7f28ef678fdaa50b3ea470155a2edceef873055925a11a18125aa3bfb72e3b9f` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
 | Release version | 1.0.6 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
@@ -1089,7 +1089,7 @@ own scatter (firmware 1.0.6):
 | Rule | Why |
 | --- | --- |
 | A point's TDM alias is the nearest whole turn to the speed it is given, however fast (`l3_angle_chirp_phase`) | The search stopped three alias steps out: any ball over 62.7 m/s (140 mph) at the 135 us loop took a wrong alias on every point |
-| Every appended ball point's channels are kept (`l3_ball_angles.c`, a 32-slot ring in HS-RAM keyed by the point's timestamp and bin) | Compact IQ16 keeps detect frames in a transient scratch: at RESULT the frames are gone |
+| Every appended ball point's channels are kept (`l3_ball_angles.c`, a 32-slot ring keyed by the point's timestamp and bin: 4.0 KB of HS-RAM, 13.7 KB of it left, DATA_RAM unchanged at 642 B free) | Compact IQ16 keeps detect frames in a transient scratch: at RESULT the frames are gone |
 | At RESULT each held point's angles are estimated again with the launch's speed naming the alias (`l3_ball_track_settle_angles`, before the direction fit) | A track's first points have a two- or three-point range rate, off by more than half an alias step (9 m/s) nearly as often as not: on the 2026-11-01 and 2026-12-10 TrackMan sessions 16 of the 38 angles on a ball track's first three points took another alias class, which throws the direction tens of degrees off, and 1 of the 78 after them |
 | A track's first point gets its angles there too | It had no range rate when it was appended |
 | `triggerLog shot` prints `ballangles held= settled= realiased= added= missing= doppler=` | `doppler` is the settled points' median Doppler speed, finer than the range rate that named the alias |

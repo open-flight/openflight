@@ -21,7 +21,7 @@ from __future__ import annotations
 import ctypes
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -892,11 +892,15 @@ def _estimate_angles(
     chirp_period_s: float,
     *,
     track_rate_mps: float | None = None,
+    keep: Callable[[fw.AngleSnapshot], None] | None = None,
+    estimate: bool = True,
 ) -> tuple[fw.AngleObs | None, int]:
     """One target's angles as the board would estimate them; (obs, flags).
 
     ``track_rate_mps`` (the fitted range rate), when given, replaces the radial
     velocity that picks the TDM branch; the measured lag-1 phase stays the rotor.
+    ``keep`` is handed the channel snapshot first (the ball's, kept for RESULT);
+    ``estimate`` False stops there: (None, 0).
     """
     if track_rate_mps:
         radial_velocity_mps = track_rate_mps
@@ -909,6 +913,10 @@ def _estimate_angles(
         radial_velocity_mps=radial_velocity_mps,
         chirp_period_s=chirp_period_s,
     )
+    if keep is not None:
+        keep(snapshot)
+    if not estimate:
+        return None, 0
     return _snapshot_angles(lib, cal, snapshot)
 
 
@@ -2179,26 +2187,33 @@ def _replay_post_frame(  # pylint: disable=too-many-arguments,too-many-locals
             if hit is not None:
                 # The channels are kept for RESULT whatever the rate is worth
                 # now (l3_ball_angles.h); a first point has none and waits.
-                rate_mps = lib.l3_track_recent_rate(ctypes.byref(core)) * bin_width_m
-                snapshot = channel_snapshot(
+                rated = core.count > 1
+
+                def keep(snapshot: fw.AngleSnapshot, point: fw.TrackPoint = newest) -> None:
+                    lib.l3_ball_angles_keep(
+                        ctypes.byref(ball_kept),
+                        point.timestampUs,
+                        point.rangeBin,
+                        ctypes.byref(snapshot),
+                    )
+
+                obs_angle, flags = _estimate_angles(
+                    lib,
+                    cal,
                     cube,
                     frame,
-                    int(hit.peakBin) - window_start,
+                    window_start,
                     n_tx,
-                    lag1_phase_rad=float(hit.dopplerPhaseRad),
-                    radial_velocity_mps=(
-                        (rate_mps or float(newest.radialVelocityMps)) if core.count > 1 else 0.0
+                    hit,
+                    float(newest.radialVelocityMps) if rated else 0.0,
+                    chirp_period_s,
+                    track_rate_mps=(
+                        lib.l3_track_recent_rate(ctypes.byref(core)) * bin_width_m
+                        if rated
+                        else None
                     ),
-                    chirp_period_s=chirp_period_s,
-                )
-                lib.l3_ball_angles_keep(
-                    ctypes.byref(ball_kept),
-                    newest.timestampUs,
-                    newest.rangeBin,
-                    ctypes.byref(snapshot),
-                )
-                obs_angle, flags = (
-                    _snapshot_angles(lib, cal, snapshot) if core.count > 1 else (None, 0)
+                    keep=keep,
+                    estimate=rated,
                 )
                 if obs_angle is not None:
                     lib.l3_ball_track_set_angles(
