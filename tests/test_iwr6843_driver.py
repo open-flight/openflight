@@ -726,6 +726,55 @@ def test_shot_result_on_firmware_without_triggerlog_is_unsupported(monkeypatch):
         radar.shot_result()
 
 
+@pytest.mark.parametrize(
+    ("args", "command"),
+    [
+        ((True, False), "ball cfg 1 0"),
+        ((True, True), "ball cfg 1 1"),
+        ((False, True), "ball cfg 0 0"),
+        # Lead 0 is the command every firmware takes; a lead keeps the other
+        # optional values at the firmware's defaults with "-".
+        ((True, True, 0), "ball cfg 1 1"),
+        ((True, True, 2), "ball cfg 1 1 - - - 2"),
+        ((True, True, 8), "ball cfg 1 1 - - - 8"),
+    ],
+)
+def test_configure_ball_sends_the_follow_lead_only_when_set(monkeypatch, args, command):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    calls = []
+    monkeypatch.setattr(radar, "cmd", lambda line, window: calls.append(line) or "Done\n")
+    radar.configure_ball(*args)
+    assert calls == [command]
+
+
+@pytest.mark.parametrize(
+    ("args", "match"),
+    [
+        ((True, True, 9), "0..8"),
+        ((True, True, -1), "0..8"),
+        ((True, False, 2), "followed"),
+        ((False, True, 2), "followed"),
+    ],
+)
+def test_configure_ball_refuses_a_lead_it_cannot_send(monkeypatch, args, match):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    monkeypatch.setattr(radar, "cmd", lambda *_: pytest.fail("nothing may be sent"))
+    with pytest.raises(ValueError, match=match):
+        radar.configure_ball(*args)
+
+
+def test_firmware_that_refuses_the_lead_raises(monkeypatch):
+    """1.0.5 prints its usage for an eighth argument."""
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    monkeypatch.setattr(
+        radar,
+        "cmd",
+        lambda *_: "Error: ball [status] | ball scan <firstBin> <count> | ball cfg ...\n",
+    )
+    with pytest.raises(RuntimeError):
+        radar.configure_ball(True, True, 2)
+
+
 def test_set_tee_band_sends_the_track_cfg_sub_mode(monkeypatch):
     """The tee band rides trackCfg: the firmware CLI table is at CLI_MAX_CMD."""
     radar = IWR6843Radar.__new__(IWR6843Radar)

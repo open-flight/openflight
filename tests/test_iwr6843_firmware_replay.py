@@ -930,14 +930,22 @@ def test_a_return_standing_at_the_tee_does_not_hold_the_trigger(lib, band_bins):
     assert club == sorted(club), "the club, approaching, not the return at 44"
     assert max(club) < 41.0
     assert result.fired_frame == 12
-    assert result.impact_fit.tracks["ball_out"].why == "ok"
+    # No departing ball is visible in this capture: in its wide frames (14-19)
+    # every bin from 61 to 85 is on the floor. Band off, the ball track used to
+    # sit on a return standing at 52.6-52.9 for five frames and fit ball_out
+    # from it; the still-return test drops that track (#429). Band on, the
+    # scan plan's track never stalls and ball_out stays as it was.
+    expected_ball = "missing" if band_bins is None else "ok"
+    assert result.impact_fit.tracks["ball_out"].why == expected_ball
     # Band on, the scan plan's 16 post bins (l3_scan.h) lose the club after
     # impact in this capture's clutter beyond the band (hand and body returns
     # at 45-47): club_out goes missing and the fit is inconsistent, where the
     # whole post window found it consistent. Re-baselined 2026-09-30.
     expected = "consistent" if band_bins is None else "inconsistent"
     assert result.impact_fit.verdict == expected
-    assert result.launch.speed_mps < 60.0, "a two-angle ball track is radial only, never 339 m/s"
+    assert result.launch is None or result.launch.speed_mps < 60.0, (
+        "a two-angle ball track is radial only, never 339 m/s"
+    )
 
 
 # --- where the ball tracker is armed ---------------------------------------------

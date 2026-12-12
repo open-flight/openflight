@@ -41,6 +41,12 @@ describe('SetupBanner', () => {
     expect(html).toContain('Ready');
   });
 
+  it('shows the tape distance from the front, not the radar range, when the server sends it', () => {
+    const html = text(renderToString(<SetupBanner status={status({ range_m: 1.923, tape_m: 1.8 })} />));
+    expect(html).toContain('Ball at 1.80 m');
+    expect(html).not.toContain('1.92');
+  });
+
   it('tells the player how far to move OpenFlight, and which way', () => {
     const far = text(
       renderToString(<SetupBanner status={status({ range_m: 2.3, label: 'too-far', ok: false, move_cm: 70 })} />)
@@ -53,6 +59,23 @@ describe('SetupBanner', () => {
     );
     expect(close).toContain('setup-banner--warn');
     expect(close).toContain('Usable. Move OpenFlight about 20 cm back from the ball');
+  });
+
+  it('warns when the radar locks the ball more than a bin off the tee tape', () => {
+    const html = text(
+      renderToString(
+        <SetupBanner status={status({ tape_bin: 39, aim_offset_bins: 3, aim_warning: 'locked 3 bins out' })} />
+      )
+    );
+    expect(html).toContain('setup-banner--warn');
+    expect(html).toContain('Ball +3 bins off the tee tape: check the tape and range correction');
+    expect(html).not.toContain('Ready');
+
+    const near = text(
+      renderToString(<SetupBanner status={status({ tape_bin: 39, aim_offset_bins: 1, aim_warning: null })} />)
+    );
+    expect(near).toContain('setup-banner--ok');
+    expect(near).toContain('Ready');
   });
 
   it('asks for a ball while waiting and explains the other detector states', () => {

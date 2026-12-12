@@ -339,14 +339,14 @@ def test_a_fire_freezes_first_then_drains_the_angles_before_the_shot_freezes():
     trigger = _board_function("static void l3_considerSelfTrigger(uint32_t slot)")
     order = [
         "gHwaFreezeRequested = 1U;",
-        r'l3_queueNotice("Triggered\n");',
+        r'l3_queueNoticeLine("Triggered\n", 1U);',
         "l3_angleQueueDrain();",
         # The delivery inside if (fired), then (firmware 1.0.5, #387) the fire
         # record, from the drained angles and that delivery.
         "(void)l3_track_delivery(&gClubTrack, 8U, &gDelivery);\n"
         "        /* What it fired from, before the shot machine moves on (#387). */\n"
         "        l3_fire_record_take(&gFireRecord,",
-        "l3_shotObserve(teeBin, fired, impactUs);",
+        "l3_shotObserve(placedBin, fired, impactUs);",
     ]
     positions = [trigger.index(marker) for marker in order]
     assert positions == sorted(positions), order

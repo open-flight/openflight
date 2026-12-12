@@ -83,9 +83,9 @@ and the capture windows are placed on the tee as the kiosk places them.
 
 ### Builds Without A Sound Detector
 
-The self-trigger watches a few bins around the tee. The trigger bin comes from
-the tee tape plus the array depth, 2 bins short of the ball, then moves by the
-offset (default +0.2 m, about 4 bins). Inside the 6-bin tee band the club,
+The self-trigger watches a few bins around the tee. The trigger bin is the
+tee tape plus the array depth, the board's range bias and the range
+correction (0.03 m until measured): where the radar sees the ball. Inside the 6-bin tee band the club,
 ball and hands merge, so targets there are dropped.
 
 ![Where the self-trigger looks, in range](../assets/self-trigger-range-layout.svg)
@@ -182,8 +182,8 @@ gap sits in the same place at another tilt, with another club, or on another
 board.
 
 **The board's own ball fit often gives no angle.** It needs at least 4 ball
-points with valid angles and marks the result `uncertain` above 3°. With about
-12° of noise per point, it needs about 16 clean points to get under 3°; wide
+points with valid angles and marks the result `uncertain` above 4°. With about
+12° of noise per point, it needs about 9 clean points to get under 4°; wide
 2 ms gives at most about 11 ball frames.
 
 ![Angled ball points needed](../assets/angle-points-needed.svg)
@@ -200,7 +200,8 @@ ball leaves the tee.
 ![A labelled swing: range over time](../assets/real-swing-range-time.svg)
 
 Replays also test trigger settings, one change at a time. On 159 live
-self-trigger dumps, the +0.2 m offset kept the most real shots; moving the
+self-trigger dumps, the kiosk's bin (then set by a +0.2 m offset, now by the
+tape bin) kept the most real shots; moving the
 bin onto the tee fired early, and moving it out lost shots
 ([trigger replay 2026-11-30](https://github.com/HuggeK/OpenFlight-Radar-Workbench/blob/main/docs/reports/trigger-replay-2026-11-30/README.md)).
 

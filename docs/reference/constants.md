@@ -110,6 +110,107 @@ references.
 | Rolling-buffer dump | 40,556 bytes |
 | K-LD7 OS-CFAR threshold factor | 8.0 *(deprecated hardware)* |
 
+## IWR6843 firmware tunables
+
+The firmware constants a replay may override, from
+`src/openflight/iwr6843/tunables.py`. The defaults are read from the C
+`*_cfg_defaults()` functions, which stay the one source; change one there and
+rebuild the firmware image.
+
+- **On the board** they are compiled in. Only the two ball-fit heights change
+  at runtime, with `trackCfg fitGeom` (the kiosk sends the calibration's
+  heights). The tee band's width (`trackCfg impactFit`) and the ball
+  threshold (`trackCfg ballSnr`) are runtime settings too, but not in this
+  table: the dump viewer has fields for them.
+- **In a replay** any of them can be overridden from Python with
+  `firmware_replay.ReplayConfig(overrides={"ball.fit.gateK": 3.0})`, and
+  `scripts/analysis/fit_constants.py` sweeps each one across its **Sweep**
+  range against the labelled dumps. The dump viewer sets only the two
+  heights (from the page, the session log or the calibration).
+
+A test fails when this table and the firmware disagree. Regenerate it with
+`uv run python -m openflight.iwr6843.tunables --docs`.
+
+<!-- tunables:begin (uv run python -m openflight.iwr6843.tunables --docs) -->
+
+### Self-trigger (`l3_trigger`)
+
+| Constant | Default | Sweep | What it does |
+| --- | --- | --- | --- |
+| `trig.approachBins` | 12 | 4–24, step 2 | Bins short of the aim the self-trigger watches for the club coming in. |
+| `trig.pastBins` | 3 | 1–8, step 1 | Bins past the aim it also watches. |
+
+### Club track (`l3_club_track`)
+
+| Constant | Default | Sweep | What it does |
+| --- | --- | --- | --- |
+| `club.gateBins` | 3 | 1–6, step 0.5 | Club track: association gate around the predicted bin. |
+| `club.maxMisses` | 2 | 0–5, step 1 | Club track: frames coasted on the prediction before the track is dropped. |
+| `club.minConfidence` | 0.2 | 0–0.8, step 0.1 | Club track: least confidence a target needs to start a track. |
+| `club.minAcquireDopplerMps` | 1 | 0–4, step 0.5 | Acquisition prefers a target whose aliased Doppler reads at least this; a body standing in the lane reads under 1 m/s. 0: no preference. |
+| `club.maxSameBinPoints` | 2 | 1–5, step 1 | After impact, one consecutive point more than this in one bin releases the track: a hand or body, not the club. 0: off. |
+| `club.approachMaxSameBinPoints` | 1 | 1–5, step 1 | Before impact the same rule, stricter: the club never holds a bin for two points. 0: off. |
+| `club.standingFrames` | 2 | 0–6, step 1 | A return that has stood in its bin this many frames is never a club candidate. 0: off. |
+| `club.kf.accelSigmaMps2` | 1500 | 100–5000, step 100 | Club reconstruction (replay and viewer only, not run on the board): acceleration process noise. |
+| `club.kf.rangeSigmaM` | 0.03 | 0.005–0.1, step 0.005 | Club reconstruction: one range measurement's error. |
+| `club.kf.angleSigmaRad` | 0.2618 (15°) | 0.02–0.6, step 0.02 | Club reconstruction: one angle's error at full angle confidence. |
+| `club.kf.chi2Gate` | 9.21 | 2–20, step 1 | Club reconstruction: gate on an angle pair's innovation (2 degrees of freedom). |
+| `club.acquireMinStepBins` | 0.75 | 0.25–2, step 0.25 | Candidate acquisition: a track starts only when a later target steps on from a candidate by at least this many bins a frame ... |
+| `club.acquireMaxStepBins` | 0 | 0–6, step 0.5 | ... and at most this many. 0 (off): take the best target of one frame. |
+| `club.acquireDopplerTolMps` | 9 | 1–9, step 1 | ... with an aliased Doppler this close to the candidate's. 9, half the alias span: any. |
+| `club.acquireMinConfidence` | 0 | 0–0.4, step 0.05 | ... from a candidate at least this confident. |
+| `club.acquireExpectedStepBins` | 2 | 1–3.5, step 0.25 | Of several confirming pairs, the one whose step per frame is nearest this. |
+
+### Ball track, hypotheses and fit (`l3_ball_track`, `l3_ball_hyp`, `l3_ball_fit`)
+
+| Constant | Default | Sweep | What it does |
+| --- | --- | --- | --- |
+| `ball.minDepartureMps` | 10 | 5–25, step 2.5 | Ball track: range rate the second point must show, and the speed the stall rule expects. |
+| `ball.originGateBins` | 8 | 2–16, step 2 | Ball track: acquire within this many bins beyond the ball's origin ... |
+| `ball.minDepartureBins` | 1 | 0.5–3, step 0.5 | ... and at least this many beyond it: the impact echo and the resting club sit at the origin. |
+| `ball.launchPoints` | 6 | 3–10, step 1 | Earliest ball points fitted for the launch speed. |
+| `ball.stallFrames` | 2 | 0–4, step 1 | A confirmed ball track whose newest point is not a ball's distance beyond the point this many back is a still return and is dropped (#429). 0: off. |
+| `ball.stallToleranceBins` | 0.5 | 0–1.5, step 0.25 | Slack on that distance. |
+| `ball.launchHeadTolBins` | 0.5 | 0–3, step 0.25 | The launch speed skips the track's oldest points while each is more than this many bins off the line through the next launchPoints points, and the track drops such a point once all launchPoints follow it. 0: off. |
+| `ball.core.gateBins` | 6 | 2–12, step 1 | Ball track: association gate around the predicted bin. |
+| `ball.core.maxMisses` | 3 | 0–4, step 1 | Ball track: frames coasted before the track is lost. |
+| `ball.hyps.spawnBehindM` | 0.04688 | 0–0.2, step 0.025 | Ball hypotheses: a hypothesis may start from the origin less this ... |
+| `ball.hyps.spawnBeyondM` | 0.4688 | 0.2–0.75, step 0.05 | ... to the origin plus this (plus the top speed times the time since the gate). |
+| `ball.hyps.gateM` | 0.07031 | 0.025–0.15, step 0.025 | Ball hypotheses: association half-width at zero elapsed time ... |
+| `ball.hyps.gateMps` | 8 | 2–16, step 2 | ... growing by this speed uncertainty over the gap. |
+| `ball.hyps.coastUs` | 6000 | 0–12000, step 3000 | Ball hypotheses: longest a hypothesis goes without a point ... |
+| `ball.hyps.impactCoastUs` | 18000 | 6000–30000, step 3000 | ... or this long while its newest point is near the tee, where the club hides the ball. |
+| `ball.hyps.classifyPoints` | 4 | 2–8, step 1 | Ball hypotheses: points before a hypothesis may be the ball. |
+| `ball.hyps.maxResidualBins` | 1 | 0.25–2.5, step 0.25 | Ball hypotheses: largest RMS about the fitted line. |
+| `ball.hyps.dopplerToleranceMps` | 2.5 | 1–6, step 0.5 | Ball hypotheses: a point agrees when its Doppler is this close to the line's rate. |
+| `ball.hyps.fastSupportFraction` | 0.55 | 0.3–0.9, step 0.05 | Fastest-credible rule: a faster hypothesis with at least this fraction of the best one's points beats a slow winner. |
+| `ball.fit.angleSigmaRad` | 0.2094 (12°) | 0.02–0.6, step 0.02 | Ball fit: one point's angle scatter. |
+| `ball.fit.gateK` | 2.5 | 1–5, step 0.25 | Ball fit: a point further than gateK times angleSigmaRad from the fitted direction is rejected. |
+| `ball.fit.minAccepted` | 4 | 3–8, step 1 | Ball fit: fewer kept angles gives no direction (the firmware clamps it to at least 3). |
+| `ball.fit.maxAngleSigmaRad` | 0.06981 (4°) | 0.01–0.2, step 0.01 | Ball fit: either launch angle's 1-sigma beyond this is uncertain, no direction. |
+| `ball.fit.maxRmsRad` | 0.2618 (15°) | 0.05–0.6, step 0.05 | Ball fit: kept points' RMS beyond this is scatter, no direction. |
+| `ball.fit.radarHeightM` | 0.152 | 0.02–0.6, step 0.01 | Ball fit: antenna centre above the floor. The board takes it at runtime (`trackCfg fitGeom`). |
+| `ball.fit.teeBallHeightM` | 0.04 | 0.02–0.6, step 0.01 | Ball fit: ball centre above the floor at rest (`trackCfg fitGeom`). |
+
+### Impact fit (`l3_impact_fit`)
+
+| Constant | Default | Sweep | What it does |
+| --- | --- | --- | --- |
+| `fit.fitPoints` | 4 | 3–8, step 1 | Impact fit: points nearest the tee band fitted per track. |
+| `fit.minPoints` | 3 | 2–5, step 1 | Impact fit: fewer points and that track gives no estimate. |
+| `fit.ballMinMps` | 15 | 5–30, step 2.5 | Impact fit: slowest ball-out line accepted. |
+| `fit.clutterSigmas` | 0 | 0–8, step 0.5 | Before impact, drop a club target that does not beat its bin's clutter by this many spreads. 0: off. |
+
+### Post-impact scan (`l3_scan`)
+
+| Constant | Default | Sweep | What it does |
+| --- | --- | --- | --- |
+| `scan.postBins` | 12 | 4–48, step 2 | After impact, bins scored following the ball (each costs about 73 µs of R4F time). |
+| `scan.postBehindBins` | 3 | 0–8, step 1 | The ball's window starts this many bins short of it. |
+| `scan.postClubBins` | 4 | 0–16, step 2 | After impact, bins scored following the club. |
+
+<!-- tunables:end -->
+
 ## Related
 
 - [CLI flags](cli.md) — what can be changed at runtime

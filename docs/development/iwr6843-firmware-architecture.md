@@ -157,8 +157,10 @@ notes whether it is **behind** (a newer frame already landed). Then:
 - The locked ball's direction (`l3_channels_snapshot_static` →
   `l3_angle_estimate`) only when due (`l3_ball_angle_due`: a new or moved
   lock, then every 20 updates ≈ 0.5 s).
-- With `ball cfg ... follow`, the locked bin becomes the trigger's
-  destination; else the configured tee bin.
+- With `ball cfg ... follow`, the locked bin less `followLeadBins`
+  becomes the trigger's destination (`l3_trig_destination`); else the
+  configured tee bin. The ball itself stays at the locked bin for the band,
+  the ball position, the impact fit and the ball track.
 
 ### 6.2 Self-trigger (`l3_considerSelfTrigger`)
 
@@ -244,8 +246,9 @@ Each kept post frame (`l3_considerBallTrack`):
   every point scored against the nearer of the direct path and the floor
   reflection. It reports HLA and VLA with a reason (`l3_ball_fit_why_name`).
   An uncertainty gate (finite-difference Hessian of the cost, covariance
-  scaled by observed rms squared over `angleSigma` squared, limit
-  `maxAngleSigmaRad` 3 deg) turns an ill-conditioned direction into an
+  scaled by the observed variance `sum(w r^2) / (2a - 2)` over `angleSigma`
+  squared: two residual components per accepted angle, two fitted angles;
+  limit `maxAngleSigmaRad` 4 deg) turns an ill-conditioned direction into an
   invalid result ("uncertain") rather than a confident wrong one. It runs
   once at RESULT, in the profile stage `reconstruct`.
 - **Club filter** (`l3_track_kf.c`): an extended Kalman filter over the

@@ -965,6 +965,11 @@ l3_track_point_t *l3_track_point_mut(l3_club_track_t *track, uint32_t index)
     return &track->points[(oldest + index) % L3_TRACK_POINTS];
 }
 
+void l3_track_drop_oldest(l3_club_track_t *track, uint32_t n)
+{
+    track->count -= (n < track->count) ? n : track->count;
+}
+
 void l3_track_unfilter_all(l3_club_track_t *track)
 {
     uint32_t i;

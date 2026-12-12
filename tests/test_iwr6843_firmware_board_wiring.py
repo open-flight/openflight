@@ -97,11 +97,12 @@ def test_pre_impact_club_targets_come_from_the_club_span_short_of_a_valid_band()
 def test_the_dump_carries_the_clutter_map_after_the_temperature_report():
     """Version 10 (dump_format.h, dump.py): the map follows the temperature
     report, header then means, spreads and update counts, only with one.
-    Version 11 (firmware 1.0.5) keeps it and adds the fire record after it."""
+    Version 11 (firmware 1.0.5) keeps it and adds the fire record after it;
+    version 12 (1.0.6) is the same with the record's aim tail."""
     match = re.search(r"int32_t l3_cli_dump\([^)]*\)\s*\{(.*?)\n\}", SOURCE, re.S)
     assert match, "l3_cli_dump (a CLI handler, not static)"
     dump = match.group(1)
-    version = dump.index("h.version = L3_DUMP_VERSION_FIRE;")
+    version = dump.index("h.version = L3_DUMP_VERSION_AIM;")
     temperature = dump.index(
         "UART_writePolling(gDataUart, (uint8_t *)&tempReport, sizeof(tempReport));"
     )
@@ -140,7 +141,7 @@ def test_range_impact_runs_every_pre_impact_frame_and_feeds_the_shot():
     # The range-only impact or the ball-leave fallback is the self-trigger:
     # it feeds the shot, then freezes.
     fired = self_trigger.index("fired = (ranged || left) ? 1 : 0;")
-    observe_call = self_trigger.index("l3_shotObserve(teeBin, fired, impactUs);")
+    observe_call = self_trigger.index("l3_shotObserve(placedBin, fired, impactUs);")
     assert ranged < fired < observe_call < self_trigger.index("if (!fired) {")
     observe = body("l3_shotObserve")
     assert "in.rangeFired = (uint8_t)(fired ? 1U : 0U);" in observe
@@ -356,7 +357,7 @@ def test_a_fallback_fire_seeds_the_ball_tracker_with_the_balls_two_points():
     club's approach-end rule may fire on the same frame (20260809_114519): the
     fallback's points are the ball whichever rule dates impact."""
     self_trigger = body("l3_considerSelfTrigger")
-    observe = self_trigger.index("l3_shotObserve(teeBin, fired, impactUs);")
+    observe = self_trigger.index("l3_shotObserve(placedBin, fired, impactUs);")
     seed = self_trigger.index(
         "(void)l3_ball_track_seed(&gBallTrack, &gLeave.startTarget, &gLeave.stepTarget);"
     )
@@ -450,11 +451,25 @@ def test_behind_the_detect_task_sheds_the_ball_detector_and_the_map_chunk():
     assert "gClubTrack.count > 1U && !gDetectBehind" not in self_trigger, "angles never shed"
 
 
-def test_impact_freezes_the_post_floor_from_the_fallbacks_median():
+def test_impact_freezes_the_post_floor_at_the_lower_of_the_median_and_the_swing_floor():
+    """l3_scan_post_floor over the fallback's median and the trigger's floor
+    from before the club came through (l3_swing_floor), as the replay does."""
     observe = body("l3_shotObserve")
     arm = observe.index("l3_ball_track_arm(&gBallTrack, &anchor,")
-    freeze = observe.index("gBallFloor = (gLeaveFloor > 0.0F) ? gLeaveFloor : gTrig.floor;", arm)
+    freeze = observe.index("gBallFloor = l3_scan_post_floor(gLeaveFloor,", arm)
+    assert "l3_swing_floor_value(&gSwingFloor, gTrig.floor));" in observe[freeze : freeze + 200]
     assert "if (gBand.valid) {" in observe[arm:freeze]
+
+
+def test_the_swing_floor_follows_the_club_track_and_is_cleared_on_rearm():
+    assert "static l3_swing_floor_t     gSwingFloor;" in SOURCE
+    self_trigger = body("l3_considerSelfTrigger")
+    update = self_trigger.index("appended = l3_track_update(&gClubTrack, targets, found,")
+    swing = self_trigger.index(
+        "l3_swing_floor_update(&gSwingFloor, gClubTrack.active, gTrig.floor);", update
+    )
+    assert swing - update < 300, "right after the club track's update"
+    assert "memset(&gSwingFloor, 0, sizeof(gSwingFloor));" in SOURCE
 
 
 def test_after_impact_the_ball_tracker_scores_the_post_spans_against_the_frozen_floor():
@@ -618,7 +633,7 @@ def test_the_fire_record_is_taken_when_the_self_trigger_fires():
     fired = self_trigger.index("if (fired) {")
     delivery = self_trigger.index("(void)l3_track_delivery(&gClubTrack, 8U, &gDelivery);", fired)
     take = self_trigger.index("l3_fire_record_take(&gFireRecord,", fired)
-    shot = self_trigger.index("l3_shotObserve(teeBin, fired, impactUs);", fired)
+    shot = self_trigger.index("l3_shotObserve(placedBin, fired, impactUs);", fired)
     assert delivery < take < shot
     call = self_trigger[take : self_trigger.index(";", take)]
     assert "ranged ? L3_FIRE_SOURCE_RANGE : L3_FIRE_SOURCE_LEAVE" in call
@@ -646,12 +661,14 @@ def test_the_dump_carries_the_fire_record_after_the_clutter_map():
     assert seen < record < descriptors
 
 
-def test_the_dump_format_names_version_11_as_the_host_does():
+def test_the_dump_format_names_versions_11_and_12_as_the_host_does():
     from openflight.iwr6843 import dump
 
     header = (FIRMWARE_DIR / "dump_format.h").read_text(encoding="utf-8")
-    version = int(re.search(r"#define L3_DUMP_VERSION_FIRE (\d+)", header).group(1))
-    assert version == dump.DUMP_VERSION_FIRE == dump.MAX_SUPPORTED_DUMP_VERSION == 11
+    fire = int(re.search(r"#define L3_DUMP_VERSION_FIRE (\d+)", header).group(1))
+    aim = int(re.search(r"#define L3_DUMP_VERSION_AIM\s+(\d+)", header).group(1))
+    assert fire == dump.DUMP_VERSION_FIRE == 11
+    assert aim == dump.DUMP_VERSION_AIM == dump.MAX_SUPPORTED_DUMP_VERSION == 12
 
 
 def test_triggerlog_fire_prints_the_record_and_its_points():
@@ -671,3 +688,79 @@ def test_the_fire_module_is_built_on_the_board_and_the_host():
     assert " l3_fire.c" in makefile
     assert "l3_fire.c" in firmware_host.HOST_SOURCES
     assert '#include "l3_fire.h"' in SOURCE
+
+
+# --- the follow lead and the aim in the fire record (#386, firmware 1.0.6) -----------------
+
+
+def test_the_destination_is_the_firmware_function_with_the_ball_cfg_lead():
+    self_trigger = body("l3_considerSelfTrigger")
+    call = self_trigger.index("l3_trig_destination(gTrigCfg.teeBin, gBallCfg.follow, locked,")
+    assert "gBallCfg.followLeadBins, &gTrigDest);" in self_trigger[call : call + 200]
+    assert "teeBin = gTrigDest.bin;" in self_trigger
+    assert "placedBin = locked ? ballBin : teeBin;" in self_trigger
+    # The fallback is still counted, now from the destination's source.
+    assert "if (gTrigDest.source == L3_TRIG_DEST_FALLBACK) {" in self_trigger
+
+
+def test_the_trigger_aims_short_of_the_ball_but_the_ball_stays_where_it_is():
+    """teeBin (the aim) drives the detector region, the trace and the
+    crossing and end rules; placedBin (the ball) the band, the ball position,
+    the impact fit's origin and the shot's ball track. Equal at lead 0."""
+    self_trigger = body("l3_considerSelfTrigger")
+    for aimed in (
+        "l3_trig_region(&gTrigCfg, teeBin,",
+        "l3_trig_observe(&gTrig, gPreFramesCaptured, teeBin,",
+        "gClubTrack.count, (float)teeBin * gClubTrack.cfg.binWidthM,",
+        "clubNow.ballRangeM = (float)teeBin * gClubTrack.cfg.binWidthM;",
+    ):
+        assert aimed in self_trigger, aimed
+    for placed in (
+        "l3_band_place(&gBandNoise, (float)placedBin,",
+        "gClubTrackDest = placedBin;",
+        "l3_frames_observe(&gRadarCal, (float)placedBin * gClubTrack.cfg.binWidthM,",
+        "l3_shotObserve(placedBin, fired, impactUs);",
+    ):
+        assert placed in self_trigger, placed
+    assert "l3_band_place(&gBandNoise, (float)teeBin" not in self_trigger
+    assert "(float)teeBin * gClubTrack.cfg.binWidthM, 0.0F, 0.0F" not in self_trigger
+
+
+def test_the_notice_time_and_the_aim_go_into_the_fire_record():
+    self_trigger = body("l3_considerSelfTrigger")
+    fired = self_trigger.index("if (fired) {")
+    notice = self_trigger.index('l3_queueNoticeLine("Triggered\\n", 1U);', fired)
+    stamp = self_trigger.index("noticeUs = (gDetectEvent.acquired != 0U)", fired)
+    take = self_trigger.index("l3_fire_record_take(&gFireRecord,", fired)
+    aim = self_trigger.index("l3_fire_record_set_aim(&gFireRecord, &gTrigDest, noticeUs);", fired)
+    assert notice < stamp < take < aim
+    assert "l3_cyclesToUs(Cycleprofiler_getTimeStamp() - gDetectEvent.acquired)" in self_trigger
+    assert ": L3_FIRE_NO_TIME;" in self_trigger[stamp : stamp + 200]
+
+
+def test_ball_cfg_takes_the_follow_lead_and_a_dash_keeps_a_default():
+    ball = body("l3_cli_ball")
+    assert 'argc >= 4 && argc <= 8 && strcmp(argv[1], "cfg") == 0' in ball
+    for index in (4, 5, 6, 7):
+        assert f'if (argc > {index} && strcmp(argv[{index}], "-") != 0) {{' in ball, index
+    lead = ball.index("value = strtoul(argv[7], &end, 10);")
+    check = ball[lead : lead + 400]
+    assert "value > L3_TRIG_FOLLOW_LEAD_MAX" in check
+    assert "cfg.followLeadBins = (uint8_t)value;" in check
+    assert "followLeadBins]" in ball  # the usage line names it
+
+
+def test_triggerlog_fire_prints_the_aim_line_and_stats_the_destination():
+    log = body("l3_cli_triggerLog")
+    fire = log.index('strcmp(argv[1], "fire") == 0')
+    aim = log.index("l3_fire_record_format_aim(&gFireRecord, line, sizeof(line)) > 0", fire)
+    points = log.index("l3_fire_record_format_point(&gFireRecord", fire)
+    assert aim < points
+    assert "trig dest=%u source=%s locked=%u lead=%u fallback=%u" in SOURCE
+    assert "trig dest=%u source=%s locked=- lead=%u fallback=%u" in SOURCE
+
+
+def test_the_dump_writes_version_12_with_the_whole_record():
+    dump = _dump_body()
+    assert "h.version = L3_DUMP_VERSION_AIM;" in dump
+    assert "UART_writePolling(gDataUart, (uint8_t *)&gFireRecord, sizeof(gFireRecord));" in dump

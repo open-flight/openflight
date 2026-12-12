@@ -167,8 +167,9 @@ def test_no_band_no_map_chunk(lib):
 # 5 and 7 with the same 25 launches.
 
 
-def post(lib, b: fw.Band, ball=None, club=None, window=WINDOW, **overrides):
-    """ball / club: the predicted bin when tracked, None when not."""
+def post(lib, b: fw.Band, ball=None, club=None, window=WINDOW, search_from=0.0, **overrides):
+    """ball / club: the predicted bin when tracked, None when not. search_from:
+    the ball tracker's searchFromBin."""
     ball_span, club_span = fw.Span(), fw.Span()
     lib.l3_scan_post(
         ctypes.byref(cfg(lib, **overrides)),
@@ -177,6 +178,7 @@ def post(lib, b: fw.Band, ball=None, club=None, window=WINDOW, **overrides):
         ctypes.byref(b),
         0 if ball is None else 1,
         0.0 if ball is None else ball,
+        search_from,
         0 if club is None else 1,
         0.0 if club is None else club,
         ctypes.byref(ball_span),
@@ -195,6 +197,31 @@ def test_before_either_is_tracked_both_start_just_beyond_the_band(lib):
     starts only beyond its far edge: a window from its near edge wasted them,
     and on an 11-bin band a 60 m/s ball was past it before it was seen."""
     assert post(lib, band(40.0, 45.0)) == ((46, 12), (46, 4))
+
+
+def test_the_ball_window_follows_the_search_past_a_dropped_still_return(lib):
+    """Swisscanuck 20261210_202404: the tracker dropped a still return at bin 52
+    and searched from 53 on, but the window stayed at the band (43-54) and the
+    ball, at 55 and leaving, was never scored: no launch for a topped 5-wood."""
+    assert post(lib, band(40.0, 45.0), search_from=52.2) == ((52, 12), (46, 4))
+
+
+def test_a_search_still_at_the_band_keeps_the_window_there(lib):
+    b = band(40.0, 45.0)
+    assert post(lib, b, search_from=45.0)[0] == (46, 12)
+    assert post(lib, b, search_from=46.9)[0] == (46, 12)
+    assert post(lib, b, search_from=0.0)[0] == (46, 12)
+
+
+def test_a_tracked_ball_is_followed_whatever_the_search_start(lib):
+    assert post(lib, band(40.0, 45.0), ball=60.0, search_from=52.2)[0] == (57, 12)
+
+
+def test_a_search_beyond_the_window_hands_the_span_back_to_the_band(lib):
+    end = WINDOW[0] + WINDOW[1]
+    assert post(lib, band(40.0, 45.0), search_from=float(end + 2))[0] == (46, 12)
+    whole = post(lib, band(40.0, 45.0), search_from=float(end - 2))[0]
+    assert whole == (end - 12, 12)
 
 
 def test_a_tracked_ball_is_followed_three_bins_behind_its_prediction(lib):
@@ -217,6 +244,15 @@ def test_post_windows_stay_whole_at_the_window_end(lib):
     assert ball == (61, 12) and club == (69, 4)
 
 
+def test_a_ball_predicted_beyond_the_window_hands_its_span_back_to_beyond_the_band(lib):
+    """A ball coasting (maxMisses 3) after it flew out of the window cannot be
+    seen there; its span goes back to beyond the band, where a club leaving
+    slower than the ball is found. The window is 20..72."""
+    assert post(lib, band(40.0, 45.0), ball=72.9)[0] == (61, 12), "72 is the last bin: kept"
+    assert post(lib, band(40.0, 45.0), ball=73.0)[0] == (46, 12)
+    assert post(lib, band(40.0, 45.0), ball=90.0)[0] == (46, 12)
+
+
 def test_the_post_windows_score_16_bins_apart_and_fewer_together(lib):
     ball, club = post(lib, band(40.0, 45.0), ball=60.0)
     assert count(lib, ball, club) == 16
@@ -237,3 +273,69 @@ def test_overlapping_or_touching_spans_merge_so_nothing_is_extracted_twice(lib):
     assert merge(lib, (50, 12), (46, 4)) == [(46, 16)]
     assert merge(lib, (52, 12), (40, 4)) == [(40, 4), (52, 12)]
     assert merge(lib, (40, 0), (46, 4)) == [(46, 4)]
+
+
+# --- the post windows' floor (l3_scan_post_floor, l3_swing_floor) ----------
+#
+# Frozen at impact with the band on. The fallback's median beyond the band was
+# the floor whenever it had one, but it is taken from the impact frame's few
+# bins past the band, where the resting club, the golfer's feet or the mat
+# stand: on Max's 2026-12-03 range swings it read ~28x the trigger's floor and
+# the departing ball, a few times the floor, was never extracted (1/29 labelled
+# balls covered; 13/29 with the lower floor).
+
+
+@pytest.mark.parametrize(
+    ("leave", "trig", "expected"),
+    [
+        (3_708_806.0, 130_000.0, 130_000.0),  # the 2026-12-03 7-iron: the median stood on clutter
+        (90_000.0, 130_000.0, 90_000.0),  # a quiet stretch beyond the band is the lower
+        (0.0, 130_000.0, 130_000.0),  # too few bins beyond the band: no median
+        (90_000.0, 0.0, 90_000.0),  # no trigger floor yet: the median alone
+        (0.0, 0.0, 0.0),  # neither: nothing to freeze
+        (130_000.0, 130_000.0, 130_000.0),
+    ],
+)
+def test_the_post_floor_is_the_lower_of_the_median_and_the_trigger_floor(
+    lib, leave, trig, expected
+):
+    assert lib.l3_scan_post_floor(leave, trig) == pytest.approx(expected)
+
+
+def swing(lib, steps) -> fw.SwingFloor:
+    """A swing floor fed (club active, trigger floor) per frame."""
+    out = fw.SwingFloor()
+    for active, floor in steps:
+        lib.l3_swing_floor_update(ctypes.byref(out), int(active), floor)
+    return out
+
+
+def test_the_swing_floor_keeps_the_trigger_floor_from_before_the_club_came_through(lib):
+    # 20260824_120814: the trigger's floor climbed from 0.80 to 2.99 million
+    # while the club was tracked in.
+    climbing = [(True, 800_000.0), (True, 1_100_000.0), (True, 1_900_000.0), (True, 2_990_000.0)]
+    out = swing(lib, [(False, 700_000.0)] + climbing)
+    assert out.valid == 1
+    assert out.floor == pytest.approx(800_000.0), "starts on the club's first frame, not before"
+    assert lib.l3_swing_floor_value(ctypes.byref(out), 2_990_000.0) == pytest.approx(800_000.0)
+
+
+def test_the_swing_floor_follows_a_falling_trigger_floor(lib):
+    out = swing(lib, [(True, 900_000.0), (True, 600_000.0), (True, 750_000.0)])
+    assert out.floor == pytest.approx(600_000.0)
+    # and never reads above the floor it is given
+    assert lib.l3_swing_floor_value(ctypes.byref(out), 400_000.0) == pytest.approx(400_000.0)
+
+
+def test_a_lost_club_forgets_the_swing_floor(lib):
+    out = swing(lib, [(True, 500_000.0), (False, 2_000_000.0)])
+    assert out.valid == 0
+    assert lib.l3_swing_floor_value(ctypes.byref(out), 2_000_000.0) == pytest.approx(2_000_000.0)
+    # a new swing starts from its own first frame
+    out = swing(lib, [(True, 500_000.0), (False, 0.0), (True, 1_500_000.0)])
+    assert out.floor == pytest.approx(1_500_000.0)
+
+
+def test_without_a_club_the_trigger_floor_is_used_as_is(lib):
+    out = fw.SwingFloor()
+    assert lib.l3_swing_floor_value(ctypes.byref(out), 123_000.0) == pytest.approx(123_000.0)

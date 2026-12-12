@@ -193,6 +193,7 @@ class BallStatus:
     width: int | None = None
     persistence: float | None = None
     angle: BallAngle | None = None  # from the ballangle line, when the firmware prints one
+    follow_lead_bins: int = 0  # ball cfg followLeadBins (firmware 1.0.6; 0 before it)
 
     @property
     def locked(self) -> bool:
@@ -241,23 +242,26 @@ def parse_ball_status(text: str) -> BallStatus:
         width=int(debug["width"]) if "width" in debug else None,
         persistence=(int(seen) / int(total)) if total and int(total) else None,
         angle=angle,
+        follow_lead_bins=int(status.get("lead", 0)),
     )
 
 
-# Supported tee ranges, metres from the radar. Values to validate on real
-# rigs, not final: the ten captures that prompted this put the club at
-# 2.2-2.4 m with a tee configured at 1.575 m.
-SETUP_TOO_CLOSE_M = 1.30
-SETUP_CLOSE_M = 1.45
-SETUP_FAR_M = 1.75
-SETUP_TOO_FAR_M = 2.00
-SETUP_IDEAL_M = 1.60  # the middle of the ideal band, for the "move by" advice
+# Tee distances from the enclosure front, as taped (--iwr6843-tee-m), not the
+# radar's range. 1.8-2.0 m is the candidate standard (#385): closer, the OPS
+# saturates on woods and driver (seen at 1.5 m and 1.83 m, #393); further, the
+# IWR's ball echo weakens. To revisit once #392's distance benchmark is in.
+SETUP_TOO_CLOSE_M = 1.50
+SETUP_CLOSE_M = 1.70
+SETUP_FAR_M = 2.00
+SETUP_TOO_FAR_M = 2.30
+SETUP_IDEAL_M = 1.80  # where the "move by" advice points
 
 
 @dataclass(frozen=True)
 class SetupAdvice:
     label: str  # too-close, close, ideal, far, too-far
-    range_m: float
+    range_m: float  # the radar's range to the ball
+    tape_m: float  # the same ball as a tape from the enclosure front
     move_m: float  # positive: move OpenFlight closer to the ball; negative: back
 
     @property
@@ -277,20 +281,29 @@ class SetupAdvice:
         return f"Move OpenFlight about {distance_cm:.0f} cm {direction}"
 
 
-def classify_setup(range_m: float) -> SetupAdvice:
-    """Where the detected ball range sits in the supported envelope, and how to fix it."""
-    if range_m < SETUP_TOO_CLOSE_M:
+def classify_setup(range_m: float, *, radar_minus_tape_m: float) -> SetupAdvice:
+    """Where the detected ball sits in the supported envelope, and how to fix it.
+
+    ``range_m`` is the radar's range to the ball; ``radar_minus_tape_m``
+    (trigger_aim.radar_minus_tape_m: array depth + range bias + correction)
+    turns it into the tape distance the bands are in.
+    """
+    tape_m = range_m - radar_minus_tape_m
+    if tape_m < SETUP_TOO_CLOSE_M:
         label = "too-close"
-    elif range_m < SETUP_CLOSE_M:
+    elif tape_m < SETUP_CLOSE_M:
         label = "close"
-    elif range_m <= SETUP_FAR_M:
+    elif tape_m <= SETUP_FAR_M:
         label = "ideal"
-    elif range_m <= SETUP_TOO_FAR_M:
+    elif tape_m <= SETUP_TOO_FAR_M:
         label = "far"
     else:
         label = "too-far"
     return SetupAdvice(
-        label=label, range_m=range_m, move_m=range_m - SETUP_IDEAL_M if label != "ideal" else 0.0
+        label=label,
+        range_m=range_m,
+        tape_m=tape_m,
+        move_m=tape_m - SETUP_IDEAL_M if label != "ideal" else 0.0,
     )
 
 

@@ -1166,9 +1166,10 @@ def test_from_flags_names_every_stray_tuning_flag_with_the_callers_prefix():
     )
 
 
-def test_from_flags_defaults_to_the_offset_bin_at_the_default_snr():
+def test_from_flags_defaults_to_the_tape_bin_at_the_default_snr():
     config = _from_flags()
-    assert config.tee_bin == self_trigger_bin(1.575, DEFAULT_IWR6843_CONFIG, offset_m=0.2)
+    assert config.tee_bin == self_trigger_bin(1.575, DEFAULT_IWR6843_CONFIG)
+    assert config.aim.offset_m == 0.0
     assert config.snr == SELF_TRIGGER_DEFAULT_SNR
 
 
@@ -1224,15 +1225,17 @@ def test_tee_global_bin_is_the_absolute_fft_bin_inside_the_first_window(tmp_path
     assert tee_global_bin(1.575, path) == 34
 
 
-def test_self_trigger_bin_is_two_short_of_the_ball_for_a_face_tape(tmp_path):
+def test_self_trigger_bin_is_the_ball_bin_for_a_face_tape(tmp_path):
     """Stock tee 1.575 m from the front → array 1.602 m (27 mm behind the face)
-    → ball bin 34 → watch 32."""
+    → ball bin 34; + the typical 0.03 m correction → watch 35 (34.82): no lead,
+    no default offset."""
     from openflight.iwr6843.calibration import ARRAY_DEPTH_M
     from openflight.iwr6843.monitor import self_trigger_bin
 
     path = _cfg(tmp_path, "phaseCaptureCfg 20 53 9 32 53 7 47 53 47 8 1")
     assert ARRAY_DEPTH_M == pytest.approx(0.027)
-    assert self_trigger_bin(1.575, path) == 32
+    assert self_trigger_bin(1.575, path) == 35
+    assert self_trigger_bin(1.575, path, range_bias_m=0.066) == 36  # 36.22
 
 
 @pytest.mark.parametrize("tee_m", [0.5, 4.0])
@@ -2086,38 +2089,74 @@ def test_ball_fit_heights_on_firmware_before_1_0_5_warn_and_start_continues(tmp_
         monitor.stop()
 
 
-# --- firmware 1.0.5 is required: fire records and fitGeom (#387) ------------------------
+# --- the required firmware: fire records and fitGeom (1.0.5, #387), the aim (1.0.6, #386) -
 
 
 def _version(text):
     return FirmwareVersion(version=text, git="abc123", variant="hybrid-cadence", built="x")
 
 
-@pytest.mark.parametrize("version", ["1.0.4", "1.0.2", "0.9.9"])
-def test_firmware_before_1_0_5_is_told_to_flash(tmp_path, caplog, version):
+def _firmware_warnings(tmp_path, caplog, version) -> list[str]:
+    caplog.clear()
     radar = SelfTriggerRadar(_raw_dump())
     radar.version_reply = _version(version)
     monitor = _self_trigger_monitor(tmp_path, radar)
     with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
         monitor.start(armed=False)
     try:
-        warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
-        assert any(version in m and "1.0.5" in m and "fire record" in m for m in warnings)
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno >= logging.WARNING and "older than" in r.getMessage()
+        ]
     finally:
         monitor.stop()
 
 
-@pytest.mark.parametrize("version", ["1.0.5", "1.2.3", "2.0.0", "dev-build"])
-def test_firmware_1_0_5_or_unparseable_is_not_told_to_flash(tmp_path, caplog, version):
-    radar = SelfTriggerRadar(_raw_dump())
-    radar.version_reply = _version(version)
-    monitor = _self_trigger_monitor(tmp_path, radar)
-    with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
-        monitor.start(armed=False)
-    try:
-        assert not [r for r in caplog.records if "1.0.5" in r.getMessage()]
-    finally:
-        monitor.stop()
+def test_the_required_firmware_is_the_release_firmware_version_names():
+    """The kiosk asks for the image firmware/releases/ ships, never one not built."""
+    version = (Path(__file__).parents[1] / "firmware" / "VERSION").read_text().strip()
+    assert str(iwr_monitor.REQUIRED_FIRMWARE) == version
+
+
+@pytest.mark.parametrize("version", ["1.0.5", "1.0.4", "1.0.2", "0.9.9"])
+def test_firmware_before_1_0_6_is_told_to_flash(tmp_path, caplog, version):
+    (message,) = _firmware_warnings(tmp_path, caplog, version)
+    assert version in message and "openflight_iwr6843_v1.0.6.bin" in message
+    assert "no follow lead and no aim in the fire record" in message
+
+
+def test_the_required_firmware_is_the_release_in_the_repo():
+    """REQUIRED_FIRMWARE moves with firmware/VERSION and its shipped image."""
+    root = Path(__file__).parents[1] / "firmware"
+    version = (root / "VERSION").read_text(encoding="utf-8").strip()
+    assert str(iwr_monitor.REQUIRED_FIRMWARE) == version == "1.0.6"
+    assert (root / "releases" / f"openflight_iwr6843_v{version}.bin").is_file()
+
+
+def test_a_feature_past_the_required_firmware_is_not_asked_for(tmp_path, caplog, monkeypatch):
+    """A feature listed for a later version is not named until REQUIRED_FIRMWARE says it."""
+    monkeypatch.setattr(iwr_monitor, "REQUIRED_FIRMWARE", iwr_monitor.FIRMWARE_FEATURES[-2][0])
+    (message,) = _firmware_warnings(tmp_path, caplog, "1.0.4")
+    assert "follow lead" not in message
+
+
+def test_the_warning_names_every_feature_up_to_the_required_one(tmp_path, caplog):
+    """With REQUIRED_FIRMWARE at 1.0.6, a 1.0.5 board is told about the aim only."""
+    assert iwr_monitor.REQUIRED_FIRMWARE == iwr_monitor.FIRMWARE_FEATURES[-1][0]
+    (message,) = _firmware_warnings(tmp_path, caplog, "1.0.5")
+    assert "openflight_iwr6843_v1.0.6.bin" in message
+    assert "no follow lead and no aim in the fire record" in message
+    assert "fitGeom" not in message
+    (older,) = _firmware_warnings(tmp_path, caplog, "1.0.4")
+    assert "no fire record in the dumps" in older and "no follow lead" in older
+
+
+@pytest.mark.parametrize("version", ["1.0.6", "1.0.7", "1.2.3", "2.0.0", "dev-build"])
+def test_the_required_firmware_or_later_or_unparseable_is_not_told_to_flash(
+    tmp_path, caplog, version
+):
+    assert not _firmware_warnings(tmp_path, caplog, version)
 
 
 def _fire_dump(record):

@@ -38,10 +38,14 @@ class _Radar:
 
 
 def test_locked_ball_in_the_ideal_band_reads_ready():
-    payload = setup_payload(parse_ball_status(LOCKED), timestamp=5.0)
+    # centroid 41.00 = 1.922 m from the radar, 0.123 m (depth + bias +
+    # correction) past a 1.80 m tape.
+    locked = LOCKED.replace("bin=34", "bin=41").replace("centroid=34.30", "centroid=41.00")
+    payload = setup_payload(parse_ball_status(locked), timestamp=5.0, radar_minus_tape_m=0.123)
     assert payload["enabled"] and payload["state"] == "locked" and payload["follow"]
-    assert payload["bin"] == 34
-    assert payload["range_m"] == pytest.approx(34.30 * 6.0 / 128, abs=1e-3)
+    assert payload["bin"] == 41
+    assert payload["range_m"] == pytest.approx(41.00 * 6.0 / 128, abs=1e-3)
+    assert payload["tape_m"] == pytest.approx(41.00 * 6.0 / 128 - 0.123, abs=1e-3)
     assert payload["label"] == "ideal" and payload["ok"] is True
     assert payload["move_cm"] == 0 and payload["message"] == "Ready"
     assert payload["confidence"] == pytest.approx(0.93) and payload["reason"] == "none"
@@ -49,11 +53,20 @@ def test_locked_ball_in_the_ideal_band_reads_ready():
 
 
 def test_a_ball_beyond_the_envelope_says_how_far_to_move():
-    payload = setup_payload(parse_ball_status(FAR))
+    payload = setup_payload(parse_ball_status(FAR), radar_minus_tape_m=0.123)
     assert payload["range_m"] == pytest.approx(49 * 6.0 / 128, abs=1e-3)
-    assert payload["label"] == "too-far" and payload["ok"] is False
-    assert payload["move_cm"] == 70, "2.30 m back to the 1.60 m ideal"
+    assert payload["tape_m"] == pytest.approx(2.297 - 0.123, abs=1e-3)
+    assert payload["label"] == "far" and payload["ok"] is True
+    assert payload["move_cm"] == 37, "a 2.17 m tape to the 1.80 m ideal"
     assert "closer" in payload["message"]
+
+
+def test_a_1_8_m_tape_reads_ready_with_the_typical_offset():
+    """The bug: a ball at 1.8 m from the front was "far, move 32 cm closer"."""
+    bin_ = round((1.8 + 0.123) / (6.0 / 128))
+    status = parse_ball_status(FAR.replace("bin=49", f"bin={bin_}"))
+    payload = setup_payload(status)  # the default: the reference rig's 0.123 m
+    assert payload["label"] == "ideal" and payload["message"] == "Ready"
 
 
 def test_without_a_lock_there_is_no_advice():
@@ -143,3 +156,20 @@ def test_thread_ticks_at_the_interval_and_stops():
 def test_interval_must_be_positive():
     with pytest.raises(ValueError):
         SetupPoller(lambda name, job: True, lambda payload: None, interval_s=0)
+
+
+def test_the_poller_judges_the_band_with_its_offset():
+    """A ball 2.10 m from the radar: "far" on a rig with no offset, ready (a
+    1.98 m tape) on one whose radar reads 0.123 m past the tape."""
+    locked = LOCKED.replace("bin=34", "bin=45").replace("centroid=34.30", "centroid=44.80")
+    for offset, label in ((0.0, "far"), (0.123, "ideal")):
+        jobs, published = [], []
+        poller = SetupPoller(
+            lambda name, job, jobs=jobs: jobs.append(job) or True,
+            published.append,
+            radar_minus_tape_m=offset,
+        )
+        poller.tick()
+        jobs[0](_Radar([locked]))
+        assert published[-1]["label"] == label
+        assert published[-1]["tape_m"] == pytest.approx(44.8 * 6.0 / 128 - offset, abs=1e-3)
