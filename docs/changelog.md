@@ -154,6 +154,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **IWR6843 ball launch angle: honest sigmas, and replays at the board's
+  tilt (#443).** The ball fit's uncertainty used `rms^2 * a / (a - 2)`, one residual
+  per angle and unit weights; each angle is two residuals (azimuth,
+  elevation) and the weights are confidences, so it is now
+  `sum(w r^2) / (2a - 2)`. The old sigma was ~1.5x too wide (its 1-sigma band
+  held 86% of the errors, now ~68%), so the `uncertain` gate refused shots it
+  could take; `maxAngleSigmaRad` goes 3 -> 4 deg with it. The dump viewer
+  replayed at the configured `tilt_deg`; it now uses the session's
+  `board_tilt_deg` (configured plus the enclosure's inclinometer pitch), the
+  tilt the board's fit ran. On meiguopiwang's 12-11 set: angles accepted 7 ->
+  14 of 59, VLA minus the host LCMF median -11.5 -> +0.2 deg, rmse 11.3 -> 3.9,
+  10 of 14 within 3 deg.
 - **IWR6843 ball tracker finds the ball with the tee band on (#441).** After
   impact the board extracted the ball against a floor frozen from the bins just
   past the band, where the resting club, feet or mat stand: on Max's 2026-12-03

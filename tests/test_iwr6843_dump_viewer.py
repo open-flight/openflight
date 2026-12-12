@@ -1388,6 +1388,23 @@ def test_a_menu_change_before_the_capture_sets_its_ball_snr_and_one_after_does_n
     assert dv.session_context(dump)["defaults"]["ball_snr"] == 2.0
 
 
+def test_a_dump_replays_at_the_tilt_the_board_ran(tmp_path):
+    """With an inclinometer the board's fit runs at tilt_deg plus the enclosure's
+    pitch (board_tilt_deg). meiguopiwang's 12-11 board ran 8.51 and 13.54 deg
+    against a configured 9.4: replaying at tilt_deg moved every VLA."""
+    dump = tmp_path / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    _write_session(tmp_path / "session_a.jsonl", dump.name, board_tilt_deg=13.54)
+    assert dv.session_context(dump)["defaults"]["pitch_deg"] == 13.54
+
+
+def test_a_session_without_a_board_tilt_replays_at_its_configured_tilt(tmp_path):
+    dump = tmp_path / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    _write_session(tmp_path / "session_a.jsonl", dump.name, board_tilt_deg=None)
+    assert dv.session_context(dump)["defaults"]["pitch_deg"] == 10.4
+
+
 def test_a_session_that_left_the_ball_snr_to_the_firmware_sets_none(tmp_path):
     """null in the log is "the firmware's default", which depends on the
     firmware that ran: the replay keeps its own (fr.DEFAULT_BALL_SNR)."""

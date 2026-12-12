@@ -246,8 +246,9 @@ Each kept post frame (`l3_considerBallTrack`):
   every point scored against the nearer of the direct path and the floor
   reflection. It reports HLA and VLA with a reason (`l3_ball_fit_why_name`).
   An uncertainty gate (finite-difference Hessian of the cost, covariance
-  scaled by observed rms squared over `angleSigma` squared, limit
-  `maxAngleSigmaRad` 3 deg) turns an ill-conditioned direction into an
+  scaled by the observed variance `sum(w r^2) / (2a - 2)` over `angleSigma`
+  squared: two residual components per accepted angle, two fitted angles;
+  limit `maxAngleSigmaRad` 4 deg) turns an ill-conditioned direction into an
   invalid result ("uncertain") rather than a confident wrong one. It runs
   once at RESULT, in the profile stage `reconstruct`.
 - **Club filter** (`l3_track_kf.c`): an extended Kalman filter over the
