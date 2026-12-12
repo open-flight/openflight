@@ -8,14 +8,13 @@ measured with ``scripts/analysis/tee_range_offset.py``. On two rigs (Max
 2026-12-03, Mathijs 2026-12-04) the ball sat about 0.10 m (2 bins) past
 tape + array depth, of which the range bias explains 0.066 m.
 
-Two aims, chosen by whether a correction was measured:
-
-* **measured**: the tape bin is ``round((tape + depth + bias + correction) /
-  bin)`` and the trigger aims at it (no lead, no offset unless a flag asks).
-* **unmeasured** (today's kiosk): the tape bin without the bias, less
-  ``SELF_TRIGGER_TEE_LEAD_BINS``, plus the 0.2 m default offset. That lands
-  about 2 bins past tape + depth, where the ball was measured: the offset
-  stands in for the range correction.
+The trigger aims at the tape bin, ``round((tape + depth + bias + correction)
+/ bin)``, with no offset unless a flag asks. A rig that has not measured its
+correction gets ``UNMEASURED_RANGE_CORRECTION_M``, the leftover those two rigs
+showed, so the aim still lands on the ball. The kiosk before this aimed 2 bins
+short of tape + depth and then 0.2 m (4 bins) out, which netted the same bin;
+that rule is kept only to replay sessions recorded with it
+(``legacy_trigger_bin``).
 
 A locked ball (the firmware's ball detector) that sits more than
 ``MISMATCH_WARN_BINS`` from the expected tape bin means the tape, the depth
@@ -28,6 +27,7 @@ import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from .calibration import ARRAY_DEPTH_M
 from .tracking import RANGE_SPAN_M
 
 DEFAULT_FFT_SIZE = 128
@@ -36,11 +36,20 @@ FOLLOW_LEAD_MAX_BINS = 8
 # Larger than any rig needs (measured: 0.03 m left over after the bias); a
 # larger value is a tape typed in cm.
 MAX_RANGE_CORRECTION_M = 0.30
+# The correction a rig gets until it measures its own: the resting ball sat a
+# median 0.096 m past tape + depth on Max's 2026-12-03 and Mathijs's 2026-12-04
+# sessions (tee_range_offset.py), less the reference board's 0.066 m bias.
+# With it the unmeasured aim lands where the old 2-bin lead and 0.2 m offset
+# did (they netted about +2 bins), which the 2026-11-30 live replay kept: 67 of
+# 86 real shots fired, 65 within 2 ms; a bin onto the tee fired 4-6 ms early.
+UNMEASURED_RANGE_CORRECTION_M = 0.03
+# The reference board's range_bias_const_m (config/iwr6843_calibration_reference.json).
+REFERENCE_RANGE_BIAS_M = 0.066
 # The locked ball may sit this many bins from the tape bin before the kiosk warns.
 MISMATCH_WARN_BINS = 1
 
 AIM_MEASURED = "measured"  # tape + depth + range bias + correction
-AIM_UNMEASURED = "unmeasured"  # tape + depth - lead + the default offset
+AIM_UNMEASURED = "unmeasured"  # tape + depth + range bias + UNMEASURED_RANGE_CORRECTION_M
 AIM_BIN_FLAG = "bin flag"  # --iwr6843-self-trigger-bin
 
 
@@ -57,6 +66,27 @@ def check_range_correction_m(value: float) -> float:
     return value
 
 
+def radar_extra_m(range_bias_m: float, range_correction_m: float | None) -> float:
+    """How much further the radar puts the resting ball than its antenna range:
+    the board's range bias plus the rig's correction (UNMEASURED_RANGE_CORRECTION_M
+    when None)."""
+    correction = UNMEASURED_RANGE_CORRECTION_M if range_correction_m is None else range_correction_m
+    return range_bias_m + correction
+
+
+def radar_minus_tape_m(
+    array_depth_m: float, range_bias_m: float, range_correction_m: float | None
+) -> float:
+    """The radar's range to the resting ball minus the tape from the enclosure
+    front: the array depth plus radar_extra_m."""
+    return array_depth_m + radar_extra_m(range_bias_m, range_correction_m)
+
+
+# radar_minus_tape_m on the reference rig with no measured correction:
+# 0.027 + 0.066 + 0.03 = 0.123 m.
+TYPICAL_RADAR_MINUS_TAPE_M = radar_minus_tape_m(ARRAY_DEPTH_M, REFERENCE_RANGE_BIAS_M, None)
+
+
 def tape_bin(
     antenna_range_m: float,
     range_bias_m: float,
@@ -64,10 +94,37 @@ def tape_bin(
     fft_size: int = DEFAULT_FFT_SIZE,
 ) -> int:
     """Where the setup expects the radar to see the ball: the tape's antenna
-    range plus the board's range bias and the measured correction (0 when
-    unmeasured)."""
-    correction = 0.0 if range_correction_m is None else range_correction_m
-    return int(round((antenna_range_m + range_bias_m + correction) / bin_width_m(fft_size)))
+    range plus the board's range bias and the measured correction
+    (UNMEASURED_RANGE_CORRECTION_M when None)."""
+    extra = radar_extra_m(range_bias_m, range_correction_m)
+    return int(round((antenna_range_m + extra) / bin_width_m(fft_size)))
+
+
+# Replays of the labelled swings (tests/test_iwr6843_labelled_replay.py,
+# zone_report) aim this many bins short of the labelled launch point, the
+# setting their thresholds were set at. The kiosk's own bin sits on the resting
+# ball, up to a bin short of the launch point, so about a bin further out than
+# this (#398). Measured on those swings: 2 short passes, 1 short loses one
+# fallback-fired launch, the launch bin itself leaves 22 of 34 good launches
+# (the test wants 25).
+REPLAY_BINS_SHORT_OF_LAUNCH = 2
+
+
+def replay_trigger_bin(launch_bin: int) -> int:
+    """The trigger bin a labelled-swing replay aims at for a launch at ``launch_bin``."""
+    return launch_bin - REPLAY_BINS_SHORT_OF_LAUNCH
+
+
+# The kiosk's aim before the tape bin: 2 bins short of tape + depth, then 0.2 m
+# (4 bins) downrange, with no range bias. Only for replaying sessions it ran.
+LEGACY_LEAD_BINS = 2
+LEGACY_OFFSET_BINS = 4
+
+
+def legacy_trigger_bin(tape_depth_bin: int) -> int:
+    """The bin the kiosk sent before the tape-bin aim, for a tape + depth bin
+    (no range bias): what a replay of an older session must aim at."""
+    return tape_depth_bin - LEGACY_LEAD_BINS + LEGACY_OFFSET_BINS
 
 
 @dataclass(frozen=True)
@@ -77,8 +134,7 @@ class TriggerAim:
     source: str  # AIM_MEASURED, AIM_UNMEASURED or AIM_BIN_FLAG
     trigger_bin: int  # the triggerCfg bin
     tape_bin: int  # where the ball should be (tape_bin above)
-    lead_bins: int  # bins short of the ball the kiosk aims (unmeasured: SELF_TRIGGER_TEE_LEAD_BINS)
-    offset_m: float  # downrange shift applied after the lead
+    offset_m: float  # downrange shift from the tape bin (--iwr6843-self-trigger-offset-m)
     range_bias_m: float
     range_correction_m: float | None  # None: not measured
     follow_lead_bins: int = 0  # ball cfg followLeadBins, when following the ball detector
@@ -127,7 +183,6 @@ def shot_aim(
         "locked_bin": locked,
         "tape_bin": aim.tape_bin,
         "trigger_bin": aim.trigger_bin,
-        "lead_bins": aim.lead_bins,
         "follow_lead_bins": (
             record["lead_bins"] if record.get("lead_bins") is not None else aim.follow_lead_bins
         ),

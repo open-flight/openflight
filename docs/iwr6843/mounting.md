@@ -49,8 +49,11 @@ noise and launch-angle benchmark at several distances
   value aims the self-trigger at the wrong range: it can miss every shot.
 
 The code's defaults still assume 1.575 m, so pass your own tee. The ball
-detector's banner may call a tee beyond 1.75 m "too far"; that is the old
-band, not a fault.
+detector's setup banner judges the locked ball as a tape from the enclosure
+front (the radar's range less the array depth, range bias and correction):
+1.7-2.0 m reads ideal, 1.5-1.7 m and 2.0-2.3 m usable, anything closer or
+further "move OpenFlight". Its advice points at 1.8 m, so a 1.575 m tee reads
+"usable, move about 22 cm back".
 
 ## Measure The Geometry
 

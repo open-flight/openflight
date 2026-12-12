@@ -25,8 +25,8 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 522,052 bytes |
-| Flash SHA-256 | `367cbccf2648af1db5c03d13e2d9747ffc4d8372bf7cf2f3ed81780088824a76` |
+| Flash image size | 522,692 bytes |
+| Flash SHA-256 | `4c3c5be42d32f6963c23c84da85b71144a8cf298626ec70651887fc5ad96b1a3` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
 | Release version | 1.0.6 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
@@ -989,7 +989,13 @@ polls `ball status` every `--iwr6843-setup-poll-s` seconds
 event with the detector state, the ball range and the placement advice
 (`too-close`, `close`, `ideal`, `far`, `too-far`, with how far to move
 OpenFlight); the kiosk shows it as a one-line setup banner above the Live
-tiles. A firmware without `ball cfg` fails the job, not startup, and the
+tiles. The bands are tape distances from the enclosure front (`tee_scan.py`:
+under 1.5 m too close, 1.5-1.7 close, 1.7-2.0 ideal, 2.0-2.3 far, past
+2.3 m too far; advice toward 1.8 m, #385): the radar's range less the array
+depth, the board's range bias and the range correction
+(`trigger_aim.radar_minus_tape_m`, 0.03 m until measured), the same offset
+the self-trigger aims with. The event carries both: `range_m` (radar) and
+`tape_m`, which the banner shows. A firmware without `ball cfg` fails the job, not startup, and the
 banner stays hidden.
 
 The trigger's MTI residual removes a stationary ball entirely, and the

@@ -877,7 +877,8 @@ class TestIWR6843ShotIntegration:
             poller.poll(
                 SimpleNamespace(
                     ball_status=lambda: (
-                        "ball state=locked follow=0 bin=34 ratio=8 confidence=0.9 delta=1 "
+                        # bin 41 = 1.92 m from the radar: a 1.8 m tee tape.
+                        "ball state=locked follow=0 bin=41 ratio=8 confidence=0.9 delta=1 "
                         "background=1 age=1 locks=1 releases=0 reason=none window=20+53\nDone\n"
                     )
                 )
@@ -6362,9 +6363,9 @@ class TestSelfTriggerCli:
     @pytest.mark.parametrize(
         ("tee_m", "expected_bin"),
         [
-            (1.575, 36),  # the default setup
-            (1.524, 35),
-            (1.500, 35),  # ball bin 33: two short (31) plus four
+            (1.575, 36),  # the default setup: (1.575 + 0.027 + 0.066 + 0.03) / bin = 36.22
+            (1.524, 35),  # 35.14
+            (1.500, 35),  # 34.62: the tape bin, no lead and no offset
             (2.200, 50),
         ],
     )
@@ -6380,10 +6381,10 @@ class TestSelfTriggerCli:
     @pytest.mark.parametrize(
         ("offset_m", "expected_bin"),
         [
-            (0.0, 32),  # two short of the ball, as before the offset
-            (0.1, 34),  # 2.13 bins -> 2
-            (0.2, 36),
-            (-0.1, 30),
+            (0.0, 36),  # the tape bin
+            (0.1, 38),  # 2.13 bins -> 2
+            (0.2, 40),
+            (-0.1, 34),
         ],
     )
     def test_offset_moves_the_default_bin_by_whole_bins(self, offset_m, expected_bin):
@@ -6452,10 +6453,11 @@ class TestSelfTriggerCli:
         with pytest.raises(SystemExit):
             server_module.main()
 
-        assert captured["self_trigger"].tee_bin == 34
+        assert captured["self_trigger"].tee_bin == 38  # tape bin 36 + 2
 
     def test_the_self_trigger_bin_follows_the_array_depth(self):
-        """1.55 m tape: 27 mm deep the ball is bin 34, 16 mm deep (v1 front) bin 33."""
+        """1.55 m tape with the board's 0.066 m bias and the typical 0.03 m: 27 mm
+        deep the tape bin is 36 (35.69), 16 mm deep (v1 front) 35 (35.46)."""
         args = _self_trigger_args(iwr6843_self_trigger=True, iwr6843_tee_m=1.55)
         default = server_module._self_trigger_config(args)
         v1 = server_module._self_trigger_config(args, array_depth_m=0.016)
@@ -6525,7 +6527,7 @@ class TestSelfTriggerCli:
 
     def test_cli_range_correction_aims_at_the_tape_bin(self, monkeypatch, tmp_path):
         """#386: a measured correction aims at tape + depth + bias + correction;
-        without one the bin is today's, and the aim says which."""
+        without one, tape + depth + bias + the typical 0.03 m, and the aim says which."""
         reference = json.loads(
             Path("config/iwr6843_calibration_reference.json").read_text(encoding="utf-8")
         )
@@ -6538,7 +6540,7 @@ class TestSelfTriggerCli:
             monkeypatch, *base, "--iwr6843-range-correction-m", "0.03"
         )["self_trigger"]
 
-        assert (today.tee_bin, today.aim.source, today.aim.tape_bin) == (41, "unmeasured", 40)
+        assert (today.tee_bin, today.aim.source, today.aim.tape_bin) == (41, "unmeasured", 41)
         assert (measured.tee_bin, measured.aim.source) == (41, "measured")
         assert measured.aim.range_bias_m == pytest.approx(0.066, abs=1e-3)
 
@@ -6571,10 +6573,9 @@ class TestSelfTriggerCli:
     def test_a_shot_records_the_runtime_aim_and_the_polls_lock(self, monkeypatch):
         aim = {
             "source": "unmeasured",
-            "trigger_bin": 41,
+            "trigger_bin": 40,
             "tape_bin": 40,
-            "lead_bins": 2,
-            "offset_m": 0.2,
+            "offset_m": 0.0,
             "range_bias_m": 0.066,
             "range_correction_m": None,
             "follow_lead_bins": 0,
@@ -6582,7 +6583,7 @@ class TestSelfTriggerCli:
         monkeypatch.setattr(server_module, "iwr6843_runtime_config", {"trigger_aim": aim})
         monkeypatch.setattr(server_module, "iwr6843_setup_poller", SimpleNamespace(locked_bin=43))
         record = server_module._shot_trigger_aim(SimpleNamespace(fire_record=None))
-        assert (record["trigger_bin"], record["locked_bin"], record["mismatch_bins"]) == (41, 43, 3)
+        assert (record["trigger_bin"], record["locked_bin"], record["mismatch_bins"]) == (40, 43, 3)
 
         monkeypatch.setattr(server_module, "iwr6843_runtime_config", {"trigger_aim": None})
         assert server_module._shot_trigger_aim(None) is None

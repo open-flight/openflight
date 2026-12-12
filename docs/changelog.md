@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Docs: the IWR6843 firmware tunables table.** Constants → IWR6843
+  firmware tunables lists all 51 constants a replay may override, with the
+  firmware's default, the sweep range and what each does, generated from the
+  registry (`uv run python -m openflight.iwr6843.tunables --docs`). A test
+  fails when it falls behind the C defaults.
 - No-ball verdict prototype (#425): `openflight.iwr6843.outward_line` looks for anything leaving the tee outward at ball speed in a dump's MTI map, and `scripts/analysis/no_ball_replay.py` scores it. Clean on labelled swings (0 of 71 real shots lost, 5 of 5 no-ball swings caught), not yet safe on range sessions, so nothing acts on it.
 - **IWR6843 firmware 1.0.6: `Triggered` goes out first (#386).** The
   notice jumps ahead of debug lines already queued and is never dropped for
@@ -41,8 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A range correction for the self-trigger's aim (#386).** The calibration
   JSON's `range_correction_m` (or `--iwr6843-range-correction-m`) aims the
   trigger at tape + array depth + the board's range bias + the correction,
-  with no lead or offset. Without one the bin is unchanged (tape + 0.2 m
-  offset) and the startup log says so. Each shot's `iwr6843_capture` entry
+  with no lead or offset. Without one the correction is the typical 0.03 m
+  (the leftover on Max's and Mathijs's rigs) and the startup log says so.
+  The old 2-bin lead and 0.2 m default offset are gone: they stood in for the
+  bias and the correction, and the new aim lands on the same bin on 190 of
+  201 tapes from 1.4 to 2.4 m (one bin further out on the rest). Each shot's `iwr6843_capture` entry
   and the dump manifest record the aim (`trigger_aim`); the setup banner and
   the log warn when the locked ball sits more than a bin off the tape bin.
   `scripts/analysis/tee_range_offset.py` measures the correction and
@@ -59,9 +67,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--iwr6843-follow-lead-bins` (default 0, which sends the same `ball cfg`
   as before).
 - **IWR6843 firmware 1.0.6 ships in `firmware/releases/`.**
-  `openflight_iwr6843_v1.0.6.bin` (522,052 bytes, SHA-256 `367cbccf...4a76`)
+  `openflight_iwr6843_v1.0.6.bin` (522,692 bytes, SHA-256 `4c3c5be4...b1a3`)
   carries the follow lead and the aim in the fire record (dump version 12),
-  the ball tracker that drops still returns (#429) and `Triggered` first.
+  the ball tracker that drops still returns (#429), `Triggered` first, the
+  ball tracker's post-impact floor, ball snr 2.5, the launch that starts on
+  the ball's line and the track that holds the ball alone (#441), and the
+  ball fit's
+  corrected sigmas with the 4 deg limit (#443).
   The kiosk now asks for 1.0.6; `flash_iwr6843.py` flashes it by default.
 - **Labels in the dump viewer's down-the-line view.** With **Annotate tracks**
   on, the labelled ball and club are drawn beside the firmware's tracks, each
@@ -154,6 +166,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **Dump viewer: each capture replays at its own settings.** Opening a
+  capture saved its session's settings as the user's, so every later capture
+  replayed at the first one's tee, trigger snr, tilt and heights (a Studio
+  shot opened after a Swisscanuck one lost its ball track). Only fields the
+  user changes are kept now. A capture whose log names no `triggerCfg` replays
+  at the kiosk's tape bin (tape + array depth + range bias + correction), not
+  two bins short of it.
+- **IWR6843 setup banner: the tee distance is judged as taped (#385).** The
+  banner compared the radar's range to the ball against a 1.45-1.75 m band
+  aimed at 1.60 m. The radar puts the ball the array depth + range bias +
+  correction (~0.12 m) past the tape, so a 1.8 m tee read "far, move about
+  32 cm closer" and 2.0 m "too far", pushing rigs toward where the OPS
+  saturates (#393). The bands are now tape distances (1.7-2.0 m ideal, advice
+  toward 1.8 m; 1.5-1.7 and 2.0-2.3 m usable), from the same offset the
+  self-trigger aims with (`trigger_aim.radar_minus_tape_m`), and the banner
+  shows the tape distance (`tape_m`).
 - **IWR6843 ball launch angle: honest sigmas, and replays at the board's
   tilt (#443).** The ball fit's uncertainty used `rms^2 * a / (a - 2)`, one residual
   per angle and unit weights; each angle is two residuals (azimuth,

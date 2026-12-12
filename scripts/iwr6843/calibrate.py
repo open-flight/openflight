@@ -22,8 +22,10 @@ from openflight.iwr6843.calibration import (
     ARRAY_DEPTH_M,
     MIN_TEE_RANGE_M,
     antenna_range_m,
+    calibration_range_bias_m,
     resolve_array_depth_m,
     resolve_calibration_path,
+    resolve_range_correction_m,
 )
 from openflight.iwr6843.calibration_session import (
     CalibrationSummary,
@@ -35,7 +37,6 @@ from openflight.iwr6843.calibration_session import (
 )
 from openflight.iwr6843.monitor import (
     DEFAULT_IWR6843_CONFIG,
-    SELF_TRIGGER_DEFAULT_OFFSET_M,
     SELF_TRIGGER_DEFAULT_SNR,
     SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS,
     IWR6843CaptureMonitor,
@@ -100,9 +101,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--self-trigger-offset-m",
         type=float,
         default=None,
-        help="Move the default trigger bin this far downrange (default: "
-        f"{SELF_TRIGGER_DEFAULT_OFFSET_M:g}), as the kiosk's "
-        "--iwr6843-self-trigger-offset-m. Requires --self-trigger",
+        help="Move the default trigger bin this far downrange (default: 0, the tape "
+        "bin), as the kiosk's --iwr6843-self-trigger-offset-m. Requires --self-trigger",
     )
     parser.add_argument(
         "--self-trigger-snr",
@@ -216,14 +216,17 @@ def _self_trigger_config(
 ) -> SelfTriggerConfig | None:
     """The firmware trigger the kiosk would arm for the same flags, or None.
 
-    Built by the same self_trigger_from_flags as the kiosk's. Raises
-    ValueError for tuning flags without --self-trigger, so a partial command
-    line cannot silently change which trigger drives the session.
+    Built by the same self_trigger_from_flags as the kiosk's, with the
+    board's range bias and range correction from the same calibration, so
+    both aim at the same tape bin. Raises ValueError for tuning flags without
+    --self-trigger, so a partial command line cannot silently change which
+    trigger drives the session.
     """
     # The kiosk's rule: a closer tee puts the watch region among the
     # golfer's hands and body.
     if args.self_trigger and not args.tee_m >= MIN_TEE_RANGE_M:
         raise ValueError(f"--tee-m must be at least {MIN_TEE_RANGE_M:g} m, got {args.tee_m}")
+    cal_path = resolve_calibration_path(args.cal)
     return self_trigger_from_flags(
         enabled=args.self_trigger,
         tee_from_front_m=args.tee_m,
@@ -233,6 +236,8 @@ def _self_trigger_config(
         snr=args.self_trigger_snr,
         flag="--self-trigger",
         array_depth_m=array_depth_m,
+        range_bias_m=calibration_range_bias_m(cal_path),
+        range_correction_m=resolve_range_correction_m(None, cal_path)[0],
     )
 
 

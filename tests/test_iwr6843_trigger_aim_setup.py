@@ -1,8 +1,8 @@
 """Where the kiosk aims the self-trigger, and how it reports it (#386).
 
 openflight.iwr6843.trigger_aim: the tape bin with the board's range bias and
-the measured range correction; today's tape + offset aim when no correction
-was measured; the per-shot aim record; the warning when the locked ball sits
+the measured range correction (0 when not measured), with no lead or default
+offset; the legacy aim kept for replays; the per-shot aim record; the warning when the locked ball sits
 more than a bin off the tape bin.
 """
 
@@ -18,7 +18,6 @@ from openflight.iwr6843 import calibration as cal
 from openflight.iwr6843 import trigger_aim as ta
 from openflight.iwr6843.monitor import (
     DEFAULT_IWR6843_CONFIG,
-    SELF_TRIGGER_DEFAULT_OFFSET_M,
     self_trigger_bin,
     self_trigger_from_flags,
     self_trigger_pre_trigger_warning,
@@ -34,8 +33,9 @@ BIN = 6.0 / 128  # 0.046875 m
 @pytest.mark.parametrize(
     ("antenna_m", "bias", "correction", "expected"),
     [
-        (1.816, 0.0, None, 39),  # 38.74: tape + depth only
-        (1.816, 0.066, None, 40),  # 40.15: unmeasured still adds the board's bias
+        (1.816, 0.0, 0.0, 39),  # 38.74: tape + depth only
+        (1.816, 0.066, 0.0, 40),  # 40.15: a measured 0 adds only the board's bias
+        (1.816, 0.066, None, 41),  # 40.79: unmeasured adds the typical 0.03 m
         (1.816, 0.066, 0.03, 41),  # 40.79: the leftover Mathijs's and Max's rigs show
         (1.597, 0.066, 0.03, 36),  # 1.57 m studio tape + 27 mm depth: 36.12
         (1.816, 0.066, -0.10, 38),  # 38.02: a correction can be negative
@@ -118,31 +118,57 @@ def _flags(**overrides):
     return self_trigger_from_flags(**values)
 
 
-def test_unmeasured_keeps_todays_bin_and_records_why(caplog):
+def test_unmeasured_aims_at_the_tape_bin_with_the_bias_and_records_why(caplog):
     with caplog.at_level(logging.INFO, logger="openflight.iwr6843.monitor"):
         config = _flags()
-    today = self_trigger_bin(1.8, DEFAULT_IWR6843_CONFIG, offset_m=0.2, array_depth_m=0.016)
-    assert config.tee_bin == today == 41  # 39 - 2 lead + 4 bins of 0.2 m
-    aim = config.aim
-    assert (aim.source, aim.trigger_bin, aim.tape_bin) == (ta.AIM_UNMEASURED, 41, 40)
-    assert (aim.lead_bins, aim.offset_m, aim.range_correction_m) == (
-        2,
-        SELF_TRIGGER_DEFAULT_OFFSET_M,
-        None,
+    # (1.8 + 0.016 + 0.066 + 0.03) / bin = 40.79: no lead, no default offset.
+    expected = self_trigger_bin(
+        1.8, DEFAULT_IWR6843_CONFIG, array_depth_m=0.016, range_bias_m=0.066
     )
+    assert config.tee_bin == expected == 41
+    aim = config.aim
+    assert (aim.source, aim.trigger_bin, aim.tape_bin) == (ta.AIM_UNMEASURED, 41, 41)
+    assert (aim.offset_m, aim.range_correction_m) == (0.0, None)
     logged = [r.getMessage() for r in caplog.records if "No range correction" in r.getMessage()]
     assert len(logged) == 1 and "tee_range_offset.py" in logged[0]
+    assert "0.03 m correction" in logged[0]
+
+
+def test_the_unmeasured_aim_lands_where_the_old_lead_and_offset_did():
+    """2 short then 0.2 m out netted about +2 bins: the typical correction gives
+    the same bin on almost every tape, and never one closer to the radar."""
+    bin_m = ta.bin_width_m()
+    same = 0
+    for i in range(201):
+        tape = 1.4 + i * 0.005
+        new = ta.tape_bin(tape + 0.027, 0.066, None)
+        old = ta.legacy_trigger_bin(int(round((tape + 0.027) / bin_m)))
+        assert new - old in (0, 1), tape
+        same += new == old
+    assert same >= 0.9 * 201
+
+
+def test_the_aim_has_no_lead_field():
+    """The 2-bin lead and the 0.2 m default offset are gone from the kiosk's aim."""
+    assert "lead_bins" not in ta.TriggerAim.__dataclass_fields__
+    assert "lead_bins" not in ta.shot_aim(_flags().aim, None)
+
+
+def test_an_offset_moves_an_unmeasured_aim_too():
+    assert _flags(offset_m=0.1).tee_bin == 43  # +2 bins
+    assert _flags(offset_m=0.1).aim.offset_m == 0.1
+
+
+def test_the_legacy_bin_is_two_short_then_four_out_for_replays():
+    """What the kiosk sent before the tape-bin aim: kept only to replay old sessions."""
+    assert ta.legacy_trigger_bin(39) == 41
 
 
 def test_a_measured_correction_aims_at_the_tape_bin_with_no_lead_or_offset(caplog):
     with caplog.at_level(logging.INFO, logger="openflight.iwr6843.monitor"):
         config = _flags(range_correction_m=0.03)
     assert config.tee_bin == 41  # (1.8 + 0.016 + 0.066 + 0.03) / bin = 40.79
-    assert (config.aim.source, config.aim.lead_bins, config.aim.offset_m) == (
-        ta.AIM_MEASURED,
-        0,
-        0.0,
-    )
+    assert (config.aim.source, config.aim.offset_m) == (ta.AIM_MEASURED, 0.0)
     assert config.aim.tape_bin == config.tee_bin
     assert not [r for r in caplog.records if "No range correction" in r.getMessage()]
 
@@ -160,11 +186,7 @@ def test_a_measured_aim_outside_the_window_is_refused():
 def test_an_explicit_bin_records_the_bin_flag_and_ignores_the_correction():
     config = _flags(bin_index=38, range_correction_m=0.03)
     assert config.tee_bin == 38
-    assert (config.aim.source, config.aim.lead_bins, config.aim.offset_m) == (
-        ta.AIM_BIN_FLAG,
-        0,
-        0.0,
-    )
+    assert (config.aim.source, config.aim.offset_m) == (ta.AIM_BIN_FLAG, 0.0)
     assert config.aim.tape_bin == 41  # still reported, for the mismatch warning
 
 
@@ -176,12 +198,12 @@ def test_the_aim_does_not_change_the_configs_equality():
     assert _flags() == _flags(follow_lead_bins=3)
 
 
-def test_the_default_range_bias_keeps_old_callers_unchanged():
-    """Callers that pass no bias (calibrate.py, the firmware checks) get today's bin."""
+def test_without_a_range_bias_the_aim_is_tape_plus_depth():
+    """Callers that pass no bias (calibrate.py, the firmware checks): 38.74 -> 39."""
     config = self_trigger_from_flags(
         enabled=True, tee_from_front_m=1.8, config_path=DEFAULT_IWR6843_CONFIG, array_depth_m=0.016
     )
-    assert config.tee_bin == 41 and config.aim.range_bias_m == 0.0
+    assert config.tee_bin == 39 and config.aim.range_bias_m == 0.0
 
 
 # --- the mismatch warning -------------------------------------------------------------
@@ -190,10 +212,9 @@ def test_the_default_range_bias_keeps_old_callers_unchanged():
 def _aim(**overrides) -> ta.TriggerAim:
     values = {
         "source": ta.AIM_UNMEASURED,
-        "trigger_bin": 41,
+        "trigger_bin": 40,
         "tape_bin": 40,
-        "lead_bins": 2,
-        "offset_m": 0.2,
+        "offset_m": 0.0,
         "range_bias_m": 0.066,
         "range_correction_m": None,
     }
@@ -235,10 +256,9 @@ def test_a_shot_records_the_aim_and_what_the_board_says_it_aimed_at():
         "dest_bin": 41,
         "locked_bin": 43,  # the board's own lock wins over the setup poll's
         "tape_bin": 40,
-        "trigger_bin": 41,
-        "lead_bins": 2,
+        "trigger_bin": 40,
         "follow_lead_bins": 2,
-        "offset_m": 0.2,
+        "offset_m": 0.0,
         "range_bias_m": 0.066,
         "range_correction_m": None,
         "aim": ta.AIM_UNMEASURED,
@@ -259,7 +279,7 @@ def test_before_1_0_6_the_setup_polls_lock_and_the_configured_lead_stand_in():
 def test_without_a_fire_record_or_a_lock_the_startup_aim_is_kept():
     record = ta.shot_aim(_aim(), None)
     assert record["locked_bin"] is None and record["mismatch_bins"] is None
-    assert record["trigger_bin"] == 41
+    assert record["trigger_bin"] == 40
     assert ta.shot_aim(_aim(), {"valid": False, "locked_bin": 50})["locked_bin"] is None
 
 
@@ -372,3 +392,54 @@ def test_the_kiosk_warns_at_startup_only_with_the_self_trigger(caplog):
     assert server._warn_short_self_trigger_pre_trigger(short, None) is None  # no self-trigger
     default = SimpleNamespace(sound_pre_trigger=None, iwr6843_self_trigger=True)
     assert server._warn_short_self_trigger_pre_trigger(default, object()) is None
+
+
+def test_a_replay_from_a_labelled_launch_aims_two_bins_short_of_it():
+    """The setting the labelled replays were tuned at (#398)."""
+    assert ta.replay_trigger_bin(42) == 40
+
+
+def test_the_radar_sees_the_ball_depth_bias_and_correction_past_the_tape():
+    assert ta.radar_minus_tape_m(0.027, 0.066, None) == pytest.approx(0.123)
+    assert ta.radar_minus_tape_m(0.016, 0.066, 0.05) == pytest.approx(0.132)
+    assert ta.TYPICAL_RADAR_MINUS_TAPE_M == pytest.approx(0.123)
+
+
+def test_tape_bin_and_the_setup_bands_share_one_offset():
+    """The aim and the banner put the same tape at the same range."""
+    depth, bias = 0.016, 0.066
+    expected_range = 1.8 + ta.radar_minus_tape_m(depth, bias, None)
+    assert ta.tape_bin(1.8 + depth, bias, None) == round(expected_range / ta.bin_width_m())
+
+
+def _calibration(tmp_path, **values):
+    path = tmp_path / "cal.json"
+    path.write_text(json.dumps(values), encoding="utf-8")
+    return str(path)
+
+
+def test_the_banner_offset_comes_from_the_aim_when_the_self_trigger_aims(tmp_path):
+    from openflight import server  # pylint: disable=import-outside-toplevel
+
+    path = _calibration(tmp_path, range_correction_m=0.25)
+    aim = _aim(range_bias_m=0.07, range_correction_m=0.02)
+    offset = server._setup_radar_minus_tape_m(aim, 0.016, 0.0, path)  # pylint: disable=protected-access
+    assert offset == pytest.approx(0.016 + 0.07 + 0.02)
+
+
+def test_the_banner_offset_comes_from_the_calibration_without_the_self_trigger(tmp_path):
+    from openflight import server  # pylint: disable=import-outside-toplevel
+
+    path = _calibration(tmp_path, range_correction_m=0.05)
+    offset = server._setup_radar_minus_tape_m(None, None, 0.066, path)  # pylint: disable=protected-access
+    assert offset == pytest.approx(cal.ARRAY_DEPTH_M + 0.066 + 0.05)
+
+
+def test_a_rejected_correction_counts_as_unmeasured_for_the_banner(tmp_path, caplog):
+    from openflight import server  # pylint: disable=import-outside-toplevel
+
+    path = _calibration(tmp_path, range_correction_m=5.0)  # cm typed as metres
+    with caplog.at_level(logging.WARNING):
+        offset = server._setup_radar_minus_tape_m(None, 0.016, 0.066, path)  # pylint: disable=protected-access
+    assert offset == pytest.approx(0.016 + 0.066 + ta.UNMEASURED_RANGE_CORRECTION_M)
+    assert "ignoring the range correction" in caplog.text

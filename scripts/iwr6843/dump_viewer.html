@@ -272,9 +272,11 @@ async function loadDefaults() {
 }
 
 const HIDDEN_KEY = "openflight.dumpViewer.hidden";
-const SETTINGS_PREFIX = "openflight.dumpViewer.settings:";
+// Only the fields the user changed are kept (per served folder): each capture
+// opens on its own session's settings with these laid over them.
+const EDITS_PREFIX = "openflight.dumpViewer.edits:";
 let files = [], current = null, upload = null, D = null, ctx = null, frame = 0, playing = null;
-let filesRoot = "", keepSettings = false;
+let filesRoot = "", edits = {};
 let view3d = "mti", viewMap = "mti_db";
 let trajShow = "both";  // the trajectory view: raw angle points, the reconstruction, or both
 let dtlShow = "raw";  // the down-the-line view: each point's measured angles, or the reconstruction
@@ -297,7 +299,7 @@ async function loadFiles() {
   const r = await fetch("/api/files").then((r) => r.json());
   files = r.files;
   filesRoot = r.root || "";
-  restoreForm();
+  restoreEdits();
   renderFiles();
   openFromHash();
 }
@@ -338,7 +340,6 @@ async function selectFile(path) {
   current = path; upload = null;
   history.replaceState(null, "", "#" + encodeURIComponent(path));
   renderFiles();
-  if (!keepSettings) resetForm();
   await run(true);
   if ($("#annotate").checked) annLoad();
   else if (storageGet(draftKey())) {
@@ -373,18 +374,26 @@ function storageGet(key) {
 function storageSet(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
 }
-function settingsKey() { return SETTINGS_PREFIX + filesRoot; }
-function saveForm() {
-  storageSet(settingsKey(), readForm());
-  keepSettings = true;
-}
-function restoreForm() {
-  const saved = storageGet(settingsKey());
-  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return false;
+function editsKey() { return EDITS_PREFIX + filesRoot; }
+// The form for a capture: the page's defaults, then the capture's session
+// (or manifest) settings, then what the user changed.
+function formFor(defaults) {
   resetForm();
-  applyDefaults(saved);
-  keepSettings = true;
-  return true;
+  applyDefaults(defaults);
+  applyDefaults(edits);
+}
+function saveEdit(k) {
+  const el = $("#" + k);
+  edits[k] = el.type === "checkbox" ? el.checked : el.value;
+  storageSet(editsKey(), edits);
+}
+function clearEdits() {
+  edits = {};
+  storageSet(editsKey(), edits);
+}
+function restoreEdits() {
+  const saved = storageGet(editsKey());
+  edits = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
 }
 function hiddenPaths() {
   const all = storageGet(HIDDEN_KEY);
@@ -435,10 +444,7 @@ async function run(fresh) {
     } else {
       if (fresh) {
         ctx = await fetch("/api/context?path=" + encodeURIComponent(current)).then((r) => r.json());
-        if (ctx && !keepSettings) {
-          applyDefaults(ctx.defaults);
-          saveForm();
-        }
+        if (ctx) formFor(ctx.defaults);
       }
       res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path: current, options: readForm() }) });
@@ -1206,9 +1212,10 @@ function renderDetails() {
 // ---------- wiring ----------
 $("#filter").oninput = renderFiles;
 $("#run").onclick = () => run(false);
-$("#reset").onclick = () => { resetForm(); if (ctx && !upload) applyDefaults(ctx.defaults); saveForm(); run(false); };
-$("#useFreeze").onclick = () => { if (D && D.freeze_frame != null) { $("#post_from_frame").value = D.freeze_frame; saveForm(); run(false); } };
-OPTS.forEach((k) => $("#" + k).addEventListener("change", () => { saveForm(); if ($("#auto").checked) run(false); }));
+$("#reset").onclick = () => { clearEdits(); formFor(ctx && !upload ? ctx.defaults : {}); run(false); };
+// The freeze frame belongs to this capture: set it without keeping it for the next.
+$("#useFreeze").onclick = () => { if (D && D.freeze_frame != null) { $("#post_from_frame").value = D.freeze_frame; run(false); } };
+OPTS.forEach((k) => $("#" + k).addEventListener("change", () => { saveEdit(k); if ($("#auto").checked) run(false); }));
 $("#hide").onclick = () => hideCurrent();
 $("#show-hidden").onclick = () => { setHidden(new Set()); renderFiles(); };
 $("#slider").oninput = (e) => setFrame(+e.target.value);
@@ -1257,7 +1264,7 @@ function useUpload(file) {
   if (!file) return;
   if (ann.on && !annOff(true)) return;
   $("#annotate").checked = false; annStatus(ANN_NEEDS_CAPTURE, true);
-  upload = file; current = null; ctx = null; renderFiles(); if (!keepSettings) resetForm();
+  upload = file; current = null; ctx = null; renderFiles(); formFor({});
   history.replaceState(null, "", "#");
   run(true);
 }

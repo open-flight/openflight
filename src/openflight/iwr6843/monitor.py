@@ -35,6 +35,7 @@ from openflight.iwr6843.trigger_aim import (
     AIM_BIN_FLAG,
     AIM_MEASURED,
     AIM_UNMEASURED,
+    UNMEASURED_RANGE_CORRECTION_M,
     TriggerAim,
     tape_bin,
 )
@@ -296,17 +297,8 @@ DEFAULT_IWR6843_CONFIG = "config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_ha
 SELF_TRIGGER_DEFAULT_SNR = FIRMWARE_TRIGGER_DEFAULT_SNR
 # The global bin the trigger watches without --iwr6843-self-trigger-bin.
 SELF_TRIGGER_DEFAULT_BIN = FIRMWARE_TRIGGER_DEFAULT_BIN
-# Bins short of the ball the trigger (and the ball search it arms) is aimed at
-# by default. The watch region has to reach just short of where the club
-# reaches the ball, and the ball tracker only accepts a return within its origin gate of the arm
-# bin: on 38 labelled swings the ball was best tracked 2 bins short of its rest
-# bin (470/552 ball points) and lost outright from 4-5 bins short.
-SELF_TRIGGER_TEE_LEAD_BINS = 2
-# How far downrange the kiosk moves that bin without --iwr6843-self-trigger-
-# offset-m: 0.2 m, 4 bins, past the ball. On the rig 2026-10-01 (tee set at
-# 1.7 m, hitting from 1.5 m) a swing's line carried through it and backswings
-# and waggles stopped firing. The ball search moves with it (above): on trial.
-SELF_TRIGGER_DEFAULT_OFFSET_M = 0.2
+# --iwr6843-self-trigger-offset-m's limit. The default aim is the tape bin
+# (trigger_aim.tape_bin) with no offset.
 SELF_TRIGGER_MAX_OFFSET_M = 1.0
 # OPS rolling-buffer pre-trigger split when the self-trigger's S! dumps the
 # OPS. The buffer is 4096 samples at 30 ksps (~137 ms) in 32 segments of
@@ -366,13 +358,17 @@ def self_trigger_bin(
     fft_size: int = 128,
     offset_m: float = 0.0,
     array_depth_m: float | None = None,
+    range_bias_m: float = 0.0,
+    range_correction_m: float | None = None,
 ) -> int:
     """``triggerCfg`` bin for a tee tape from the enclosure front.
 
-    Adds the array depth (``array_depth_m``; None: ARRAY_DEPTH_M), aims ``SELF_TRIGGER_TEE_LEAD_BINS`` short of the
-    ball, then moves ``offset_m`` downrange in whole bins (negative: toward
-    the radar). The board's every use of the bin moves with it: the impact,
-    the tee band, the ball search and the retained cells.
+    The tape bin (trigger_aim.tape_bin): the tape plus the array depth
+    (``array_depth_m``; None: ARRAY_DEPTH_M), the board's ``range_bias_m`` and
+    the measured ``range_correction_m`` (None: UNMEASURED_RANGE_CORRECTION_M),
+    which is where the radar sees the ball. ``offset_m`` moves it downrange in whole bins (negative:
+    toward the radar). The board's every use of the bin moves with it: the
+    impact, the tee band, the ball search and the retained cells.
     """
     from openflight.iwr6843.calibration import ARRAY_DEPTH_M, antenna_range_m
 
@@ -381,27 +377,15 @@ def self_trigger_bin(
             f"self-trigger offset must be within +/-{SELF_TRIGGER_MAX_OFFSET_M:g} m, got {offset_m}"
         )
     depth_m = ARRAY_DEPTH_M if array_depth_m is None else array_depth_m
-    ball = tee_global_bin(antenna_range_m(tee_from_front_m, depth_m), config_path, fft_size)
-    shift = int(round(offset_m / (RANGE_SPAN_M / fft_size)))
-    watched = ball - SELF_TRIGGER_TEE_LEAD_BINS + shift
-    return check_first_window_bin(
-        watched, config_path, f"self-trigger bin {watched} ({offset_m:+.2f} m offset)"
+    tape = tape_bin(
+        antenna_range_m(tee_from_front_m, depth_m), range_bias_m, range_correction_m, fft_size
     )
-
-
-def self_trigger_bin_from_tape(
-    tape: int, config_path: str | Path, offset_m: float = 0.0, fft_size: int = 128
-) -> int:
-    """``triggerCfg`` bin for a measured aim: the tape bin (trigger_aim.tape_bin)
-    moved ``offset_m`` downrange in whole bins, checked against the cfg's first
-    window. No lead: the tape bin already is where the radar sees the ball."""
-    if not math.isfinite(offset_m) or abs(offset_m) > SELF_TRIGGER_MAX_OFFSET_M:
-        raise ValueError(
-            f"self-trigger offset must be within +/-{SELF_TRIGGER_MAX_OFFSET_M:g} m, got {offset_m}"
-        )
     watched = tape + int(round(offset_m / (RANGE_SPAN_M / fft_size)))
     return check_first_window_bin(
-        watched, config_path, f"self-trigger bin {watched} (tape bin {tape}, {offset_m:+.2f} m)"
+        watched,
+        config_path,
+        f"self-trigger bin {watched} (tee at {tee_from_front_m:.2f} m, tape bin {tape}, "
+        f"{offset_m:+.2f} m offset)",
     )
 
 
@@ -459,12 +443,10 @@ def self_trigger_from_flags(
     ``array_depth_m`` is the array's depth behind the enclosure front (None:
     ARRAY_DEPTH_M), which turns the tee tape into the range the bin is from.
 
-    With a measured ``range_correction_m`` (#386) the bin is the tape bin:
-    tape + depth + the board's ``range_bias_m`` + the correction, with no
-    lead and no offset unless ``offset_m`` asks. Without one (None) it is
-    today's: SELF_TRIGGER_TEE_LEAD_BINS short of tape + depth, then the
-    default offset, which lands where the ball was measured; that is logged
-    once. ``follow_lead_bins`` is only recorded here (``ball cfg`` sends it).
+    The bin is the tape bin (#386): tape + depth + the board's
+    ``range_bias_m`` + the measured ``range_correction_m`` (None: not
+    measured, UNMEASURED_RANGE_CORRECTION_M, which is logged once), with no
+    offset unless ``offset_m`` asks. ``follow_lead_bins`` is only recorded here (``ball cfg`` sends it).
 
     Raises ValueError for tuning without the switch (a partial command line
     must not silently change which trigger drives the shot), for an offset
@@ -494,32 +476,34 @@ def self_trigger_from_flags(
         )
     if bin_index is not None:
         check_first_window_bin(bin_index, config_path, f"self-trigger bin {bin_index}")
-        source, lead, offset = AIM_BIN_FLAG, 0, 0.0
-    elif range_correction_m is not None:
-        source, lead, offset = AIM_MEASURED, 0, 0.0 if offset_m is None else offset_m
-        bin_index = self_trigger_bin_from_tape(expected, config_path, offset)
+        source, offset = AIM_BIN_FLAG, 0.0
     else:
-        source, lead = AIM_UNMEASURED, SELF_TRIGGER_TEE_LEAD_BINS
-        offset = SELF_TRIGGER_DEFAULT_OFFSET_M if offset_m is None else offset_m
+        source = AIM_UNMEASURED if range_correction_m is None else AIM_MEASURED
+        offset = 0.0 if offset_m is None else offset_m
         bin_index = self_trigger_bin(
-            tee_from_front_m, config_path, offset_m=offset, array_depth_m=array_depth_m
+            tee_from_front_m,
+            config_path,
+            offset_m=offset,
+            array_depth_m=array_depth_m,
+            range_bias_m=range_bias_m,
+            range_correction_m=range_correction_m,
         )
-        logger.info(
-            "[IWR6843] No range correction measured: the self-trigger watches bin %d "
-            "(%d short of tape + array depth, %+.2f m offset); the tape bin with the "
-            "board's range bias is %d. Measure the correction with "
-            "scripts/analysis/tee_range_offset.py and set range_correction_m in the "
-            "calibration JSON (#386)",
-            bin_index,
-            lead,
-            offset,
-            expected,
-        )
+        if range_correction_m is None:
+            logger.info(
+                "[IWR6843] No range correction measured: the self-trigger watches bin %d, "
+                "tape + array depth + the board's range bias (%.3f m) + the typical "
+                "%.2f m correction, %+.2f m offset. Measure this rig's with "
+                "scripts/analysis/tee_range_offset.py and set range_correction_m in the "
+                "calibration JSON (#386)",
+                bin_index,
+                range_bias_m,
+                UNMEASURED_RANGE_CORRECTION_M,
+                offset,
+            )
     aim = TriggerAim(
         source=source,
         trigger_bin=bin_index,
         tape_bin=expected,
-        lead_bins=lead,
         offset_m=offset,
         range_bias_m=range_bias_m,
         range_correction_m=range_correction_m,
@@ -1496,7 +1480,6 @@ __all__ = [
     "FIRMWARE_FEATURES",
     "REQUIRED_FIRMWARE",
     "SELF_TRIGGER_DEFAULT_BIN",
-    "SELF_TRIGGER_TEE_LEAD_BINS",
     "DEFAULT_IWR6843_CONFIG",
     "SELF_TRIGGER_DEFAULT_SNR",
     "TEE_BAND_DEFAULT_BINS",

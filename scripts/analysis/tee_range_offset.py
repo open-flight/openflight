@@ -58,8 +58,8 @@ from openflight.iwr6843.board_calibration import BoardCalibration
 from openflight.iwr6843.calibration import ARRAY_DEPTH_M, check_array_depth_m
 from openflight.iwr6843.dump import parse_dump
 from openflight.iwr6843.labels import load_labels
-from openflight.iwr6843.monitor import SELF_TRIGGER_TEE_LEAD_BINS
 from openflight.iwr6843.tracking import RANGE_SPAN_M, same_tx_loop_period_s
+from openflight.iwr6843.trigger_aim import legacy_trigger_bin
 
 BIN_M = RANGE_SPAN_M / fr.DEFAULT_FFT_SIZE
 REFERENCE_CALIBRATION = (
@@ -93,25 +93,16 @@ class Setup:
 
     @property
     def tape_bin(self) -> int | None:
-        """The bin the kiosk computes for the ball (before lead and offset)."""
+        """Tape + array depth in bins, without the range bias."""
         if self.tape_m is None:
             return None
         return int(round((self.tape_m + self.array_depth_m) / BIN_M))
 
     @property
     def kiosk_trigger_bin(self) -> int | None:
-        """``triggerCfg``'s bin at the kiosk's defaults (0.2 m offset)."""
-        if self.tape_bin is None:
-            return None
-        from openflight.iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
-            SELF_TRIGGER_DEFAULT_OFFSET_M,
-        )
-
-        return (
-            self.tape_bin
-            - SELF_TRIGGER_TEE_LEAD_BINS
-            + round(SELF_TRIGGER_DEFAULT_OFFSET_M / BIN_M)
-        )
+        """``triggerCfg``'s bin as the kiosk sent it before the tape-bin aim
+        (2 bins short, 0.2 m out): what the sessions measured here ran."""
+        return None if self.tape_bin is None else legacy_trigger_bin(self.tape_bin)
 
 
 @dataclass(frozen=True)

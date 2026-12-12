@@ -1756,7 +1756,14 @@ def init_iwr6843(
         trigger_aim = getattr(capture_monitor.self_trigger, "aim", None)
         if ball_detector != "off":
             _start_iwr6843_ball_detector(
-                capture_monitor, ball_detector, setup_poll_s, follow_lead_bins, trigger_aim
+                capture_monitor,
+                ball_detector,
+                setup_poll_s,
+                follow_lead_bins,
+                trigger_aim,
+                radar_minus_tape_m=_setup_radar_minus_tape_m(
+                    trigger_aim, array_depth_m, calibration.range_bias_m, calibration_path
+                ),
             )
         firmware_version = getattr(capture_monitor, "firmware_version", None)
         iwr6843_runtime_config = {
@@ -1826,12 +1833,36 @@ def init_iwr6843(
         return False
 
 
+def _setup_radar_minus_tape_m(
+    trigger_aim, array_depth_m: float | None, range_bias_m: float, calibration_path: str
+) -> float:
+    """How much further the radar sees the resting ball than the tee tape, for
+    the setup banner's bands: the self-trigger's bias and correction when it
+    aims, else the calibration's (a correction it rejects counts as unmeasured)."""
+    from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+        ARRAY_DEPTH_M,
+        resolve_range_correction_m,
+    )
+    from .iwr6843.trigger_aim import radar_minus_tape_m  # pylint: disable=import-outside-toplevel
+
+    depth_m = ARRAY_DEPTH_M if array_depth_m is None else array_depth_m
+    if trigger_aim is not None:
+        return radar_minus_tape_m(depth_m, trigger_aim.range_bias_m, trigger_aim.range_correction_m)
+    try:
+        correction_m, _ = resolve_range_correction_m(None, calibration_path)
+    except ValueError as exc:
+        logger.warning("[IWR6843] Setup banner: ignoring the range correction: %s", exc)
+        correction_m = None
+    return radar_minus_tape_m(depth_m, range_bias_m, correction_m)
+
+
 def _start_iwr6843_ball_detector(
     capture_monitor,
     mode: str,
     setup_poll_s: float,
     follow_lead_bins: int = 0,
     trigger_aim=None,
+    radar_minus_tape_m: float | None = None,
 ) -> None:
     """Turn the firmware's placement detector on and start the setup poll.
 
@@ -1850,6 +1881,7 @@ def _start_iwr6843_ball_detector(
         lambda payload: socketio.emit("iwr_setup", payload),
         interval_s=setup_poll_s,
         aim=trigger_aim,
+        **({} if radar_minus_tape_m is None else {"radar_minus_tape_m": radar_minus_tape_m}),
     )
 
     def enable(radar) -> None:
@@ -6101,17 +6133,17 @@ def main():
         type=int,
         default=None,
         help="Global range-FFT bin the trigger watches, inside the cfg's first capture "
-        "window (default: two bins short of the ball, from --iwr6843-tee-m, moved by "
-        "--iwr6843-self-trigger-offset-m). Requires --iwr6843-self-trigger",
+        "window (default: the tape bin, --iwr6843-tee-m + the array depth + the board's "
+        "range bias + the range correction, moved by --iwr6843-self-trigger-offset-m). "
+        "Requires --iwr6843-self-trigger",
     )
     parser.add_argument(
         "--iwr6843-self-trigger-offset-m",
         type=float,
         default=None,
         help="Move the default trigger bin this far downrange, in whole bins; negative "
-        "moves it toward the radar (default: 0.2, so a swing's line must carry past the "
-        "ball, which backswings and waggles do not). The board's tee band, ball search "
-        "and retained cells move with it. Not with --iwr6843-self-trigger-bin. "
+        "moves it toward the radar (default: 0, the tape bin). The board's tee band, "
+        "ball search and retained cells move with it. Not with --iwr6843-self-trigger-bin. "
         "Requires --iwr6843-self-trigger",
     )
     parser.add_argument(

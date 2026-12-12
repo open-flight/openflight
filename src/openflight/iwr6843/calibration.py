@@ -122,7 +122,7 @@ def resolve_range_correction_m(
 
     An explicit value (the command line) wins, then the calibration JSON's
     ``range_correction_m``. Neither: (None, "unmeasured"), and the
-    self-trigger keeps its tape + offset aim. Raises ValueError for a
+    self-trigger aims with trigger_aim.UNMEASURED_RANGE_CORRECTION_M. Raises ValueError for a
     correction past trigger_aim.MAX_RANGE_CORRECTION_M from either source.
     """
     from .trigger_aim import check_range_correction_m  # pylint: disable=import-outside-toplevel
