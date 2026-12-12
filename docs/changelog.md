@@ -13,7 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   firmware's default, the sweep range and what each does, generated from the
   registry (`uv run python -m openflight.iwr6843.tunables --docs`). A test
   fails when it falls behind the C defaults.
-- No-ball verdict prototype (#425): `openflight.iwr6843.outward_line` looks for anything leaving the tee outward at ball speed in a dump's MTI map, and `scripts/analysis/no_ball_replay.py` scores it. Clean on labelled swings (0 of 71 real shots lost, 5 of 5 no-ball swings caught), not yet safe on range sessions, so nothing acts on it.
+- No-ball verdict prototype (#425): `openflight.iwr6843.outward_line` looks for anything leaving the tee outward at ball speed in a dump's MTI map, and `scripts/analysis/no_ball_replay.py` scores it. Clean on labelled swings (0 of 71 real shots lost, 5 of 5 no-ball swings caught).
+- **The board's no-ball verdict (#425).** The firmware runs the search in C
+  (`l3_outward.c`, `triggerLog outward`) on the frozen ring once a shot has
+  its result. The kiosk logs the verdict beside the OPS fallback
+  (`iwr6843_capture.no_ball`), which keeps a ball too slow for the radar
+  to see (under 15 m/s) or faster than its club (smash 1.0-2.4).
+  `--iwr6843-no-ball-practice`, off by default, labels the rest a practice
+  swing on the Live screen and sends it to no simulator.
 - **IWR6843 firmware 1.0.6: `Triggered` goes out first (#386).** The
   notice jumps ahead of debug lines already queued and is never dropped for
   them (`l3_notice.c`), and the `ball status` and `stats` replies yield before

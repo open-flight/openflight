@@ -15,6 +15,9 @@ export interface Shot {
   ball_speed_mph: number;
   club_speed_mph: number | null;
   smash_factor: number | null;
+  /** The board saw no ball leave the tee and the OPS ball did not fit its club
+   * (--iwr6843-no-ball-practice, #425). Not sent to simulators. */
+  practice_swing?: boolean;
   estimated_carry_yards: number;
   carry_range: [number, number];
   club: string;

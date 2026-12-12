@@ -117,9 +117,150 @@ def no_ball(line: OutwardLine, cfg: OutwardLineCfg | None = None) -> bool:
     return not line.found or line.score_db < cfg.threshold_db
 
 
+# Below this OPS ball speed the radar's verdict says nothing: the search's
+# slowest line is 10 m/s, and recorded chips at 7-13 m/s went unseen (#425).
+OPS_SLOW_BALL_MPS = 15.0
+# Ball over club. Above about 1.55 the OPS misread the club low, but a ball
+# faster than the club still means a ball: a practice swing has only the club.
+# The studio's drivers reached 2.28 (2026-11-01).
+OPS_SMASH_RANGE = (1.0, 2.4)
+
+
 def ops_ball_fits(ball_mps: float | None, club_mps: float | None) -> bool:
-    """The kiosk's fallback (#425): an OPS ball speed that fits its club speed
-    (smash 1.0-1.6) keeps the shot even when the radar saw no ball leave."""
-    if not ball_mps or not club_mps or club_mps <= 0:
+    """The kiosk's fallback (#425): keep the shot even when the radar saw no
+    ball leave, if the OPS ball is too slow for the radar to see, or is faster
+    than its club (smash in OPS_SMASH_RANGE)."""
+    if not ball_mps or ball_mps <= 0:
         return False
-    return 1.0 <= ball_mps / club_mps <= 1.6
+    if ball_mps < OPS_SLOW_BALL_MPS:
+        return True
+    if not club_mps or club_mps <= 0:
+        return False
+    low, high = OPS_SMASH_RANGE
+    return low <= ball_mps / club_mps <= high
+
+
+def no_ball_decision(verdict, ball_mps: float | None, club_mps: float | None) -> dict | None:
+    """What the kiosk makes of the board's verdict for an OPS shot (#425).
+
+    ``verdict`` is the board's ``OutwardVerdict`` (None: the board gave none).
+    A practice swing needs both: the board saw nothing leave the tee, and the
+    OPS ball does not fit (ops_ball_fits). Anything else, a verdict not ready
+    included, keeps the shot. Returns the session log's ``no_ball`` entry, or
+    None without a verdict.
+    """
+    if verdict is None:
+        return None
+    fits = ops_ball_fits(ball_mps, club_mps)
+    return {
+        "verdict": verdict.to_dict(),
+        "ops_ball_fits": fits,
+        "practice_swing": bool(verdict.ready and verdict.no_ball and not fits),
+    }
+
+
+def firmware_verdict(lib, meta: dict, cube: np.ndarray, tee_bin: int, cfg=None):
+    """The board's ``triggerLog outward`` on a dump, through the compiled
+    ``l3_outward.c``: each frame's window from the tee outward, scored as
+    ``l3_verticalResidual`` scores it, then the line search. Returns
+    ``(no_ball, line)`` with ``line`` the C ``l3_outward_line_t``. ``cfg`` is an
+    ``OutwardCfg``; None takes the firmware's defaults. Range-snapshot dumps
+    only: the board's ring is one."""
+    import ctypes  # pylint: disable=import-outside-toplevel
+
+    from openflight.iwr6843 import (  # pylint: disable=import-outside-toplevel
+        firmware_host as fw,
+        firmware_replay as fr,
+    )
+    from openflight.iwr6843.dump import (  # pylint: disable=import-outside-toplevel
+        is_range_snapshot,
+        range_data,
+    )
+
+    if not is_range_snapshot(meta):
+        raise ValueError("the board's ring holds range snapshots; this dump is raw ADC")
+    if cfg is None:
+        cfg = fw.OutwardCfg()
+        lib.l3_outward_cfg_defaults(ctypes.byref(cfg))
+    state = fw.Outward()
+    lib.l3_outward_reset(ctypes.byref(state), ctypes.byref(cfg), tee_bin)
+    ranged = range_data(meta, cube)
+    n_tx = int(meta["n_tx"])
+    for frame in range(ranged.shape[0]):
+        start, count = fr.frame_window(meta, frame)
+        first = ctypes.c_uint32()
+        span = lib.l3_outward_span(ctypes.byref(state), start, count, ctypes.byref(first))
+        energy = np.zeros(max(span, 1), dtype=np.float32)
+        if span:
+            table = fr.bin_observation_table(ranged, frame, first.value - start, span, n_tx)
+            energy[:span] = table["energy"]
+        pushed = lib.l3_outward_push(
+            ctypes.byref(state),
+            start,
+            count,
+            first.value,
+            energy.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            span,
+        )
+        if pushed < 0:
+            raise ValueError(f"more than {fw.OUTWARD_MAX_FRAMES} frames")
+    line = fw.OutwardLineC()
+    period_us = int(meta.get("frame_period_us") or 0)
+    no = bool(lib.l3_outward_search(ctypes.byref(state), period_us, ctypes.byref(line)))
+    return no, line
+
+
+@dataclass(frozen=True)
+class OutwardVerdict:  # pylint: disable=too-many-instance-attributes
+    """The board's ``triggerLog outward`` answer (#425)."""
+
+    ready: bool
+    why: str | None = None  # why not ready: result, freeze, iq8, frames
+    no_ball: bool | None = None
+    score_db: float | None = None  # None: no line fitted
+    first_frame: int | None = None
+    start_bin: int | None = None
+    bins_per_frame: float | None = None
+    points: int | None = None
+    shot_id: int | None = None
+    cost_us: int | None = None
+
+    def to_dict(self) -> dict:
+        """For the session log."""
+        return dict(self.__dict__)
+
+
+def _reply_number(fields: dict, key: str, kind):
+    """A number field of the board's reply; None when absent, ``none`` or garbled."""
+    value = fields.get(key)
+    if value is None or value == "none":
+        return None
+    try:
+        return kind(value)
+    except ValueError:
+        return None
+
+
+def parse_outward_reply(reply: str) -> OutwardVerdict | None:
+    """The ``outward ...`` line of a ``triggerLog outward`` reply, or None when
+    the reply has none (an image without the command)."""
+    for raw in reply.splitlines():
+        line = raw.strip()
+        if not line.startswith("outward "):
+            continue
+        fields = dict(part.split("=", 1) for part in line.split()[1:] if "=" in part)
+
+        if fields.get("ready") != "1":
+            return OutwardVerdict(ready=False, why=fields.get("why"))
+        return OutwardVerdict(
+            ready=True,
+            no_ball=fields.get("no_ball") == "1",
+            score_db=_reply_number(fields, "score", float),
+            first_frame=_reply_number(fields, "frame", int),
+            start_bin=_reply_number(fields, "bin", int),
+            bins_per_frame=_reply_number(fields, "speed", float),
+            points=_reply_number(fields, "points", int),
+            shot_id=_reply_number(fields, "shot", int),
+            cost_us=_reply_number(fields, "us", int),
+        )
+    return None

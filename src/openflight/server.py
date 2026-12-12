@@ -25,7 +25,7 @@ from flask_cors import CORS
 from flask_socketio import SocketIO
 
 from . import __version__
-from .ballistics import resolve_launch, simulate
+from .ballistics import MPH_TO_MPS, resolve_launch, simulate
 from .ble.protocol import (
     FEATURES as PHONE_FEATURES,
     build_club_event,
@@ -440,6 +440,35 @@ def _shot_finalization_worker_loop() -> None:
             if _shot_finalization_worker is current_thread:
                 _shot_finalization_worker = None
             _shot_finalization_condition.notify_all()
+
+
+def _shot_no_ball(shot: Shot, capture) -> dict | None:
+    """The board's no-ball verdict for this OPS shot and the kiosk's decision
+    (#425). Marks the shot a practice swing only with --iwr6843-no-ball-practice;
+    without it the decision is logged and nothing else changes. Uses the OPS's
+    own club speed: call it before the board fills a missing one."""
+    from .iwr6843.outward_line import (  # pylint: disable=import-outside-toplevel
+        no_ball_decision,
+    )
+
+    decision = no_ball_decision(
+        getattr(capture, "outward", None),
+        shot.ball_speed_mph * MPH_TO_MPS if shot.ball_speed_mph else None,
+        shot.club_speed_mph * MPH_TO_MPS if shot.club_speed_mph else None,
+    )
+    if decision is None:
+        return None
+    if decision["practice_swing"]:
+        acting = bool(iwr6843_runtime_config.get("no_ball_practice"))
+        logger.info(
+            "[SERVER] IWR6843 saw no ball leave the tee and the OPS ball does not fit: "
+            "%s (%.1f mph ball, %s mph club)",
+            "practice swing" if acting else "would be a practice swing (flag off)",
+            shot.ball_speed_mph,
+            shot.club_speed_mph,
+        )
+        shot.practice_swing = acting
+    return decision
 
 
 def _shot_trigger_aim(capture) -> dict | None:
@@ -1588,6 +1617,7 @@ def init_iwr6843(
     tee_band_bins: float | None = None,
     ball_snr: float | None = None,
     veto_no_ball: bool = False,
+    no_ball_practice: bool = False,
     array_depth_m: float | None = None,
     array_depth_source: str = "default",
 ) -> bool:
@@ -1781,6 +1811,7 @@ def init_iwr6843(
             "tee_band_bins": tee_band_bins,
             "ball_snr": ball_snr,
             "veto_no_ball": veto_no_ball,
+            "no_ball_practice": no_ball_practice,
             "board_calibration": board_calibration.to_dict(),
             "board_tilt_deg": board_calibration.pitch_deg,
             "board_tilt_enclosure_pitch_deg": enclosure_pitch_deg,
@@ -2982,6 +3013,10 @@ def _forward_shot_to_simulators(shot: Shot) -> None:
     """
     if not any(c.is_connected() for c in sim_connectors):
         return
+    if shot.practice_swing:
+        # --iwr6843-no-ball-practice (#425): a simulator would play it as a shot.
+        logger.info("[sim] practice swing not sent")
+        return
     try:
         resolved = resolve_shot(shot, sim_player_state)
     except IncompleteShotError as e:
@@ -3713,7 +3748,10 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                 ),
                 fire_record=getattr(capture, "fire_record", None),
                 trigger_aim=_shot_trigger_aim(capture),
+                no_ball=_shot_no_ball(shot, capture),
             )
+        else:
+            _shot_no_ball(shot, capture)
 
         _check_self_trigger_latency(shot, capture)
         if capture is None:
@@ -6160,6 +6198,14 @@ def main():
         "(raking a ball over, a waggle), and rearm at once. Off by default: the firmware's "
         "ball tracker still misses real balls. Requires --iwr6843-self-trigger",
     )
+    parser.add_argument(
+        "--iwr6843-no-ball-practice",
+        action="store_true",
+        help="Show a swing as a practice swing, and send it to no simulator, when the "
+        "board saw no ball leave the tee and the OPS ball speed does not fit its club "
+        "(#425). Off by default: the verdict is logged either way. Requires "
+        "--iwr6843-self-trigger",
+    )
     from .iwr6843.setup_poll import BALL_DETECTOR_MODES  # pylint: disable=import-outside-toplevel
 
     parser.add_argument(
@@ -6510,6 +6556,8 @@ def main():
         )
     if args.iwr6843_veto_no_ball and not args.iwr6843_self_trigger:
         parser.error("--iwr6843-veto-no-ball requires --iwr6843-self-trigger")
+    if args.iwr6843_no_ball_practice and not args.iwr6843_self_trigger:
+        parser.error("--iwr6843-no-ball-practice requires --iwr6843-self-trigger")
     if self_trigger_config is not None and args.trigger != "sound":
         parser.error("--iwr6843-self-trigger drives the OPS with S!; use --trigger sound")
     _warn_short_self_trigger_pre_trigger(args, self_trigger_config)
@@ -6735,6 +6783,7 @@ def main():
             tee_band_bins=args.iwr6843_tee_band_bins,
             ball_snr=args.iwr6843_ball_snr,
             veto_no_ball=args.iwr6843_veto_no_ball,
+            no_ball_practice=args.iwr6843_no_ball_practice,
             array_depth_m=iwr6843_array_depth_m,
             array_depth_source=iwr6843_array_depth_source,
         ):

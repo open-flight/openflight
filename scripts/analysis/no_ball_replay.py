@@ -7,7 +7,7 @@ Truth per dump, the first that exists:
   label   a reviewed ``.labels.json`` with ball points (real shot) or without;
   log     the session log's OPS shot for the dump (a shot), or no shot at all.
 A ``no_ball`` from the radar keeps the shot when the OPS ball speed fits its
-club speed (smash 1.0-1.6), as the kiosk would. Prints counts; changes nothing.
+club speed (smash 1.0-2.4) or is under 15 m/s, as the kiosk would. Prints counts; changes nothing.
 """
 
 from __future__ import annotations

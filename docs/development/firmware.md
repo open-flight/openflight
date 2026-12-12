@@ -137,7 +137,7 @@ The self-trigger is armed and tuned over the CLI:
 
 ```text
 triggerCfg <globalBin> <snr> <on> [approach past stat]
-triggerLog [trace|track|shot|fire|result|perf|timing|clear]
+triggerLog [trace|track|shot|fire|result|outward|perf|timing|frames|cal|clear]
 trackCfg detectCore [dss|verify]
 trackCfg cal <pitchDeg> <yawDeg> <rollDeg> <azOffsetRad> <elOffsetDeg> <rangeBiasM>
 trackCfg elem <index> <phaseRad> <gain>
@@ -164,6 +164,43 @@ offset, the band, and then one `firept` line per club point, oldest first.
 `valid=0` means no fire since the rearm. The same record rides in the dump
 (version 11, `dump_format.h`), and the replay starts its trigger floor from it
 instead of cold (#387).
+
+`triggerLog outward` (#425, after 1.0.6) answers whether anything left the
+tee at ball speed, so an air swing can be told from a shot:
+
+```text
+outward no_ball=<0|1> score=<dB> frame=<f> bin=<b> speed=<bins/frame> points=<n> ready=1 shot=<id> us=<cost>
+outward ready=0 why=<result|freeze|iq8|frames>
+```
+
+It runs `l3_outward.c` (the replay prototype `outward_line` in C) on the
+frozen ring: each frame's residual energy from the tee outward, then the best
+line leaving the tee at 10-90 m/s that reaches 1 m past it, scored by its
+median excess over each bin's floor. Under 3 dB, or no line, is `no_ball=1`.
+
+| Rule | Why |
+| --- | --- |
+| Only after the shot's result, once the self-trigger's freeze has landed (`why=result`, `why=freeze` until then) | Scoring costs 48-73 us a bin, about 40-55 ms for a capture: never on the live frames |
+| It never takes the freeze, stops or rearms the ring | The readback that follows owns the freeze; the host asks for the verdict first |
+| Scored once per shot and kept (`shot=` is the result's id) | A repeat costs nothing |
+| At the configured tee (`triggerCfg`), as the prototype was evaluated | 0 of 71 labelled real shots no_ball, 5 of 5 no-ball swings caught |
+| The grid, 40 frames x 96 bins in hundredths of a dB, lives in HS-RAM | DATA_RAM has a few hundred bytes left |
+| `why=iq8` on an IQ8 ring, `why=frames` past 40 frames | The captures so far keep at most 36 |
+
+It is a separate answer, not a field of the fire record or the result
+packet: those are fixed when the board fires, before the ball has had time to
+leave.
+
+The kiosk asks for it after the result and before the readback, waiting up to
+0.25 s while `why=freeze`, and logs it with its decision in the shot's
+`iwr6843_capture` entry (`no_ball`: the verdict, `ops_ball_fits`,
+`practice_swing`). The OPS stays the judge: a no-ball swing is a practice swing
+only when the OPS ball does not fit (`outward_line.ops_ball_fits`), that is,
+when it is fast enough for the radar to have seen (15 m/s and up) and not
+faster than its club by a smash of 1.0-2.4. Only with
+`--iwr6843-no-ball-practice` does the kiosk act on it: the swing is labelled a
+practice swing and sent to no simulator. On 144 recorded OPS shots the
+fallback keeps all but one (a 49 mph shot without a club speed).
 
 Firmware 1.0.6 adds a `fireaim` line after it, and dumps become version 12
 with the same fields at the record's end (#386):

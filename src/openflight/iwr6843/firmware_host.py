@@ -44,6 +44,7 @@ HOST_SOURCES = (
     "l3_impact.c",
     "l3_zone.c",
     "l3_leave.c",
+    "l3_outward.c",
     "l3_scan.c",
     "l3_shot.c",
     "l3_ball_track.c",
@@ -981,6 +982,53 @@ class LeaveCfg(ctypes.Structure):
         ("clubHoldFrames", ctypes.c_uint32),
         ("clubNearBins", ctypes.c_float),
         ("newBins", ctypes.c_float),
+    ]
+
+
+# l3_outward.h
+OUTWARD_MAX_FRAMES = 40
+OUTWARD_BINS = 96
+
+
+class OutwardCfg(ctypes.Structure):
+    """``l3_outward_cfg_t``."""
+
+    _fields_ = [
+        ("minMps", ctypes.c_float),
+        ("maxMps", ctypes.c_float),
+        ("reachM", ctypes.c_float),
+        ("stepBinsPerFrame", ctypes.c_float),
+        ("thresholdDb", ctypes.c_float),
+        ("binWidthM", ctypes.c_float),
+        ("startMinBins", ctypes.c_uint32),
+        ("startMaxBins", ctypes.c_uint32),
+        ("minPoints", ctypes.c_uint32),
+    ]
+
+
+class OutwardLineC(ctypes.Structure):
+    """``l3_outward_line_t``."""
+
+    _fields_ = [
+        ("scoreDb", ctypes.c_float),
+        ("binsPerFrame", ctypes.c_float),
+        ("found", ctypes.c_uint32),
+        ("firstFrame", ctypes.c_uint32),
+        ("startBin", ctypes.c_uint32),
+        ("points", ctypes.c_uint32),
+    ]
+
+
+class Outward(ctypes.Structure):
+    """``l3_outward_t``: the no-ball verdict's grid (#425)."""
+
+    _fields_ = [
+        ("cfg", OutwardCfg),
+        ("teeBin", ctypes.c_uint32),
+        ("frames", ctypes.c_uint32),
+        ("gridFirst", ctypes.c_uint32),
+        ("gridEnd", ctypes.c_uint32),
+        ("centiDb", (ctypes.c_int16 * OUTWARD_BINS) * OUTWARD_MAX_FRAMES),
     ]
 
 
@@ -2016,6 +2064,15 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_scan_merge": ([Span, Span, _P(Span)], _U32),
     "l3_scan_count": ([_P(Span), _U32], _U32),
     "l3_leave_cfg_defaults": ([_P(LeaveCfg)], None),
+    "l3_outward_cfg_defaults": ([_P(OutwardCfg)], None),
+    "l3_outward_reset": ([_P(Outward), _P(OutwardCfg), _U32], None),
+    "l3_outward_span": ([_P(Outward), _U32, _U32, _P(ctypes.c_uint32)], _U32),
+    "l3_outward_push": ([_P(Outward), _U32, _U32, _U32, _P(ctypes.c_float), _U32], ctypes.c_int32),
+    "l3_outward_search": ([_P(Outward), _U32, _P(OutwardLineC)], ctypes.c_uint8),
+    "l3_outward_format": (
+        [_P(OutwardLineC), ctypes.c_uint8, ctypes.c_char_p, _U32],
+        ctypes.c_int32,
+    ),
     "l3_leave_init": ([_P(Leave), _P(LeaveCfg)], None),
     "l3_leave_rearm": ([_P(Leave)], None),
     "l3_leave_why_name": ([ctypes.c_uint8], ctypes.c_char_p),

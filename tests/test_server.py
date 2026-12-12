@@ -19,6 +19,7 @@ from openflight.camera.replay import ReplayNotFoundError, ReplayPreparationError
 from openflight.clubs import ClubType
 from openflight.iwr6843 import Calibration
 from openflight.iwr6843.calibration import ARRAY_DEPTH_M
+from openflight.iwr6843.outward_line import OutwardVerdict
 from openflight.kld7.types import KLD7Angle
 from openflight.launch_monitor import Shot
 from openflight.power import PowerState
@@ -1605,6 +1606,77 @@ class TestIWR6843ShotIntegration:
         )
 
         assert logged[0]["fire_record"] == record
+
+    # --- the board's no-ball verdict (#425) ---
+
+    def _no_ball_shot(self, monkeypatch, verdict, *, practice_flag=False, club_speed_mph=40.0):
+        """One shot with the board's ``verdict``; the OPS ball is 100 mph."""
+        logged = []
+        session = SimpleNamespace(
+            stats={"shots_detected": 1},
+            log_iwr6843_capture=lambda **kwargs: logged.append(kwargs),
+            log_iwr_ops_comparison=lambda record: None,
+        )
+        monkeypatch.setitem(server_module.iwr6843_runtime_config, "no_ball_practice", practice_flag)
+        capture = self._read_back_capture(outward=verdict)
+        shot = self._onboard_shot(
+            monkeypatch,
+            self._onboard_packet(),
+            capture=capture,
+            session_log=session,
+            club_speed_mph=club_speed_mph,
+        )
+        return shot, logged[0]["no_ball"]
+
+    _NO_BALL = OutwardVerdict(ready=True, no_ball=True, score_db=0.8, shot_id=3, cost_us=41000)
+
+    def test_the_no_ball_verdict_and_the_fallback_go_to_the_session_log(self, monkeypatch):
+        # 100 mph over 40 mph is smash 2.5: the OPS ball does not fit.
+        shot, entry = self._no_ball_shot(monkeypatch, self._NO_BALL)
+
+        assert entry["verdict"] == self._NO_BALL.to_dict()
+        assert entry["ops_ball_fits"] is False
+        assert entry["practice_swing"] is True
+        assert shot.practice_swing is False, "the flag is off: logged only"
+        assert shot.to_dict()["practice_swing"] is False
+
+    def test_with_the_flag_on_a_no_ball_swing_is_marked_a_practice_swing(self, monkeypatch):
+        shot, entry = self._no_ball_shot(monkeypatch, self._NO_BALL, practice_flag=True)
+
+        assert entry["practice_swing"] is True
+        assert shot.practice_swing is True
+        assert shot.to_dict()["practice_swing"] is True
+        assert shot.ball_speed_mph == 100.0, "the OPS shot itself is untouched"
+
+    def test_with_the_flag_on_an_ops_ball_that_fits_keeps_the_shot(self, monkeypatch):
+        shot, entry = self._no_ball_shot(
+            monkeypatch, self._NO_BALL, practice_flag=True, club_speed_mph=75.0
+        )
+
+        assert entry["ops_ball_fits"] is True and entry["practice_swing"] is False
+        assert shot.practice_swing is False
+
+    @pytest.mark.parametrize(
+        "verdict",
+        [
+            OutwardVerdict(ready=True, no_ball=False, score_db=9.0),
+            OutwardVerdict(ready=False, why="freeze"),
+        ],
+        ids=["ball-seen", "not-ready"],
+    )
+    def test_with_the_flag_on_anything_but_a_ready_no_ball_keeps_the_shot(
+        self, monkeypatch, verdict
+    ):
+        shot, entry = self._no_ball_shot(monkeypatch, verdict, practice_flag=True)
+
+        assert entry["practice_swing"] is False
+        assert shot.practice_swing is False
+
+    def test_without_a_verdict_nothing_is_decided(self, monkeypatch):
+        shot, entry = self._no_ball_shot(monkeypatch, None, practice_flag=True)
+
+        assert entry is None
+        assert shot.practice_swing is False
 
     def test_onboard_only_capture_is_still_logged_to_the_session(self, monkeypatch):
         logged = []
@@ -6655,6 +6727,7 @@ class TestSelfTriggerCli:
             (["--iwr6843", "--iwr6843-self-trigger-bin", "3"], "requires --iwr6843-self-trigger"),
             (["--iwr6843-self-trigger"], "requires --iwr6843"),
             (["--iwr6843", "--iwr6843-veto-no-ball"], "requires --iwr6843-self-trigger"),
+            (["--iwr6843", "--iwr6843-no-ball-practice"], "requires --iwr6843-self-trigger"),
             (["--iwr6843", "--iwr6843-full-capture"], "--iwr6843-full-capture requires --debug"),
             (
                 ["--iwr6843", "--iwr6843-self-trigger", "--trigger", "speed"],
@@ -6983,3 +7056,29 @@ class TestIWR6843CaptureManifest:
         with caplog.at_level("WARNING"):
             server_module._write_iwr6843_capture_manifest(self._logger(tmp_path), None)
         assert "tilt_deg" in caplog.text
+
+
+def test_a_practice_swing_is_not_sent_to_the_simulators(monkeypatch):
+    """--iwr6843-no-ball-practice (#425): the swing stays on screen and in the
+    log, but a simulator would play it as a shot."""
+    sent = []
+    connector = SimpleNamespace(
+        name="fake", is_connected=lambda: True, send_shot=sent.append
+    )
+    monkeypatch.setattr(server_module, "sim_connectors", [connector])
+    resolved = []
+    monkeypatch.setattr(
+        server_module, "resolve_shot", lambda shot, state: resolved.append(shot) or shot
+    )
+    shot = Shot(
+        ball_speed_mph=100.0,
+        club_speed_mph=40.0,
+        timestamp=datetime.now(),
+        club=ClubType.DRIVER,
+        practice_swing=True,
+    )
+
+    server_module._forward_shot_to_simulators(shot)
+
+    assert not sent and not resolved
+

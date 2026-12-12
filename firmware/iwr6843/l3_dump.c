@@ -66,6 +66,7 @@
 #include "l3_fire.h"
 #include "l3_notice.h"
 #include "l3_leave.h"
+#include "l3_outward.h"
 #include "l3_scan.h"
 #include "l3_impact_fit.h"
 #include "l3_iq8.h"
@@ -5532,6 +5533,79 @@ static void l3_writeDetectTiming(char *line, uint32_t cap, uint8_t timeline)
     }
 }
 
+/* The no-ball verdict (#425, l3_outward.h): the grid and the request's
+ * buffers in HS-RAM (DATA_RAM is full; reset per request, so never read
+ * uncleared), the last shot's answer beside them. */
+static l3_outward_t       gOutward L3_HSRAM_DIAG;
+static l3_sparse_window_t gOutwardWindow L3_HSRAM_DIAG;
+static float              gOutwardEnergy[L3_OUTWARD_BINS] L3_HSRAM_DIAG;
+static l3_outward_line_t  gOutwardLine;
+static uint32_t           gOutwardShotId;  /* the gShotId it answers; 0: none yet */
+static uint32_t           gOutwardUs;
+static uint8_t            gOutwardNoBall;
+
+/* "triggerLog outward": did anything leave the tee at ball speed? Scored
+ * from the frozen ring once the shot has its result, at the configured tee
+ * (the fire record's tee_bin), and kept for that shot. It never freezes,
+ * stops or rearms the ring (the readback that follows does) and waits for
+ * nothing: it returns why it cannot answer yet, or NULL with the answer in
+ * gOutwardLine and gOutwardNoBall. About 48-73 us a scored bin, so only here,
+ * never on the live frames. */
+static const char *l3_outwardRun(void)
+{
+    l3_outward_cfg_t cfg;
+    uint32_t ticks;
+    uint32_t frame;
+
+    if (!gShotResultReady) {
+        return "result";
+    }
+    if (gOutwardShotId == gShotId) {
+        return NULL;
+    }
+#ifdef L3_RING_IQ8
+    if (l3_captureUsesIq8()) {
+        return "iq8";
+    }
+#endif
+    /* The self-trigger's freeze has landed and nothing has taken it yet:
+     * the ring is still and still holds this shot. */
+    if (!gSelfTriggerLatched || gHwaFreezeSemaphore == NULL ||
+        Semaphore_getCount(gHwaFreezeSemaphore) == 0) {
+        return "freeze";
+    }
+    l3_sparseWindow(&gOutwardWindow);
+    if (gOutwardWindow.nFrames == 0U || gOutwardWindow.nFrames > L3_OUTWARD_MAX_FRAMES) {
+        return "frames";
+    }
+    ticks = Cycleprofiler_getTimeStamp();
+    l3_outward_cfg_defaults(&cfg);
+    if (gTrackRangeResM > 0.0) {
+        cfg.binWidthM = (float)gTrackRangeResM;
+    }
+    l3_outward_reset(&gOutward, &cfg, gTrigCfg.teeBin);
+    for (frame = 0U; frame < gOutwardWindow.nFrames; frame++) {
+        l3_detect_frame_t ringFrame = l3_ringFrameOf(gOutwardWindow.slots[frame]);
+        uint32_t start = gOutwardWindow.starts[frame];
+        uint32_t first = 0U;
+        uint32_t count = l3_outward_span(&gOutward, start, gOutwardWindow.counts[frame], &first);
+        uint32_t k;
+
+        for (k = 0U; k < count; k++) {
+            l3_bin_obs_t obs;
+
+            l3_verticalResidual(&ringFrame, first - start + k, NULL, &obs);
+            gOutwardEnergy[k] = obs.energy;
+        }
+        (void)l3_outward_push(&gOutward, start, gOutwardWindow.counts[frame], first,
+                              gOutwardEnergy, count);
+    }
+    gOutwardNoBall = l3_outward_search(&gOutward, gFramePeriodUs, &gOutwardLine);
+    gOutwardUs = l3_cyclesToUs(Cycleprofiler_getTimeStamp() - ticks);
+    gOutwardShotId = gShotId;
+    return NULL;
+}
+
 /* CLI "triggerLog [trace|track|shot|fire|result|perf|timing|clear]". Bare: the
  * self-trigger front end's floor and threshold, then its configuration.
  * "track" prints the club track that fires; "trace" the raw-input trace
@@ -5649,6 +5723,21 @@ static int32_t l3_cli_triggerLog(int32_t argc, char *argv[])
         CLI_write("Done\n");
         return 0;
     }
+    if (argc == 2 && strcmp(argv[1], "outward") == 0) {
+        /* The no-ball verdict (#425): "outward no_ball=.. score=.. ... ready=1
+         * shot=<id> us=<cost>", or "outward ready=0 why=<result|freeze|iq8|frames>". */
+        const char *why = l3_outwardRun();
+
+        if (why != NULL) {
+            CLI_write("outward ready=0 why=%s\n", why);
+        } else {
+            (void)l3_outward_format(&gOutwardLine, gOutwardNoBall, line, sizeof(line));
+            CLI_write("%s ready=1 shot=%u us=%u\n", line, (unsigned)gOutwardShotId,
+                      (unsigned)gOutwardUs);
+        }
+        CLI_write("Done\n");
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "shot") == 0) {
         /* The shot machine, the ball tracker, the launch and its points. */
         l3_track_point_t point;
@@ -5706,7 +5795,7 @@ static int32_t l3_cli_triggerLog(int32_t argc, char *argv[])
         return 0;
     }
     if (argc != 1) {
-        CLI_write("Error: triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]\n");
+        CLI_write("Error: triggerLog [trace|track|shot|fire|result|outward|perf|timing|frames|cal|clear]\n");
         return -1;
     }
     /* The front end's floor and arming; "track" has the club track, which
@@ -6822,7 +6911,7 @@ static void l3_initTask(UArg arg0, UArg arg1)
         "ball [status] | ball scan <firstBin> <count> | ball cfg <enable> <follow> [...]";
     cliCfg.tableEntry[18].cmdHandlerFxn = l3_cli_ball;
     cliCfg.tableEntry[17].cmd           = "triggerLog";
-    cliCfg.tableEntry[17].helpString    = "triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]: floor, trace, club, shot, fire record, result, perf, detect timing, stored frames, calibration";
+    cliCfg.tableEntry[17].helpString    = "triggerLog [trace|track|shot|fire|result|outward|perf|timing|frames|cal|clear]: floor, trace, club, shot, fire record, result, no-ball verdict, perf, detect timing, stored frames, calibration";
     cliCfg.tableEntry[17].cmdHandlerFxn = l3_cli_triggerLog;
     CLI_open(&cliCfg);
 }
