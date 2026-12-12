@@ -176,10 +176,20 @@ job:
 | A real shot | The approach, frame by frame, up to where it reaches the tee; the follow-through beyond it where you can see it | The fast line leaving the tee outward, every frame you can see it |
 | An air swing, practice swing or waggle | The club, as for a shot | **No points**, with reviewed ticked: "there is no ball, the firmware must not track one" |
 | Someone walking past, a false fire with no swing | No points | No points |
+| A real shot whose ball you cannot see | The club, as for a shot | No points, and leave **reviewed** unticked. Say why in the note |
 
 - **Only mark what you can see.** Skip frames where the club, ball and hands
   merge at the tee, and frames where you are unsure. The test asks the
   firmware to match 80% of your points within one bin, not every frame.
+- **But mark every frame you can see.** A firmware point on a frame you left
+  empty counts as a false point, even when it sits on the line. Follow the
+  ball's line back toward the tee for as long as it stays separate, and mark
+  the club's follow-through on every capture where it shows.
+- **The ball is the faint line.** On 265 hand-labelled captures the ball's
+  cells sit about 8 times (9 dB) over the trigger floor and the club's about
+  45 times (17 dB). The ball also fades as it flies out, from about 15 times
+  in its first frames to 5 times a dozen frames later. A pale line that keeps
+  its slope is the ball; a dark red one is the club or the golfer.
 - **The ball is faster than the club.** It leaves at 1.5-3.6 bins a frame and
   the club follows at 0.3-1.7. Two lines leaving the tee: the flatter one (more
   range per frame) is the ball.
@@ -187,24 +197,62 @@ job:
   OPS ball speed is probably the club or the golfer.
 - **Reviewed means both objects.** With it ticked, an object without points
   means "must not be tracked". Leave it unticked until you have checked both.
+  A file that is not reviewed is saved but not scored.
+
+### More examples
+
+Diamonds are the labels. The thin lines with dots are the firmware's tracks.
+
+**Two lines past the tee** (a driver on Mathijs's range session). The trigger
+fired late, so the club is at the tee in the first frames and both lines
+leave it together.
+
+![A ball line and the club's follow-through past the tee](../assets/dump-viewer-label-follow-through.png)
+
+- The faster line is the ball: 142 mph against 144.6 mph on the OPS.
+- The slower line is the club's follow-through. Mark it as club.
+- When only one line shows past the tee, check its speed before calling it
+  the ball. A driver capture from the same session has just the slow line,
+  at 59 mph against 143 mph on the OPS. That is the club.
+
+**"Is it the ball or a reflection of the club?"** (the studio session beside
+the TrackMan). The firmware tracked it, and the doubt is whether to keep it.
+
+![A ball line that leaves the golfer's bright return](../assets/dump-viewer-label-ball-or-club.png)
+
+- It is the ball. The club and the golfer stay near the tee after impact; only
+  the ball keeps a straight line out to 3 m.
+- The speed settles it: the line moves at about 100 mph and TrackMan measured
+  109 mph.
+
+**A shot with no ball to see** (a 67 mph pitch on the OPS).
+
+![A pitch whose ball never leaves the golfer's return](../assets/dump-viewer-label-no-visible-ball.png)
+
+- The ball leaves about as fast as the club, so it never separates from the
+  bright return beside the tee.
+- Mark the club approach, leave the ball empty and leave **reviewed**
+  unticked. Ticking it would tell the test that tracking a ball here is
+  wrong, and there was a ball.
 
 ## Which Captures to Label
 
 Shared datasets are listed in
 [#383](https://github.com/open-flight/openflight/issues/383#issuecomment-7405905850).
-The labelled ones are all older home and rig recordings (76 dumps in
-`tests/radar/recordings/`). None of the range sessions is labelled yet. In
-order:
+Labelled so far: the older home and rig recordings (76 dumps in
+`tests/radar/recordings/`), Max's range session of 2026-12-03, and the
+Studio 2026-11-01, Mathijs 2026-12-04 and Swisscanuck 2026-12-10 sets
+([labels](https://github.com/HuggeK/OpenFlight-Radar-Workbench/releases/tag/labels-2026-12-12)).
+Still without labels:
 
-| # | Dataset | Why | How many |
-| --- | --- | --- | --- |
-| 1 | **Max's range session, 2026-12-03** | Notes for every trigger, so each capture can be called shot or not. Real shots and false fires at six tee distances. The replay loses the ball on many of its real shots | All 60 dumps (36 real shots, the rest false fires) |
-| 2 | **Mathijs's range session, 2026-12-04** | Outdoors, driver to SW, with a shots/triggers CSV. Irons give only 3-5 ball points | The 58 shots first, then the other triggers |
-| 3 | Studio beside a TrackMan 4, 2026-11-01 | 76 shots with TrackMan numbers, later the reference for angles | After 1 and 2 |
+| Dataset | Why | How many |
+| --- | --- | --- |
+| **Robinante's TopTracer range session, 2026-11-27** | 9-iron to driver beside a TopTracer export, with the OPS I/Q kept for rejected triggers too | 93 dumps |
+| **meiguopiwang's range sessions, 2026-12-11** | Firmware 1.0.5 with fire records at a taped 1.80 m, with a notes line per trigger | 97 dumps |
 
-Max's 60 take about an hour or two at one to two minutes each. Label whole
-sessions rather than the clear shots only: the false fires and air swings are
-what the trigger and the no-ball check (#425) are judged on.
+A capture takes one to two minutes. Label whole sessions rather than the
+clear shots only: the false fires and air swings are what the trigger and the
+no-ball check (#425) are judged on.
 
 ## Share Your Labels
 
