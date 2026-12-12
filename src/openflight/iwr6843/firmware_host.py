@@ -804,6 +804,12 @@ class Span(ctypes.Structure):
     _fields_ = [("first", ctypes.c_uint32), ("count", ctypes.c_uint32)]
 
 
+class SwingFloor(ctypes.Structure):
+    """``l3_swing_floor_t``: the trigger's lowest floor since the club was acquired."""
+
+    _fields_ = [("floor", ctypes.c_float), ("valid", ctypes.c_uint8)]
+
+
 class DspResult(ctypes.Structure):
     """``l3_dsp_result_t``: SCORE's observations in HS-RAM."""
 
@@ -1447,6 +1453,7 @@ class BallTrackCfg(ctypes.Structure):
         ("anchorMaxSigmaUs", ctypes.c_float),
         ("stallFrames", ctypes.c_uint32),
         ("stallToleranceBins", ctypes.c_float),
+        ("launchHeadTolBins", ctypes.c_float),
         ("fit", BallFitCfg),
         ("hyps", BallHypsCfg),
         ("recover", ctypes.c_uint32),
@@ -1936,6 +1943,7 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_track_recent_rate": ([_P(ClubTrack)], _F32),
     "l3_track_set_angles": ([_P(ClubTrack), _F32, _F32, ctypes.c_uint8, _F32], ctypes.c_int32),
     "l3_track_unfilter_all": ([_P(ClubTrack)], None),
+    "l3_track_drop_oldest": ([_P(ClubTrack), _U32], None),
     "l3_track_set_point_angles": (
         [_P(ClubTrack), _U32, _F32, _F32, ctypes.c_uint8, _F32],
         ctypes.c_int32,
@@ -1998,10 +2006,13 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     ),
     "l3_scan_map_chunk": ([_P(ScanCfg), _U32, _U32, _P(Band), _P(ctypes.c_uint32), _P(Span)], None),
     "l3_scan_post": (
-        [_P(ScanCfg), _U32, _U32, _P(Band), ctypes.c_uint8, _F32, ctypes.c_uint8, _F32]
+        [_P(ScanCfg), _U32, _U32, _P(Band), ctypes.c_uint8, _F32, _F32, ctypes.c_uint8, _F32]
         + [_P(Span), _P(Span)],
         None,
     ),
+    "l3_scan_post_floor": ([_F32, _F32], _F32),
+    "l3_swing_floor_update": ([_P(SwingFloor), ctypes.c_uint8, _F32], None),
+    "l3_swing_floor_value": ([_P(SwingFloor), _F32], _F32),
     "l3_scan_merge": ([Span, Span, _P(Span)], _U32),
     "l3_scan_count": ([_P(Span), _U32], _U32),
     "l3_leave_cfg_defaults": ([_P(LeaveCfg)], None),
@@ -2149,6 +2160,7 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_ball_track_note_club": ([_P(BallTrack), _U32, _U32], None),
     "l3_ball_track_extract_snr": ([_P(BallTrackCfg), _F32], _F32),
     "l3_ball_track_struct_bytes": ([], _U32),
+    "l3_ball_track_launch_first": ([_P(BallTrack)], _U32),
     "l3_ball_track_set_angles": (
         [_P(BallTrack), _F32, _F32, ctypes.c_uint8, _F32],
         ctypes.c_int32,

@@ -60,12 +60,41 @@ void l3_scan_pre(const l3_scan_cfg_t *cfg, uint32_t windowFirst, uint32_t window
 void l3_scan_map_chunk(const l3_scan_cfg_t *cfg, uint32_t windowFirst, uint32_t windowCount,
                        const l3_band_t *band, uint32_t *cursor, l3_span_t *out);
 /* After impact. ball: postBins from floor(band->hiBin) + 1, or with the
- * ball tracked from floor(ballPredicted) - postBehindBins but never into the
- * band; club: postClubBins from floor(band->hiBin) + 1, or with the club
+ * ball tracked and predicted inside the window from floor(ballPredicted) -
+ * postBehindBins but never into the band; with no ball tracked and the search
+ * moved out (ballSearchFrom beyond the band: l3_ball_track_t.searchFromBin,
+ * raised past each dropped still return) from floor(ballSearchFrom), where the
+ * tracker's candidates start: from the band the two did not overlap and a ball
+ * past the still return was never scored (Swisscanuck 20261210_202404).
+ * club: postClubBins from floor(band->hiBin) + 1, or with the club
  * tracked from floor(clubPredicted) - 1. Each kept whole inside the window. */
 void l3_scan_post(const l3_scan_cfg_t *cfg, uint32_t windowFirst, uint32_t windowCount,
                   const l3_band_t *band, uint8_t ballTracking, float ballPredicted,
-                  uint8_t clubTracking, float clubPredicted, l3_span_t *ball, l3_span_t *club);
+                  float ballSearchFrom, uint8_t clubTracking, float clubPredicted,
+                  l3_span_t *ball, l3_span_t *club);
+/* The post windows' floor, frozen at impact: the lower of the fallback's
+ * median beyond the band (leaveFloor, 0 when it had too few bins) and the
+ * trigger's own floor. The median comes from the impact frame's few bins
+ * past the band, where the resting club, the golfer's feet or the mat often
+ * stand; on Max's 2026-12-03 range swings it read ~28x the trigger's floor
+ * and the departing ball (a few times the floor) was never extracted. */
+float l3_scan_post_floor(float leaveFloor, float trigFloor);
+
+/* The trigger's lowest floor since the club track was acquired: the scene
+ * before the swing. The trigger's running floor climbs while the club comes
+ * through (0.80 to 2.99 million on 20260824_120814), so at impact it is not
+ * the noise the departing ball is extracted against. */
+typedef struct {
+    float   floor;
+    uint8_t valid;
+} l3_swing_floor_t;
+
+/* Once per pre-impact frame, after the club track's update: starts at the
+ * trigger's floor on the club's first frame, keeps the lowest while the club
+ * is tracked, and is forgotten when it is not. */
+void l3_swing_floor_update(l3_swing_floor_t *swing, uint8_t clubActive, float trigFloor);
+/* The lower of the swing's floor (when valid) and trigFloor. */
+float l3_swing_floor_value(const l3_swing_floor_t *swing, float trigFloor);
 /* a and b as disjoint spans, first bin ascending: one when they overlap or
  * touch, so no bin is extracted twice. Returns how many (0-2) are in out. */
 uint32_t l3_scan_merge(l3_span_t a, l3_span_t b, l3_span_t *out);

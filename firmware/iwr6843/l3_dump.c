@@ -481,6 +481,7 @@ static l3_leave_t          gLeave;         /* ball-leave fallback (l3_leave_upda
 static l3_scan_cfg_t       gScanCfg;       /* which bins a frame scores (l3_scan.h) */
 static uint32_t            gMapCursor;     /* band-interior chunk the next idle frame refreshes */
 static float               gLeaveFloor;    /* the fallback's median beyond the band: post floor */
+static l3_swing_floor_t     gSwingFloor;    /* the trigger's floor since the club was acquired */
 static uint8_t             gDetectBehind;  /* a newer frame landed before this one was taken */
 static uint32_t            gDetectShed;    /* frames that shed the ball detector, map and angles */
 static l3_impact_fit_t     gImpactFit;
@@ -3478,6 +3479,7 @@ static void l3_trigRearm(void)
     gPostFramesScored = 0U;
     gBallFloor = 0.0F;
     gLeaveFloor = 0.0F;
+    memset(&gSwingFloor, 0, sizeof(gSwingFloor));
     gShotResultReady = 0U;
     gBandFrozen = 0U;
 }
@@ -3593,9 +3595,11 @@ static void l3_shotObserve(uint32_t teeBin, int32_t fired, uint32_t impactUs)
                              in.impactTimestampUs, &gImpactFitCfg, &gClubTrack, &anchor);
         l3_ball_track_arm(&gBallTrack, &anchor, &gBallPosition);
         if (gBand.valid) {
-            /* The post window's floor, frozen (l3_scan.h): the fallback's
-             * median beyond the band, else the trigger's own floor. */
-            gBallFloor = (gLeaveFloor > 0.0F) ? gLeaveFloor : gTrig.floor;
+            /* The post window's floor, frozen (l3_scan.h): the lower of the
+             * fallback's median beyond the band and the trigger's floor, now
+             * or before the club came through. */
+            gBallFloor = l3_scan_post_floor(gLeaveFloor,
+                                            l3_swing_floor_value(&gSwingFloor, gTrig.floor));
         }
         gPostTimestampUs = frameUs;
     }
@@ -3736,7 +3740,7 @@ static void l3_considerBallTrack(uint32_t slot)
         uint32_t k;
 
         l3_scan_post(&gScanCfg, frame.binStart, count, &gBand, ball->active, ballPredicted,
-                     clubLive, clubPredicted, &ballSpan, &clubSpan);
+                     gBallTrack.searchFromBin, clubLive, clubPredicted, &ballSpan, &clubSpan);
         spans = l3_scan_merge(ballSpan, clubSpan, merged);
         l3_scoreSpans(&frame, merged, spans, obs);
         if (l3_detectFrameStale(&frame)) {
@@ -4145,6 +4149,7 @@ static void l3_considerSelfTrigger(uint32_t slot)
         appended = l3_track_update(&gClubTrack, targets, found, gPreFramesCaptured,
                                    gPreFramesCaptured * (uint32_t)gFramePeriodUs);
         l3_profileStage(L3_PROF_CLUB_TRACK, ticks);
+        l3_swing_floor_update(&gSwingFloor, gClubTrack.active, gTrig.floor);
         /* An active club track freezes the band where it stands; an idle
          * frame thaws it and feeds each span it scored to the map. */
         if (gImpactFitCfg.bandBins > 0.0F) {

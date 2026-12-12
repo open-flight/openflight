@@ -154,6 +154,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **IWR6843 ball tracker finds the ball with the tee band on (#441).** After
+  impact the board extracted the ball against a floor frozen from the bins just
+  past the band, where the resting club, feet or mat stand: on Max's 2026-12-03
+  range swings it read ~28x the trigger's, and the departing ball was never
+  extracted. The frozen floor is now the lower of that median and the
+  trigger's floor from before the club came through (`l3_scan_post_floor`,
+  `l3_swing_floor`), the ball tracker's snr default is 2.5 (was 1: at 1 the
+  lower floor let clutter in), and a ball track coasts 3 missed frames instead
+  of 1 (its scan span goes back beyond the band once it is predicted out of
+  the window). Replayed band-on against #421 at each board's own ball snr:
+  Max's 29 labelled balls 4 -> 13 covered (>=80% of frames), 15 -> 7 never
+  found; Cormac's 2 -> 7 covered (false points 43 -> 51); meiguopiwang's
+  2026-12-11 set launches on 5 -> 2 of 37 OPS-rejected fires, launch speed
+  unchanged (25 of 47 within 5 mph of the OPS). Swisscanuck's and the studio's
+  launch speeds stay wrong (>10 mph off TrackMan) either way.
+- **Replays use the ball snr the session ran.** The dump viewer's session
+  context reads `ball_snr` from the session start and any menu change before
+  the capture; replays of recordings scored at the old recordings' 3 hid what
+  the board did.
 - **IWR6843 ball tracker drops still returns (#429, firmware 1.0.6).** A track
   that stops moving away (the golfer beside the tee) is dropped and the search
   restarts beyond it, and a launch faster than any ball is refused. Replayed on
@@ -230,6 +249,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offset is still uncalibrated.
 
 ### Changed
+- **IWR6843 ball track holds the ball alone.** Three changes, from four
+  TrackMan shots read frame by frame. The post-impact scan now follows the
+  ball search: after the tracker dropped a still return it searched beyond
+  it, but the scan stayed at the tee band, so a ball past that return was
+  never scored (a topped 5-wood: no launch, now 121.7 mph against TrackMan's
+  119.7). A track's oldest points are dropped once six points follow them and
+  they lie more than 0.5 bins off those points' line (`ball.launchHeadTolBins`,
+  which until now only kept them out of the launch speed): the club's
+  follow-through at acquisition no longer reaches the impact fit's ball out
+  or the direction fit. And the dump viewer draws points the tracker took and
+  dropped as "ball dropped" crosses, apart from the track; they were drawn as
+  the ball. On the labelled sets, false points on the final track fall
+  75 → 51 (Max 2026-12-03) and 33 → 26 (Cormac), and the impact fit's ball-out
+  time error against the labelled ball line falls from a 3.0 ms median to
+  1.5 ms on Max (consistent verdicts 13 → 20 of 28). Launches: Max 25 → 26 of
+  29, Cormac 28 → 30 of 71, Swisscanuck 18 → 20 of 26, Mathijs 25 → 31 of
+  115; meiguopiwang's held-out 2026-12-11 set is unchanged (47 of 59, 32 of 47
+  within 5 mph). Needs a firmware rebuild.
+- **IWR6843 ball launch speed starts on the ball's line.** A ball track's
+  first points are often a stray beyond the ball or a return taken at
+  acquisition, and the launch speed was fitted from them. The launch now
+  skips the oldest points while each is more than 0.5 bins off the line
+  through the next six (`ball.launchHeadTolBins`; the points stay on the
+  track). Launches within 5 mph of the reference: Max's 2026-12-03 TrackMan
+  9 → 12 of 23, Swisscanuck's 2026-12-10 OPS 2 → 5 of 17, and
+  meiguopiwang's held-out 2026-12-11 OPS 25 → 32 of 47. Needs a firmware
+  rebuild.
 - **IWR6843 array depth default 27 mm (was 30 mm).** `ARRAY_DEPTH_M` is now
   the openflight-enclosure#12 radar front's CAD depth, as the setup drawing
   shows; one taped unit read about 30 mm. Tee and net ranges come out 3 mm

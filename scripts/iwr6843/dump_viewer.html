@@ -462,6 +462,10 @@ const binM = (b) => b * D.bin_width_m;
 const col = (b) => Math.round(b) - D.maps.bin0;  // global bin -> grid column
 const xAxisM = () => [...Array(D.maps.width - D.maps.bin0).keys()].map((i) => binM(D.maps.bin0 + i));
 const fw = () => (D.firmware.ok ? D.firmware : null);
+// The ball track is what the tracker still holds at the end; a point it took
+// and dropped (too slow, too fast, stalled, a head off the ball's line) is drawn apart.
+const heldPts = (list) => (list || []).filter((p) => p.held !== false);
+const droppedPts = (list) => (list || []).filter((p) => p.held === false);
 function fwFrame(f) { const F = fw(); return F ? F.frames.find((x) => x.frame === f) : null; }
 // Plotly keeps shapes (lines, bands, boxes) out of the legend. Every marking
 // on a 2D plot goes through here: the shape, plus an empty trace carrying its
@@ -597,7 +601,8 @@ function renderChips() {
   if (F) {
     out.push(chip(C.club, "club pts", `${F.points.length} · run ${F.longest_run} · ${fmt(F.speed_mps)} m/s`));
     if (F.delivery) out.push(chip(C.club, "delivery", `${fmt(F.delivery.speed_mps)} m/s path ${fmt(F.delivery.path_deg)}° aoa ${fmt(F.delivery.attack_deg)}°`));
-    out.push(chip(C.ball, "ball pts", F.ball_points.length));
+    const ballDropped = droppedPts(F.ball_points).length;
+    out.push(chip(C.ball, "ball pts", `${heldPts(F.ball_points).length}${ballDropped ? ` · ${ballDropped} dropped` : ""}`));
     if (F.launch) {
       const missing = F.launch.hla_deg == null || F.launch.vla_deg == null;
       const why = missing ? ` · angles: ${F.launch.angle_why} (n=${F.launch.angles_accepted})` : "";
@@ -640,7 +645,8 @@ function render3d() {
       hovertemplate: `${name}<br>%{x:.3f} m · %{y:.1f} ms<extra></extra>`,
     });
     if (F.points.length) traces.push(pts(F.points, "club track", C.club));
-    if (F.ball_points.length) traces.push(pts(F.ball_points, "ball track", C.ball));
+    if (heldPts(F.ball_points).length) traces.push(pts(heldPts(F.ball_points), "ball track", C.ball));
+    if (droppedPts(F.ball_points).length) traces.push({ ...pts(droppedPts(F.ball_points), "ball dropped", C.ball), mode: "markers", marker: { size: 4, color: C.ball, symbol: "circle-open" } });
   }
   events().forEach((e) => traces.push({
     type: "scatter3d", mode: "lines", name: e.name, x: [x[0], x[x.length - 1]], y: [T(e.f), T(e.f)], z: [zmax + 2, zmax + 2],
@@ -701,7 +707,7 @@ function renderTraj(el) {
     if (trajShow !== "raw") fitted(list, name, color);
   };
   if (F) {
-    add(F.points, "club track", C.club); add(F.ball_points, "ball track", C.ball);
+    add(F.points, "club track", C.club); add(heldPts(F.ball_points), "ball track", C.ball);
   }
   const tee = binM(D.tee_bin);
   traces.push({ type: "scatter3d", mode: "markers+text", name: "tee (boresight)", x: [tee], y: [0], z: [0], text: ["tee"], textposition: "top center", marker: { size: 4, color: C.freeze } });
@@ -745,7 +751,7 @@ function renderDtl() {
   // The zone's verdict per club point, by the point's frame (club points only).
   const zoneWhy = new Map();
   if (Z) (F.points || []).forEach((p, i) => zoneWhy.set(p, Z.verdicts[i] || []));
-  const tracks = (F ? [[F.points, "club", C.club], [F.ball_points, "ball", C.ball]] : [])
+  const tracks = (F ? [[F.points, "club", C.club], [heldPts(F.ball_points), "ball", C.ball]] : [])
     .map(([list, name, color]) => [(list || []).filter((p) => dtlPos(p)), name, color]);
   // The labels, placed as the board places a tracked point (/api/place).
   const labelled = ann.on && ann.placed
@@ -957,7 +963,7 @@ $("#ann-seed").addEventListener("click", () => {
   if (!ann.labels) return;
   const F = fw();
   if (!F) { annStatus("no firmware track to seed from", true); return; }
-  const src = ann.obj === "ball" ? F.ball_points : F.points;
+  const src = ann.obj === "ball" ? heldPts(F.ball_points) : F.points;
   // Frame and bin only: the firmware's doppler is aliased, so copying it would make the label circular.
   ann.labels[ann.obj].points = src.map((p) => ({ frame: p.frame, range_bin: p.range_bin }));
   annChanged("seeded from firmware (unsaved)"); annRedraw();
@@ -995,7 +1001,8 @@ function renderMap() {
     const pl = (list, name, color) => ({ type: "scatter", mode: "lines+markers", name, x: list.map((p) => binM(p.range_bin)), y: list.map((p) => p.timestamp_us / 1000),
       marker: { size: 7, color }, line: { color, width: 2 }, hovertemplate: `${name} %{x:.3f} m @ %{y:.1f} ms<extra></extra>` });
     if (F.points.length) traces.push(pl(F.points, "club track", C.club));
-    if (F.ball_points.length) traces.push(pl(F.ball_points, "ball track", C.ball));
+    if (heldPts(F.ball_points).length) traces.push(pl(heldPts(F.ball_points), "ball track", C.ball));
+    if (droppedPts(F.ball_points).length) traces.push({ ...pl(droppedPts(F.ball_points), "ball dropped", C.ball), mode: "markers", marker: { symbol: "x-thin-open", size: 8, color: C.ball, opacity: 0.6 } });
     const latest = {};
     F.frames.forEach((fr) => (fr.ball_hypotheses || []).forEach((h) => (latest[h.id] = h.points)));
     const hx = [], hy = [];

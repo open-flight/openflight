@@ -237,8 +237,10 @@ frame scores, each once:
 | idle frames | the same, plus 2 bins of the band's interior for its noise map | 29 |
 | after impact | 12 following the ball (just beyond the band until tracked) + 4 following the club, merged | 16 |
 
-After impact the floor is frozen at impact (the fallback's median beyond the
-band, else the trigger's floor). When the detect task is behind (a newer frame
+After impact the floor is frozen at impact: the lower of the fallback's median
+beyond the band and the trigger's floor from before the club came through
+(`l3_scan_post_floor`, `l3_swing_floor`). The median alone stood on the
+resting club, feet or mat past the band and hid the departing ball. When the detect task is behind (a newer frame
 landed before this one was taken) it sheds the ball detector, the map chunk
 and the pre-impact angle estimate; `stats` counts them as `shed=`. At the
 kiosk's settings the labelled swings fire on 32 of 34 with 25 good launches;
@@ -1071,6 +1073,8 @@ The ball tracker no longer holds a still return (#429, firmware 1.0.6):
 | A confirmed track must keep moving away: its newest point at least `minDepartureMps` of range (less `stallToleranceBins`, 0.5) beyond its point `stallFrames` (2) points back | Two still returns a few bins apart (the golfer beside the tee) confirmed as a "departure" by jumping between them, then held the post scan while the ball flew past |
 | A stalled track is dropped (`why=stalled`) and the search starts again beyond its furthest point, on the same frame | From the tee it took the next still return; a frame later the post scan no longer reaches the ball |
 | A launch faster than `maxSpeedMps` (100 m/s) is refused | A track walking through noise fitted 132.8 m/s |
+| With no ball tracked, the post scan's ball window starts at the search's start (`searchFromBin`) once that is beyond the tee band | After a stall the tracker searched beyond the still return while the scan stayed at the band: the two did not overlap and a ball already past the return was never scored |
+| The track's oldest point is dropped once `launchPoints` (6) points follow it and it lies more than `launchHeadTolBins` (0.5) off their line | The club's follow-through or a still return taken at acquisition stayed on the track: in the impact fit's ball out, the direction fit and the dump |
 
 `stallFrames 0` turns the rule off. Both are tunables (`ball.stallFrames`,
 `ball.stallToleranceBins`) for `scripts/analysis/fit_constants.py`.

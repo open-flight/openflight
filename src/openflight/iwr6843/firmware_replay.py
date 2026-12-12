@@ -698,6 +698,10 @@ class PointSummary:
     filtered_position: tuple[float, float, float] | None = None
     filter_accepted: bool = False
     filter_hypothesis: str = "unfiltered"
+    # False for a point the track no longer holds at the end of the replay: a
+    # candidate the ball tracker dropped (too slow, too fast, stalled, a head
+    # off the ball's line) or one that rolled off the ring.
+    held: bool = True
 
 
 @dataclass
@@ -1196,6 +1200,7 @@ def replay_dump(
     # The scan plan (l3_scan.h): which bins a frame scores with the band on.
     scan_cfg = fw.ScanCfg()
     lib.l3_scan_cfg_defaults(ctypes.byref(scan_cfg))
+    tunables.apply_overrides(config.overrides, "scan", scan_cfg)
     map_cursor = ctypes.c_uint32(0)
     # The fallback's median beyond the band: the post window's frozen floor.
     leave_floor = ctypes.c_float(0.0)
@@ -1235,6 +1240,9 @@ def replay_dump(
     retain_windows: dict[int, fw.RetainWindow] = {}
     post_index = 0
     club_at_impact: tuple[float, float, float] | None = None
+    # The trigger's lowest floor since the club track was acquired (l3_swing_floor):
+    # the scene before the swing, before the approaching club lifts the floor.
+    swing_floor = fw.SwingFloor()
     for frame in range(int(meta["n_frames"])):
         forced = config.post_from_frame is not None and frame >= config.post_from_frame
         # A sound-triggered recording's freeze is the impact: no self-trigger,
@@ -1333,7 +1341,9 @@ def replay_dump(
                     bin_width_m,
                     frame_us,
                     scan_cfg=scan_cfg if band_enabled else None,
-                    frozen_floor=_post_floor(leave_floor, trig) if band_enabled else None,
+                    frozen_floor=(
+                        _post_floor(lib, leave_floor, trig, swing_floor) if band_enabled else None
+                    ),
                 )
             )
             if fitted_frozen_us is None and shot.state == _SHOT_RESULT:
@@ -1438,6 +1448,7 @@ def replay_dump(
         if left:
             leave_frame = frame
         appended = lib.l3_track_update(ctypes.byref(track), targets, found, frame, timestamp_us)
+        lib.l3_swing_floor_update(ctypes.byref(swing_floor), 1 if track.active else 0, trig.floor)
         if band_enabled:
             # An active club track freezes the band where it stands; an idle
             # frame thaws it and feeds the whole window it scored to the map.
@@ -2021,7 +2032,7 @@ def _reconstructed(lib, core, summaries: list[PointSummary]) -> list[PointSummar
         held = lib.l3_track_find_point(
             ctypes.byref(core), summary.timestamp_us, ctypes.byref(index)
         ) and lib.l3_track_point(ctypes.byref(core), index.value, ctypes.byref(point))
-        out.append(_point_summary(point) if held else summary)
+        out.append(_point_summary(point) if held else replace(summary, held=False))
     return out
 
 
@@ -2185,12 +2196,13 @@ def _replay_post_frame(  # pylint: disable=too-many-arguments,too-many-locals
     )
 
 
-def _post_floor(leave_floor: ctypes.c_float, trig) -> float:
-    """The post window's frozen floor (as l3_considerSelfTrigger freezes
-    gBallFloor at impact): the fallback's median beyond the band, the noise of
-    the stretch the ball flies into; without one (too few bins beyond the band
-    in the window) the trigger's floor, the same statistic on the approach."""
-    return float(leave_floor.value) if leave_floor.value > 0.0 else float(trig.floor)
+def _post_floor(lib: ctypes.CDLL, leave_floor: ctypes.c_float, trig, swing_floor) -> float:
+    """The post window's frozen floor, as l3_considerSelfTrigger freezes
+    gBallFloor at impact: the firmware's own l3_scan_post_floor over the
+    fallback's median beyond the band (0 without one) and the trigger's floor,
+    the lower of now and since the club was acquired (l3_swing_floor_value)."""
+    trig_floor = lib.l3_swing_floor_value(ctypes.byref(swing_floor), trig.floor)
+    return float(lib.l3_scan_post_floor(leave_floor.value, trig_floor))
 
 
 def _predicted_bin(core, frame: int) -> float:
@@ -2232,6 +2244,7 @@ def _scan_post_impact(  # pylint: disable=too-many-arguments,too-many-locals
         ctypes.byref(band),
         1 if ball_core.active else 0,
         _predicted_bin(ball_core, frame),
+        float(ball_track.searchFromBin),
         1 if club_live else 0,
         _predicted_bin(club_track, frame) if club_live else 0.0,
         ctypes.byref(ball_span),

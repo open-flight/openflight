@@ -682,6 +682,22 @@ def session_context(dump_path: Path, search_dirs: list[Path] | None = None) -> d
     return context
 
 
+def _ball_snr_at_capture(start_value, rows: list[dict], capture: dict) -> float | None:
+    """The ball tracker's snr when the board saved ``capture``: the session's
+    start value, then each menu change (``config_change`` with
+    ``iwr6843_ball_snr``) logged before it. None (the firmware's own default,
+    which depends on the firmware that ran) when neither sets it."""
+    value = start_value
+    for row in rows:
+        if row is capture:
+            break
+        if row.get("type") == "config_change":
+            changed = (row.get("config") or {}).get("iwr6843_ball_snr")
+            if changed is not None:
+                value = changed
+    return None if value is None else float(value)
+
+
 def _session_entry(dump_path: Path, search_dirs: list[Path] | None) -> dict | None:
     """The session log's view of this capture (``session_context`` without the manifest)."""
     name = dump_path.name
@@ -720,6 +736,9 @@ def _session_entry(dump_path: Path, search_dirs: list[Path] | None) -> dict | No
             for key in ("radar_height_m", "ball_height_m"):  # the rig's mount (#431)
                 if iwr.get(key) is not None:
                     defaults[key] = float(iwr[key])
+            ball_snr = _ball_snr_at_capture(iwr.get("ball_snr"), rows, capture)
+            if ball_snr is not None:
+                defaults["ball_snr"] = ball_snr
             shot = next(
                 (
                     r

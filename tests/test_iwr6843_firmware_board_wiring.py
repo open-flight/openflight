@@ -451,11 +451,25 @@ def test_behind_the_detect_task_sheds_the_ball_detector_and_the_map_chunk():
     assert "gClubTrack.count > 1U && !gDetectBehind" not in self_trigger, "angles never shed"
 
 
-def test_impact_freezes_the_post_floor_from_the_fallbacks_median():
+def test_impact_freezes_the_post_floor_at_the_lower_of_the_median_and_the_swing_floor():
+    """l3_scan_post_floor over the fallback's median and the trigger's floor
+    from before the club came through (l3_swing_floor), as the replay does."""
     observe = body("l3_shotObserve")
     arm = observe.index("l3_ball_track_arm(&gBallTrack, &anchor,")
-    freeze = observe.index("gBallFloor = (gLeaveFloor > 0.0F) ? gLeaveFloor : gTrig.floor;", arm)
+    freeze = observe.index("gBallFloor = l3_scan_post_floor(gLeaveFloor,", arm)
+    assert "l3_swing_floor_value(&gSwingFloor, gTrig.floor));" in observe[freeze : freeze + 200]
     assert "if (gBand.valid) {" in observe[arm:freeze]
+
+
+def test_the_swing_floor_follows_the_club_track_and_is_cleared_on_rearm():
+    assert "static l3_swing_floor_t     gSwingFloor;" in SOURCE
+    self_trigger = body("l3_considerSelfTrigger")
+    update = self_trigger.index("appended = l3_track_update(&gClubTrack, targets, found,")
+    swing = self_trigger.index(
+        "l3_swing_floor_update(&gSwingFloor, gClubTrack.active, gTrig.floor);", update
+    )
+    assert swing - update < 300, "right after the club track's update"
+    assert "memset(&gSwingFloor, 0, sizeof(gSwingFloor));" in SOURCE
 
 
 def test_after_impact_the_ball_tracker_scores_the_post_spans_against_the_frozen_floor():

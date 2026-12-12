@@ -10,6 +10,8 @@ static const char *const kWhyNames[L3_BALL_TRACK_WHY_COUNT] = {
     "coasted", "lost", "searching", "stalled"
 };
 
+static void l3_ball_track_trim_head(l3_ball_track_t *track);
+
 void l3_ball_track_cfg_defaults(l3_ball_track_cfg_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
@@ -19,7 +21,10 @@ void l3_ball_track_cfg_defaults(l3_ball_track_cfg_t *cfg)
      * on the labelled swings, and at the club's 0.2 the follow-through was
      * taken instead. The second point's range rate refuses slow returns. */
     cfg->core.minConfidence = 0.05F;
-    cfg->core.maxMisses = 1U;
+    /* A departing ball is weak: it drops below the floor on about a quarter
+     * of its labelled frames (Max's 2026-12-03 swings), and one miss used to
+     * end the flight for good. Three kept 3 more of 29 labelled balls. */
+    cfg->core.maxMisses = 3U;
     /* The core is seeded one point at a time (a confirmed hypothesis, the
      * leave fallback's points) and must start on it: the ball's candidates
      * are its hypotheses (l3_ball_hyp), not the club's approach steps. */
@@ -36,7 +41,11 @@ void l3_ball_track_cfg_defaults(l3_ball_track_cfg_t *cfg)
     cfg->minDepartureBins = 1.0F;     /* the impact echo sits at the origin itself */
     cfg->displaceConfidence = 0.2F;   /* a clean return, as the club tracker needs */
     cfg->launchPoints = 6U;
-    cfg->snr = 1.0F;                  /* the floor itself: the ball is weak and moving */
+    /* 2.5x the floor frozen at impact (l3_scan_post_floor, the lower of the
+     * median past the band and the trigger's pre-swing floor). At 1x that
+     * lower floor let clutter in (Max's 2026-12-03 no-ball swings: 21 -> 66
+     * false points); 2-3 scored alike on Max's labels and 12-11's OPS. */
+    cfg->snr = 2.5F;
     cfg->useHypotheses = 0U;          /* decided by the recorded captures */
     cfg->skipClubClaim = 1U;
     cfg->gateTolUs = 15000U;          /* the gate is not the exact impact */
@@ -45,6 +54,13 @@ void l3_ball_track_cfg_defaults(l3_ball_track_cfg_t *cfg)
      * before it holds the post scan (Max and Mathijs's range sessions, #429). */
     cfg->stallFrames = 2U;
     cfg->stallToleranceBins = 0.5F;   /* the sub-bin peak's wander on a still return */
+    /* The sub-bin peak's wander, as stallToleranceBins. Launches within
+     * 5 mph of the reference: Max's 2026-12-03 TrackMan 9 -> 12 of 23,
+     * Swisscanuck's 2026-12-10 OPS 2 -> 5 of 17; meiguopiwang's held-out
+     * 2026-12-11 OPS 25 -> 32 of 47. 0.25 scored alike, 0.75-1.0 less.
+     * Uncapped: capping the skips at 1-3 lost Swisscanuck's long bad heads
+     * (5 -> 2-3 of 17). */
+    cfg->launchHeadTolBins = 0.5F;
     l3_ball_fit_cfg_defaults(&cfg->fit);
 #if L3_BALL_HYPOTHESES
     l3_ball_hyps_cfg_defaults(&cfg->hyps);
@@ -367,6 +383,7 @@ static int32_t l3_ball_track_step(l3_ball_track_t *track, const l3_target_obs_t 
         }
         return 0;
     }
+    l3_ball_track_trim_head(track);
     return l3_ball_track_note(track, L3_BALL_TRACK_WHY_TRACKED, 1);
 }
 
@@ -578,6 +595,93 @@ int32_t l3_ball_track_set_angles(l3_ball_track_t *track, float azimuthRad, float
                                angleConfidence);
 }
 
+/* Range (bins) of the line fitted over points [first, last) at
+ * timestampUs, or the last point's bin when the line is degenerate. */
+static float l3_ball_track_line_at(const l3_club_track_t *core, uint32_t first, uint32_t last,
+                                   uint32_t timestampUs)
+{
+    l3_track_point_t p;
+    float t0;
+    float sumT = 0.0F;
+    float sumB = 0.0F;
+    float sumTT = 0.0F;
+    float sumTB = 0.0F;
+    float n = (float)(last - first);
+    float denominator;
+    float slope;
+    uint32_t i;
+
+    (void)l3_track_point(core, first, &p);
+    t0 = (float)p.timestampUs;
+    for (i = first; i < last; i++) {
+        float t;
+
+        (void)l3_track_point(core, i, &p);
+        t = ((float)p.timestampUs - t0) * 1.0e-6F;
+        sumT += t;
+        sumB += p.rangeBin;
+        sumTT += t * t;
+        sumTB += t * p.rangeBin;
+    }
+    denominator = n * sumTT - sumT * sumT;
+    if (denominator <= 0.0F) {
+        return p.rangeBin;
+    }
+    slope = (n * sumTB - sumT * sumB) / denominator;
+    return (sumB - slope * sumT) / n + slope * (((float)timestampUs - t0) * 1.0e-6F);
+}
+
+/* 1 when point first is more than launchHeadTolBins off the line through the
+ * points after it, up to launchPoints of them (at least three). */
+static int32_t l3_ball_track_head_off(const l3_ball_track_t *track, uint32_t first)
+{
+    const l3_club_track_t *core = &track->core;
+    float tol = track->cfg.launchHeadTolBins;
+    l3_track_point_t head;
+    float off;
+    uint32_t last = first + 1U + track->cfg.launchPoints;
+
+    if (last > core->count) {
+        last = core->count;
+    }
+    (void)l3_track_point(core, first, &head);
+    off = head.rangeBin - l3_ball_track_line_at(core, first + 1U, last, head.timestampUs);
+    return off > tol || off < -tol;
+}
+
+/* Index of the first point the launch fits: the oldest points more than
+ * launchHeadTolBins off the line through the launchPoints points after them
+ * are skipped, as long as three remain (l3_ball_track_cfg_t). The line is
+ * local, so a long flight's drag does not bend it away from its own start. */
+uint32_t l3_ball_track_launch_first(const l3_ball_track_t *track)
+{
+    uint32_t first = 0U;
+
+    if (track->cfg.launchHeadTolBins <= 0.0F) {
+        return 0U;
+    }
+    /* first + 1 .. count must hold three points to fit the line, and the
+     * launch three after skipping. */
+    while (first + 4U <= track->core.count && l3_ball_track_head_off(track, first)) {
+        first++;
+    }
+    return first;
+}
+
+/* Drop the head points that are not on the ball's line, each judged with all
+ * launchPoints points after it (l3_ball_track_cfg_t.launchHeadTolBins). */
+static void l3_ball_track_trim_head(l3_ball_track_t *track)
+{
+    uint32_t need = track->cfg.launchPoints + 1U;
+
+    if (track->cfg.launchHeadTolBins <= 0.0F || track->cfg.launchPoints < 3U) {
+        return;
+    }
+    while (track->core.count >= need && l3_ball_track_head_off(track, 0U)) {
+        l3_track_drop_oldest(&track->core, 1U);
+    }
+}
+
 uint32_t l3_ball_track_launch(const l3_ball_track_t *track, l3_launch_t *out)
 {
     l3_delivery_t fit;
@@ -587,8 +691,8 @@ uint32_t l3_ball_track_launch(const l3_ball_track_t *track, l3_launch_t *out)
     if (!track->confirmed) {
         return 0U;
     }
-    used = l3_track_delivery_range(&track->core, 0U, track->cfg.launchPoints,
-                                   track->cfg.launchPoints, &fit);
+    used = l3_track_delivery_range(&track->core, l3_ball_track_launch_first(track),
+                                   track->cfg.launchPoints, track->cfg.launchPoints, &fit);
     if (used == 0U) {
         return 0U;
     }

@@ -414,14 +414,14 @@ def test_a_whole_shot_carries_the_band_and_the_impact_fit():
 
 
 def test_default_options_are_the_boards():
-    """Tee bin 32 with no ball locked, trigger and ball snr 1 on the peak statistic, a 6-bin band."""
+    """Tee bin 32 with no ball locked, trigger snr 1 and ball snr 2.5 on the peak statistic, a 6-bin band."""
     options = dv.ViewerOptions()
     assert options.tee_bin == 32
     assert options.dest_bin is None
     assert options.snr == 1.0
     assert options.stat == "peak"
     assert options.band_bins == 6.0
-    assert options.ball_snr == 1.0
+    assert options.ball_snr == 2.5
     assert dv.tee_bin_for(options) == 32
 
 
@@ -1367,6 +1367,36 @@ def test_a_dump_with_a_session_log_picks_up_the_rigs_heights(tmp_path):
     assert (defaults["radar_height_m"], defaults["ball_height_m"]) == (0.05, 0.051)
 
 
+def test_a_dump_replays_at_the_ball_snr_its_session_ran(tmp_path):
+    """meiguopiwang's 2026-12-11 session started at 1.0; replaying it at the
+    recordings' 3 hid what the board did (#441)."""
+    dump = tmp_path / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    _write_session(tmp_path / "session_a.jsonl", dump.name, ball_snr=1.0)
+    assert dv.session_context(dump)["defaults"]["ball_snr"] == 1.0
+
+
+def test_a_menu_change_before_the_capture_sets_its_ball_snr_and_one_after_does_not(tmp_path):
+    dump = tmp_path / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    log = tmp_path / "session_a.jsonl"
+    _write_session(log, dump.name, ball_snr=1.0)
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    change = lambda v: {"type": "config_change", "config": {"iwr6843_ball_snr": v}}  # noqa: E731
+    rows = [rows[0], change(1.5), change(2.0), rows[1], change(3.0), *rows[2:]]
+    log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    assert dv.session_context(dump)["defaults"]["ball_snr"] == 2.0
+
+
+def test_a_session_that_left_the_ball_snr_to_the_firmware_sets_none(tmp_path):
+    """null in the log is "the firmware's default", which depends on the
+    firmware that ran: the replay keeps its own (fr.DEFAULT_BALL_SNR)."""
+    dump = tmp_path / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    _write_session(tmp_path / "session_a.jsonl", dump.name, ball_snr=None)
+    assert "ball_snr" not in dv.session_context(dump)["defaults"]
+
+
 @pytest.mark.parametrize(
     "options, context, want",
     [
@@ -1763,3 +1793,51 @@ def test_the_down_the_line_view_draws_the_labels_with_the_tracks():
     assert "annPlace()" in page.split("async function annLoad", 1)[1].split("\n}", 1)[0]
     assert "annPlace()" in page.split("async function run(", 1)[1].split("\n}", 1)[0]
     assert "ann.placed = null" in page.split("function annOff", 1)[1].split("\n}", 1)[0]
+
+
+DROPPED_HEAD_DUMP = (
+    Path(__file__).parent
+    / "radar"
+    / "recordings"
+    / "golfer_2026-09"
+    / "iwr6843_20260916_184748_410_001.l3dump"
+)
+
+
+@needs_compiler
+def test_ball_points_the_tracker_dropped_are_marked_not_held():
+    """The tracker takes returns it later drops (too slow, stalled, a head off
+    the ball's line). They used to be drawn as the ball track; each point now
+    says whether the track still holds it."""
+    context = dv.session_context(DROPPED_HEAD_DUMP) or {"defaults": {}}
+    data = dv.analyze_dump(
+        DROPPED_HEAD_DUMP.read_bytes(), dv.ViewerOptions.for_recording(context["defaults"])
+    )
+    json.dumps(data, allow_nan=False)
+    points = data["firmware"]["ball_points"]
+    held = [p for p in points if p["held"]]
+    dropped = [p for p in points if not p["held"]]
+    assert held and dropped
+    # The dropped points come first: the club's follow-through before the ball.
+    assert max(p["frame"] for p in dropped) < min(p["frame"] for p in held)
+    # The held track climbs: a ball does not come back toward the radar.
+    bins = [p["range_bin"] for p in held]
+    assert bins == sorted(bins)
+
+
+@needs_compiler
+def test_the_replay_holds_exactly_the_points_left_on_the_ball_track():
+    context = dv.session_context(DROPPED_HEAD_DUMP) or {"defaults": {}}
+    config = dv.replay_config(dv.ViewerOptions.for_recording(context["defaults"]))
+    result = fr.replay_dump(DROPPED_HEAD_DUMP.read_bytes(), config)
+    assert sum(p.held for p in result.ball_points) == result.ball_track.core.count
+
+
+def test_the_viewer_draws_dropped_ball_points_apart_from_the_track():
+    html = _page()
+    assert "const heldPts = " in html and "const droppedPts = " in html
+    assert html.count('"ball dropped"') == 2  # the range x time map and the 3D surface
+    assert 'pl(heldPts(F.ball_points), "ball track", C.ball)' in html
+    assert 'add(heldPts(F.ball_points), "ball track", C.ball)' in html
+    # Seeding labels from the firmware takes the held track, not the dropped candidates.
+    assert 'ann.obj === "ball" ? heldPts(F.ball_points) : F.points' in html

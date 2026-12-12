@@ -116,6 +116,12 @@ on a different frame from the board.
 | `stalled` | Dropped: a confirmed track stopped moving away, as a still return does (#429). The search starts again beyond it |
 | `searching` | Hypotheses kept, none is the ball yet (ball search: hypotheses) |
 
+The blue line is the ball track as it stands at the end. Points the tracker
+took and then dropped (too slow, too fast, stalled, or a head off the ball's
+line) are drawn as blue "ball dropped" crosses without a line, and the chips
+count them apart ("ball pts 9 · 5 dropped"): they show what the tracker tried,
+not what the board reports.
+
 A fifth row, **retain**, appears only with the retention mirror on: why each
 frame keeps the range bins it does (`tee`, `club`, `approach`, `impact`,
 `ballsearch`, `ballfollow`).
