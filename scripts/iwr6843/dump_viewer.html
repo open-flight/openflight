@@ -275,6 +275,9 @@ let dtlShow = "raw";  // the down-the-line view: each point's measured angles, o
 const base = {};  // per-plot shapes without the frame cursor
 
 const PLOT_CFG = { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] };
+// The range x time map is clicked to label. Its top margin holds Plotly's
+// toolbar, which otherwise lies over the last range bins and takes the click.
+const MAP_MARGIN = { l: 55, r: 10, t: 36, b: 40 };
 function layout(extra) {
   return Object.assign({
     paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
@@ -970,7 +973,7 @@ function renderMap() {
     });
   }
   base.pmap = shapes;
-  Plotly.react(el, traces, layout({ xaxis: axis("range (m)"), yaxis: axis("time (ms)"), shapes, uirevision: "map", margin: { l: 55, r: 10, t: 10, b: 40 } }), PLOT_CFG);
+  Plotly.react(el, traces, layout({ xaxis: axis("range (m)"), yaxis: axis("time (ms)"), shapes, uirevision: "map", margin: MAP_MARGIN }), PLOT_CFG);
   if (!el._click) { el._click = true; el.on("plotly_click", (ev) => (ann.on ? annClick(ev, el) : setFrame(frameAt(ev.points[0].y)))); }
 }
 
