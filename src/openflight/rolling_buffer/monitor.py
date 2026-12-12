@@ -18,7 +18,7 @@ from ..ops243 import OPS243Radar, SpeedReading
 from ..session_logger import get_session_logger, log_session_error
 from .processor import RollingBufferProcessor
 from .trigger import create_trigger
-from .types import ProcessedCapture, SpeedTimeline
+from .types import IQCapture, ProcessedCapture, SpeedTimeline
 
 logger = logging.getLogger("openflight.rolling_buffer.monitor")
 
@@ -466,10 +466,13 @@ class RollingBufferMonitor:
             latency = diag.pop("trigger_latency_ms", None) or wall_clock_ms
             diag["latency_ms"] = latency
 
+            capture = diag.pop("capture", None)
             if diag["accepted"]:
                 accepted_diagnostic = diag
                 continue
 
+            if capture is not None:
+                self._log_rejected_capture(diag, capture)
             self._record_trigger_event(
                 diag,
                 accepted=False,
@@ -477,6 +480,24 @@ class RollingBufferMonitor:
             )
 
         return accepted_diagnostic
+
+    def _log_rejected_capture(self, diagnostic: dict, capture: IQCapture):
+        """Keep a rejected trigger's I/Q for offline analysis (never raises)."""
+        try:
+            session_logger = get_session_logger()
+            if session_logger:
+                session_logger.log_rejected_capture(
+                    trigger_type=self.trigger_type,
+                    reason=diagnostic.get("reason", ""),
+                    sample_time=capture.sample_time,
+                    trigger_time=capture.trigger_time,
+                    i_samples=capture.i_samples,
+                    q_samples=capture.q_samples,
+                    peak_outbound_mph=diagnostic.get("peak_outbound_mph", 0.0),
+                    response_bytes=diagnostic.get("response_bytes", 0),
+                )
+        except Exception:
+            logger.warning("[MONITOR] Rejected capture logging failed", exc_info=True)
 
     def _capture_loop(self):
         """Main capture loop - wait for trigger, process, emit shot."""

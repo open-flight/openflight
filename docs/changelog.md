@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Session log keeps the OPS I/Q of rejected triggers.** A sound or OPS
+  hardware trigger rejected as not a shot (no outbound speed) used to leave
+  only its `trigger_event`; its samples now go to a `rejected_capture` entry,
+  at most 200 per session (~10 MB), so false triggers and missed shots can be
+  replayed. Cloud sync uploads them only in raw mode.
 - **`scripts/setup/setup.sh` offers the low-battery shutdown.** Answering yes
   to the Geekworm X1202/X1206 question now also asks whether to install
   `openflight-battery-guard.service` (default yes). A failed Geekworm step,
