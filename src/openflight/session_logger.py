@@ -59,9 +59,12 @@ class SessionLogger:
     - shot_detected: A shot was recorded
     - config_change: Radar configuration changed
     - error: Processing failures (component, context, optional exception metadata)
+    - rejected_capture: Raw OPS I/Q of a trigger rejected as not a shot
     """
 
     DEFAULT_LOG_DIR = Path.home() / "openflight_sessions"
+    # Rejected triggers whose I/Q is kept per session (~52 KB each, ~10 MB).
+    MAX_REJECTED_CAPTURES = 200
 
     def __init__(
         self, log_dir: Optional[Path] = None, location: str = "range", enabled: bool = True
@@ -541,6 +544,52 @@ class SessionLogger:
                 "spin_rpm": spin_rpm,
                 "carry_yards": carry_yards,
                 "latency_ms": latency_ms,
+            },
+        )
+
+    def log_rejected_capture(
+        self,
+        trigger_type: str,
+        reason: str,
+        sample_time: float,
+        trigger_time: float,
+        i_samples: List[int],
+        q_samples: List[int],
+        peak_outbound_mph: float = 0.0,
+        response_bytes: int = 0,
+    ):
+        """Log the raw I/Q of a trigger rejected as not a shot (a neighbour's
+        impact, a practice swing) for offline analysis of the rejection.
+
+        Its own entry type, so readers of ``rolling_buffer_capture`` never take
+        it for a shot. At most ``MAX_REJECTED_CAPTURES`` per session (~52 KB
+        each); the rest are counted in ``rejected_captures_skipped``.
+        """
+        if not self.enabled:
+            return
+
+        if "rejected_captures_logged" not in self._stats:
+            self._stats["rejected_captures_logged"] = 0
+            self._stats["rejected_captures_skipped"] = 0
+        if self._stats["rejected_captures_logged"] >= self.MAX_REJECTED_CAPTURES:
+            self._stats["rejected_captures_skipped"] += 1
+            return
+        self._stats["rejected_captures_logged"] += 1
+
+        self._write_entry(
+            "rejected_capture",
+            {
+                "rejected_index": self._stats["rejected_captures_logged"],
+                "trigger_type": trigger_type,
+                "reason": reason,
+                "sample_time": sample_time,
+                "trigger_time": trigger_time,
+                "trigger_offset_ms": (trigger_time - sample_time) * 1000,
+                "sample_count": len(i_samples),
+                "i_samples": i_samples,
+                "q_samples": q_samples,
+                "peak_outbound_mph": peak_outbound_mph,
+                "response_bytes": response_bytes,
             },
         )
 

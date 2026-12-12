@@ -49,6 +49,7 @@ Written by `src/openflight/session_logger.py`.
 | --- | --- |
 | `trigger_event` | Trigger accepted or rejected, with latency. |
 | `rolling_buffer_capture` | Raw OPS243 I/Q samples — 4,096 each. |
+| `rejected_capture` | Raw OPS243 I/Q of a trigger rejected as not a shot (`reason` as in its `trigger_event`, which it precedes). At most 200 per session; `session_end` stats count `rejected_captures_logged` and `rejected_captures_skipped`. |
 | `camera_capture` | High-speed camera clip metadata and its correlated shot. |
 | `iwr6843_capture` | IWR6843 L3 dump for a shot. |
 | `kld7_buffer` | K-LD7 frame timing and selected angle metadata (deprecated hardware). |
@@ -66,7 +67,8 @@ Written by `src/openflight/session_logger.py`.
 
 Raw capture entries dominate. A session with a few hundred shots produces a
 file in the tens of megabytes because `rolling_buffer_capture` stores 8,192
-samples per shot.
+samples per shot. A range with neighbours' impacts adds up to about 10 MB
+of `rejected_capture` entries (200 at ~52 KB).
 
 This is deliberate — those captures are what make offline estimator work
 possible without re-hitting balls. See
