@@ -46,6 +46,7 @@ HOST_SOURCES = (
     "l3_leave.c",
     "l3_scan.c",
     "l3_shot.c",
+    "l3_ball_angles.c",
     "l3_ball_track.c",
     "l3_ball_fit.c",
     "l3_result.c",
@@ -397,6 +398,33 @@ class AngleJob(ctypes.Structure):
     """``l3_angle_job_t``: a club point's snapshot, keyed by its timestamp."""
 
     _fields_ = [("timestampUs", ctypes.c_uint32), ("snapshot", AngleSnapshot)]
+
+
+# l3_ball_angles.h; L3_TRACK_POINTS
+L3_BALL_ANGLES_DEPTH = 32
+
+
+class BallAngles(ctypes.Structure):
+    """``l3_ball_angles_t``: every ball point's channels, kept for RESULT."""
+
+    _fields_ = [
+        ("jobs", AngleJob * L3_BALL_ANGLES_DEPTH),
+        ("next", ctypes.c_uint32),
+        ("count", ctypes.c_uint32),
+    ]
+
+
+class BallAnglesReport(ctypes.Structure):
+    """``l3_ball_angles_report_t``: what settling did to the held points."""
+
+    _fields_ = [
+        ("held", ctypes.c_uint32),
+        ("settled", ctypes.c_uint32),
+        ("realiased", ctypes.c_uint32),
+        ("added", ctypes.c_uint32),
+        ("dropped", ctypes.c_uint32),
+        ("missing", ctypes.c_uint32),
+    ]
 
 
 class AngleQueue(ctypes.Structure):
@@ -1454,6 +1482,7 @@ class BallTrackCfg(ctypes.Structure):
         ("stallFrames", ctypes.c_uint32),
         ("stallToleranceBins", ctypes.c_float),
         ("launchHeadTolBins", ctypes.c_float),
+        ("angleDopplerTolMps", ctypes.c_float),
         ("fit", BallFitCfg),
         ("hyps", BallHypsCfg),
         ("recover", ctypes.c_uint32),
@@ -1867,6 +1896,7 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_angle_snapshot_init": ([_P(AngleSnapshot), _U32, _U32], None),
     "l3_angle_motion_phase": ([_F32, _F32], _F32),
     "l3_angle_chirp_phase": ([_F32, _U32, _F32, _F32], _F32),
+    "l3_angle_doppler_mps": ([_F32, _F32], _F32),
     # l3_angle_queue.h
     "l3_angle_queue_size": ([], _U32),
     "l3_angle_job_size": ([], _U32),
@@ -2167,6 +2197,19 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     ),
     "l3_ball_track_launch": ([_P(BallTrack), _P(Launch)], _U32),
     "l3_ball_track_reconstruct": ([_P(BallTrack), _P(Launch)], _U32),
+    # l3_ball_angles.h
+    "l3_ball_angles_size": ([], _U32),
+    "l3_ball_angles_init": ([_P(BallAngles)], None),
+    "l3_ball_angles_keep": ([_P(BallAngles), _U32, _P(AngleSnapshot)], None),
+    "l3_ball_angles_find": ([_P(BallAngles), _U32], _P(AngleJob)),
+    "l3_ball_angles_settle": (
+        [_P(BallAngles), _P(RadarCal), _F32, _F32, _P(ClubTrack), _P(BallAnglesReport)],
+        _U32,
+    ),
+    "l3_ball_track_settle_angles": (
+        [_P(BallTrack), _P(BallAngles), _P(RadarCal), _P(Launch), _P(BallAnglesReport)],
+        _U32,
+    ),
     "l3_ball_track_why_name": ([ctypes.c_uint8], ctypes.c_char_p),
     "l3_ball_track_format_status": ([_P(BallTrack), *_TEXT], ctypes.c_int32),
     "l3_launch_format": ([_P(Launch), *_TEXT], ctypes.c_int32),

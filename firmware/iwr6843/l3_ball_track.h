@@ -25,6 +25,7 @@
 #include <stdint.h>
 
 #include "l3_club_track.h"
+#include "l3_ball_angles.h"
 #include "l3_ball_hyp.h"
 #include "l3_ball_recover.h"
 #include "l3_frames.h"
@@ -72,6 +73,11 @@ typedef struct {
      * ball out, the direction fit and the dump hold the ball alone; with
      * fewer after it, it stays held and only the launch skips it. 0: off. */
     float    launchHeadTolBins;
+    /* At RESULT every held point's angles are estimated again with the
+     * launch's speed (l3_ball_angles.h). A point whose Doppler speed is
+     * further than this from it is another mover in the ball's bin and loses
+     * its angles. 0: none dropped. */
+    float    angleDopplerTolMps;
     /* The ball's direction: the tee-anchored fit over every held point
      * (l3_ball_fit.h), once per shot by l3_ball_track_reconstruct. */
     l3_ball_fit_cfg_t fit;
@@ -198,6 +204,13 @@ int32_t l3_ball_track_set_angles(l3_ball_track_t *track, float azimuthRad, float
 uint32_t l3_ball_track_launch(const l3_ball_track_t *track, l3_launch_t *out);
 /* The first held point the launch fits (launchHeadTolBins; 0 when off). */
 uint32_t l3_ball_track_launch_first(const l3_ball_track_t *track);
+/* Once per shot, before l3_ball_track_reconstruct: every held point's
+ * angles again from its kept channels, the alias resolved by the launch's
+ * range-only speed (l3_ball_angles.h). Without a launch speed nothing is
+ * touched. Returns the points settled; report may be NULL. */
+uint32_t l3_ball_track_settle_angles(l3_ball_track_t *track, const l3_ball_angles_t *kept,
+                                     const l3_radar_cal_t *cal, const l3_launch_t *launch,
+                                     l3_ball_angles_report_t *report);
 /* Once per shot: fit the ball's direction from the tee (l3_ball_fit.h), write
  * every held point's reconstruction, and set launch's HLA/VLA (valid only when
  * the fit is), angle fields, launch position (the tee) and, with a valid speed,

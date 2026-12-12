@@ -6,8 +6,6 @@
 #include "l3_angle.h"
 #include "l3_text.h"
 
-#define L3_ANGLE_ALIAS_SEARCH 3
-
 static l3_cpx_t l3_angle_mul(l3_cpx_t a, l3_cpx_t b)
 {
     l3_cpx_t out;
@@ -64,25 +62,27 @@ float l3_angle_motion_phase(float radialVelocityMps, float periodS)
 float l3_angle_chirp_phase(float lag1PhaseRad, uint32_t ntx, float radialVelocityMps,
                            float chirpPeriodS)
 {
-    float expected = l3_angle_motion_phase(radialVelocityMps, chirpPeriodS);
-    float best = 0.0F;
-    float bestError = -1.0F;
-    int k;
+    float expected;
+    float turns;
 
     if (ntx == 0U) {
         return 0.0F;
     }
-    for (k = -L3_ANGLE_ALIAS_SEARCH; k <= L3_ANGLE_ALIAS_SEARCH; k++) {
-        float perLoop = lag1PhaseRad + 2.0F * L3_ANGLE_PI * (float)k;
-        float candidate = perLoop / (float)ntx;
-        float error = fabsf(candidate - expected);
+    /* The whole turns the loop phase aliased away: the count that brings it
+     * nearest the phase the velocity predicts. Rounded, not searched: a
+     * 160 mph drive has turned it four times, a bounded search stops short
+     * and lands on another alias class. */
+    expected = l3_angle_motion_phase(radialVelocityMps, chirpPeriodS) * (float)ntx;
+    turns = floorf((expected - lag1PhaseRad) / (2.0F * L3_ANGLE_PI) + 0.5F);
+    return (lag1PhaseRad + 2.0F * L3_ANGLE_PI * turns) / (float)ntx;
+}
 
-        if (bestError < 0.0F || error < bestError) {
-            bestError = error;
-            best = candidate;
-        }
+float l3_angle_doppler_mps(float chirpPhaseRad, float chirpPeriodS)
+{
+    if (!(chirpPeriodS > 0.0F)) {
+        return 0.0F;
     }
-    return best;
+    return chirpPhaseRad * L3_ANGLE_WAVELENGTH_M / (4.0F * L3_ANGLE_PI * chirpPeriodS);
 }
 
 /* The steering rotors, in the MSS's HS-RAM section on the board

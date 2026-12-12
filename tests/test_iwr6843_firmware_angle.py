@@ -194,6 +194,21 @@ def test_tdm_phase_is_resolved_through_the_doppler_alias_from_the_range_rate(lib
     assert obs.elevationRad / DEG == pytest.approx(-5.0, abs=0.3)
 
 
+@pytest.mark.parametrize("v_radial", [64.0, 72.0, 80.0, 89.0])
+def test_a_drive_faster_than_three_alias_steps_resolves_its_alias_too(lib, v_radial):
+    """One alias step is lambda / (2 x 135 us) = 17.9 m/s, so a ball over
+    63 m/s (140 mph) has turned the loop phase more than three and a half
+    times. A search that stopped at three turns took the nearest alias it
+    had, which is another class: every angle of a fast drive was wrong."""
+    snap = synth_snapshot(lib, az_deg=4.0, el_deg=-6.0, v_radial=v_radial)
+    expected = 4.0 * math.pi * v_radial * TAU_S / LAM
+    psi = lib.l3_angle_chirp_phase(snap.lag1PhaseRad, 3, v_radial, TAU_S)
+    assert psi == pytest.approx(expected, abs=1e-3)
+    _, obs = estimate(lib, snap)
+    assert obs.azimuthRad / DEG == pytest.approx(4.0, abs=0.3)
+    assert obs.elevationRad / DEG == pytest.approx(-6.0, abs=0.3)
+
+
 def test_a_coarse_velocity_off_by_a_few_metres_per_second_still_picks_the_right_alias(lib):
     v_true = 30.0
     snap = synth_snapshot(lib, az_deg=0.0, el_deg=0.0, v_radial=v_true)

@@ -1,4 +1,5 @@
 /* See l3_ball_track.h. */
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -61,6 +62,7 @@ void l3_ball_track_cfg_defaults(l3_ball_track_cfg_t *cfg)
      * Uncapped: capping the skips at 1-3 lost Swisscanuck's long bad heads
      * (5 -> 2-3 of 17). */
     cfg->launchHeadTolBins = 0.5F;
+    cfg->angleDopplerTolMps = 3.0F;
     l3_ball_fit_cfg_defaults(&cfg->fit);
 #if L3_BALL_HYPOTHESES
     l3_ball_hyps_cfg_defaults(&cfg->hyps);
@@ -708,6 +710,21 @@ uint32_t l3_ball_track_launch(const l3_ball_track_t *track, l3_launch_t *out)
     out->hlaRad = 0.0F;
     out->vlaRad = 0.0F;
     return used;
+}
+
+uint32_t l3_ball_track_settle_angles(l3_ball_track_t *track, const l3_ball_angles_t *kept,
+                                     const l3_radar_cal_t *cal, const l3_launch_t *launch,
+                                     l3_ball_angles_report_t *report)
+{
+    if (report != NULL) {
+        memset(report, 0, sizeof(*report));
+        report->held = track->core.count;
+    }
+    if (!track->confirmed || !launch->speedValid || !(launch->radialSpeedMps > 0.0F)) {
+        return 0U;
+    }
+    return l3_ball_angles_settle(kept, cal, launch->radialSpeedMps, track->cfg.angleDopplerTolMps,
+                                 &track->core, report);
 }
 
 uint32_t l3_ball_track_reconstruct(l3_ball_track_t *track, l3_launch_t *launch)
