@@ -28,6 +28,7 @@ from openflight.iwr6843.dump import (
     SAMPLE_RANGE_FFT_IQ16_VARIABLE_TIMED,
     pack_dump,
     parse_dump,
+    parse_header,
     synth_target,
 )
 from openflight.iwr6843.labels import LabelPoint, Labels, dump_sha256
@@ -81,10 +82,14 @@ def test_default_pitch_is_ten_degrees():
     assert dv.ViewerOptions().pitch_deg == pytest.approx(10.0)
 
 
-def test_default_tee_and_dest_bins_are_thirty_two():
+def test_default_options_lock_no_ball_like_the_kiosk():
+    """The kiosk runs --iwr6843-ball-detector off: no ball locked, so the
+    trigger aims at the tee bin. A default dest_bin would replay every dump
+    as if follow mode had a ball locked there."""
     options = dv.ViewerOptions()
     assert options.tee_bin == 32
-    assert options.dest_bin == 32
+    assert options.dest_bin is None
+    assert options.follow_lead_bins == 0
 
 
 def test_options_coerce_form_strings_and_skip_blanks():
@@ -100,7 +105,7 @@ def test_options_coerce_form_strings_and_skip_blanks():
         }
     )
     assert options.tee_bin == 41
-    assert options.dest_bin == 32  # blank means unset → form default
+    assert options.dest_bin is None  # blank means unset → form default
     assert options.snr == 6.5
     assert options.stat == "energy"
     assert options.stop_at_fire is False
@@ -141,8 +146,7 @@ def test_the_tee_bin_takes_the_array_depth():
     assert dv.ViewerOptions().array_depth_m == pytest.approx(0.027)
     assert dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.55)) == 34
     assert (
-        dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.55, array_depth_m=0.016))
-        == 33
+        dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.55, array_depth_m=0.016)) == 33
     )
     assert dv.bin_width_m() == pytest.approx(6.0 / 128)
 
@@ -410,14 +414,14 @@ def test_a_whole_shot_carries_the_band_and_the_impact_fit():
 
 
 def test_default_options_are_the_boards():
-    """Tee and dest bin 32, trigger and ball snr 1 on the peak statistic, a 6-bin band."""
+    """Tee bin 32 with no ball locked, trigger snr 1 and ball snr 2.5 on the peak statistic, a 6-bin band."""
     options = dv.ViewerOptions()
     assert options.tee_bin == 32
-    assert options.dest_bin == 32
+    assert options.dest_bin is None
     assert options.snr == 1.0
     assert options.stat == "peak"
     assert options.band_bins == 6.0
-    assert options.ball_snr == 1.0
+    assert options.ball_snr == 2.5
     assert dv.tee_bin_for(options) == 32
 
 
@@ -469,9 +473,7 @@ def test_impact_fit_json_stays_json_safe_when_a_track_speed_is_non_finite():
 # --- session context ---------------------------------------------------------
 
 
-def _write_session(
-    path: Path, capture_name: str, *, torn: bool = False, **iwr_extra
-) -> None:
+def _write_session(path: Path, capture_name: str, *, torn: bool = False, **iwr_extra) -> None:
     rows = [
         {
             "type": "session_start",
@@ -580,7 +582,7 @@ def test_server_serves_the_default_options(client):
     assert body == dataclasses.asdict(dv.ViewerOptions())
     assert (body["tee_bin"], body["dest_bin"], body["snr"], body["stat"], body["band_bins"]) == (
         32,
-        32,
+        None,
         1.0,
         "peak",
         6.0,
@@ -1101,12 +1103,87 @@ def test_the_down_the_line_view_skips_unplaced_points_and_falls_back_to_raw():
     assert ".filter((p) => dtlPos(p))" in body
 
 
+# --- the board's own fire record and aim (#386) ---------------------------------------
+
+
+def test_the_page_carries_the_boards_fire_record_and_its_aim():
+    from test_iwr6843_dump_fire import fire_record, pack
+
+    from openflight.iwr6843.dump import DUMP_VERSION_FIRE
+
+    page = dv.analyze_dump(pack())
+    fire = page["board_fire"]
+    assert (fire["source"], fire["cause"], fire["version"]) == ("range", "crossing", 12)
+    assert (fire["dest_bin"], fire["tee_bin"], fire["dest_source"]) == (36, 34, "ball")
+    assert (fire["locked_bin"], fire["lead_bins"], fire["notice_us"]) == (37, 1, 412)
+    assert fire["points_held"] == 1
+    json.dumps(fire)  # the page gets it as JSON
+
+    v11 = dv.analyze_dump(pack(version=DUMP_VERSION_FIRE))["board_fire"]
+    assert v11["dest_bin"] == 36 and v11["version"] == 11
+    assert (v11["dest_source"], v11["locked_bin"], v11["lead_bins"]) == (None, None, None)
+
+    assert dv.analyze_dump(pack(fire_record=None))["board_fire"] is None  # did not fire
+    assert dv.board_fire({"version": 10}) is None  # no record before version 11
+    assert dv.board_fire({"fire_record": fire_record(valid=False)}) is None
+
+
+def test_the_boards_club_points_land_on_the_dump_frames_before_the_freeze(monkeypatch):
+    """Points and the record count pre frames captured; the fire is the last pre frame."""
+    from test_iwr6843_dump_fire import fire_record
+
+    def point(frame, bin_):
+        return {
+            "frame": frame,
+            "timestamp_us": frame * 2000,
+            "range_bin": bin_,
+            "radial_velocity_mps": -30.0,
+            "energy": 1.0,
+        }
+
+    record = fire_record(frame=500, points=[point(490, 30.0), point(497, 33.0), point(500, 35.5)])
+    monkeypatch.setattr(dv.fr, "freeze_frame", lambda meta: 8)  # fire on dump frame 7
+    fire = dv.board_fire({"version": 12, "fire_record": record})
+    assert fire["fire_frame"] == 7
+    assert [(p["dump_frame"], p["range_bin"]) for p in fire["points"]] == [(4, 33.0), (7, 35.5)]
+    assert fire["points_held"] == 3  # frame 490 is older than the frames kept
+
+    monkeypatch.setattr(dv.fr, "freeze_frame", lambda meta: None)
+    unplaced = dv.board_fire({"version": 12, "fire_record": record})
+    assert unplaced["fire_frame"] is None and unplaced["points"] == []
+
+
+def test_session_context_carries_the_shots_trigger_aim(tmp_path):
+    dumps = tmp_path / "iwr6843"
+    dumps.mkdir()
+    dump = dumps / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    log = tmp_path / "session_a.jsonl"
+    _write_session(log, dump.name)
+    assert dv.session_context(dump)["trigger_aim"] is None  # a session before #386
+
+    aim = {"aim": "unmeasured", "trigger_bin": 41, "tape_bin": 40, "locked_bin": 43}
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    rows[1]["trigger_aim"] = aim
+    log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    assert dv.session_context(dump)["trigger_aim"] == aim
+
+
+def test_the_page_draws_the_boards_fire_and_aim():
+    page = _page()
+    assert "function boardFireText" in page
+    assert 'chip(C.gate, "board fire", boardFireText(D.board_fire, m.version))' in page
+    assert 'mark("board aim (fire record)", vmark(B.dest_bin' in page
+    assert 'mark("board locked ball (fire record)", vmark(B.locked_bin' in page
+    assert "c.trigger_aim" in page
+
+
 def _render_function(page: str, name: str) -> str:
     start = page.index(f"function {name}(")
     return page[start : page.index("\n}\n", start)]
 
 
-@pytest.mark.parametrize("plot", ["renderMap", "renderTimeline", "renderProfile"])
+@pytest.mark.parametrize("plot", ["renderMap", "renderClutter", "renderTimeline", "renderProfile"])
 def test_every_line_and_band_on_a_2d_plot_is_in_its_legend(plot):
     """Plotly keeps shapes out of the legend: each plot draws its lines, bands
     and boxes through marking(), which adds a named legend entry for each."""
@@ -1127,6 +1204,282 @@ def test_the_legend_names_the_tee_the_events_and_the_frame_cursor():
     # The cursor the legend names is the one setFrame draws.
     assert "hmark(t, CURSOR.color, \"solid\", CURSOR.width)" in page
     assert "tmark(t, CURSOR.color, \"solid\", CURSOR.width)" in page
+
+
+# --- replaying a dump as the board ran it (#386) --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "record, version, want",
+    [
+        (  # follow with a locked ball: aims lead bins short of it
+            {
+                "dest_source": "ball",
+                "dest_bin": 36,
+                "tee_bin": 34,
+                "locked_bin": 37,
+                "lead_bins": 1,
+            },
+            12,
+            {"tee_bin": 34, "dest_bin": 37, "follow_lead_bins": 1, "snr": 6.0},
+        ),
+        (  # off or on: the trigger aims at the tee, no lock recorded
+            {
+                "dest_source": "tee",
+                "dest_bin": 34,
+                "tee_bin": 34,
+                "locked_bin": None,
+                "lead_bins": 0,
+            },
+            12,
+            {"tee_bin": 34, "follow_lead_bins": 0, "snr": 6.0},
+        ),
+        (  # follow with nothing locked falls back to the tee
+            {
+                "dest_source": "fallback",
+                "dest_bin": 34,
+                "tee_bin": 34,
+                "locked_bin": None,
+                "lead_bins": 0,
+            },
+            12,
+            {"tee_bin": 34, "follow_lead_bins": 0, "snr": 6.0},
+        ),
+        (  # 1.0.5 (v11): follow aimed straight at the locked ball, no lead
+            {"dest_bin": 36, "tee_bin": 34},
+            11,
+            {"tee_bin": 34, "dest_bin": 36, "follow_lead_bins": 0, "snr": 6.0},
+        ),
+        (
+            {"dest_bin": 34, "tee_bin": 34},
+            11,
+            {"tee_bin": 34, "follow_lead_bins": 0, "snr": 6.0},
+        ),
+    ],
+)
+def test_the_fire_record_says_how_to_replay_the_dump(record, version, want):
+    from test_iwr6843_dump_fire import fire_record, pack
+
+    raw = pack(version=version, fire_record=fire_record(**record))
+    assert dv.fire_record_options(parse_header(raw)) == want
+
+
+def test_a_dump_without_a_fire_record_sets_nothing():
+    from test_iwr6843_dump_fire import pack
+
+    assert dv.fire_record_options(parse_header(pack(fire_record=None))) == {}
+
+
+def test_the_context_replays_as_the_board_ran_with_the_manifest_on_top(tmp_path):
+    """The dump's own fire record beats the session log's triggerCfg; a
+    hand-written manifest entry still wins over both."""
+    from test_iwr6843_dump_fire import fire_record, pack
+
+    dump = tmp_path / "iwr6843_x_001.l3dump"
+    dump.write_bytes(
+        pack(
+            fire_record=fire_record(
+                dest_source="ball", dest_bin=36, tee_bin=34, locked_bin=37, lead_bins=1
+            )
+        )
+    )
+    context = dv.session_context(dump)
+    assert context["session_file"] is None
+    assert context["defaults"] == {"tee_bin": 34, "dest_bin": 37, "follow_lead_bins": 1, "snr": 6.0}
+
+    _write_manifest(tmp_path, default={"tee_bin": 39})
+    assert dv.session_context(dump)["defaults"]["tee_bin"] == 39
+
+
+def test_the_replay_aims_the_follow_lead_short_of_the_ball():
+    from test_iwr6843_dump_fire import pack
+
+    page = dv.analyze_dump(pack(), dv.ViewerOptions(tee_bin=34, dest_bin=37, follow_lead_bins=2))
+    config = page["firmware"]["config"]
+    assert (config["tee_bin"], config["dest_bin"], config["follow_lead_bins"]) == (34, 37, 2)
+
+
+def test_the_page_has_a_follow_lead_input():
+    page = _page()
+    assert 'id="follow_lead_bins"' in page
+    assert '"follow_lead_bins"' in page.split("const OPTS = [", 1)[1].split("];", 1)[0]
+
+
+# --- the rig's mount heights in the replay (#431) -------------------------------------
+
+
+def _replay_heights(options):
+    from test_iwr6843_dump_fire import pack
+
+    page = dv.analyze_dump(pack(), options)
+    return page["firmware"]["config"]["overrides"], page["heights"]
+
+
+def test_heights_set_in_the_options_reach_the_replays_ball_fit():
+    overrides, heights = _replay_heights(
+        dv.ViewerOptions(board_calibration=False, radar_height_m=0.05, ball_height_m=0.051)
+    )
+    assert overrides["ball.fit.radarHeightM"] == pytest.approx(0.05)
+    assert overrides["ball.fit.teeBallHeightM"] == pytest.approx(0.051)
+    assert heights["radar_height_m"] == pytest.approx(0.05)
+    assert heights["ball_height_m"] == pytest.approx(0.051)
+
+
+def test_without_options_the_board_calibration_heights_are_used():
+    overrides, heights = _replay_heights(dv.ViewerOptions(board_calibration=False))
+    assert overrides["ball.fit.radarHeightM"] == pytest.approx(0.152)
+    assert overrides["ball.fit.teeBallHeightM"] == pytest.approx(0.04)
+    assert (heights["radar_height_m"], heights["ball_height_m"]) == pytest.approx((0.152, 0.04))
+
+
+def test_the_ball_height_reaches_both_the_swing_zone_and_the_fit():
+    """The zone's tee position moves with the ball height, as the fit's does."""
+    from test_iwr6843_dump_fire import pack
+
+    def zone_cfg(ball):
+        page = dv.analyze_dump(
+            pack(),
+            dv.ViewerOptions(board_calibration=False, radar_height_m=0.3, ball_height_m=ball),
+        )
+        return page["firmware"]["zone"]["cfg"]
+
+    assert zone_cfg(0.02) != zone_cfg(0.3)
+
+
+def test_an_out_of_range_height_is_rejected_and_the_firmware_default_kept(caplog):
+    with caplog.at_level("WARNING"):
+        overrides, heights = _replay_heights(
+            dv.ViewerOptions(board_calibration=False, radar_height_m=0.9)
+        )
+    assert "ball.fit.radarHeightM" not in overrides
+    assert heights["radar_height_m"] == pytest.approx(0.152)
+    assert heights["radar_source"] == "firmware default"
+    assert "outside" in caplog.text
+
+
+def test_a_dump_with_a_session_log_picks_up_the_rigs_heights(tmp_path):
+    dump = tmp_path / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    _write_session(
+        tmp_path / "session_a.jsonl", dump.name, radar_height_m=0.05, ball_height_m=0.051
+    )
+    defaults = dv.session_context(dump)["defaults"]
+    assert (defaults["radar_height_m"], defaults["ball_height_m"]) == (0.05, 0.051)
+
+
+def test_a_dump_replays_at_the_ball_snr_its_session_ran(tmp_path):
+    """meiguopiwang's 2026-12-11 session started at 1.0; replaying it at the
+    recordings' 3 hid what the board did (#441)."""
+    dump = tmp_path / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    _write_session(tmp_path / "session_a.jsonl", dump.name, ball_snr=1.0)
+    assert dv.session_context(dump)["defaults"]["ball_snr"] == 1.0
+
+
+def test_a_menu_change_before_the_capture_sets_its_ball_snr_and_one_after_does_not(tmp_path):
+    dump = tmp_path / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    log = tmp_path / "session_a.jsonl"
+    _write_session(log, dump.name, ball_snr=1.0)
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    change = lambda v: {"type": "config_change", "config": {"iwr6843_ball_snr": v}}  # noqa: E731
+    rows = [rows[0], change(1.5), change(2.0), rows[1], change(3.0), *rows[2:]]
+    log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    assert dv.session_context(dump)["defaults"]["ball_snr"] == 2.0
+
+
+def test_a_session_that_left_the_ball_snr_to_the_firmware_sets_none(tmp_path):
+    """null in the log is "the firmware's default", which depends on the
+    firmware that ran: the replay keeps its own (fr.DEFAULT_BALL_SNR)."""
+    dump = tmp_path / "iwr6843_x_002.l3dump"
+    dump.write_bytes(b"")
+    _write_session(tmp_path / "session_a.jsonl", dump.name, ball_snr=None)
+    assert "ball_snr" not in dv.session_context(dump)["defaults"]
+
+
+@pytest.mark.parametrize(
+    "options, context, want",
+    [
+        ({}, {}, ("board calibration", "board calibration")),
+        (
+            {"radar_height_m": 0.05, "ball_height_m": 0.051},
+            {"radar_height_m": 0.05, "ball_height_m": 0.051},
+            ("session", "session"),
+        ),
+        ({"radar_height_m": 0.08}, {"radar_height_m": 0.05}, ("page", "board calibration")),
+    ],
+)
+def test_the_page_says_where_each_height_came_from(options, context, want):
+    sources = dv.height_sources(dv.ViewerOptions(**options), context)
+    assert (sources["radar_source"], sources["ball_source"]) == want
+
+
+def test_the_page_has_radar_and_ball_height_inputs_and_shows_the_heights_used():
+    page = _page()
+    assert 'id="radar_height_m"' in page and 'id="ball_height_m"' in page
+    opts = page.split("const OPTS = [", 1)[1].split("];", 1)[0]
+    assert '"radar_height_m"' in opts and '"ball_height_m"' in opts
+    assert "D.heights" in page
+
+
+# --- more of what the dump already carries (#386, #424, #429) -------------------------
+
+
+def test_the_boards_impact_lands_on_the_dumps_clock():
+    """The board stamps frame k as k x its frame period, so the impact sits
+    (impact - fire frame's stamp) after the fire frame on the dump's clock."""
+    meta = {"frame_period_us": 3000, "n_frames": 4, "frame_time_offsets_us": (0, 3100, 6050, 9000)}
+    record = {"frame": 20, "impact_us": 20 * 3000 + 1500}
+    assert dv.board_impact_ms(record, meta, fire_frame=2) == pytest.approx((6050 + 1500) / 1000)
+    # Before the fire frame (a negative difference), and across a 32-bit wrap.
+    assert dv.board_impact_ms(
+        {"frame": 20, "impact_us": 20 * 3000 - 2000}, meta, 2
+    ) == pytest.approx(4.05)
+    wrap = {"frame": 2_000_000, "impact_us": (2_000_000 * 3000 + 500) % 2**32}
+    assert dv.board_impact_ms(wrap, meta, 2) == pytest.approx(6.55)
+    # The dump cannot place it without a frame period or a fire frame.
+    assert dv.board_impact_ms(record, {**meta, "frame_period_us": 0}, 2) is None
+    assert dv.board_impact_ms(record, meta, None) is None
+
+
+def test_the_fire_record_carries_its_band_region_rules_and_peaks():
+    from test_iwr6843_dump_fire import pack
+
+    fire = dv.analyze_dump(pack())["board_fire"]
+    assert fire["band"] == [31.0, 37.0]
+    assert fire["region"] == [36 - 12, 36 + 3]  # destination less approach, plus past
+    assert (fire["trig_frames"], fire["horizon_ms"]) == (812, pytest.approx(62.5))
+    assert (fire["end_m"], fire["end_min_mps"]) == (0.5, 20.0)
+    assert (fire["leave_fired"], fire["leave_speed_mps"], fire["leave_start_bin"]) == (
+        False,
+        0.0,
+        0.0,
+    )
+    assert fire["max_stat"] == [[22, 100.0], [23, 900.0]]
+    json.dumps(fire)
+
+
+def test_the_clutter_map_comes_with_its_bins():
+    from test_iwr6843_dump_fire import pack
+
+    clutter = dv.analyze_dump(pack())["clutter"]
+    assert set(clutter) == {"bins", "avg", "dev", "seen", "updates", "window"}
+    assert (
+        len(clutter["bins"]) == len(clutter["avg"]) == len(clutter["dev"]) == len(clutter["seen"])
+    )
+
+
+def test_a_dump_without_a_clutter_map_has_none():
+    assert dv.clutter_section({"version": 9}) is None
+
+
+def test_the_page_draws_the_clutter_map_and_the_boards_band_region_and_impact():
+    page = _page()
+    assert 'id="pclutter"' in page and "function renderClutter" in page
+    assert "B.band" in page and "B.region" in page and "B.impact_ms" in page
+    assert "B.max_stat" in page
+
+
 # --- hover help -----------------------------------------------------------------------
 
 
@@ -1175,7 +1528,7 @@ def test_every_sidebar_control_card_and_tab_has_hover_help():
     undocumented = controls - keys - zone - {"pick", "show-hidden"}
     assert not undocumented, f"no hover help for {sorted(undocumented)}"
     cards = set(re.findall(r'<div class="card-h"><h3>([^<]+)</h3>', page))
-    assert len(cards) >= 6
+    assert len(cards) >= 7
     assert not {f"card:{c}" for c in cards} - keys
     tabs = {f"v:{v}" for v in re.findall(r'data-v="([^"]+)"', page)}
     tabs |= {f"t:{t}" for t in re.findall(r'data-t="([^"]+)"', page)}
@@ -1440,3 +1793,51 @@ def test_the_down_the_line_view_draws_the_labels_with_the_tracks():
     assert "annPlace()" in page.split("async function annLoad", 1)[1].split("\n}", 1)[0]
     assert "annPlace()" in page.split("async function run(", 1)[1].split("\n}", 1)[0]
     assert "ann.placed = null" in page.split("function annOff", 1)[1].split("\n}", 1)[0]
+
+
+DROPPED_HEAD_DUMP = (
+    Path(__file__).parent
+    / "radar"
+    / "recordings"
+    / "golfer_2026-09"
+    / "iwr6843_20260916_184748_410_001.l3dump"
+)
+
+
+@needs_compiler
+def test_ball_points_the_tracker_dropped_are_marked_not_held():
+    """The tracker takes returns it later drops (too slow, stalled, a head off
+    the ball's line). They used to be drawn as the ball track; each point now
+    says whether the track still holds it."""
+    context = dv.session_context(DROPPED_HEAD_DUMP) or {"defaults": {}}
+    data = dv.analyze_dump(
+        DROPPED_HEAD_DUMP.read_bytes(), dv.ViewerOptions.for_recording(context["defaults"])
+    )
+    json.dumps(data, allow_nan=False)
+    points = data["firmware"]["ball_points"]
+    held = [p for p in points if p["held"]]
+    dropped = [p for p in points if not p["held"]]
+    assert held and dropped
+    # The dropped points come first: the club's follow-through before the ball.
+    assert max(p["frame"] for p in dropped) < min(p["frame"] for p in held)
+    # The held track climbs: a ball does not come back toward the radar.
+    bins = [p["range_bin"] for p in held]
+    assert bins == sorted(bins)
+
+
+@needs_compiler
+def test_the_replay_holds_exactly_the_points_left_on_the_ball_track():
+    context = dv.session_context(DROPPED_HEAD_DUMP) or {"defaults": {}}
+    config = dv.replay_config(dv.ViewerOptions.for_recording(context["defaults"]))
+    result = fr.replay_dump(DROPPED_HEAD_DUMP.read_bytes(), config)
+    assert sum(p.held for p in result.ball_points) == result.ball_track.core.count
+
+
+def test_the_viewer_draws_dropped_ball_points_apart_from_the_track():
+    html = _page()
+    assert "const heldPts = " in html and "const droppedPts = " in html
+    assert html.count('"ball dropped"') == 2  # the range x time map and the 3D surface
+    assert 'pl(heldPts(F.ball_points), "ball track", C.ball)' in html
+    assert 'add(heldPts(F.ball_points), "ball track", C.ball)' in html
+    # Seeding labels from the firmware takes the held track, not the dropped candidates.
+    assert 'ann.obj === "ball" ? heldPts(F.ball_points) : F.points' in html

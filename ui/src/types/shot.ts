@@ -128,6 +128,12 @@ export interface IWRSetupStatus {
   message: string | null;
   error: string | null;
   timestamp: number;
+  /** Where the self-trigger expects the ball (#386); null without the self-trigger. */
+  tape_bin?: number | null;
+  /** Locked ball minus tape bin; null without a lock. */
+  aim_offset_bins?: number | null;
+  /** Set when the locked ball is more than a bin off the tape bin. */
+  aim_warning?: string | null;
 }
 
 export interface SessionStats {

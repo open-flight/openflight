@@ -442,6 +442,25 @@ def _shot_finalization_worker_loop() -> None:
             _shot_finalization_condition.notify_all()
 
 
+def _shot_trigger_aim(capture) -> dict | None:
+    """Where the self-trigger aimed for this shot (#386): the startup aim, the
+    board's fire record and the setup poll's last locked ball."""
+    from .iwr6843.trigger_aim import (  # pylint: disable=import-outside-toplevel
+        TriggerAim,
+        shot_aim,
+    )
+
+    aim = iwr6843_runtime_config.get("trigger_aim")
+    if not aim:
+        return None
+    poller = iwr6843_setup_poller
+    return shot_aim(
+        TriggerAim(**aim),
+        getattr(capture, "fire_record", None),
+        getattr(poller, "locked_bin", None),
+    )
+
+
 def _shot_number_for_log(shot: Shot, session_log) -> int:
     """Use detection identity, retaining compatibility for direct helper calls."""
     if shot.shot_number is not None:
@@ -1457,17 +1476,24 @@ def _iwr6843_calibration_path(args) -> str:
         resolve_calibration_path,
     )
 
-    return str(resolve_calibration_path(args.iwr6843_cal))
+    return str(resolve_calibration_path(getattr(args, "iwr6843_cal", None)))
 
 
 def _self_trigger_config(
-    args, array_depth_m: float | None = None
+    args,
+    array_depth_m: float | None = None,
+    range_correction_m: float | None = None,
 ) -> "SelfTriggerConfig | None":
     """--iwr6843-self-trigger turns the firmware trigger on; the rest only tunes it.
 
     Raises ValueError for tuning flags without the switch, so a partial
     command line cannot silently change which trigger drives the shot.
+    ``range_correction_m`` (None: not measured) chooses the aim (#386,
+    iwr6843/trigger_aim.py); the board's range bias comes from its calibration.
     """
+    from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+        calibration_range_bias_m,
+    )
     from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
         self_trigger_from_flags,
     )
@@ -1481,14 +1507,29 @@ def _self_trigger_config(
         snr=args.iwr6843_self_trigger_snr,
         flag="--iwr6843-self-trigger",
         array_depth_m=array_depth_m,
+        range_bias_m=calibration_range_bias_m(_iwr6843_calibration_path(args)),
+        range_correction_m=range_correction_m,
+        follow_lead_bins=getattr(args, "iwr6843_follow_lead_bins", 0),
     )
 
 
 def _ops_pre_trigger_segments(args) -> int:
     """Explicit --sound-pre-trigger wins; otherwise the trigger source decides."""
-    return ops_pre_trigger_segments(
-        args.sound_pre_trigger, self_trigger=args.iwr6843_self_trigger
+    return ops_pre_trigger_segments(args.sound_pre_trigger, self_trigger=args.iwr6843_self_trigger)
+
+
+def _warn_short_self_trigger_pre_trigger(args, self_trigger_config) -> str | None:
+    """Warn once at startup when the self-trigger runs below S#16 (#386 step 9)."""
+    if self_trigger_config is None:
+        return None
+    from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
+        self_trigger_pre_trigger_warning,
     )
+
+    warning = self_trigger_pre_trigger_warning(_ops_pre_trigger_segments(args))
+    if warning is not None:
+        logger.warning(warning)
+    return warning
 
 
 def _ops_trigger_kwargs(args) -> dict:
@@ -1543,6 +1584,7 @@ def init_iwr6843(
     full_capture: bool = False,
     ball_detector: str = "off",
     setup_poll_s: float = 1.0,
+    follow_lead_bins: int = 0,
     tee_band_bins: float | None = None,
     ball_snr: float | None = None,
     veto_no_ball: bool = False,
@@ -1561,7 +1603,8 @@ def init_iwr6843(
     ``ball_detector`` is off, on or follow: on starts the firmware's placement
     detector (the shot machine locks the ball and the kiosk gets a setup
     banner from a ``ball status`` poll every ``setup_poll_s``); follow also
-    aims the self-trigger at the locked ball. ``tee_band_bins`` is the width
+    aims the self-trigger at the locked ball, ``follow_lead_bins`` short of it
+    (firmware 1.0.6; 0 aims at the ball). ``tee_band_bins`` is the width
     in range bins of the band near the ball that the firmware's club and ball
     trackers ignore; the firmware places it on the noisiest idle bins near the
     tee and freezes it while the club swings; None is the default width, 0
@@ -1577,6 +1620,8 @@ def init_iwr6843(
     full_capture = debug
     from .iwr6843.setup_poll import BALL_DETECTOR_MODES  # pylint: disable=import-outside-toplevel
 
+    if follow_lead_bins and ball_detector != "follow":
+        raise ValueError("--iwr6843-follow-lead-bins needs --iwr6843-ball-detector follow")
     if ball_detector not in BALL_DETECTOR_MODES:
         raise ValueError(f"--iwr6843-ball-detector must be one of {BALL_DETECTOR_MODES}")
     # ``tee_range_m`` and ``net_range_m`` are tape readings from the enclosure
@@ -1708,8 +1753,11 @@ def init_iwr6843(
             ),
         )
         onboard_tracking = capture_monitor.onboard_tracking
+        trigger_aim = getattr(capture_monitor.self_trigger, "aim", None)
         if ball_detector != "off":
-            _start_iwr6843_ball_detector(capture_monitor, ball_detector, setup_poll_s)
+            _start_iwr6843_ball_detector(
+                capture_monitor, ball_detector, setup_poll_s, follow_lead_bins, trigger_aim
+            )
         firmware_version = getattr(capture_monitor, "firmware_version", None)
         iwr6843_runtime_config = {
             "enabled": True,
@@ -1736,6 +1784,7 @@ def init_iwr6843(
                 if capture_monitor.self_trigger is not None
                 else None
             ),
+            "trigger_aim": (trigger_aim.as_dict() if trigger_aim is not None else None),
             "tx_order": resolved_order,
             "tdm_sign_policy": iwr6843_runtime.tdm_sign_policy,
             "tilt_deg": math.degrees(calibration.tilt_rad),
@@ -1748,6 +1797,7 @@ def init_iwr6843(
             "onboard_tracking": onboard_tracking,
             "full_capture": full_capture,
             "ball_detector": ball_detector,
+            "follow_lead_bins": follow_lead_bins,
             "capture_format": capture_format,
             "freeze_delay_ms": 0.0,
             "readback": debug,
@@ -1776,7 +1826,13 @@ def init_iwr6843(
         return False
 
 
-def _start_iwr6843_ball_detector(capture_monitor, mode: str, setup_poll_s: float) -> None:
+def _start_iwr6843_ball_detector(
+    capture_monitor,
+    mode: str,
+    setup_poll_s: float,
+    follow_lead_bins: int = 0,
+    trigger_aim=None,
+) -> None:
     """Turn the firmware's placement detector on and start the setup poll.
 
     ``ball cfg`` goes through the worker's job queue, as every command after
@@ -1793,16 +1849,22 @@ def _start_iwr6843_ball_detector(capture_monitor, mode: str, setup_poll_s: float
         capture_monitor.submit,
         lambda payload: socketio.emit("iwr_setup", payload),
         interval_s=setup_poll_s,
+        aim=trigger_aim,
     )
 
     def enable(radar) -> None:
         try:
-            radar.configure_ball(True, mode == "follow")
+            radar.configure_ball(True, mode == "follow", follow_lead_bins)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             logger.warning("[IWR6843] Ball detector not enabled (%s): no setup banner", exc)
             socketio.emit("iwr_setup", setup_payload(None, error=str(exc), enabled=False))
             return
-        logger.info("[IWR6843] Ball detector on (%s); setup poll every %.1fs", mode, setup_poll_s)
+        logger.info(
+            "[IWR6843] Ball detector on (%s, lead %d bins); setup poll every %.1fs",
+            mode,
+            follow_lead_bins,
+            setup_poll_s,
+        )
         poller.start()
 
     iwr6843_setup_poller = poller
@@ -3618,6 +3680,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                     getattr(capture, "temperature_report", None) if capture is not None else None
                 ),
                 fire_record=getattr(capture, "fire_record", None),
+                trigger_aim=_shot_trigger_aim(capture),
             )
 
         _check_self_trigger_latency(shot, capture)
@@ -6078,6 +6141,25 @@ def main():
         "that arrives meanwhile is dropped",
     )
     parser.add_argument(
+        "--iwr6843-range-correction-m",
+        type=float,
+        default=None,
+        help="This rig's range correction in metres (#386): where the radar sees the resting "
+        "ball past tape + array depth + the board's range bias, measured with "
+        "scripts/analysis/tee_range_offset.py. Set, the self-trigger aims at that bin with no "
+        "lead or offset (default: the calibration's range_correction_m, else unmeasured: "
+        "today's tape + 0.2 m offset aim)",
+    )
+    parser.add_argument(
+        "--iwr6843-follow-lead-bins",
+        type=int,
+        choices=range(0, 9),
+        default=0,
+        metavar="0-8",
+        help="With --iwr6843-ball-detector follow: aim the self-trigger this many range bins "
+        "(4.7 cm each) short of the locked ball. Needs firmware 1.0.6 (default: 0, the ball)",
+    )
+    parser.add_argument(
         "--iwr6843-setup-poll-s",
         type=float,
         default=1.0,
@@ -6351,8 +6433,11 @@ def main():
             except ValueError as error:
                 parser.error(f"--iwr6843-ball-snr must be {str(error).split('must be ', 1)[1]}")
     iwr6843_array_depth_m, iwr6843_array_depth_source = None, "default"
+    iwr6843_range_correction_m = None
     if args.iwr6843_array_depth_m is not None and not args.iwr6843:
         parser.error("--iwr6843-array-depth-m requires --iwr6843")
+    if args.iwr6843_range_correction_m is not None and not args.iwr6843_self_trigger:
+        parser.error("--iwr6843-range-correction-m requires --iwr6843-self-trigger")
     if args.iwr6843:
         from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
             resolve_array_depth_m,
@@ -6364,9 +6449,23 @@ def main():
             )
         except ValueError as error:
             parser.error(f"--iwr6843-array-depth-m or the calibration's array_depth_m: {error}")
+        from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+            resolve_range_correction_m,
+        )
+
+        try:
+            iwr6843_range_correction_m, _ = resolve_range_correction_m(
+                args.iwr6843_range_correction_m, _iwr6843_calibration_path(args)
+            )
+        except ValueError as error:
+            parser.error(
+                f"--iwr6843-range-correction-m or the calibration's range_correction_m: {error}"
+            )
     try:
         self_trigger_config = (
-            _self_trigger_config(args, iwr6843_array_depth_m) if args.iwr6843 else None
+            _self_trigger_config(args, iwr6843_array_depth_m, iwr6843_range_correction_m)
+            if args.iwr6843
+            else None
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))
@@ -6381,6 +6480,7 @@ def main():
         parser.error("--iwr6843-veto-no-ball requires --iwr6843-self-trigger")
     if self_trigger_config is not None and args.trigger != "sound":
         parser.error("--iwr6843-self-trigger drives the OPS with S!; use --trigger sound")
+    _warn_short_self_trigger_pre_trigger(args, self_trigger_config)
     if args.camera_capture and (
         args.camera_capture_width <= 0
         or args.camera_capture_height <= 0
@@ -6599,6 +6699,7 @@ def main():
             full_capture=args.iwr6843_full_capture,
             ball_detector=args.iwr6843_ball_detector,
             setup_poll_s=args.iwr6843_setup_poll_s,
+            follow_lead_bins=args.iwr6843_follow_lead_bins,
             tee_band_bins=args.iwr6843_tee_band_bins,
             ball_snr=args.iwr6843_ball_snr,
             veto_no_ball=args.iwr6843_veto_no_ball,

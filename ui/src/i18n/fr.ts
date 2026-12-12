@@ -212,6 +212,7 @@ export const fr: Messages = {
   'setup.title': 'Réglage',
   'setup.ballAt': 'Balle à {range} m',
   'setup.ready': 'Prêt',
+  'setup.aimMismatch': 'Balle à {bins} bins du ruban : vérifiez le ruban et la correction',
   'setup.usableMove': 'Utilisable. Déplacez OpenFlight d’environ {cm} cm {direction} pour de meilleurs résultats',
   'setup.move': 'Déplacez OpenFlight d’environ {cm} cm {direction}',
   'setup.closer': 'vers la balle',

@@ -43,6 +43,8 @@ _IWR6843_KEYS = (
     "firmware",
     "port",
     "self_trigger",
+    "trigger_aim",
+    "follow_lead_bins",
     "tee_band_bins",
     "ball_snr",
     "veto_no_ball",
@@ -70,6 +72,9 @@ def _not_measured(iwr6843: dict[str, Any]) -> list[str]:
     # measured this mount and passed it, or saved it from the phone.
     if iwr6843.get("tilt_source") not in ("command_line", "ios_companion"):
         missing.append("tilt_deg")
+    aim = iwr6843.get("trigger_aim") or {}
+    if aim and aim.get("range_correction_m") is None:
+        missing.append("range_correction_m")
     return missing
 
 

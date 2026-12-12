@@ -78,6 +78,10 @@ front of it, and the software adds the array depth behind the face.
 | `--iwr6843-ball-height-m` | Same floor → ball center: mat height + 0.021 m |
 | `--iwr6843-tilt-deg` | Antenna-face tilt from vertical, with an inclinometer |
 
+Then check the tape against the radar: record a short session and measure
+where the radar sees the resting ball
+([Check the tape against the radar](verify.md#check-the-tape-against-the-radar)).
+
 ### Which point to measure from
 
 The antenna center is the middle of the virtual array: halfway between the

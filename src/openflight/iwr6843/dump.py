@@ -38,18 +38,28 @@ import struct
 import numpy as np
 
 from openflight.iwr6843 import firmware_host as fw
-from openflight.iwr6843.fire_record import FIRE_RECORD, pack_fire_record, parse_fire_record
+from openflight.iwr6843.fire_record import (
+    VERSION_AIM,
+    VERSION_FIRE,
+    fire_record_struct,
+    pack_fire_record,
+    parse_fire_record,
+)
 from openflight.iwr6843.music import est_music_fbss, steer
 
 MAGIC = b"ILD1"
 HEADER = struct.Struct("<4sHHHBBHBBHH")
 TEMP_REPORT = struct.Struct("<Ihhhhhhhhhh")
-MAX_SUPPORTED_DUMP_VERSION = 11
+MAX_SUPPORTED_DUMP_VERSION = 12
 DUMP_VERSION_CLUTTER = 10
 # Version 10 plus, after the clutter map, the self-trigger's fire record
-# (l3_fire_record_t, fire_record.FIRE_RECORD; L3_DUMP_VERSION_FIRE, firmware 1.0.5).
-DUMP_VERSION_FIRE = 11
-_CLUTTER_VERSIONS = (DUMP_VERSION_CLUTTER, DUMP_VERSION_FIRE)
+# (l3_fire_record_t, fire_record.FIRE_RECORD_V11; L3_DUMP_VERSION_FIRE, firmware 1.0.5).
+DUMP_VERSION_FIRE = VERSION_FIRE
+# Version 11 with the record's aim and notice tail (fire_record.FIRE_RECORD;
+# L3_DUMP_VERSION_AIM, firmware 1.0.6, #386).
+DUMP_VERSION_AIM = VERSION_AIM
+_FIRE_VERSIONS = (DUMP_VERSION_FIRE, DUMP_VERSION_AIM)
+_CLUTTER_VERSIONS = (DUMP_VERSION_CLUTTER, *_FIRE_VERSIONS)
 # u16 first bin, u16 count, u32 updates, u8 range window, 3 reserved; then
 # count f32 means, count f32 spreads, count u8 update counts
 # (L3_DUMP_VERSION_CLUTTER, dump_format.h).
@@ -223,9 +233,9 @@ def pack_dump(
         if clutter_map is None:
             raise ValueError(f"dump version {version} requires a clutter map")
         temp_prefix += _pack_clutter_map(clutter_map, range_window or "none")
-        if version == DUMP_VERSION_FIRE:
+        if version in _FIRE_VERSIONS:
             # None packs a cleared record: the board did not fire since its rearm.
-            temp_prefix += pack_fire_record(fire_record)
+            temp_prefix += pack_fire_record(fire_record, version)
         elif fire_record is not None:
             raise ValueError(f"a fire record requires dump version {DUMP_VERSION_FIRE}")
     elif fire_record is not None:
@@ -378,9 +388,9 @@ def parse_header(raw: bytes) -> dict:
     if ver in _CLUTTER_VERSIONS:
         clutter_map, range_window, clutter_nbytes = _parse_clutter_map(raw, header_nbytes)
         header_nbytes += clutter_nbytes
-    if ver == DUMP_VERSION_FIRE:
-        fire_record = parse_fire_record(raw, header_nbytes)
-        header_nbytes += FIRE_RECORD.size
+    if ver in _FIRE_VERSIONS:
+        fire_record = parse_fire_record(raw, header_nbytes, ver)
+        header_nbytes += fire_record_struct(ver).size
     range_metadata_nbytes = (
         TIMED_FRAME_DESCRIPTOR.size * nf + (2 * nf)
         if fmt == SAMPLE_RANGE_FFT_IQ8_VARIABLE_TIMED

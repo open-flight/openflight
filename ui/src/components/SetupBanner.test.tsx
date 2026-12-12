@@ -55,6 +55,23 @@ describe('SetupBanner', () => {
     expect(close).toContain('Usable. Move OpenFlight about 20 cm back from the ball');
   });
 
+  it('warns when the radar locks the ball more than a bin off the tee tape', () => {
+    const html = text(
+      renderToString(
+        <SetupBanner status={status({ tape_bin: 39, aim_offset_bins: 3, aim_warning: 'locked 3 bins out' })} />
+      )
+    );
+    expect(html).toContain('setup-banner--warn');
+    expect(html).toContain('Ball +3 bins off the tee tape: check the tape and range correction');
+    expect(html).not.toContain('Ready');
+
+    const near = text(
+      renderToString(<SetupBanner status={status({ tape_bin: 39, aim_offset_bins: 1, aim_warning: null })} />)
+    );
+    expect(near).toContain('setup-banner--ok');
+    expect(near).toContain('Ready');
+  });
+
   it('asks for a ball while waiting and explains the other detector states', () => {
     const waiting = text(
       renderToString(

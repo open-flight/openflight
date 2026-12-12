@@ -381,11 +381,14 @@ class SessionLogger:
         club_path: Optional[Dict] = None,
         temperature_report: Optional[Dict[str, Any]] = None,
         fire_record: Optional[Dict[str, Any]] = None,
+        trigger_aim: Optional[Dict[str, Any]] = None,
     ):
         """Log the TI raw-dump reference and complete LCMF evidence.
 
         ``fire_record`` is the dump's fire record (firmware 1.0.5): why the
-        self-trigger fired.
+        self-trigger fired. ``trigger_aim`` is where it aimed (#386,
+        iwr6843.trigger_aim.shot_aim): the destination's source, the locked
+        and tape bins, the leads, the offset and the range correction.
         """
         if not self.enabled:
             return
@@ -410,6 +413,7 @@ class SessionLogger:
                 "club_path": club_path,
                 "temperature_report": temperature_report,
                 "fire_record": fire_record,
+                "trigger_aim": trigger_aim,
             },
         )
 

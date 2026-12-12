@@ -210,6 +210,7 @@ export const en = {
   'setup.title': 'Setup',
   'setup.ballAt': 'Ball at {range} m',
   'setup.ready': 'Ready',
+  'setup.aimMismatch': 'Ball {bins} bins off the tee tape: check the tape and range correction',
   'setup.usableMove': 'Usable. Move OpenFlight about {cm} cm {direction} for best results',
   'setup.move': 'Move OpenFlight about {cm} cm {direction}',
   'setup.closer': 'closer to the ball',
