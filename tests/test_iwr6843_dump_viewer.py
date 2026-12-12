@@ -1440,3 +1440,15 @@ def test_the_down_the_line_view_draws_the_labels_with_the_tracks():
     assert "annPlace()" in page.split("async function annLoad", 1)[1].split("\n}", 1)[0]
     assert "annPlace()" in page.split("async function run(", 1)[1].split("\n}", 1)[0]
     assert "ann.placed = null" in page.split("function annOff", 1)[1].split("\n}", 1)[0]
+
+
+def test_the_label_map_keeps_the_plot_toolbar_off_its_cells():
+    """Plotly draws its toolbar (download, zoom) in the top right corner. With a
+    small top margin it lies over the map's last range bins, and a click there
+    presses a toolbar button instead of placing a label point."""
+    html = _page()
+    margin = re.search(r"const MAP_MARGIN = \{([^}]*)\}", html)
+    assert margin, "the range x time map has no named margin"
+    top = re.search(r"\bt:\s*(\d+)", margin.group(1))
+    assert top and int(top.group(1)) >= 34
+    assert 'uirevision: "map", margin: MAP_MARGIN' in html
