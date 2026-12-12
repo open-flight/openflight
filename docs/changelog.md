@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails when it falls behind the C defaults.
 - No-ball verdict prototype (#425): `openflight.iwr6843.outward_line` looks for anything leaving the tee outward at ball speed in a dump's MTI map, and `scripts/analysis/no_ball_replay.py` scores it. Clean on labelled swings (0 of 71 real shots lost, 5 of 5 no-ball swings caught), not yet safe on range sessions, so nothing acts on it.
 - **IWR6843 firmware 1.0.6: the board reports a launch angle on about twice
-  as many shots.** Three changes to the ball's angles. A ball faster than
+  as many shots (#452).** Three changes to the ball's angles. A ball faster than
   62.7 m/s (140 mph) no longer takes a wrong TDM alias on every point. Every
   ball point's channels are kept and its angles estimated again at RESULT
   with the launch's speed naming the alias (`l3_ball_angles.c`): a track's
@@ -90,7 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the ball's line and the track that holds the ball alone (#441), and the
   ball fit's
   corrected sigmas with the 4 deg limit (#443), and the ball angles settled
-  at RESULT with a sigma per launch angle.
+  at RESULT with a sigma per launch angle (#452).
   The kiosk now asks for 1.0.6; `flash_iwr6843.py` flashes it by default.
 - **Labels in the dump viewer's down-the-line view.** With **Annotate tracks**
   on, the labelled ball and club are drawn beside the firmware's tracks, each
