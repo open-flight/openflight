@@ -20,21 +20,21 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 
 | Component | Current value |
 |---|---|
-| Flash image | `firmware/releases/openflight_iwr6843_v1.0.5.bin` |
+| Flash image | `firmware/releases/openflight_iwr6843_v1.0.6.bin` |
 | Runtime configs | See [Choose A Profile](../iwr6843/index.md#choose-a-profile) |
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 520,452 bytes |
-| Flash SHA-256 | `0a2c9157055827fe084537be59e0cafb9d466db111311906dfc7e7216cd17d1d` |
+| Flash image size | 522,692 bytes |
+| Flash SHA-256 | `4c3c5be42d32f6963c23c84da85b71144a8cf298626ec70651887fc5ad96b1a3` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
-| Release version | 1.0.5 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
+| Release version | 1.0.6 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
 
 Verify the checked-in image before flashing:
 
 ```bash
-sha256sum firmware/releases/openflight_iwr6843_v1.0.5.bin
+sha256sum firmware/releases/openflight_iwr6843_v1.0.6.bin
 ```
 
 After flashing, run the firmware CLI test suite on the Pi. It covers every
@@ -137,7 +137,7 @@ The self-trigger is armed and tuned over the CLI:
 
 ```text
 triggerCfg <globalBin> <snr> <on> [approach past stat]
-triggerLog [trace|track|shot|fire|result|perf|timing|clear]
+triggerLog [trace|track|shot|fire|result|outward|perf|timing|frames|cal|clear]
 trackCfg detectCore [dss|verify]
 trackCfg cal <pitchDeg> <yawDeg> <rollDeg> <azOffsetRad> <elOffsetDeg> <rangeBiasM>
 trackCfg elem <index> <phaseRad> <gain>
@@ -164,6 +164,57 @@ offset, the band, and then one `firept` line per club point, oldest first.
 `valid=0` means no fire since the rearm. The same record rides in the dump
 (version 11, `dump_format.h`), and the replay starts its trigger floor from it
 instead of cold (#387).
+
+`triggerLog outward` (#425, after 1.0.6) answers whether anything left the
+tee at ball speed, so an air swing can be told from a shot:
+
+```text
+outward no_ball=<0|1> score=<dB> frame=<f> bin=<b> speed=<bins/frame> points=<n> ready=1 shot=<id> us=<cost>
+outward ready=0 why=<result|freeze|iq8|frames>
+```
+
+It runs `l3_outward.c` (the replay prototype `outward_line` in C) on the
+frozen ring: each frame's residual energy from the tee outward, then the best
+line leaving the tee at 10-90 m/s that reaches 1 m past it, scored by its
+median excess over each bin's floor. Under 3 dB, or no line, is `no_ball=1`.
+
+| Rule | Why |
+| --- | --- |
+| Only after the shot's result, once the self-trigger's freeze has landed (`why=result`, `why=freeze` until then) | Scoring costs 48-73 us a bin, about 40-55 ms for a capture: never on the live frames |
+| It never takes the freeze, stops or rearms the ring | The readback that follows owns the freeze; the host asks for the verdict first |
+| Scored once per shot and kept (`shot=` is the result's id) | A repeat costs nothing |
+| At the configured tee (`triggerCfg`), as the prototype was evaluated | 0 of 71 labelled real shots no_ball, 5 of 5 no-ball swings caught |
+| The grid, 40 frames x 96 bins in hundredths of a dB, lives in HS-RAM | DATA_RAM has a few hundred bytes left |
+| `why=iq8` on an IQ8 ring, `why=frames` past 40 frames | The captures so far keep at most 36 |
+
+It is a separate answer, not a field of the fire record or the result
+packet: those are fixed when the board fires, before the ball has had time to
+leave.
+
+The kiosk asks for it after the result and before the readback, waiting up to
+0.25 s while `why=freeze`, and logs it with its decision in the shot's
+`iwr6843_capture` entry (`no_ball`: the verdict, `ops_ball_fits`,
+`practice_swing`). The OPS stays the judge: a no-ball swing is a practice swing
+only when the OPS ball does not fit (`outward_line.ops_ball_fits`), that is,
+when it is fast enough for the radar to have seen (15 m/s and up) and not
+faster than its club by a smash of 1.0-2.4. Only with
+`--iwr6843-no-ball-practice` does the kiosk act on it: the swing is labelled a
+practice swing and sent to no simulator. On 144 recorded OPS shots the
+fallback keeps all but one (a 49 mph shot without a club speed).
+
+Firmware 1.0.6 adds a `fireaim` line after it, and dumps become version 12
+with the same fields at the record's end (#386):
+
+| Field | Meaning |
+| --- | --- |
+| `dest` | Where the trigger aimed: `tee`, `ball` (the locked ball less the lead) or `fallback` (following, no lock) |
+| `locked` | The locked ball's bin; `-` without a lock |
+| `lead` | Bins short of the ball the trigger aimed (`ball cfg` follow lead) |
+| `noticeus` | Microseconds from the frame being stored to `Triggered` being queued; `-` when unknown |
+
+The host reads versions 11 and 12; a version 11 record reads with these
+fields empty. `stats` prints the same aim as
+`trig dest=<bin> source=<tee|ball|fallback> locked=<bin|-> lead=<bins> fallback=<frames>`.
 
 The crossing alone often never comes. On the 34 labelled swings the club's
 radar range when the ball leaves is 3-12 bins (median 7.4) short of the
@@ -223,8 +274,10 @@ frame scores, each once:
 | idle frames | the same, plus 2 bins of the band's interior for its noise map | 29 |
 | after impact | 12 following the ball (just beyond the band until tracked) + 4 following the club, merged | 16 |
 
-After impact the floor is frozen at impact (the fallback's median beyond the
-band, else the trigger's floor). When the detect task is behind (a newer frame
+After impact the floor is frozen at impact: the lower of the fallback's median
+beyond the band and the trigger's floor from before the club came through
+(`l3_scan_post_floor`, `l3_swing_floor`). The median alone stood on the
+resting club, feet or mat past the band and hid the departing ball. When the detect task is behind (a newer frame
 landed before this one was taken) it sheds the ball detector, the map chunk
 and the pre-impact angle estimate; `stats` counts them as `shed=`. At the
 kiosk's settings the labelled swings fire on 32 of 34 with 25 good launches;
@@ -951,8 +1004,16 @@ when it indexes a frame (`l3_trig_region`). The host side does the same:
 ball                 status: state, bin, ratio, confidence, reason, window
 ball status          the same plus a balldbg line: centroid, width, persistence
 ball scan <bin> <n>  static power of n global bins, pre frames averaged
-ball cfg <enable> <follow> [minRatio stableUpdates buildUpdates]
+ball cfg <enable> <follow> [minRatio stableUpdates buildUpdates followLeadBins]
 ```
+
+`followLeadBins` (firmware 1.0.6, 0-8, default 0) aims the self-trigger that
+many range bins short of the locked ball. Only the aim moves: the band, the
+ball position, the impact fit and the ball track stay on the ball. A `-`
+keeps an optional value's default, so `ball cfg 1 1 - - - 2` sets the lead
+alone. The kiosk sends it with `--iwr6843-follow-lead-bins` (needs
+`--iwr6843-ball-detector follow`); at 0 it sends the plain `ball cfg 1 1`
+that older firmware takes.
 
 The detector is off by default: each poll holds the serial port, a
 sound-trigger edge that arrives meanwhile is dropped, and with a golfer over
@@ -965,7 +1026,13 @@ polls `ball status` every `--iwr6843-setup-poll-s` seconds
 event with the detector state, the ball range and the placement advice
 (`too-close`, `close`, `ideal`, `far`, `too-far`, with how far to move
 OpenFlight); the kiosk shows it as a one-line setup banner above the Live
-tiles. A firmware without `ball cfg` fails the job, not startup, and the
+tiles. The bands are tape distances from the enclosure front (`tee_scan.py`:
+under 1.5 m too close, 1.5-1.7 close, 1.7-2.0 ideal, 2.0-2.3 far, past
+2.3 m too far; advice toward 1.8 m, #385): the radar's range less the array
+depth, the board's range bias and the range correction
+(`trigger_aim.radar_minus_tape_m`, 0.03 m until measured), the same offset
+the self-trigger aims with. The event carries both: `range_m` (radar) and
+`tape_m`, which the banner shows. A firmware without `ball cfg` fails the job, not startup, and the
 banner stays hidden.
 
 The trigger's MTI residual removes a stationary ball entirely, and the
@@ -1034,6 +1101,27 @@ task splice its reply into the notice. The host's `cmd()` in turn reads a
 reply through the prompt that ends it, not to the first `Done` or `Error`
 word, so a reply split across reads cannot leak into the next command's.
 
+Since firmware 1.0.6 (#386):
+
+| Rule | Why |
+| --- | --- |
+| `Triggered` is queued urgent (`l3_notice.c`): ahead of lines already waiting, never dropped for them | A queue of debug lines no longer delays the notice |
+| The `ball status` and `stats` replies yield to the notice task before each line | Equal priorities never switch on their own; a notice used to wait for the whole reply (~7.9 ms for `stats`), now at most one line |
+| A `Triggered` line can arrive inside a reply | The host's `cmd()` already keeps it for the listener |
+
+The ball tracker no longer holds a still return (#429, firmware 1.0.6):
+
+| Rule | Why |
+| --- | --- |
+| A confirmed track must keep moving away: its newest point at least `minDepartureMps` of range (less `stallToleranceBins`, 0.5) beyond its point `stallFrames` (2) points back | Two still returns a few bins apart (the golfer beside the tee) confirmed as a "departure" by jumping between them, then held the post scan while the ball flew past |
+| A stalled track is dropped (`why=stalled`) and the search starts again beyond its furthest point, on the same frame | From the tee it took the next still return; a frame later the post scan no longer reaches the ball |
+| A launch faster than `maxSpeedMps` (100 m/s) is refused | A track walking through noise fitted 132.8 m/s |
+| With no ball tracked, the post scan's ball window starts at the search's start (`searchFromBin`) once that is beyond the tee band | After a stall the tracker searched beyond the still return while the scan stayed at the band: the two did not overlap and a ball already past the return was never scored |
+| The track's oldest point is dropped once `launchPoints` (6) points follow it and it lies more than `launchHeadTolBins` (0.5) off their line | The club's follow-through or a still return taken at acquisition stayed on the track: in the impact fit's ball out, the direction fit and the dump |
+
+`stallFrames 0` turns the rule off. Both are tunables (`ball.stallFrames`,
+`ball.stallToleranceBins`) for `scripts/analysis/fit_constants.py`.
+
 The detector has no hardware dependencies, so
 `tests/test_iwr6843_firmware_trigger.py` builds it with the host C compiler
 and drives synthetic swings, walkers, backswings and noise steps through it.
@@ -1099,7 +1187,7 @@ matching host-parser change and regression tests in the same commit.
 | `firmware/iwr6843/mss.cfg` | SYS/BIOS configuration |
 | `firmware/iwr6843/mss_linker.cmd` | Places the ring and optional scratch buffers in L3 RAM |
 | `firmware/Makefile` | Toolchain setup and production firmware build target |
-| `firmware/releases/` | Versioned release images (current: v1.0.5), plus test and bisect images |
+| `firmware/releases/` | Versioned release images (current: v1.0.6), plus test and bisect images |
 | `firmware/flash_iwr6843.py` | Pi-compatible IWR6843 ROM bootloader client |
 | `config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg` | Default wide IQ16 capture profile: 2 ms frames, Hann range window |
 | `config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg` | Wide IQ16 at 3 ms, the fallback to the 2 ms Hann default |
@@ -1378,7 +1466,7 @@ Leave the board in flash mode and run:
 
 ```bash
 uv run python firmware/flash_iwr6843.py \
-  firmware/releases/openflight_iwr6843_v1.0.5.bin \
+  firmware/releases/openflight_iwr6843_v1.0.6.bin \
   --port /dev/ttyUSB0
 ```
 
@@ -1556,10 +1644,10 @@ Also check:
 | Probe receives no ROM response | Wrong CP2105 interface or RESET timing | Use Enhanced/UARTA, type `READY`, then RESET only when prompted |
 | Flash fails after erase | Image transfer was interrupted | Leave flash mode enabled and rerun the full flash command; the ROM bootloader remains available |
 | No CLI after flashing | Board remains in flash mode or was not reset | Restore functional switches and press RESET |
-| Server rejects `captureFormat`, `iq8Scale`, or `phaseCaptureCfg` | Older firmware is flashed | Flash `openflight_iwr6843_v1.0.5.bin`, reset in functional mode, and retry |
+| Server rejects `captureFormat`, `iq8Scale`, or `phaseCaptureCfg` | Older firmware is flashed | Flash `openflight_iwr6843_v1.0.6.bin`, reset in functional mode, and retry |
 | Dump length differs from the selected profile | Wrong config, interrupted UART transfer, or stale process | Verify firmware SHA-256, use Enhanced/UARTA, stop serial owners, reset, and retry |
 | Dense profile reports sustained `hwa_missed`, `iq8_overrun`, or `iq8_edma_err` | The requested cadence exceeds processing time or EDMA packing failed | Return to the wide profile and inspect `stats`; do not trust descriptor cadence from a missed-frame run |
-| `openflight-firmware query` reports an unversioned image | The flashed image predates `stats version` | Flash `firmware/releases/openflight_iwr6843_v1.0.5.bin` (or build a versioned release) |
+| `openflight-firmware query` reports an unversioned image | The flashed image predates `stats version` | Flash `firmware/releases/openflight_iwr6843_v1.0.6.bin` (or build a versioned release) |
 | Build stops with `... already exists` | `firmware/VERSION` was not bumped since the last release | `make -C firmware bump-version PART=patch`, then rebuild |
 | First run works but restart hangs | Retired v1 image or incomplete shutdown | Flash the current release image and reset in functional mode |
 

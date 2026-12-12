@@ -78,11 +78,14 @@ The supported angle radar.
 | `--no-iwr6843-onboard-track` | flag | Select cells on the Pi instead of onboard; still transfers selected samples unless `--iwr6843-full-capture` is set. |
 | `--iwr6843-ball-detector` | choices: `off`, `on`, `follow`; default `off` | Firmware ball-placement detector: `on` locks the ball for the onboard shot machine and drives the kiosk setup banner; `follow` also aims the self-trigger at the locked ball; `off` keeps the configured tee bin |
 | `--iwr6843-setup-poll-s` | float; default `1.0` | Seconds between `ball status` polls for the setup banner |
-| `--iwr6843-self-trigger-bin` | int | Global range-FFT bin the trigger watches, inside the cfg's first capture window (default: two bins short of the ball, from `--iwr6843-tee-m`, moved by `--iwr6843-self-trigger-offset-m`: bin 36 for the default 1.575 m, 1.605 m from the array). Requires --iwr6843-self-trigger |
-| `--iwr6843-self-trigger-offset-m` | float; default `0.2` | Move the default trigger bin this far downrange, in whole bins (0.2 m = 4 bins); negative moves it toward the radar. A swing's line must carry past the ball, which backswings and waggles do not. The board's tee band, ball search and retained cells move with it. Not with `--iwr6843-self-trigger-bin`. Requires --iwr6843-self-trigger |
+| `--iwr6843-follow-lead-bins` | int 0-8; default `0` | With `--iwr6843-ball-detector follow`: aim the self-trigger this many range bins (4.7 cm each) short of the locked ball. Needs firmware 1.0.6; 0 sends the same `ball cfg` as older firmware takes |
+| `--iwr6843-range-correction-m` | float | This rig's range correction, measured with `scripts/analysis/tee_range_offset.py` (see [Check the tape against the radar](../iwr6843/verify.md#check-the-tape-against-the-radar)). Set, the trigger aims at tape + array depth + the board's range bias + this, with no lead or offset. Default: the calibration's `range_correction_m`, else unmeasured (the typical 0.03 m). Limit ±0.3 m. Requires --iwr6843-self-trigger |
+| `--iwr6843-self-trigger-bin` | int | Global range-FFT bin the trigger watches, inside the cfg's first capture window (default: the tape bin, `--iwr6843-tee-m` + the array depth + the board's range bias + the range correction, moved by `--iwr6843-self-trigger-offset-m`: bin 36 for the default 1.575 m on the reference calibration). Requires --iwr6843-self-trigger |
+| `--iwr6843-self-trigger-offset-m` | float; default `0` | Move the default trigger bin (the tape bin) this far downrange, in whole bins (0.2 m = 4 bins); negative moves it toward the radar. The board's tee band, ball search and retained cells move with it. Not with `--iwr6843-self-trigger-bin`. Requires --iwr6843-self-trigger |
 | `--iwr6843-self-trigger-snr` | float | Club target threshold as a multiple of the firmware's running noise floor, at least 1 (default: 1). Requires --iwr6843-self-trigger |
 | `--iwr6843-veto-no-ball` | flag | Skip the IWR readback when the firmware's shot result shows no ball flight (raking a ball over, a waggle), and rearm at once. Off by default: the firmware's ball tracker still misses real balls. Requires --iwr6843-self-trigger |
-| `--iwr6843-ball-snr` | float | The firmware ball tracker's target threshold as a multiple of its noise floor, 1..1e6, set apart from the trigger's (`trackCfg ballSnr`; default: the firmware's, 1). The Pi sends it at every start (0 on the wire restores the firmware default) |
+| `--iwr6843-no-ball-practice` | flag | Show a swing as a practice swing, and send it to no simulator, when the board saw no ball leave the tee (`triggerLog outward`) and the OPS ball speed does not fit its club (#425). Off by default: the verdict and the decision are logged either way (`iwr6843_capture.no_ball`). Requires --iwr6843-self-trigger |
+| `--iwr6843-ball-snr` | float | The firmware ball tracker's target threshold as a multiple of its noise floor, 1..1e6, set apart from the trigger's (`trackCfg ballSnr`; default: the firmware's, 2.5 since #441, 1 before). The Pi sends it at every start (0 on the wire restores the firmware default) |
 | `--iwr6843-tilt-deg` | float | Mount tilt in degrees. Overrides the saved phone calibration, which overrides the calibration JSON's `tilt_deg` |
 | `--iwr6843-radar-height-m` | float | Override antenna-center height from the TI calibration JSON. Firmware 1.0.5+ also gets it for the board's ball fit (`trackCfg fitGeom`, 0.02-0.6 m) |
 | `--iwr6843-ball-height-m` | float; default `0.04` | Ball-center height above the floor/mat (default: 0.040). Firmware 1.0.5+ also gets it for the board's ball fit (`trackCfg fitGeom`, 0.02-0.6 m) |
@@ -120,7 +123,27 @@ These are scripts, not server flags. Run them with `uv run python`.
 |---------|-------------|
 | `scripts/iwr6843/dump_viewer.py [--dir DIR] [--host H] [--port P] [--no-browser]` | Dump viewer. **Annotate tracks** lets you click the ball or club onto the range-time map (click the same frame again to move a point, shift-click to remove, **Seed from firmware** to start from the firmware's points); **reviewed** + **Save labels** writes `<dump>.l3dump.labels.json` next to the dump. Annotate works only on a capture chosen from the list, not an uploaded file. Reload the page to pick up edits to it |
 | `scripts/analysis/fit_constants.py --update-baseline` | Rescore every labelled dump and write `tests/radar/recordings/label_baseline.json`. The labelled-replay test fails if a dump has no baseline entry or scores below it |
-| `scripts/analysis/fit_constants.py [--dir DIR] [--passes N] [--only PREFIX]` | Constants sweep. Replays the labelled dumps in `--dir` (default `tests/radar/recordings`) with each runtime config field in `src/openflight/iwr6843/tunables.py` varied, `--passes` times (default 2), optionally only fields whose name starts with `PREFIX`. Prints a report and edits nothing; leave rows with flat n/n alone. It does not cover the `#define`s in the C headers |
+| `scripts/analysis/fit_constants.py [--dir DIR] [--passes N] [--only PREFIX]` | Constants sweep. Replays the labelled dumps in `--dir` (default `tests/radar/recordings`) with each runtime config field in `src/openflight/iwr6843/tunables.py` ([the table](constants.md#iwr6843-firmware-tunables)) varied, `--passes` times (default 2), optionally only fields whose name starts with `PREFIX`. Prints a report and edits nothing; leave rows with flat n/n alone. It does not cover the `#define`s in the C headers |
+| `scripts/analysis/no_ball_replay.py DIR [DIR ...] [--threshold DB] [--list]` | No-ball prototype (#425). Searches each dump's MTI range-time map for something leaving the tee outward at ball speed (`openflight.iwr6843.outward_line`) and scores the verdict against the labels, or the session log's OPS shots. A `no_ball` keeps the shot when the OPS ball speed fits its club speed (smash 1.0-2.4) or is under 15 m/s. Prints counts; nothing acts on the verdict yet |
+
+### What the dump viewer replays and shows
+
+The replay starts from what the board ran, each value from the first source that has it:
+
+| Setting | Page | Fire record (v11+) | Session log | Otherwise |
+| --- | --- | --- | --- | --- |
+| Tee bin, trigger SNR | ✓ | ✓ | `triggerCfg`, else the logged tee distance's tape bin (+ array depth, the calibration's range bias and correction, as the kiosk aims) | 32, SNR 1 |
+| Locked ball, follow lead | ✓ | ✓ (follow mode only) | – | no ball, lead 0 |
+| Radar and ball heights | ✓ | – | `radar_height_m`, `ball_height_m` | board calibration |
+
+A folder `manifest.json` overrides the fire record and the session log. Heights outside 0.02-0.6 m keep the firmware's default, as the board does.
+
+| Shown | From |
+| --- | --- |
+| **board fire** chip: rule, aim and its source, locked ball, lead, notice time, floor and threshold, frames the floor was built over, predicted impact, end and leave rules | Fire record (v11; aim fields v12) |
+| Board's club points (diamonds), aim and locked bins, tee band, trigger region and predicted impact on the range map | Fire record |
+| **Static scene**: what stands still in each bin, with the record's strongest return per bin since arming | Clutter map (v10+) and fire record |
+| **mount** chip: the heights the ball fit and swing zone used, and where each came from | Page, session log or calibration |
 
 ## Inclinometer
 

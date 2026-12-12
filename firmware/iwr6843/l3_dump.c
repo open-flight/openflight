@@ -64,7 +64,9 @@
 #include "l3_band.h"
 #include "l3_impact.h"
 #include "l3_fire.h"
+#include "l3_notice.h"
 #include "l3_leave.h"
+#include "l3_outward.h"
 #include "l3_scan.h"
 #include "l3_impact_fit.h"
 #include "l3_iq8.h"
@@ -422,6 +424,9 @@ static volatile uint8_t  gBallBusy;
  * uncapturable while it is being proven. */
 static volatile uint8_t  gTrigDestBall;
 static volatile uint32_t gTrigFallbackFrames;
+/* Where the trigger aimed on the latest frame (l3_trig_destination): the
+ * fire record and stats report it. */
+static l3_trig_dest_t gTrigDest;
 /* Club track (l3_club_track.c) over the observation layer's targets, fed
  * the same per-bin observations the trigger scores, every frame. Reset with
  * the ring; "triggerLog track" prints it. */
@@ -477,6 +482,7 @@ static l3_leave_t          gLeave;         /* ball-leave fallback (l3_leave_upda
 static l3_scan_cfg_t       gScanCfg;       /* which bins a frame scores (l3_scan.h) */
 static uint32_t            gMapCursor;     /* band-interior chunk the next idle frame refreshes */
 static float               gLeaveFloor;    /* the fallback's median beyond the band: post floor */
+static l3_swing_floor_t     gSwingFloor;    /* the trigger's floor since the club was acquired */
 static uint8_t             gDetectBehind;  /* a newer frame landed before this one was taken */
 static uint32_t            gDetectShed;    /* frames that shed the ball detector, map and angles */
 static l3_impact_fit_t     gImpactFit;
@@ -643,6 +649,7 @@ static void l3_resetDetectQueue(void);
 static void l3_detectTask(UArg arg0, UArg arg1);
 static void l3_noticeTask(UArg arg0, UArg arg1);
 static void l3_trigRearm(void);
+static uint32_t l3_cyclesToUs(uint32_t cycles);
 #endif
 
 static int32_t l3_parseU8(const char *text, uint8_t *value)
@@ -2780,7 +2787,7 @@ int32_t l3_cli_dump(int32_t argc, char *argv[])
         if (tempStatus == 0) {
             /* v10: v7 plus the clutter map, so a replay starts from what the
              * board had learned at address (dump_format.h). */
-            h.version = L3_DUMP_VERSION_FIRE;
+            h.version = L3_DUMP_VERSION_AIM;
         }
         UART_writePolling(gDataUart, (uint8_t *)&h, sizeof(h));
         if (tempStatus == 0) {
@@ -2800,7 +2807,8 @@ int32_t l3_cli_dump(int32_t argc, char *argv[])
                 UART_writePolling(gDataUart, (uint8_t *)gBandNoise.dev, mapBins * sizeof(float));
                 UART_writePolling(gDataUart, (uint8_t *)gBandNoise.seen, mapBins);
             }
-            /* v11: the fire record, valid=0 without a fire since the rearm. */
+            /* v11: the fire record, valid=0 without a fire since the rearm;
+             * v12 adds its aim and notice tail (l3_fire.h). */
             UART_writePolling(gDataUart, (uint8_t *)&gFireRecord, sizeof(gFireRecord));
         }
     }
@@ -3306,42 +3314,62 @@ static void l3_channelSnapshotStatic(const l3_detect_frame_t *source, uint32_t l
  * reply lands inside the notice (the host then sees half a debug line, or
  * misses "Triggered" altogether). Lines are queued here and written by
  * l3_noticeTask at the CLI task's priority, where each line goes out whole.
- * A full queue drops the line and counts it; "Triggered" is queued ahead of
- * the debug line that describes it. */
-#define L3_NOTICE_LINES      4U
-#define L3_NOTICE_LINE_BYTES 160U
-static char gNoticeLines[L3_NOTICE_LINES][L3_NOTICE_LINE_BYTES];
-static volatile uint32_t gNoticeHead;     /* next line the notice task writes */
-static volatile uint32_t gNoticeTail;     /* next slot to fill */
-static volatile uint32_t gNoticeDropped;
+ * A full queue drops the line and counts it. "Triggered" is queued urgent
+ * (l3_notice.h): ahead of every line already waiting (#386 step 9). */
+static l3_notice_queue_t gNotices;
 static Semaphore_Handle  gNoticeSemaphore;
 
-static void l3_queueNotice(const char *text)
+static void l3_queueNoticeLine(const char *text, uint8_t urgent)
 {
     uintptr_t key = Hwi_disable();
-    uint32_t next = (gNoticeTail + 1U) % L3_NOTICE_LINES;
+    int32_t queued;
 
-    if (gNoticeSemaphore == NULL || next == gNoticeHead) {
-        gNoticeDropped++;
+    if (gNoticeSemaphore == NULL) {
+        gNotices.dropped++;
         Hwi_restore(key);
         return;
     }
-    strncpy(gNoticeLines[gNoticeTail], text, L3_NOTICE_LINE_BYTES - 1U);
-    gNoticeLines[gNoticeTail][L3_NOTICE_LINE_BYTES - 1U] = '\0';
-    gNoticeTail = next;
+    queued = l3_notice_push(&gNotices, text, urgent);
     Hwi_restore(key);
-    Semaphore_post(gNoticeSemaphore);
+    if (queued) {
+        Semaphore_post(gNoticeSemaphore);
+    }
+}
+
+static void l3_queueNotice(const char *text)
+{
+    l3_queueNoticeLine(text, 0U);
+}
+
+/* The polled replies (ball status, stats) call this before each line. The
+ * notice task runs at the CLI task's priority and SYS/BIOS does not switch
+ * between equal priorities on its own, so without a yield a Triggered queued
+ * mid-reply waited for the whole reply (~7.9 ms for stats at 1,041,667 baud).
+ * With it the notice waits for at most the line being written; the host keeps
+ * a Triggered line read inside a reply (driver.TRIGGER_NOTICE). */
+static void l3_cliLetNoticesOut(void)
+{
+    Task_yield();
 }
 
 static void l3_noticeTask(UArg arg0, UArg arg1)
 {
+    static char line[L3_NOTICE_LINE_BYTES]; /* only this task uses it */
+    uintptr_t key;
+    int32_t have;
+
     (void)arg0;
     (void)arg1;
     while (1) {
         Semaphore_pend(gNoticeSemaphore, BIOS_WAIT_FOREVER);
-        while (gNoticeHead != gNoticeTail) {
-            CLI_write("%s", gNoticeLines[gNoticeHead]);
-            gNoticeHead = (gNoticeHead + 1U) % L3_NOTICE_LINES;
+        while (1) {
+            key = Hwi_disable();
+            have = l3_notice_pop(&gNotices, line, sizeof(line));
+            Hwi_restore(key);
+            if (!have) {
+                break;
+            }
+            CLI_write("%s", line);
         }
     }
 }
@@ -3452,6 +3480,7 @@ static void l3_trigRearm(void)
     gPostFramesScored = 0U;
     gBallFloor = 0.0F;
     gLeaveFloor = 0.0F;
+    memset(&gSwingFloor, 0, sizeof(gSwingFloor));
     gShotResultReady = 0U;
     gBandFrozen = 0U;
 }
@@ -3567,9 +3596,11 @@ static void l3_shotObserve(uint32_t teeBin, int32_t fired, uint32_t impactUs)
                              in.impactTimestampUs, &gImpactFitCfg, &gClubTrack, &anchor);
         l3_ball_track_arm(&gBallTrack, &anchor, &gBallPosition);
         if (gBand.valid) {
-            /* The post window's floor, frozen (l3_scan.h): the fallback's
-             * median beyond the band, else the trigger's own floor. */
-            gBallFloor = (gLeaveFloor > 0.0F) ? gLeaveFloor : gTrig.floor;
+            /* The post window's floor, frozen (l3_scan.h): the lower of the
+             * fallback's median beyond the band and the trigger's floor, now
+             * or before the club came through. */
+            gBallFloor = l3_scan_post_floor(gLeaveFloor,
+                                            l3_swing_floor_value(&gSwingFloor, gTrig.floor));
         }
         gPostTimestampUs = frameUs;
     }
@@ -3710,7 +3741,7 @@ static void l3_considerBallTrack(uint32_t slot)
         uint32_t k;
 
         l3_scan_post(&gScanCfg, frame.binStart, count, &gBand, ball->active, ballPredicted,
-                     clubLive, clubPredicted, &ballSpan, &clubSpan);
+                     gBallTrack.searchFromBin, clubLive, clubPredicted, &ballSpan, &clubSpan);
         spans = l3_scan_merge(ballSpan, clubSpan, merged);
         l3_scoreSpans(&frame, merged, spans, obs);
         if (l3_detectFrameStale(&frame)) {
@@ -4002,11 +4033,17 @@ static void l3_considerSelfTrigger(uint32_t slot)
     int32_t left = 0;
     int32_t fired;
     uint32_t impactUs;
+    uint32_t noticeUs;
     l3_track_point_t newest;
     uint32_t ticks;
     uintptr_t key;
 
+    /* teeBin: where the trigger aims (the detector's region, the crossing
+     * and end rules). placedBin: where the ball is (the band, the ball
+     * position, the impact fit and the shot's ball track). They differ only
+     * by ball cfg's follow lead (#386). */
     uint32_t teeBin = gTrigCfg.teeBin;
+    uint32_t placedBin = gTrigCfg.teeBin;
 
     if (!gTriggerEnabled) {
         l3_noteTrigger(0U, 0.0F);
@@ -4025,14 +4062,19 @@ static void l3_considerSelfTrigger(uint32_t slot)
     }
     /* Following the ball detector, the destination is where the ball was
      * placed, in global bins (ten captures put the club at 2.2-2.4 m while
-     * a hand-measured tee said 1.575 m). Without a locked ball the
-     * configured tee stands in, motion only, and the fallback is counted. */
-    gTrigDestBall = 0U;
-    if (gBallCfg.follow) {
-        if (l3_ball_locked(&gBall, &teeBin)) {
-            gTrigDestBall = 1U;
-        } else {
-            teeBin = gTrigCfg.teeBin;
+     * a hand-measured tee said 1.575 m), less ball cfg's lead (#386).
+     * Without a locked ball the configured tee stands in, motion only, and
+     * the fallback is counted. */
+    {
+        uint32_t ballBin = 0U;
+        uint8_t locked = (uint8_t)(gBallCfg.follow && l3_ball_locked(&gBall, &ballBin));
+
+        l3_trig_destination(gTrigCfg.teeBin, gBallCfg.follow, locked, ballBin,
+                            gBallCfg.followLeadBins, &gTrigDest);
+        teeBin = gTrigDest.bin;
+        placedBin = locked ? ballBin : teeBin;
+        gTrigDestBall = (uint8_t)(gTrigDest.source == L3_TRIG_DEST_BALL);
+        if (gTrigDest.source == L3_TRIG_DEST_FALLBACK) {
             gTrigFallbackFrames++;
         }
     }
@@ -4051,7 +4093,7 @@ static void l3_considerSelfTrigger(uint32_t slot)
      * outranks. */
     if (gImpactFitCfg.bandBins > 0.0F) {
         if (!gBandFrozen) {
-            l3_band_place(&gBandNoise, (float)teeBin, gImpactFitCfg.bandSearchBins,
+            l3_band_place(&gBandNoise, (float)placedBin, gImpactFitCfg.bandSearchBins,
                           gImpactFitCfg.bandBins, &gBand);
         }
         l3_scan_pre(&gScanCfg, frame.binStart, windowCount, frame.binStart + first, count,
@@ -4103,11 +4145,12 @@ static void l3_considerSelfTrigger(uint32_t slot)
                                         gPreFramesCaptured * (uint32_t)gFramePeriodUs, targets,
                                         &left);
         l3_profileStage(L3_PROF_EXTRACT, ticks);
-        gClubTrackDest = teeBin;
+        gClubTrackDest = placedBin;
         ticks = Cycleprofiler_getTimeStamp();
         appended = l3_track_update(&gClubTrack, targets, found, gPreFramesCaptured,
                                    gPreFramesCaptured * (uint32_t)gFramePeriodUs);
         l3_profileStage(L3_PROF_CLUB_TRACK, ticks);
+        l3_swing_floor_update(&gSwingFloor, gClubTrack.active, gTrig.floor);
         /* An active club track freezes the band where it stands; an idle
          * frame thaws it and feeds each span it scored to the map. */
         if (gImpactFitCfg.bandBins > 0.0F) {
@@ -4157,11 +4200,11 @@ static void l3_considerSelfTrigger(uint32_t slot)
         ticks = Cycleprofiler_getTimeStamp();
         (void)l3_track_delivery(&gClubTrack, 8U, &gDelivery);
         if (gTrigDestBall && gBallAngleValid) {
-            l3_frames_observe(&gRadarCal, (float)teeBin * gClubTrack.cfg.binWidthM,
+            l3_frames_observe(&gRadarCal, (float)placedBin * gClubTrack.cfg.binWidthM,
                               gBallAngle.azimuthValid ? gBallAngle.azimuthRad : 0.0F,
                               gBallAngle.elevationRad, &gBallPosition);
         } else {
-            l3_frames_observe(&gRadarCal, (float)teeBin * gClubTrack.cfg.binWidthM, 0.0F, 0.0F,
+            l3_frames_observe(&gRadarCal, (float)placedBin * gClubTrack.cfg.binWidthM, 0.0F, 0.0F,
                               &gBallPosition);
         }
         {
@@ -4216,7 +4259,12 @@ static void l3_considerSelfTrigger(uint32_t slot)
         Hwi_restore(key);
         gDetectEvent.flags |= (uint8_t)L3_TIMING_FLAG_FIRED;
         /* The notice first: the host's S! waits on it, the debug line does not. */
-        l3_queueNotice("Triggered\n");
+        l3_queueNoticeLine("Triggered\n", 1U); /* first out, ahead of debug lines */
+        /* How long after its frame was stored the notice was queued
+         * (the fire record's noticeUs, #386). */
+        noticeUs = (gDetectEvent.acquired != 0U)
+                       ? l3_cyclesToUs(Cycleprofiler_getTimeStamp() - gDetectEvent.acquired)
+                       : L3_FIRE_NO_TIME;
         /* Then every pending club angle, so the shot freezes them with the
          * trajectory, and the delivery again from them. */
         l3_angleQueueDrain();
@@ -4225,8 +4273,9 @@ static void l3_considerSelfTrigger(uint32_t slot)
         l3_fire_record_take(&gFireRecord, ranged ? L3_FIRE_SOURCE_RANGE : L3_FIRE_SOURCE_LEAVE,
                             gPreFramesCaptured, teeBin, &gTrig, &gClubTrack, &gRangeImpact,
                             &gLeave, &gBand);
+        l3_fire_record_set_aim(&gFireRecord, &gTrigDest, noticeUs);
     }
-    l3_shotObserve(teeBin, fired, impactUs);
+    l3_shotObserve(placedBin, fired, impactUs);
     if (left && gBallTrack.armed) {
         /* The fallback fired (the club's rule may have too, as late): the
          * ball is already too smeared to acquire, so its two points start
@@ -5484,6 +5533,79 @@ static void l3_writeDetectTiming(char *line, uint32_t cap, uint8_t timeline)
     }
 }
 
+/* The no-ball verdict (#425, l3_outward.h): the grid and the request's
+ * buffers in HS-RAM (DATA_RAM is full; reset per request, so never read
+ * uncleared), the last shot's answer beside them. */
+static l3_outward_t       gOutward L3_HSRAM_DIAG;
+static l3_sparse_window_t gOutwardWindow L3_HSRAM_DIAG;
+static float              gOutwardEnergy[L3_OUTWARD_BINS] L3_HSRAM_DIAG;
+static l3_outward_line_t  gOutwardLine;
+static uint32_t           gOutwardShotId;  /* the gShotId it answers; 0: none yet */
+static uint32_t           gOutwardUs;
+static uint8_t            gOutwardNoBall;
+
+/* "triggerLog outward": did anything leave the tee at ball speed? Scored
+ * from the frozen ring once the shot has its result, at the configured tee
+ * (the fire record's tee_bin), and kept for that shot. It never freezes,
+ * stops or rearms the ring (the readback that follows does) and waits for
+ * nothing: it returns why it cannot answer yet, or NULL with the answer in
+ * gOutwardLine and gOutwardNoBall. About 48-73 us a scored bin, so only here,
+ * never on the live frames. */
+static const char *l3_outwardRun(void)
+{
+    l3_outward_cfg_t cfg;
+    uint32_t ticks;
+    uint32_t frame;
+
+    if (!gShotResultReady) {
+        return "result";
+    }
+    if (gOutwardShotId == gShotId) {
+        return NULL;
+    }
+#ifdef L3_RING_IQ8
+    if (l3_captureUsesIq8()) {
+        return "iq8";
+    }
+#endif
+    /* The self-trigger's freeze has landed and nothing has taken it yet:
+     * the ring is still and still holds this shot. */
+    if (!gSelfTriggerLatched || gHwaFreezeSemaphore == NULL ||
+        Semaphore_getCount(gHwaFreezeSemaphore) == 0) {
+        return "freeze";
+    }
+    l3_sparseWindow(&gOutwardWindow);
+    if (gOutwardWindow.nFrames == 0U || gOutwardWindow.nFrames > L3_OUTWARD_MAX_FRAMES) {
+        return "frames";
+    }
+    ticks = Cycleprofiler_getTimeStamp();
+    l3_outward_cfg_defaults(&cfg);
+    if (gTrackRangeResM > 0.0) {
+        cfg.binWidthM = (float)gTrackRangeResM;
+    }
+    l3_outward_reset(&gOutward, &cfg, gTrigCfg.teeBin);
+    for (frame = 0U; frame < gOutwardWindow.nFrames; frame++) {
+        l3_detect_frame_t ringFrame = l3_ringFrameOf(gOutwardWindow.slots[frame]);
+        uint32_t start = gOutwardWindow.starts[frame];
+        uint32_t first = 0U;
+        uint32_t count = l3_outward_span(&gOutward, start, gOutwardWindow.counts[frame], &first);
+        uint32_t k;
+
+        for (k = 0U; k < count; k++) {
+            l3_bin_obs_t obs;
+
+            l3_verticalResidual(&ringFrame, first - start + k, NULL, &obs);
+            gOutwardEnergy[k] = obs.energy;
+        }
+        (void)l3_outward_push(&gOutward, start, gOutwardWindow.counts[frame], first,
+                              gOutwardEnergy, count);
+    }
+    gOutwardNoBall = l3_outward_search(&gOutward, gFramePeriodUs, &gOutwardLine);
+    gOutwardUs = l3_cyclesToUs(Cycleprofiler_getTimeStamp() - ticks);
+    gOutwardShotId = gShotId;
+    return NULL;
+}
+
 /* CLI "triggerLog [trace|track|shot|fire|result|perf|timing|clear]". Bare: the
  * self-trigger front end's floor and threshold, then its configuration.
  * "track" prints the club track that fires; "trace" the raw-input trace
@@ -5601,6 +5723,21 @@ static int32_t l3_cli_triggerLog(int32_t argc, char *argv[])
         CLI_write("Done\n");
         return 0;
     }
+    if (argc == 2 && strcmp(argv[1], "outward") == 0) {
+        /* The no-ball verdict (#425): "outward no_ball=.. score=.. ... ready=1
+         * shot=<id> us=<cost>", or "outward ready=0 why=<result|freeze|iq8|frames>". */
+        const char *why = l3_outwardRun();
+
+        if (why != NULL) {
+            CLI_write("outward ready=0 why=%s\n", why);
+        } else {
+            (void)l3_outward_format(&gOutwardLine, gOutwardNoBall, line, sizeof(line));
+            CLI_write("%s ready=1 shot=%u us=%u\n", line, (unsigned)gOutwardShotId,
+                      (unsigned)gOutwardUs);
+        }
+        CLI_write("Done\n");
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "shot") == 0) {
         /* The shot machine, the ball tracker, the launch and its points. */
         l3_track_point_t point;
@@ -5623,6 +5760,9 @@ static int32_t l3_cli_triggerLog(int32_t argc, char *argv[])
         /* The fire record: what the last fire since the rearm fired from. */
         (void)l3_fire_record_format(&gFireRecord, line, sizeof(line));
         CLI_write("%s\n", line);
+        if (l3_fire_record_format_aim(&gFireRecord, line, sizeof(line)) > 0) {
+            CLI_write("%s\n", line);
+        }
         for (index = 0U;
              l3_fire_record_format_point(&gFireRecord, index, line, sizeof(line)) > 0;
              index++) {
@@ -5655,7 +5795,7 @@ static int32_t l3_cli_triggerLog(int32_t argc, char *argv[])
         return 0;
     }
     if (argc != 1) {
-        CLI_write("Error: triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]\n");
+        CLI_write("Error: triggerLog [trace|track|shot|fire|result|outward|perf|timing|frames|cal|clear]\n");
         return -1;
     }
     /* The front end's floor and arming; "track" has the club track, which
@@ -5749,11 +5889,13 @@ static int32_t l3_ballScan(uint32_t first, uint32_t count)
 }
 
 /* CLI "ball [status] | ball scan <firstBin> <count> | ball cfg <enable>
- * <follow> [minRatio stableUpdates buildUpdates]": the ball-placement
- * detector. "cfg" (re)starts it: enable 0 turns it off; follow 1 makes the
- * self-trigger track the club toward the locked ball's bin instead of the
+ * <follow> [minRatio stableUpdates buildUpdates followLeadBins]": the
+ * ball-placement detector. "cfg" (re)starts it: enable 0 turns it off;
+ * follow 1 makes the self-trigger track the club toward the locked ball's
+ * bin less followLeadBins (0..8, default 0; #386) instead of the
  * configured tee, falling back to the tee (counted in stats) while no ball
- * is locked. "status" (or no argument) prints the state line that stats
+ * is locked. "-" keeps an optional value's default, so a lead can be given
+ * alone: "ball cfg 1 1 - - - 2". "status" (or no argument) prints the state line that stats
  * also carries, then a balldbg line with centroid, width, persistence and
  * the reasons acquisition did not lock. */
 static int32_t l3_cli_ball(int32_t argc, char *argv[])
@@ -5761,12 +5903,16 @@ static int32_t l3_cli_ball(int32_t argc, char *argv[])
     static char line[192] L3_HSRAM_DIAG;
 
     if (argc == 1 || (argc == 2 && strcmp(argv[1], "status") == 0)) {
+        l3_cliLetNoticesOut();
         (void)l3_ball_format_status(&gBall, line, sizeof(line));
         CLI_write("%s\n", line);
+        l3_cliLetNoticesOut();
         (void)l3_ball_format_debug(&gBall, line, sizeof(line));
         CLI_write("%s\n", line);
+        l3_cliLetNoticesOut();
         (void)l3_angle_format(&gBallAngle, line, sizeof(line));
         CLI_write("ball%s valid=%u\n", line + 5, (unsigned)gBallAngleValid); /* "ballangle ..." */
+        l3_cliLetNoticesOut();
         CLI_write("Done\n");
         return 0;
     }
@@ -5787,7 +5933,7 @@ static int32_t l3_cli_ball(int32_t argc, char *argv[])
         }
         return l3_ballScan((uint32_t)first, (uint32_t)count);
     }
-    if (argc >= 4 && argc <= 7 && strcmp(argv[1], "cfg") == 0) {
+    if (argc >= 4 && argc <= 8 && strcmp(argv[1], "cfg") == 0) {
         l3_ball_cfg_t cfg;
         unsigned long value;
         char *end;
@@ -5806,14 +5952,14 @@ static int32_t l3_cli_ball(int32_t argc, char *argv[])
             return -1;
         }
         cfg.follow = (uint8_t)value;
-        if (argc > 4) {
+        if (argc > 4 && strcmp(argv[4], "-") != 0) {
             cfg.minRatio = strtof(argv[4], &end);
             if (*end != '\0') {
                 CLI_write("Error: ball cfg min ratio\n");
                 return -1;
             }
         }
-        if (argc > 5) {
+        if (argc > 5 && strcmp(argv[5], "-") != 0) {
             value = strtoul(argv[5], &end, 10);
             if (*end != '\0') {
                 CLI_write("Error: ball cfg stable updates\n");
@@ -5821,13 +5967,22 @@ static int32_t l3_cli_ball(int32_t argc, char *argv[])
             }
             cfg.stableUpdates = (uint32_t)value;
         }
-        if (argc > 6) {
+        if (argc > 6 && strcmp(argv[6], "-") != 0) {
             value = strtoul(argv[6], &end, 10);
             if (*end != '\0') {
                 CLI_write("Error: ball cfg build updates\n");
                 return -1;
             }
             cfg.buildUpdates = (uint32_t)value;
+        }
+        if (argc > 7 && strcmp(argv[7], "-") != 0) {
+            value = strtoul(argv[7], &end, 10);
+            if (*end != '\0' || value > L3_TRIG_FOLLOW_LEAD_MAX) {
+                CLI_write("Error: ball cfg follow lead bins (0..%u)\n",
+                          (unsigned)L3_TRIG_FOLLOW_LEAD_MAX);
+                return -1;
+            }
+            cfg.followLeadBins = (uint8_t)value;
         }
         if (cfg.enabled && l3_ball_cfg_check(&cfg) != 0) {
             CLI_write("Error: ball cfg (minRatio > 0, counts > 0)\n");
@@ -5851,7 +6006,7 @@ static int32_t l3_cli_ball(int32_t argc, char *argv[])
         return 0;
     }
     CLI_write("Error: ball [status] | ball scan <firstBin> <count> | "
-              "ball cfg <enable> <follow> [minRatio stable build]\n");
+              "ball cfg <enable> <follow> [minRatio stable build followLeadBins]\n");
     return -1;
 }
 
@@ -5879,6 +6034,7 @@ static int32_t l3_cli_stats(int32_t argc, char *argv[])
     }
 #ifdef HWA_CHAINED_SNAPSHOT_RING
 #ifdef L3_RING_IQ8
+    l3_cliLetNoticesOut();
     CLI_write("frames=%u wraps=%u active=%d calib=0x%x rf_faults=%u "
               "hwa_frames=%u hwa_out=%u hwa_rearms=%u hwa_rearm_err=%u "
               "hwa_missed=%u freeze_req=%u freeze_done=%u freeze_to=%u "
@@ -5896,6 +6052,7 @@ static int32_t l3_cli_stats(int32_t argc, char *argv[])
               (unsigned)gCapturePlan.loops,
               (unsigned)gCapturePlan.usedBytes,
               (unsigned)l3_captureCapacityBytes());
+    l3_cliLetNoticesOut();
     CLI_write("iq8_packed=%u iq8_overrun=%u iq8_clipped=%u pending=%u pre_seen=%u "
               "post_kept=%u post_seen=%u stride=%u"
 #ifdef L3_IQ8_EDMA_PACK
@@ -5921,6 +6078,7 @@ static int32_t l3_cli_stats(int32_t argc, char *argv[])
 #endif
               );
 #else
+    l3_cliLetNoticesOut();
     CLI_write("frames=%u wraps=%u active=%d calib=0x%x rf_faults=%u "
               "hwa_frames=%u hwa_out=%u hwa_rearms=%u hwa_rearm_err=%u "
               "hwa_missed=%u hwa_wait=0x%x freeze_req=%u freeze_done=%u freeze_to=%u "
@@ -5947,6 +6105,7 @@ static int32_t l3_cli_stats(int32_t argc, char *argv[])
               (unsigned)gCapturePlan.postStride);
 #endif
 #else
+    l3_cliLetNoticesOut();
     CLI_write("frames=%u wraps=%u active=%d calib=0x%x rf_faults=%u\n",
               (unsigned)gNumFrame, (unsigned)gNumWrap, (int)gCaptureActive,
               (unsigned)gCalibStatus, (unsigned)gRfFaults);
@@ -5954,21 +6113,37 @@ static int32_t l3_cli_stats(int32_t argc, char *argv[])
     {
         static char ballLine[192] L3_HSRAM_DIAG;
         (void)l3_ball_format_status(&gBall, ballLine, sizeof(ballLine));
+        l3_cliLetNoticesOut();
         CLI_write("%s\n", ballLine);
     }
-    CLI_write("trig dest=%u source=%s fallback=%u\n",
-              (unsigned)(gTrigDestBall ? gBall.ballBin : gTrigCfg.teeBin),
-              gTrigDestBall ? "ball" : "tee", (unsigned)gTrigFallbackFrames);
+    {
+        l3_trig_dest_t dest = gTrigDest;
+
+        if (dest.lockedBin == L3_TRIG_NO_BIN) {
+            l3_cliLetNoticesOut();
+            CLI_write("trig dest=%u source=%s locked=- lead=%u fallback=%u\n",
+                      (unsigned)dest.bin, l3_trig_dest_name(dest.source),
+                      (unsigned)dest.leadBins, (unsigned)gTrigFallbackFrames);
+        } else {
+            l3_cliLetNoticesOut();
+            CLI_write("trig dest=%u source=%s locked=%u lead=%u fallback=%u\n",
+                      (unsigned)dest.bin, l3_trig_dest_name(dest.source),
+                      (unsigned)dest.lockedBin, (unsigned)dest.leadBins,
+                      (unsigned)gTrigFallbackFrames);
+        }
+    }
+    l3_cliLetNoticesOut();
     CLI_write("trig phase=%s tee=%u latched=%u enabled=%u\n",
               l3_triggerPhaseName(gTriggerPhase),
               (unsigned)gTriggerTeePower,
               (unsigned)gSelfTriggerLatched,
               (unsigned)gTriggerEnabled);
 #ifdef HWA_CHAINED_SNAPSHOT_RING
+    l3_cliLetNoticesOut();
     CLI_write("detect dropped=%u stale=%u notice_dropped=%u shed=%u stale_read=%u\n",
               (unsigned)gDetectQueue.dropped,
               (unsigned)gDetectStale,
-              (unsigned)gNoticeDropped,
+              (unsigned)gNotices.dropped,
               (unsigned)gDetectShed,
               (unsigned)gDetectStaleAfterRead);
 #ifdef L3_RING_IQ8
@@ -5976,6 +6151,7 @@ static int32_t l3_cli_stats(int32_t argc, char *argv[])
         static char retainLine[96];
 
         (void)l3_retain_format(&gLastRetain, retainLine, sizeof(retainLine));
+        l3_cliLetNoticesOut();
         CLI_write("compact frames=%u errors=%u max_us=%u scratch_stale=%u retain=%u/%u/%u %s\n",
                   (unsigned)gCompactFrames, (unsigned)gCompactErrors,
                   (unsigned)gCompactMaxUs, (unsigned)gDetectScratchStale,
@@ -5984,6 +6160,7 @@ static int32_t l3_cli_stats(int32_t argc, char *argv[])
                   (unsigned)gCapturePlan.retainPostBins, retainLine);
     }
 #endif
+    l3_cliLetNoticesOut();
     CLI_write("rearm_last_us=%u rearm_max_us=%u rearm_timed=%u\n",
               (unsigned)gHwaRearmLastUs,
               (unsigned)gHwaRearmMaxUs,
@@ -6734,7 +6911,7 @@ static void l3_initTask(UArg arg0, UArg arg1)
         "ball [status] | ball scan <firstBin> <count> | ball cfg <enable> <follow> [...]";
     cliCfg.tableEntry[18].cmdHandlerFxn = l3_cli_ball;
     cliCfg.tableEntry[17].cmd           = "triggerLog";
-    cliCfg.tableEntry[17].helpString    = "triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]: floor, trace, club, shot, fire record, result, perf, detect timing, stored frames, calibration";
+    cliCfg.tableEntry[17].helpString    = "triggerLog [trace|track|shot|fire|result|outward|perf|timing|frames|cal|clear]: floor, trace, club, shot, fire record, result, no-ball verdict, perf, detect timing, stored frames, calibration";
     cliCfg.tableEntry[17].cmdHandlerFxn = l3_cli_triggerLog;
     CLI_open(&cliCfg);
 }

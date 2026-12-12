@@ -27,6 +27,7 @@ from openflight.iwr6843.firmware_version import (
     find_version_line,
     parse_version_reply,
 )
+from openflight.iwr6843.outward_line import parse_outward_reply
 from openflight.iwr6843.shot_result import parse_result_reply
 from openflight.iwr6843.sparse import (
     POWER_MAGIC,
@@ -48,6 +49,7 @@ from openflight.iwr6843.sparse import (
     slice_packet_size,
     track_packet_size,
 )
+from openflight.iwr6843.trigger_aim import check_follow_lead_bins
 
 BAUD = 1_041_667
 # Firmware CLI line written when the self-trigger freezes the ring.
@@ -617,11 +619,20 @@ class IWR6843Radar:
         """The ball-placement detector's state line; parse with ``tee_scan.parse_ball_status``."""
         return self.cmd("ball status", 2.0)
 
-    def configure_ball(self, enable: bool, follow: bool) -> None:
-        """Start (or stop) the ball-placement detector; ``follow`` aims the trigger at it."""
-        self._require_done(
-            "ball cfg", self.cmd(f"ball cfg {int(enable)} {int(follow and enable)}", 2.0)
-        )
+    def configure_ball(self, enable: bool, follow: bool, follow_lead_bins: int = 0) -> None:
+        """Start (or stop) the ball-placement detector; ``follow`` aims the trigger at it,
+        ``follow_lead_bins`` (0..FOLLOW_LEAD_MAX_BINS) short of the locked ball (#386).
+
+        A lead of 0 sends the command every firmware takes; a lead needs
+        firmware 1.0.6, and older firmware refuses it (RuntimeError)."""
+        check_follow_lead_bins(follow_lead_bins)
+        if follow_lead_bins and not (follow and enable):
+            raise ValueError("follow_lead_bins needs the detector on and followed")
+        command = f"ball cfg {int(enable)} {int(follow and enable)}"
+        if follow_lead_bins:
+            # "-" keeps minRatio, stable and build at the firmware's defaults.
+            command += f" - - - {follow_lead_bins}"
+        self._require_done("ball cfg", self.cmd(command, 2.0))
 
     def set_tee_band(self, bins: float) -> bool:
         """Set the tee band's width in range bins (0: no band).
@@ -744,6 +755,22 @@ class IWR6843Radar:
         if " ready=1" not in reply:
             return None
         return parse_result_reply(reply)
+
+    def outward_verdict(self):
+        """The board's no-ball verdict for the last shot (``triggerLog
+        outward``, #425): an ``OutwardVerdict``, ready or with why not yet.
+        The board scores its frozen ring once per shot (about 40-55 ms) and
+        never takes the freeze, so ask after the result and before the
+        readback.
+
+        Raises UnsupportedCommand on an image without the command (it answers
+        with the triggerLog usage, or the CLI does not know triggerLog).
+        """
+        reply = self.cmd("triggerLog outward", 3.0)
+        verdict = parse_outward_reply(reply)
+        if verdict is None:
+            raise UnsupportedCommand("IWR6843 firmware has no triggerLog outward")
+        return verdict
 
     def perf(self) -> str:
         """``triggerLog perf``: per-stage microseconds and the adaptive window state."""

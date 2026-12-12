@@ -19,8 +19,8 @@ import pytest
 
 from openflight.iwr6843 import firmware_host as fw, firmware_replay as fr, label_scoring as ls
 from openflight.iwr6843.dump import parse_dump
-from openflight.iwr6843.monitor import SELF_TRIGGER_TEE_LEAD_BINS
 from openflight.iwr6843.self_trigger import FIRMWARE_TRIGGER_DEFAULT_SNR, TEE_BAND_DEFAULT_BINS
+from openflight.iwr6843.trigger_aim import replay_trigger_bin
 
 needs_compiler = pytest.mark.skipif(
     fw.host_compiler() is None, reason="no C compiler for the firmware modules"
@@ -108,13 +108,14 @@ LATE_FRAMES = 2
 
 
 def _kiosk_config(config: fr.ReplayConfig, ball_bin: int) -> fr.ReplayConfig:
-    """What the kiosk sends for a ball at ``ball_bin``: ``triggerCfg`` aimed
-    SELF_TRIGGER_TEE_LEAD_BINS short of it at the default snr, the default tee
+    """What the kiosk sends for a ball labelled at ``ball_bin``: ``triggerCfg``
+    at trigger_aim.replay_trigger_bin (about a bin short of the kiosk's own,
+    #398) at the default snr, the default tee
     band, no locked-ball destination and no manifest overrides; nothing forces
     impact, so the self-trigger alone decides when the capture freezes."""
     return replace(
         config,
-        tee_bin=ball_bin - SELF_TRIGGER_TEE_LEAD_BINS,
+        tee_bin=replay_trigger_bin(ball_bin),
         dest_bin=None,
         snr=FIRMWARE_TRIGGER_DEFAULT_SNR,
         band_bins=TEE_BAND_DEFAULT_BINS,

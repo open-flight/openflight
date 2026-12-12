@@ -21,6 +21,7 @@ export const fr: Messages = {
 
   'live.ready': 'Prêt',
   'live.readyDetail': 'Lancez un coup ou une session de vitesse de swing',
+  'live.practiceSwing': 'Swing d’entraînement',
   'live.tiRadarFailed': 'Échec de capture du radar TI',
   'live.tiRadarDetail': 'Ce coup a utilisé un angle de lancement estimé. {reason}',
   'live.dismiss': 'Fermer',
@@ -212,6 +213,7 @@ export const fr: Messages = {
   'setup.title': 'Réglage',
   'setup.ballAt': 'Balle à {range} m',
   'setup.ready': 'Prêt',
+  'setup.aimMismatch': 'Balle à {bins} bins du ruban : vérifiez le ruban et la correction',
   'setup.usableMove': 'Utilisable. Déplacez OpenFlight d’environ {cm} cm {direction} pour de meilleurs résultats',
   'setup.move': 'Déplacez OpenFlight d’environ {cm} cm {direction}',
   'setup.closer': 'vers la balle',

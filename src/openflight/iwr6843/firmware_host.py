@@ -44,6 +44,7 @@ HOST_SOURCES = (
     "l3_impact.c",
     "l3_zone.c",
     "l3_leave.c",
+    "l3_outward.c",
     "l3_scan.c",
     "l3_shot.c",
     "l3_ball_track.c",
@@ -62,6 +63,7 @@ HOST_SOURCES = (
     "l3_timing.c",
     "l3_window.c",
     "l3_fire.c",
+    "l3_notice.c",
 )
 
 # l3_observation.h
@@ -170,6 +172,7 @@ BALL_TRACK_WHY_NAMES = (
     "coasted",
     "lost",
     "searching",
+    "stalled",
 )
 
 # l3_result.h
@@ -802,6 +805,12 @@ class Span(ctypes.Structure):
     _fields_ = [("first", ctypes.c_uint32), ("count", ctypes.c_uint32)]
 
 
+class SwingFloor(ctypes.Structure):
+    """``l3_swing_floor_t``: the trigger's lowest floor since the club was acquired."""
+
+    _fields_ = [("floor", ctypes.c_float), ("valid", ctypes.c_uint8)]
+
+
 class DspResult(ctypes.Structure):
     """``l3_dsp_result_t``: SCORE's observations in HS-RAM."""
 
@@ -976,6 +985,53 @@ class LeaveCfg(ctypes.Structure):
     ]
 
 
+# l3_outward.h
+OUTWARD_MAX_FRAMES = 40
+OUTWARD_BINS = 96
+
+
+class OutwardCfg(ctypes.Structure):
+    """``l3_outward_cfg_t``."""
+
+    _fields_ = [
+        ("minMps", ctypes.c_float),
+        ("maxMps", ctypes.c_float),
+        ("reachM", ctypes.c_float),
+        ("stepBinsPerFrame", ctypes.c_float),
+        ("thresholdDb", ctypes.c_float),
+        ("binWidthM", ctypes.c_float),
+        ("startMinBins", ctypes.c_uint32),
+        ("startMaxBins", ctypes.c_uint32),
+        ("minPoints", ctypes.c_uint32),
+    ]
+
+
+class OutwardLineC(ctypes.Structure):
+    """``l3_outward_line_t``."""
+
+    _fields_ = [
+        ("scoreDb", ctypes.c_float),
+        ("binsPerFrame", ctypes.c_float),
+        ("found", ctypes.c_uint32),
+        ("firstFrame", ctypes.c_uint32),
+        ("startBin", ctypes.c_uint32),
+        ("points", ctypes.c_uint32),
+    ]
+
+
+class Outward(ctypes.Structure):
+    """``l3_outward_t``: the no-ball verdict's grid (#425)."""
+
+    _fields_ = [
+        ("cfg", OutwardCfg),
+        ("teeBin", ctypes.c_uint32),
+        ("frames", ctypes.c_uint32),
+        ("gridFirst", ctypes.c_uint32),
+        ("gridEnd", ctypes.c_uint32),
+        ("centiDb", (ctypes.c_int16 * OUTWARD_BINS) * OUTWARD_MAX_FRAMES),
+    ]
+
+
 class Leave(ctypes.Structure):
     """``l3_leave_t``: the ball-leave fallback."""
 
@@ -1040,7 +1096,8 @@ class FirePoint(ctypes.Structure):
 
 class FireRecord(ctypes.Structure):
     """``l3_fire_record_t``: the state the self-trigger fired from (packed, #387).
-    ``fire_record.FIRE_RECORD`` reads the same bytes from a version 11 dump."""
+    ``fire_record.FIRE_RECORD`` reads the same bytes from a version 12 dump
+    (version 11 holds everything before the aim tail)."""
 
     _pack_ = 1
     _fields_ = [
@@ -1074,6 +1131,44 @@ class FireRecord(ctypes.Structure):
         ("maxBins", ctypes.c_uint16),
         ("maxStat", ctypes.c_float * TRIG_MAX_BINS),
         ("point", FirePoint * TRACK_POINTS),
+        ("destSource", ctypes.c_uint8),
+        ("leadBins", ctypes.c_uint8),
+        ("lockedBin", ctypes.c_uint16),
+        ("noticeUs", ctypes.c_uint32),
+    ]
+
+
+# l3_trig_dest_t.source (l3_trigger.h)
+TRIG_DEST_TEE, TRIG_DEST_BALL, TRIG_DEST_FALLBACK = 0, 1, 2
+TRIG_FOLLOW_LEAD_MAX = 8
+TRIG_NO_BIN = 0xFFFF
+
+
+# l3_notice.h: the CLI notice queue (#386 step 9)
+NOTICE_LINES = 4
+NOTICE_LINE_BYTES = 160
+
+
+class NoticeQueue(ctypes.Structure):
+    """``l3_notice_queue_t``: lines the detect task queues for the notice task."""
+
+    _fields_ = [
+        ("line", (ctypes.c_char * NOTICE_LINE_BYTES) * NOTICE_LINES),
+        ("head", ctypes.c_uint32),
+        ("count", ctypes.c_uint32),
+        ("dropped", ctypes.c_uint32),
+        ("urgent", ctypes.c_uint32),
+    ]
+
+
+class TrigDest(ctypes.Structure):
+    """``l3_trig_dest_t``: where the self-trigger aims (#386)."""
+
+    _fields_ = [
+        ("bin", ctypes.c_uint32),
+        ("lockedBin", ctypes.c_uint32),
+        ("source", ctypes.c_uint8),
+        ("leadBins", ctypes.c_uint8),
     ]
 
 
@@ -1404,6 +1499,9 @@ class BallTrackCfg(ctypes.Structure):
         ("skipClubClaim", ctypes.c_uint32),
         ("gateTolUs", ctypes.c_uint32),
         ("anchorMaxSigmaUs", ctypes.c_float),
+        ("stallFrames", ctypes.c_uint32),
+        ("stallToleranceBins", ctypes.c_float),
+        ("launchHeadTolBins", ctypes.c_float),
         ("fit", BallFitCfg),
         ("hyps", BallHypsCfg),
         ("recover", ctypes.c_uint32),
@@ -1424,6 +1522,7 @@ class BallTrack(ctypes.Structure):
         ("done", ctypes.c_uint8),
         ("impactTimestampUs", ctypes.c_uint32),
         ("originBin", ctypes.c_float),
+        ("searchFromBin", ctypes.c_float),
         ("origin", Vec3),
         ("anchor", BallAnchor),
         ("lastTargetIndex", ctypes.c_uint32),
@@ -1864,6 +1963,11 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_trig_cfg_check": ([_P(TrigCfg)], ctypes.c_int32),
     "l3_trig_init": ([_P(Trig), _P(TrigCfg)], None),
     "l3_trig_region": ([_P(TrigCfg), _U32, _U32, _U32, _P(_U32), _P(_U32)], ctypes.c_int32),
+    "l3_trig_destination": (
+        [_U32, ctypes.c_uint8, ctypes.c_uint8, _U32, _U32, _P(TrigDest)],
+        None,
+    ),
+    "l3_trig_dest_name": ([ctypes.c_uint8], ctypes.c_char_p),
     "l3_trig_observe": ([_P(Trig), _U32, _U32, _U32, _P(BinObs), _U32], None),
     "l3_trig_threshold": ([_P(Trig)], _F32),
     "l3_trig_format_summary": ([_P(Trig), *_TEXT], ctypes.c_int32),
@@ -1887,6 +1991,7 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_track_recent_rate": ([_P(ClubTrack)], _F32),
     "l3_track_set_angles": ([_P(ClubTrack), _F32, _F32, ctypes.c_uint8, _F32], ctypes.c_int32),
     "l3_track_unfilter_all": ([_P(ClubTrack)], None),
+    "l3_track_drop_oldest": ([_P(ClubTrack), _U32], None),
     "l3_track_set_point_angles": (
         [_P(ClubTrack), _U32, _F32, _F32, ctypes.c_uint8, _F32],
         ctypes.c_int32,
@@ -1932,7 +2037,12 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_fire_source_name": ([ctypes.c_uint8], ctypes.c_char_p),
     "l3_fire_record_format": ([_P(FireRecord), *_TEXT], ctypes.c_int32),
     "l3_fire_record_format_point": ([_P(FireRecord), _U32, *_TEXT], ctypes.c_int32),
+    "l3_fire_record_set_aim": ([_P(FireRecord), _P(TrigDest), _U32], None),
+    "l3_fire_record_format_aim": ([_P(FireRecord), *_TEXT], ctypes.c_int32),
     "l3_fire_record_size": ([], _U32),
+    "l3_notice_init": ([_P(NoticeQueue)], None),
+    "l3_notice_push": ([_P(NoticeQueue), ctypes.c_char_p, ctypes.c_uint8], ctypes.c_int32),
+    "l3_notice_pop": ([_P(NoticeQueue), *_TEXT], ctypes.c_int32),
     "l3_band_noise_update_span": (
         [_P(BandNoise), _U32, _U32, _U32, _U32, _P(BinObs), _U32],
         None,
@@ -1944,13 +2054,25 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     ),
     "l3_scan_map_chunk": ([_P(ScanCfg), _U32, _U32, _P(Band), _P(ctypes.c_uint32), _P(Span)], None),
     "l3_scan_post": (
-        [_P(ScanCfg), _U32, _U32, _P(Band), ctypes.c_uint8, _F32, ctypes.c_uint8, _F32]
+        [_P(ScanCfg), _U32, _U32, _P(Band), ctypes.c_uint8, _F32, _F32, ctypes.c_uint8, _F32]
         + [_P(Span), _P(Span)],
         None,
     ),
+    "l3_scan_post_floor": ([_F32, _F32], _F32),
+    "l3_swing_floor_update": ([_P(SwingFloor), ctypes.c_uint8, _F32], None),
+    "l3_swing_floor_value": ([_P(SwingFloor), _F32], _F32),
     "l3_scan_merge": ([Span, Span, _P(Span)], _U32),
     "l3_scan_count": ([_P(Span), _U32], _U32),
     "l3_leave_cfg_defaults": ([_P(LeaveCfg)], None),
+    "l3_outward_cfg_defaults": ([_P(OutwardCfg)], None),
+    "l3_outward_reset": ([_P(Outward), _P(OutwardCfg), _U32], None),
+    "l3_outward_span": ([_P(Outward), _U32, _U32, _P(ctypes.c_uint32)], _U32),
+    "l3_outward_push": ([_P(Outward), _U32, _U32, _U32, _P(ctypes.c_float), _U32], ctypes.c_int32),
+    "l3_outward_search": ([_P(Outward), _U32, _P(OutwardLineC)], ctypes.c_uint8),
+    "l3_outward_format": (
+        [_P(OutwardLineC), ctypes.c_uint8, ctypes.c_char_p, _U32],
+        ctypes.c_int32,
+    ),
     "l3_leave_init": ([_P(Leave), _P(LeaveCfg)], None),
     "l3_leave_rearm": ([_P(Leave)], None),
     "l3_leave_why_name": ([ctypes.c_uint8], ctypes.c_char_p),
@@ -2095,6 +2217,7 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_ball_track_note_club": ([_P(BallTrack), _U32, _U32], None),
     "l3_ball_track_extract_snr": ([_P(BallTrackCfg), _F32], _F32),
     "l3_ball_track_struct_bytes": ([], _U32),
+    "l3_ball_track_launch_first": ([_P(BallTrack)], _U32),
     "l3_ball_track_set_angles": (
         [_P(BallTrack), _F32, _F32, ctypes.c_uint8, _F32],
         ctypes.c_int32,
@@ -2427,6 +2550,15 @@ __all__ = [
     "TrackPoint",
     "Trig",
     "TrigCfg",
+    "TrigDest",
+    "NoticeQueue",
+    "NOTICE_LINES",
+    "NOTICE_LINE_BYTES",
+    "TRIG_DEST_TEE",
+    "TRIG_DEST_BALL",
+    "TRIG_DEST_FALLBACK",
+    "TRIG_FOLLOW_LEAD_MAX",
+    "TRIG_NO_BIN",
     "TrigTrace",
     "build_firmware_library",
     "c_text",

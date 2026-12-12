@@ -29,6 +29,7 @@ class Cfg(ctypes.Structure):
     _fields_ = [
         ("enabled", ctypes.c_uint8),
         ("follow", ctypes.c_uint8),
+        ("followLeadBins", ctypes.c_uint8),
         ("minRatio", ctypes.c_float),
         ("buildUpdates", ctypes.c_uint32),
         ("stableUpdates", ctypes.c_uint32),
@@ -225,6 +226,7 @@ def test_defaults_pass_the_check_and_disabled_stays_off(lib):
         {"stableUpdates": 0},
         {"goneUpdates": 0},
         {"goneFraction": 1.0},
+        {"followLeadBins": 9},  # past L3_TRIG_FOLLOW_LEAD_MAX
     ],
 )
 def test_config_the_detector_cannot_run_is_rejected(lib, overrides):
@@ -233,6 +235,15 @@ def test_config_the_detector_cannot_run_is_rejected(lib, overrides):
     for name, value in overrides.items():
         setattr(cfg, name, value)
     assert lib.l3_ball_cfg_check(ctypes.byref(cfg)) != 0
+
+
+@pytest.mark.parametrize("lead", [0, 1, 8])
+def test_a_follow_lead_up_to_the_maximum_is_accepted(lib, lead):
+    cfg = Cfg()
+    lib.l3_ball_cfg_defaults(ctypes.byref(cfg))
+    assert cfg.followLeadBins == 0, "the default aims at the ball"
+    cfg.followLeadBins = lead
+    assert lib.l3_ball_cfg_check(ctypes.byref(cfg)) == 0
 
 
 def test_background_builds_then_waits_with_no_ball(lib):
@@ -335,7 +346,7 @@ def test_status_line_reads_without_float_printf(lib):
     lane.run(64)
     lane.run(20, extra={BALL_BIN: BALL_POWER})
     line = lane.status()
-    assert line.startswith("ball state=locked follow=1 bin=48 ratio=")
+    assert line.startswith("ball state=locked follow=1 lead=0 bin=48 ratio=")
     assert " confidence=" in line and " locks=1 releases=0 reason=none " in line
     assert line.endswith(f"window={WINDOW_START}+{COUNT}")
     for state, name in enumerate(["off", "building", "waiting", "candidate", "locked"]):

@@ -64,7 +64,15 @@ export function LivePanel({
     metrics.length > 0,
     metrics.map((metric) => `${metric.value}:${metric.unit ?? ''}`).join('|')
   );
-  const header = <PanelHeader title={t('nav.live')} subtitle={profileName} club={clubLabel} actions={headerAction} />;
+  // --iwr6843-no-ball-practice (#425): the swing stays on screen, labelled.
+  const subtitle = displayedShot?.practice_swing ? (
+    <>
+      {profileName} · <span className="live-panel__practice">{t('live.practiceSwing')}</span>
+    </>
+  ) : (
+    profileName
+  );
+  const header = <PanelHeader title={t('nav.live')} subtitle={subtitle} club={clubLabel} actions={headerAction} />;
 
   if (!selected) {
     return (

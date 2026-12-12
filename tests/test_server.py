@@ -19,6 +19,7 @@ from openflight.camera.replay import ReplayNotFoundError, ReplayPreparationError
 from openflight.clubs import ClubType
 from openflight.iwr6843 import Calibration
 from openflight.iwr6843.calibration import ARRAY_DEPTH_M
+from openflight.iwr6843.outward_line import OutwardVerdict
 from openflight.kld7.types import KLD7Angle
 from openflight.launch_monitor import Shot
 from openflight.power import PowerState
@@ -788,7 +789,9 @@ class TestIWR6843ShotIntegration:
         assert set(recorded) >= {"pitch_deg", "elem_phase_rad", "elem_gain"}
         server_module.iwr6843_runtime = None
 
-    def _init_with_ball_detector(self, monkeypatch, tmp_path, mode, emitted, restart_hooks=None):
+    def _init_with_ball_detector(
+        self, monkeypatch, tmp_path, mode, emitted, restart_hooks=None, follow_lead_bins=0
+    ):
         submitted = []
         calibration = Calibration.identity()
         hooks = [] if restart_hooks is None else restart_hooks
@@ -834,6 +837,7 @@ class TestIWR6843ShotIntegration:
             capture_timeout_s=12.0,
             ball_detector=mode,
             setup_poll_s=0.5,
+            follow_lead_bins=follow_lead_bins,
         )
         return submitted
 
@@ -861,10 +865,10 @@ class TestIWR6843ShotIntegration:
             assert poller.interval_s == 0.5
             configured = []
             radar = SimpleNamespace(
-                configure_ball=lambda enable, fol: configured.append((enable, fol))
+                configure_ball=lambda enable, fol, lead=0: configured.append((enable, fol, lead))
             )
             submitted[0][1](radar)
-            assert configured == [(True, follow)]
+            assert configured == [(True, follow, 0)]
             assert poller.running
             assert server_module.iwr6843_runtime_config["ball_detector"] == mode
             # A connecting client gets "no lock yet" until the first poll lands.
@@ -874,7 +878,8 @@ class TestIWR6843ShotIntegration:
             poller.poll(
                 SimpleNamespace(
                     ball_status=lambda: (
-                        "ball state=locked follow=0 bin=34 ratio=8 confidence=0.9 delta=1 "
+                        # bin 41 = 1.92 m from the radar: a 1.8 m tee tape.
+                        "ball state=locked follow=0 bin=41 ratio=8 confidence=0.9 delta=1 "
                         "background=1 age=1 locks=1 releases=0 reason=none window=20+53\nDone\n"
                     )
                 )
@@ -897,16 +902,39 @@ class TestIWR6843ShotIntegration:
         try:
             configured = []
             radar = SimpleNamespace(
-                configure_ball=lambda enable, fol: configured.append((enable, fol))
+                configure_ball=lambda enable, fol, lead=0: configured.append((enable, fol, lead))
             )
             submitted[0][1](radar)
             assert len(hooks) == 1
             hooks[0](radar)
-            assert configured == [(True, True), (True, True)]
+            assert configured == [(True, True, 0), (True, True, 0)]
             assert server_module.iwr6843_setup_poller.running
         finally:
             server_module._stop_iwr6843_setup_poller()
             server_module.iwr6843_runtime = None
+
+    def test_the_follow_lead_reaches_ball_cfg_and_the_runtime_config(self, monkeypatch, tmp_path):
+        hooks = []
+        submitted = self._init_with_ball_detector(
+            monkeypatch, tmp_path, "follow", [], restart_hooks=hooks, follow_lead_bins=2
+        )
+        try:
+            configured = []
+            radar = SimpleNamespace(
+                configure_ball=lambda enable, fol, lead=0: configured.append((enable, fol, lead))
+            )
+            submitted[0][1](radar)
+            hooks[0](radar)  # the restart sends the lead again
+            assert configured == [(True, True, 2), (True, True, 2)]
+            assert server_module.iwr6843_runtime_config["follow_lead_bins"] == 2
+        finally:
+            server_module._stop_iwr6843_setup_poller()
+            server_module.iwr6843_runtime = None
+
+    @pytest.mark.parametrize("mode", ["off", "on"])
+    def test_a_follow_lead_without_follow_is_refused(self, monkeypatch, tmp_path, mode):
+        with pytest.raises(ValueError, match="needs --iwr6843-ball-detector follow"):
+            self._init_with_ball_detector(monkeypatch, tmp_path, mode, [], follow_lead_bins=1)
 
     def test_the_ball_detector_off_registers_no_restart_hook(self, monkeypatch, tmp_path):
         hooks = []
@@ -923,8 +951,8 @@ class TestIWR6843ShotIntegration:
         submitted = self._init_with_ball_detector(monkeypatch, tmp_path, "on", emitted)
         try:
 
-            def refuse(enable, follow):
-                del enable, follow
+            def refuse(enable, follow, lead=0):
+                del enable, follow, lead
                 raise RuntimeError("ball cfg: not recognized")
 
             submitted[0][1](SimpleNamespace(configure_ball=refuse))
@@ -1578,6 +1606,77 @@ class TestIWR6843ShotIntegration:
         )
 
         assert logged[0]["fire_record"] == record
+
+    # --- the board's no-ball verdict (#425) ---
+
+    def _no_ball_shot(self, monkeypatch, verdict, *, practice_flag=False, club_speed_mph=40.0):
+        """One shot with the board's ``verdict``; the OPS ball is 100 mph."""
+        logged = []
+        session = SimpleNamespace(
+            stats={"shots_detected": 1},
+            log_iwr6843_capture=lambda **kwargs: logged.append(kwargs),
+            log_iwr_ops_comparison=lambda record: None,
+        )
+        monkeypatch.setitem(server_module.iwr6843_runtime_config, "no_ball_practice", practice_flag)
+        capture = self._read_back_capture(outward=verdict)
+        shot = self._onboard_shot(
+            monkeypatch,
+            self._onboard_packet(),
+            capture=capture,
+            session_log=session,
+            club_speed_mph=club_speed_mph,
+        )
+        return shot, logged[0]["no_ball"]
+
+    _NO_BALL = OutwardVerdict(ready=True, no_ball=True, score_db=0.8, shot_id=3, cost_us=41000)
+
+    def test_the_no_ball_verdict_and_the_fallback_go_to_the_session_log(self, monkeypatch):
+        # 100 mph over 40 mph is smash 2.5: the OPS ball does not fit.
+        shot, entry = self._no_ball_shot(monkeypatch, self._NO_BALL)
+
+        assert entry["verdict"] == self._NO_BALL.to_dict()
+        assert entry["ops_ball_fits"] is False
+        assert entry["practice_swing"] is True
+        assert shot.practice_swing is False, "the flag is off: logged only"
+        assert shot.to_dict()["practice_swing"] is False
+
+    def test_with_the_flag_on_a_no_ball_swing_is_marked_a_practice_swing(self, monkeypatch):
+        shot, entry = self._no_ball_shot(monkeypatch, self._NO_BALL, practice_flag=True)
+
+        assert entry["practice_swing"] is True
+        assert shot.practice_swing is True
+        assert shot.to_dict()["practice_swing"] is True
+        assert shot.ball_speed_mph == 100.0, "the OPS shot itself is untouched"
+
+    def test_with_the_flag_on_an_ops_ball_that_fits_keeps_the_shot(self, monkeypatch):
+        shot, entry = self._no_ball_shot(
+            monkeypatch, self._NO_BALL, practice_flag=True, club_speed_mph=75.0
+        )
+
+        assert entry["ops_ball_fits"] is True and entry["practice_swing"] is False
+        assert shot.practice_swing is False
+
+    @pytest.mark.parametrize(
+        "verdict",
+        [
+            OutwardVerdict(ready=True, no_ball=False, score_db=9.0),
+            OutwardVerdict(ready=False, why="freeze"),
+        ],
+        ids=["ball-seen", "not-ready"],
+    )
+    def test_with_the_flag_on_anything_but_a_ready_no_ball_keeps_the_shot(
+        self, monkeypatch, verdict
+    ):
+        shot, entry = self._no_ball_shot(monkeypatch, verdict, practice_flag=True)
+
+        assert entry["practice_swing"] is False
+        assert shot.practice_swing is False
+
+    def test_without_a_verdict_nothing_is_decided(self, monkeypatch):
+        shot, entry = self._no_ball_shot(monkeypatch, None, practice_flag=True)
+
+        assert entry is None
+        assert shot.practice_swing is False
 
     def test_onboard_only_capture_is_still_logged_to_the_session(self, monkeypatch):
         logged = []
@@ -6336,9 +6435,9 @@ class TestSelfTriggerCli:
     @pytest.mark.parametrize(
         ("tee_m", "expected_bin"),
         [
-            (1.575, 36),  # the default setup
-            (1.524, 35),
-            (1.500, 35),  # ball bin 33: two short (31) plus four
+            (1.575, 36),  # the default setup: (1.575 + 0.027 + 0.066 + 0.03) / bin = 36.22
+            (1.524, 35),  # 35.14
+            (1.500, 35),  # 34.62: the tape bin, no lead and no offset
             (2.200, 50),
         ],
     )
@@ -6354,10 +6453,10 @@ class TestSelfTriggerCli:
     @pytest.mark.parametrize(
         ("offset_m", "expected_bin"),
         [
-            (0.0, 32),  # two short of the ball, as before the offset
-            (0.1, 34),  # 2.13 bins -> 2
-            (0.2, 36),
-            (-0.1, 30),
+            (0.0, 36),  # the tape bin
+            (0.1, 38),  # 2.13 bins -> 2
+            (0.2, 40),
+            (-0.1, 34),
         ],
     )
     def test_offset_moves_the_default_bin_by_whole_bins(self, offset_m, expected_bin):
@@ -6426,10 +6525,11 @@ class TestSelfTriggerCli:
         with pytest.raises(SystemExit):
             server_module.main()
 
-        assert captured["self_trigger"].tee_bin == 34
+        assert captured["self_trigger"].tee_bin == 38  # tape bin 36 + 2
 
     def test_the_self_trigger_bin_follows_the_array_depth(self):
-        """1.55 m tape: 27 mm deep the ball is bin 34, 16 mm deep (v1 front) bin 33."""
+        """1.55 m tape with the board's 0.066 m bias and the typical 0.03 m: 27 mm
+        deep the tape bin is 36 (35.69), 16 mm deep (v1 front) 35 (35.46)."""
         args = _self_trigger_args(iwr6843_self_trigger=True, iwr6843_tee_m=1.55)
         default = server_module._self_trigger_config(args)
         v1 = server_module._self_trigger_config(args, array_depth_m=0.016)
@@ -6496,6 +6596,69 @@ class TestSelfTriggerCli:
 
         assert exc_info.value.code == 2
         assert message in capsys.readouterr().err
+
+    def test_cli_range_correction_aims_at_the_tape_bin(self, monkeypatch, tmp_path):
+        """#386: a measured correction aims at tape + depth + bias + correction;
+        without one, tape + depth + bias + the typical 0.03 m, and the aim says which."""
+        reference = json.loads(
+            Path("config/iwr6843_calibration_reference.json").read_text(encoding="utf-8")
+        )
+        cal = tmp_path / "iwr6843_calibration.json"
+        cal.write_text(json.dumps(reference), encoding="utf-8")
+        base = ("--iwr6843", "--iwr6843-self-trigger", "--iwr6843-tee-m", "1.8")
+        base += ("--iwr6843-array-depth-m", "0.016", "--iwr6843-cal", str(cal))
+        today = self._main_init_kwargs(monkeypatch, *base)["self_trigger"]
+        measured = self._main_init_kwargs(
+            monkeypatch, *base, "--iwr6843-range-correction-m", "0.03"
+        )["self_trigger"]
+
+        assert (today.tee_bin, today.aim.source, today.aim.tape_bin) == (41, "unmeasured", 41)
+        assert (measured.tee_bin, measured.aim.source) == (41, "measured")
+        assert measured.aim.range_bias_m == pytest.approx(0.066, abs=1e-3)
+
+        cal.write_text(json.dumps({**reference, "range_correction_m": -0.1}), encoding="utf-8")
+        from_cal = self._main_init_kwargs(monkeypatch, *base)["self_trigger"]
+        assert (from_cal.tee_bin, from_cal.aim.range_correction_m) == (38, -0.1)
+
+    @pytest.mark.parametrize(
+        ("argv", "message"),
+        [
+            (
+                ["--iwr6843", "--iwr6843-self-trigger", "--iwr6843-range-correction-m", "3"],
+                "range correction",
+            ),
+            (
+                ["--iwr6843", "--iwr6843-range-correction-m", "0.03"],
+                "--iwr6843-range-correction-m requires --iwr6843-self-trigger",
+            ),
+        ],
+    )
+    def test_cli_refuses_a_bad_range_correction(self, monkeypatch, capsys, argv, message):
+        monkeypatch.setattr(sys, "argv", ["openflight-server", *argv])
+
+        with pytest.raises(SystemExit) as exc_info:
+            server_module.main()
+
+        assert exc_info.value.code == 2
+        assert message in capsys.readouterr().err
+
+    def test_a_shot_records_the_runtime_aim_and_the_polls_lock(self, monkeypatch):
+        aim = {
+            "source": "unmeasured",
+            "trigger_bin": 40,
+            "tape_bin": 40,
+            "offset_m": 0.0,
+            "range_bias_m": 0.066,
+            "range_correction_m": None,
+            "follow_lead_bins": 0,
+        }
+        monkeypatch.setattr(server_module, "iwr6843_runtime_config", {"trigger_aim": aim})
+        monkeypatch.setattr(server_module, "iwr6843_setup_poller", SimpleNamespace(locked_bin=43))
+        record = server_module._shot_trigger_aim(SimpleNamespace(fire_record=None))
+        assert (record["trigger_bin"], record["locked_bin"], record["mismatch_bins"]) == (40, 43, 3)
+
+        monkeypatch.setattr(server_module, "iwr6843_runtime_config", {"trigger_aim": None})
+        assert server_module._shot_trigger_aim(None) is None
 
     def test_the_tee_is_measured_from_the_face_and_the_array_sits_behind_it(self):
         args = _self_trigger_args(iwr6843_tee_m=1.575)
@@ -6564,6 +6727,7 @@ class TestSelfTriggerCli:
             (["--iwr6843", "--iwr6843-self-trigger-bin", "3"], "requires --iwr6843-self-trigger"),
             (["--iwr6843-self-trigger"], "requires --iwr6843"),
             (["--iwr6843", "--iwr6843-veto-no-ball"], "requires --iwr6843-self-trigger"),
+            (["--iwr6843", "--iwr6843-no-ball-practice"], "requires --iwr6843-self-trigger"),
             (["--iwr6843", "--iwr6843-full-capture"], "--iwr6843-full-capture requires --debug"),
             (
                 ["--iwr6843", "--iwr6843-self-trigger", "--trigger", "speed"],
@@ -6608,7 +6772,8 @@ class TestSelfTriggerLatency:
 
         with caplog.at_level("INFO"):
             server_module._check_self_trigger_latency(
-                shot, SimpleNamespace(trigger_timestamp=100.0)  # Pi sent S!
+                shot,
+                SimpleNamespace(trigger_timestamp=100.0),  # Pi sent S!
             )
 
         (record,) = self._latency_records(caplog)
@@ -6825,7 +6990,6 @@ def test_shot_dict_carries_the_late_window_fields():
     assert data["landing_angle_source"] == "late_window_model_assisted"
 
 
-
 class TestIWR6843CaptureManifest:
     """#383: each session that saves dumps writes its setup next to them."""
 
@@ -6892,3 +7056,29 @@ class TestIWR6843CaptureManifest:
         with caplog.at_level("WARNING"):
             server_module._write_iwr6843_capture_manifest(self._logger(tmp_path), None)
         assert "tilt_deg" in caplog.text
+
+
+def test_a_practice_swing_is_not_sent_to_the_simulators(monkeypatch):
+    """--iwr6843-no-ball-practice (#425): the swing stays on screen and in the
+    log, but a simulator would play it as a shot."""
+    sent = []
+    connector = SimpleNamespace(
+        name="fake", is_connected=lambda: True, send_shot=sent.append
+    )
+    monkeypatch.setattr(server_module, "sim_connectors", [connector])
+    resolved = []
+    monkeypatch.setattr(
+        server_module, "resolve_shot", lambda shot, state: resolved.append(shot) or shot
+    )
+    shot = Shot(
+        ball_speed_mph=100.0,
+        club_speed_mph=40.0,
+        timestamp=datetime.now(),
+        club=ClubType.DRIVER,
+        practice_swing=True,
+    )
+
+    server_module._forward_shot_to_simulators(shot)
+
+    assert not sent and not resolved
+

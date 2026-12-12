@@ -31,10 +31,10 @@ def test_replay_keeps_the_recordings_trigger_snr_while_the_pi_sends_its_own():
     assert SELF_TRIGGER_DEFAULT_SNR == 1.0
 
 
-def test_ball_snr_defaults_to_the_recordings_while_the_board_uses_one():
+def test_ball_snr_defaults_to_the_recordings_while_the_board_uses_its_own():
     assert fr.ReplayConfig(tee_bin=TEE_BIN).ball_snr is None
     assert fr.DEFAULT_BALL_SNR == 3.0
-    assert FIRMWARE_BALL_DEFAULT_SNR == 1.0
+    assert FIRMWARE_BALL_DEFAULT_SNR == 2.5
 
 
 @pytest.mark.parametrize("ball_snr", [0.5, 0.0, -1.0, float("nan"), float("inf")])

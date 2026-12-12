@@ -8,6 +8,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Docs: the IWR6843 firmware tunables table.** Constants → IWR6843
+  firmware tunables lists all 51 constants a replay may override, with the
+  firmware's default, the sweep range and what each does, generated from the
+  registry (`uv run python -m openflight.iwr6843.tunables --docs`). A test
+  fails when it falls behind the C defaults.
+- No-ball verdict prototype (#425): `openflight.iwr6843.outward_line` looks for anything leaving the tee outward at ball speed in a dump's MTI map, and `scripts/analysis/no_ball_replay.py` scores it. Clean on labelled swings (0 of 71 real shots lost, 5 of 5 no-ball swings caught).
+- **The board's no-ball verdict (#425).** The firmware runs the search in C
+  (`l3_outward.c`, `triggerLog outward`) on the frozen ring once a shot has
+  its result. The kiosk logs the verdict beside the OPS fallback
+  (`iwr6843_capture.no_ball`), which keeps a ball too slow for the radar
+  to see (under 15 m/s) or faster than its club (smash 1.0-2.4).
+  `--iwr6843-no-ball-practice`, off by default, labels the rest a practice
+  swing on the Live screen and sends it to no simulator.
+- **IWR6843 firmware 1.0.6: `Triggered` goes out first (#386).** The
+  notice jumps ahead of debug lines already queued and is never dropped for
+  them (`l3_notice.c`), and the `ball status` and `stats` replies yield before
+  each line, so a notice waits for at most one line instead of a whole reply
+  (a `stats` reply took ~7.9 ms). The kiosk warns at
+  startup when the self-trigger runs with `--sound-pre-trigger` below 16.
+- **The dump viewer shows the board's fire record (#386):** why it fired,
+  the floor and threshold, where it aimed and the locked ball, the fire on
+  the timeline and the board's club points on the range map; and the
+  shot's `trigger_aim` from the session log.
+- **The dump viewer replays a dump as the board ran it (#386).** Its replay
+  no longer assumes a ball locked at bin 32: with no lock it aims at the
+  tee, like the kiosk's default `--iwr6843-ball-detector off`. A dump with a
+  fire record fills the tee bin, SNR, locked ball and follow lead from it
+  (a folder manifest still wins), and the form has a follow lead input.
+- **The dump viewer replays with the rig's mount heights (#431).** The ball
+  fit used the firmware defaults (radar 0.152 m, ball 0.04 m) whatever the
+  rig. It now takes the radar and ball heights from the page, then the
+  session log, then the board calibration; heights outside 0.02-0.6 m keep
+  the firmware's default, as the board does. The fit and the swing zone use
+  the same values, and a "mount" chip shows them and where each came from.
+- **The dump viewer shows more of what a dump carries.** A "Static scene"
+  card draws the board's clutter map (dump v10+: what stands still in each
+  bin), with the fire record's strongest return per bin since arming. From
+  the fire record: the board's predicted impact on the range map, its tee
+  band and trigger region, how many frames the floor was built over, and the
+  end and ball-leave rules.
+- **`trigger_dest_matrix.py --settings snr`** replays SNR 1, 2, 3, 5 and 7 at
+  the kiosk's bin, with and without club minimum confidence 0.4.
+- **A range correction for the self-trigger's aim (#386).** The calibration
+  JSON's `range_correction_m` (or `--iwr6843-range-correction-m`) aims the
+  trigger at tape + array depth + the board's range bias + the correction,
+  with no lead or offset. Without one the correction is the typical 0.03 m
+  (the leftover on Max's and Mathijs's rigs) and the startup log says so.
+  The old 2-bin lead and 0.2 m default offset are gone: they stood in for the
+  bias and the correction, and the new aim lands on the same bin on 190 of
+  201 tapes from 1.4 to 2.4 m (one bin further out on the rest). Each shot's `iwr6843_capture` entry
+  and the dump manifest record the aim (`trigger_aim`); the setup banner and
+  the log warn when the locked ball sits more than a bin off the tape bin.
+  `scripts/analysis/tee_range_offset.py` measures the correction and
+  `scripts/analysis/trigger_dest_matrix.py` replays dumps at each aim.
+- **IWR6843 firmware source 1.0.6: a follow lead and the aim in the fire record
+  (#386).** `ball cfg` takes an eighth value, `followLeadBins` (0-8, default
+  0): following the ball detector, the self-trigger aims that many bins short
+  of the locked ball, while the ball itself stays where it was locked. The
+  fire record gains where the trigger aimed (`tee`, `ball` or `fallback`),
+  the locked bin, the lead and how long after its frame `Triggered` was
+  queued; `triggerLog fire` prints them as a `fireaim` line and dumps become
+  version 12. The host reads versions 11 and 12, the replay takes
+  `ReplayConfig.follow_lead_bins`, and the kiosk takes
+  `--iwr6843-follow-lead-bins` (default 0, which sends the same `ball cfg`
+  as before).
+- **IWR6843 firmware 1.0.6 ships in `firmware/releases/`.**
+  `openflight_iwr6843_v1.0.6.bin` (522,692 bytes, SHA-256 `4c3c5be4...b1a3`)
+  carries the follow lead and the aim in the fire record (dump version 12),
+  the ball tracker that drops still returns (#429), `Triggered` first, the
+  ball tracker's post-impact floor, ball snr 2.5, the launch that starts on
+  the ball's line and the track that holds the ball alone (#441), and the
+  ball fit's
+  corrected sigmas with the 4 deg limit (#443).
+  The kiosk now asks for 1.0.6; `flash_iwr6843.py` flashes it by default.
 - **Labels in the dump viewer's down-the-line view.** With **Annotate tracks**
   on, the labelled ball and club are drawn beside the firmware's tracks, each
   point placed with the angles the firmware measures at its frame and range bin.
@@ -99,6 +173,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **Dump viewer: each capture replays at its own settings.** Opening a
+  capture saved its session's settings as the user's, so every later capture
+  replayed at the first one's tee, trigger snr, tilt and heights (a Studio
+  shot opened after a Swisscanuck one lost its ball track). Only fields the
+  user changes are kept now. A capture whose log names no `triggerCfg` replays
+  at the kiosk's tape bin (tape + array depth + range bias + correction), not
+  two bins short of it.
+- **IWR6843 setup banner: the tee distance is judged as taped (#385).** The
+  banner compared the radar's range to the ball against a 1.45-1.75 m band
+  aimed at 1.60 m. The radar puts the ball the array depth + range bias +
+  correction (~0.12 m) past the tape, so a 1.8 m tee read "far, move about
+  32 cm closer" and 2.0 m "too far", pushing rigs toward where the OPS
+  saturates (#393). The bands are now tape distances (1.7-2.0 m ideal, advice
+  toward 1.8 m; 1.5-1.7 and 2.0-2.3 m usable), from the same offset the
+  self-trigger aims with (`trigger_aim.radar_minus_tape_m`), and the banner
+  shows the tape distance (`tape_m`).
+- **IWR6843 ball launch angle: honest sigmas, and replays at the board's
+  tilt (#443).** The ball fit's uncertainty used `rms^2 * a / (a - 2)`, one residual
+  per angle and unit weights; each angle is two residuals (azimuth,
+  elevation) and the weights are confidences, so it is now
+  `sum(w r^2) / (2a - 2)`. The old sigma was ~1.5x too wide (its 1-sigma band
+  held 86% of the errors, now ~68%), so the `uncertain` gate refused shots it
+  could take; `maxAngleSigmaRad` goes 3 -> 4 deg with it. The dump viewer
+  replayed at the configured `tilt_deg`; it now uses the session's
+  `board_tilt_deg` (configured plus the enclosure's inclinometer pitch), the
+  tilt the board's fit ran. On meiguopiwang's 12-11 set: angles accepted 7 ->
+  14 of 59, VLA minus the host LCMF median -11.5 -> +0.2 deg, rmse 11.3 -> 3.9,
+  10 of 14 within 3 deg.
+- **IWR6843 ball tracker finds the ball with the tee band on (#441).** After
+  impact the board extracted the ball against a floor frozen from the bins just
+  past the band, where the resting club, feet or mat stand: on Max's 2026-12-03
+  range swings it read ~28x the trigger's, and the departing ball was never
+  extracted. The frozen floor is now the lower of that median and the
+  trigger's floor from before the club came through (`l3_scan_post_floor`,
+  `l3_swing_floor`), the ball tracker's snr default is 2.5 (was 1: at 1 the
+  lower floor let clutter in), and a ball track coasts 3 missed frames instead
+  of 1 (its scan span goes back beyond the band once it is predicted out of
+  the window). Replayed band-on against #421 at each board's own ball snr:
+  Max's 29 labelled balls 4 -> 13 covered (>=80% of frames), 15 -> 7 never
+  found; Cormac's 2 -> 7 covered (false points 43 -> 51); meiguopiwang's
+  2026-12-11 set launches on 5 -> 2 of 37 OPS-rejected fires, launch speed
+  unchanged (25 of 47 within 5 mph of the OPS). Swisscanuck's and the studio's
+  launch speeds stay wrong (>10 mph off TrackMan) either way.
+- **Replays use the ball snr the session ran.** The dump viewer's session
+  context reads `ball_snr` from the session start and any menu change before
+  the capture; replays of recordings scored at the old recordings' 3 hid what
+  the board did.
+- **IWR6843 ball tracker drops still returns (#429, firmware 1.0.6).** A track
+  that stops moving away (the golfer beside the tee) is dropped and the search
+  restarts beyond it, and a launch faster than any ball is refused. Replayed on
+  Max's and Mathijs's range sessions, 7 wrong ball speeds (0.4-18.6 m/s against
+  OPS 24-59 m/s) are gone and 2 shots now match OPS (47.1 vs 45.9, 21.1 vs
+  20.3 m/s); one labelled home swing gains its launch angles. One studio shot
+  moved away from OPS (34.0 to 20.6 m/s against 35.4).
 - **IWR6843 board tilt with an inclinometer.** The board was given only the
   configured tilt at startup. With an inclinometer, the phone calibration
   saves that tilt relative to the enclosure, so the board's own ball fit
@@ -168,6 +296,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offset is still uncalibrated.
 
 ### Changed
+- **IWR6843 ball track holds the ball alone.** Three changes, from four
+  TrackMan shots read frame by frame. The post-impact scan now follows the
+  ball search: after the tracker dropped a still return it searched beyond
+  it, but the scan stayed at the tee band, so a ball past that return was
+  never scored (a topped 5-wood: no launch, now 121.7 mph against TrackMan's
+  119.7). A track's oldest points are dropped once six points follow them and
+  they lie more than 0.5 bins off those points' line (`ball.launchHeadTolBins`,
+  which until now only kept them out of the launch speed): the club's
+  follow-through at acquisition no longer reaches the impact fit's ball out
+  or the direction fit. And the dump viewer draws points the tracker took and
+  dropped as "ball dropped" crosses, apart from the track; they were drawn as
+  the ball. On the labelled sets, false points on the final track fall
+  75 → 51 (Max 2026-12-03) and 33 → 26 (Cormac), and the impact fit's ball-out
+  time error against the labelled ball line falls from a 3.0 ms median to
+  1.5 ms on Max (consistent verdicts 13 → 20 of 28). Launches: Max 25 → 26 of
+  29, Cormac 28 → 30 of 71, Swisscanuck 18 → 20 of 26, Mathijs 25 → 31 of
+  115; meiguopiwang's held-out 2026-12-11 set is unchanged (47 of 59, 32 of 47
+  within 5 mph). Needs a firmware rebuild.
+- **IWR6843 ball launch speed starts on the ball's line.** A ball track's
+  first points are often a stray beyond the ball or a return taken at
+  acquisition, and the launch speed was fitted from them. The launch now
+  skips the oldest points while each is more than 0.5 bins off the line
+  through the next six (`ball.launchHeadTolBins`; the points stay on the
+  track). Launches within 5 mph of the reference: Max's 2026-12-03 TrackMan
+  9 → 12 of 23, Swisscanuck's 2026-12-10 OPS 2 → 5 of 17, and
+  meiguopiwang's held-out 2026-12-11 OPS 25 → 32 of 47. Needs a firmware
+  rebuild.
 - **IWR6843 array depth default 27 mm (was 30 mm).** `ARRAY_DEPTH_M` is now
   the openflight-enclosure#12 radar front's CAD depth, as the setup drawing
   shows; one taped unit read about 30 mm. Tee and net ranges come out 3 mm

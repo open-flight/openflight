@@ -6,7 +6,9 @@
  * destination and band bins, and the settings in force. A replay that starts
  * cold cannot reproduce a false trigger. l3_fire_record_take copies that
  * state at the moment of fire; the dump carries the record (version 11) and
- * "triggerLog fire" prints it.
+ * "triggerLog fire" prints it. Version 12 (firmware 1.0.6) appends where the
+ * trigger aimed (l3_trig_dest_t) and when the Triggered notice was queued;
+ * a version 11 dump holds the record up to maxStat and the points only.
  *
  * The record is packed with fixed widths: the dump writes it byte for byte
  * and the host (openflight.iwr6843.dump.FIRE_RECORD) reads the same layout.
@@ -70,7 +72,14 @@ typedef struct __attribute__((packed)) {
     uint16_t maxBins;
     float    maxStat[L3_FIRE_MAX_BINS];   /* the strongest statistic per bin since arming */
     l3_fire_point_t point[L3_FIRE_POINTS];
+    /* v12 (#386): the aim and the notice. */
+    uint8_t  destSource;         /* L3_TRIG_DEST_* */
+    uint8_t  leadBins;           /* lockedBin - destBin when following a ball */
+    uint16_t lockedBin;          /* the locked ball, L3_TRIG_NO_BIN without one */
+    uint32_t noticeUs;           /* frame acquired -> Triggered queued, L3_FIRE_NO_TIME unknown */
 } l3_fire_record_t;
+
+#define L3_FIRE_NO_TIME 0xFFFFFFFFU
 
 void l3_fire_record_clear(l3_fire_record_t *record);
 
@@ -80,6 +89,11 @@ void l3_fire_record_take(l3_fire_record_t *record, uint8_t source, uint32_t fram
                          const l3_club_track_t *track, const l3_impact_t *impact,
                          const l3_leave_t *leave, const l3_band_t *band);
 
+/* Version 12: where the trigger aimed and how long after the frame was
+ * acquired the Triggered notice was queued (L3_FIRE_NO_TIME: unknown). */
+void l3_fire_record_set_aim(l3_fire_record_t *record, const l3_trig_dest_t *dest,
+                            uint32_t noticeUs);
+
 const char *l3_fire_source_name(uint8_t source);
 
 /* sizeof(l3_fire_record_t): the host checks its parser against it. */
@@ -87,6 +101,10 @@ uint32_t l3_fire_record_size(void);
 
 /* "fire valid=1 source=range cause=crossing frame=.. dest=.. ..." */
 int32_t l3_fire_record_format(const l3_fire_record_t *record, char *out, uint32_t cap);
+
+/* "fireaim dest=ball locked=43 lead=2 noticeus=310": 0 without a fire.
+ * locked=- without a lock, noticeus=- when unknown. */
+int32_t l3_fire_record_format_aim(const l3_fire_record_t *record, char *out, uint32_t cap);
 
 /* "firept i=.. frame=.. t=.. bin=.. vr=.. energy=..": 0 past the last point. */
 int32_t l3_fire_record_format_point(const l3_fire_record_t *record, uint32_t index, char *out,

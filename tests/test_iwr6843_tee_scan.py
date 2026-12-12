@@ -131,20 +131,45 @@ def test_parse_ball_status_without_a_lock_has_no_bin():
         parse_ball_status("Done\n")
 
 
+# How much further the radar puts the ball than the tape on the reference rig:
+# array depth 0.027 + range bias 0.066 + the typical 0.03 m correction.
+OFFSET = 0.123
+
+
 @pytest.mark.parametrize(
-    ("range_m", "label", "ok", "fragment"),
+    ("tape_m", "label", "ok", "fragment"),
     [
-        (1.20, "too-close", False, "40 cm back"),
-        (1.40, "close", True, "20 cm back"),
-        (1.60, "ideal", True, "Ready"),
-        (1.90, "far", True, "30 cm closer"),
-        (2.25, "too-far", False, "65 cm closer"),
+        (1.40, "too-close", False, "40 cm back"),
+        (1.60, "close", True, "20 cm back"),
+        (1.80, "ideal", True, "Ready"),
+        (2.10, "far", True, "30 cm closer"),
+        (2.40, "too-far", False, "60 cm closer"),
     ],
 )
-def test_classify_setup_names_the_band_and_the_move(range_m, label, ok, fragment):
-    advice = classify_setup(range_m)
+def test_classify_setup_names_the_band_and_the_move(tape_m, label, ok, fragment):
+    advice = classify_setup(tape_m + OFFSET, radar_minus_tape_m=OFFSET)
     assert advice.label == label and advice.ok is ok
     assert fragment in advice.message
+    assert advice.tape_m == pytest.approx(tape_m)
+
+
+@pytest.mark.parametrize("tape_m", [1.70, 1.80, 1.90, 2.00])
+def test_the_candidate_tee_distances_read_ideal(tape_m):
+    """1.8-2.0 m is the candidate standard (#385): the banner must not send it
+    closer, toward the OPS's saturation. It used to call a 1.8 m tape "far"."""
+    advice = classify_setup(tape_m + OFFSET, radar_minus_tape_m=OFFSET)
+    assert advice.label == "ideal" and advice.message == "Ready"
+
+
+def test_the_band_is_judged_on_the_tape_not_the_radar_range():
+    """The same radar range is ideal on a rig whose radar reads further out."""
+    assert classify_setup(2.05, radar_minus_tape_m=0.0).label == "far"
+    assert classify_setup(2.05, radar_minus_tape_m=0.15).label == "ideal"
+
+
+def test_classify_setup_needs_the_offset():
+    with pytest.raises(TypeError):
+        classify_setup(1.9)  # pylint: disable=no-value-for-parameter
 
 
 def test_parse_ball_status_reads_the_ball_angle_line_with_its_two_valid_keys():
@@ -176,3 +201,11 @@ def test_parse_ball_status_reads_the_ball_angle_line_with_its_two_valid_keys():
     ).angle
     assert none.azimuth_deg is None and none.elevation_deg is None
     assert parse_ball_status(STATUS).angle is None, "older firmware prints no angle line"
+
+
+def test_parse_ball_status_reads_the_follow_lead_and_defaults_it_to_0():
+    """Firmware 1.0.6 prints lead= after follow=; older firmware does not."""
+    with_lead = STATUS.replace("follow=1", "follow=1 lead=2", 1)
+    assert "lead=2" in with_lead
+    assert parse_ball_status(with_lead).follow_lead_bins == 2
+    assert parse_ball_status(STATUS).follow_lead_bins == 0

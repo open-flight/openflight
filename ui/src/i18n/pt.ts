@@ -21,6 +21,7 @@ export const pt: Messages = {
 
   'live.ready': 'Pronto',
   'live.readyDetail': 'Comece uma tacada ou uma sessão de velocidade de swing',
+  'live.practiceSwing': 'Swing de treino',
   'live.tiRadarFailed': 'Falha na captura do radar TI',
   'live.tiRadarDetail': 'Esta tacada usou um ângulo de saída estimado. {reason}',
   'live.dismiss': 'Fechar',
@@ -212,6 +213,7 @@ export const pt: Messages = {
   'setup.title': 'Ajuste',
   'setup.ballAt': 'Bola a {range} m',
   'setup.ready': 'Pronto',
+  'setup.aimMismatch': 'Bola a {bins} bins da fita: verifique a fita e a correção',
   'setup.usableMove': 'Utilizável. Mova o OpenFlight cerca de {cm} cm {direction} para melhores resultados',
   'setup.move': 'Mova o OpenFlight cerca de {cm} cm {direction}',
   'setup.closer': 'em direção à bola',

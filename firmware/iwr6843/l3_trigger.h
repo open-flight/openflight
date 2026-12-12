@@ -114,6 +114,31 @@ void l3_trig_init(l3_trig_t *trig, const l3_trig_cfg_t *cfg);
  * global bin of obs[0]. Returns 0 when the tee is outside the window. */
 int32_t l3_trig_region(const l3_trig_cfg_t *cfg, uint32_t teeBin, uint32_t windowStart,
                        uint32_t binCount, uint32_t *firstLocal, uint32_t *count);
+/* Where the trigger aims (#386). Not following the ball detector: the
+ * configured tee. Following with a ball locked: the ball's bin less leadBins
+ * (ball cfg followLeadBins, 0..L3_TRIG_FOLLOW_LEAD_MAX), so the club can be
+ * caught a little before it reaches the ball. Following without a lock: the
+ * configured tee again, counted as a fallback. */
+#define L3_TRIG_DEST_TEE        0U
+#define L3_TRIG_DEST_BALL       1U
+#define L3_TRIG_DEST_FALLBACK   2U
+#define L3_TRIG_FOLLOW_LEAD_MAX 8U
+#define L3_TRIG_NO_BIN          0xFFFFU
+
+typedef struct {
+    uint32_t bin;       /* global bin the trigger watches */
+    uint32_t lockedBin; /* the locked ball's global bin, L3_TRIG_NO_BIN without one */
+    uint8_t  source;    /* L3_TRIG_DEST_* */
+    uint8_t  leadBins;  /* the lead applied: lockedBin - bin, 0 unless source is BALL */
+} l3_trig_dest_t;
+
+/* teeBin: the configured tee. follow: ball cfg follow. locked/ballBin: the
+ * ball detector's lock. leadBins above L3_TRIG_FOLLOW_LEAD_MAX is clamped,
+ * and the destination never goes below bin 0. */
+void l3_trig_destination(uint32_t teeBin, uint8_t follow, uint8_t locked, uint32_t ballBin,
+                         uint32_t leadBins, l3_trig_dest_t *out);
+const char *l3_trig_dest_name(uint8_t source);
+
 /* Feed one frame: obs[i] describes global bin firstBin + i around the
  * destination teeBin (global; the configured tee or, when the ball detector
  * is followed, the ball's bin). Updates the floor, the trace and the

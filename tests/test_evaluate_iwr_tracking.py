@@ -149,8 +149,9 @@ def test_a_modern_session_with_a_slant_range_but_no_triggercfg_is_still_a_case(e
     )
     cases = list(ev.iter_cases([tmp_path]))
     # The log holds the tape reading from the enclosure front: 1.372 m plus the array's
-    # 27 mm is 1.399 m from the antenna, bin 30.
-    assert len(cases) == 1 and cases[0].config.tee_bin == 30
+    # 27 mm is 1.399 m from the antenna (bin 30); the kiosk aims at the tape bin,
+    # + range bias + 0.03 m correction, bin 32 (the old - 2 bins + 0.2 m also sent 32).
+    assert len(cases) == 1 and cases[0].config.tee_bin == 32
 
 
 def test_a_raw_adc_capture_is_skipped_instead_of_crashing_the_batch(ev, tmp_path):

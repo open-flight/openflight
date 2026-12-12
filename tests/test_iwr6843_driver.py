@@ -726,6 +726,55 @@ def test_shot_result_on_firmware_without_triggerlog_is_unsupported(monkeypatch):
         radar.shot_result()
 
 
+@pytest.mark.parametrize(
+    ("args", "command"),
+    [
+        ((True, False), "ball cfg 1 0"),
+        ((True, True), "ball cfg 1 1"),
+        ((False, True), "ball cfg 0 0"),
+        # Lead 0 is the command every firmware takes; a lead keeps the other
+        # optional values at the firmware's defaults with "-".
+        ((True, True, 0), "ball cfg 1 1"),
+        ((True, True, 2), "ball cfg 1 1 - - - 2"),
+        ((True, True, 8), "ball cfg 1 1 - - - 8"),
+    ],
+)
+def test_configure_ball_sends_the_follow_lead_only_when_set(monkeypatch, args, command):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    calls = []
+    monkeypatch.setattr(radar, "cmd", lambda line, window: calls.append(line) or "Done\n")
+    radar.configure_ball(*args)
+    assert calls == [command]
+
+
+@pytest.mark.parametrize(
+    ("args", "match"),
+    [
+        ((True, True, 9), "0..8"),
+        ((True, True, -1), "0..8"),
+        ((True, False, 2), "followed"),
+        ((False, True, 2), "followed"),
+    ],
+)
+def test_configure_ball_refuses_a_lead_it_cannot_send(monkeypatch, args, match):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    monkeypatch.setattr(radar, "cmd", lambda *_: pytest.fail("nothing may be sent"))
+    with pytest.raises(ValueError, match=match):
+        radar.configure_ball(*args)
+
+
+def test_firmware_that_refuses_the_lead_raises(monkeypatch):
+    """1.0.5 prints its usage for an eighth argument."""
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    monkeypatch.setattr(
+        radar,
+        "cmd",
+        lambda *_: "Error: ball [status] | ball scan <firstBin> <count> | ball cfg ...\n",
+    )
+    with pytest.raises(RuntimeError):
+        radar.configure_ball(True, True, 2)
+
+
 def test_set_tee_band_sends_the_track_cfg_sub_mode(monkeypatch):
     """The tee band rides trackCfg: the firmware CLI table is at CLI_MAX_CMD."""
     radar = IWR6843Radar.__new__(IWR6843Radar)
@@ -898,3 +947,55 @@ def test_ball_fit_heights_on_a_silent_board_fail(monkeypatch):
     monkeypatch.setattr(radar, "cmd", lambda *_a, **_k: "")
     with pytest.raises(RuntimeError, match="did not acknowledge"):
         radar.set_ball_fit_heights(0.0525, 0.061)
+
+
+@pytest.mark.parametrize(
+    "reply, want",
+    [
+        (
+            "triggerLog outward\noutward no_ball=1 score=1.25 frame=4 bin=37 speed=2.40 points=15 "
+            "ready=1 shot=9 us=41250\nDone\nl3dump:/>",
+            {"ready": True, "no_ball": True, "score_db": 1.25, "first_frame": 4, "start_bin": 37,
+             "bins_per_frame": 2.4, "points": 15, "shot_id": 9, "cost_us": 41250},
+        ),
+        (
+            "triggerLog outward\noutward no_ball=1 score=none ready=1 shot=2 us=9000\nDone\n",
+            {"ready": True, "no_ball": True, "score_db": None, "first_frame": None, "shot_id": 2},
+        ),
+        (
+            "triggerLog outward\noutward ready=0 why=freeze\nDone\n",
+            {"ready": False, "why": "freeze", "no_ball": None},
+        ),
+    ],
+    ids=["line", "no-line", "not-ready"],
+)
+def test_outward_verdict_parses_the_boards_line(monkeypatch, reply, want):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    calls = []
+
+    def fake_cmd(command, window):
+        calls.append(command)
+        return reply
+
+    monkeypatch.setattr(radar, "cmd", fake_cmd)
+    verdict = radar.outward_verdict().to_dict()
+    assert calls == ["triggerLog outward"]
+    for key, value in want.items():
+        assert verdict[key] == value, key
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "triggerLog outward\nError: triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]\n",
+        "'triggerLog' is not recognized as a CLI command\n",
+    ],
+    ids=["older-image", "no-triggerlog"],
+)
+def test_outward_verdict_on_an_image_without_it_is_unsupported(monkeypatch, reply):
+    from openflight.iwr6843.driver import UnsupportedCommand
+
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    monkeypatch.setattr(radar, "cmd", lambda *_a, **_k: reply)
+    with pytest.raises(UnsupportedCommand, match="triggerLog outward"):
+        radar.outward_verdict()

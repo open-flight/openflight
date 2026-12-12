@@ -1315,11 +1315,14 @@ def test_arm_command_sends_the_snr_not_a_power_level():
 
 def test_the_expected_bins_follow_the_array_depth():
     """1.55 m tape: 27 mm deep the ball is bin 34; on the enclosure repo's v1 radar
-    front (about 16 mm deep) bin 33, and the trigger's watch bin moves with it."""
+    front (about 16 mm deep) bin 33. The trigger's watch bin (tape + depth + the
+    typical 0.03 m) moves with it: at 1.565 m, 35 (34.60) against 34 (34.37)."""
     default = _ctx(_trigger_radar(), tee_m=1.55)
     v1 = _ctx(_trigger_radar(), tee_m=1.55, array_depth_m=0.016)
-
     assert fc.expected_tee_bin(default) - fc.expected_tee_bin(v1) == 1
+
+    default = _ctx(_trigger_radar(), tee_m=1.565)
+    v1 = _ctx(_trigger_radar(), tee_m=1.565, array_depth_m=0.016)
     assert fc._tee_bin(default) - fc._tee_bin(v1) == 1  # pylint: disable=protected-access
 
 
@@ -1523,7 +1526,8 @@ def test_ball_detect_finds_the_ball_and_hands_the_swing_checks_its_bin():
     assert "Remove the ball" in prompts[0] and "1.575 m" in prompts[1]
     detail = results[1].detail
     assert "expected_bin=34 detected_bin=35" in detail and "ratio=8.65x" in detail
-    assert "detected_range=1.64m" in detail and "setup=ideal:" in detail
+    # 1.575 m is under the 1.7-2.0 m ideal band (#385): usable, move back.
+    assert "detected_range=1.64m" in detail and "setup=close:" in detail
     assert ctx.observed_tee_bin == 35
     assert fc._tee_bin(ctx) == 35  # pylint: disable=protected-access
     assert fc.arm_command(ctx).startswith("triggerCfg 35 ")
@@ -1548,7 +1552,7 @@ def test_ball_detect_without_a_clear_return_fails_with_the_numbers_and_keeps_the
     assert "ratio=1.20x" in results[1].detail
     assert results[2].status == "SKIP"
     assert ctx.observed_tee_bin is None
-    assert fc._tee_bin(ctx) == 32  # pylint: disable=protected-access
+    assert fc._tee_bin(ctx) == 35  # the configured tee's tape bin  # pylint: disable=protected-access
 
 
 def test_ball_detect_reports_a_detector_that_disagrees_with_the_scan():

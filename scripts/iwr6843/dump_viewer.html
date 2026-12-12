@@ -116,7 +116,8 @@
     <summary id="sumReplay">Firmware replay (l3_*.c)</summary>
     <div class="form">
       <label>tee bin <input type="number" id="tee_bin" placeholder="default"></label>
-      <label>dest bin (ball) <input type="number" id="dest_bin" placeholder="none"></label>
+      <label title="A locked ball the trigger aims at (ball detector follow); empty: the tee, as with the detector off">dest bin (ball) <input type="number" id="dest_bin" placeholder="none"></label>
+      <label title="ball cfg followLeadBins (firmware 1.0.6): aim this many bins short of the locked ball">follow lead <input type="number" id="follow_lead_bins" min="0" max="8" placeholder="0"></label>
       <label>trigger snr <input type="number" id="snr" step="0.5" min="1"></label>
       <label>ball snr <input type="number" id="ball_snr" step="0.5" min="1" placeholder="firmware"></label>
       <label>stat <select id="stat"><option>peak</option><option>energy</option></select></label>
@@ -137,7 +138,8 @@
       <label>centre (m) <input type="number" id="zone_lateral_m" step="0.05" placeholder="0"></label>
       <label>height (m) <input type="number" id="zone_min_height_m" step="0.05" placeholder="-0.1"></label>
       <label>to <input type="number" id="zone_max_height_m" step="0.05" placeholder="1.2"></label>
-      <label>ball height (m) <input type="number" id="ball_height_m" step="0.005" min="0"></label>
+      <label title="Antenna centre above the ground; empty: the session log's, else the board calibration's">radar height (m) <input type="number" id="radar_height_m" step="0.005" min="0.02" max="0.6" placeholder="board"></label>
+      <label title="Resting ball centre above the ground; empty: the session log's, else the board calibration's">ball height (m) <input type="number" id="ball_height_m" step="0.005" min="0.02" max="0.6" placeholder="board"></label>
     </div>
     <div class="row"><button id="useFreeze" title="Treat the recorded freeze as impact so the ball tracker runs from it">post = freeze frame</button></div>
     </details>
@@ -209,6 +211,10 @@
         <div class="card-h"><h3>Trigger timeline</h3><span class="hint">click to inspect a frame · stats in dB of linear power</span></div>
         <div id="ptime" class="plot" style="height:300px"></div>
       </div>
+      <div class="card" id="clutterCard">
+        <div class="card-h"><h3>Static scene</h3><span class="hint">the board's clutter map (dump v10+): what stands still in each bin · the fire record's strongest return per bin since arming</span></div>
+        <div id="pclutter" class="plot" style="height:260px"></div>
+      </div>
       <div class="card">
         <div class="card-h"><h3>State lanes</h3><span class="hint">firmware state machines, per frame</span></div>
         <div id="plane" class="plot" style="height:230px"></div>
@@ -250,9 +256,9 @@ const C = {};
 ["gate", "freeze", "geo", "club", "ball", "target", "text", "muted", "line", "panel", "bg",
   "club-out"]
   .forEach((k) => (C[k] = css("--" + k)));
-const OPTS = ["tee_bin", "dest_bin", "snr", "ball_snr", "stat", "subbin",
+const OPTS = ["tee_bin", "dest_bin", "follow_lead_bins", "snr", "ball_snr", "stat", "subbin",
   "post_from_frame", "pitch_deg", "band_bins", "stop_at_fire", "tee_range_m", "array_depth_m",
-  "ball_hypotheses", "board_calibration", "ball_height_m", "zone_short_m", "zone_past_m",
+  "ball_hypotheses", "board_calibration", "radar_height_m", "ball_height_m", "zone_short_m", "zone_past_m",
   "zone_half_width_m", "zone_lateral_m", "zone_min_height_m", "zone_max_height_m"];
 // The form's defaults are ViewerOptions' (GET /api/defaults): one place for them.
 const FORM_DEFAULTS = {};
@@ -266,9 +272,11 @@ async function loadDefaults() {
 }
 
 const HIDDEN_KEY = "openflight.dumpViewer.hidden";
-const SETTINGS_PREFIX = "openflight.dumpViewer.settings:";
+// Only the fields the user changed are kept (per served folder): each capture
+// opens on its own session's settings with these laid over them.
+const EDITS_PREFIX = "openflight.dumpViewer.edits:";
 let files = [], current = null, upload = null, D = null, ctx = null, frame = 0, playing = null;
-let filesRoot = "", keepSettings = false;
+let filesRoot = "", edits = {};
 let view3d = "mti", viewMap = "mti_db";
 let trajShow = "both";  // the trajectory view: raw angle points, the reconstruction, or both
 let dtlShow = "raw";  // the down-the-line view: each point's measured angles, or the reconstruction
@@ -291,7 +299,7 @@ async function loadFiles() {
   const r = await fetch("/api/files").then((r) => r.json());
   files = r.files;
   filesRoot = r.root || "";
-  restoreForm();
+  restoreEdits();
   renderFiles();
   openFromHash();
 }
@@ -332,7 +340,6 @@ async function selectFile(path) {
   current = path; upload = null;
   history.replaceState(null, "", "#" + encodeURIComponent(path));
   renderFiles();
-  if (!keepSettings) resetForm();
   await run(true);
   if ($("#annotate").checked) annLoad();
   else if (storageGet(draftKey())) {
@@ -367,18 +374,26 @@ function storageGet(key) {
 function storageSet(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
 }
-function settingsKey() { return SETTINGS_PREFIX + filesRoot; }
-function saveForm() {
-  storageSet(settingsKey(), readForm());
-  keepSettings = true;
-}
-function restoreForm() {
-  const saved = storageGet(settingsKey());
-  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return false;
+function editsKey() { return EDITS_PREFIX + filesRoot; }
+// The form for a capture: the page's defaults, then the capture's session
+// (or manifest) settings, then what the user changed.
+function formFor(defaults) {
   resetForm();
-  applyDefaults(saved);
-  keepSettings = true;
-  return true;
+  applyDefaults(defaults);
+  applyDefaults(edits);
+}
+function saveEdit(k) {
+  const el = $("#" + k);
+  edits[k] = el.type === "checkbox" ? el.checked : el.value;
+  storageSet(editsKey(), edits);
+}
+function clearEdits() {
+  edits = {};
+  storageSet(editsKey(), edits);
+}
+function restoreEdits() {
+  const saved = storageGet(editsKey());
+  edits = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
 }
 function hiddenPaths() {
   const all = storageGet(HIDDEN_KEY);
@@ -429,10 +444,7 @@ async function run(fresh) {
     } else {
       if (fresh) {
         ctx = await fetch("/api/context?path=" + encodeURIComponent(current)).then((r) => r.json());
-        if (ctx && !keepSettings) {
-          applyDefaults(ctx.defaults);
-          saveForm();
-        }
+        if (ctx) formFor(ctx.defaults);
       }
       res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path: current, options: readForm() }) });
@@ -456,6 +468,10 @@ const binM = (b) => b * D.bin_width_m;
 const col = (b) => Math.round(b) - D.maps.bin0;  // global bin -> grid column
 const xAxisM = () => [...Array(D.maps.width - D.maps.bin0).keys()].map((i) => binM(D.maps.bin0 + i));
 const fw = () => (D.firmware.ok ? D.firmware : null);
+// The ball track is what the tracker still holds at the end; a point it took
+// and dropped (too slow, too fast, stalled, a head off the ball's line) is drawn apart.
+const heldPts = (list) => (list || []).filter((p) => p.held !== false);
+const droppedPts = (list) => (list || []).filter((p) => p.held === false);
 function fwFrame(f) { const F = fw(); return F ? F.frames.find((x) => x.frame === f) : null; }
 // Plotly keeps shapes (lines, bands, boxes) out of the legend. Every marking
 // on a 2D plot goes through here: the shape, plus an empty trace carrying its
@@ -492,6 +508,7 @@ function events() {
   if (D.freeze_frame != null) ev.push({ f: D.freeze_frame, name: "board freeze (pre/post)", color: C.freeze, dash: "solid" });
   const F = fw();
   if (F && F.fired_frame != null) ev.push({ f: F.fired_frame, name: "C trigger fired", color: C.gate, dash: "solid" });
+  if (D.board_fire && D.board_fire.fire_frame != null) ev.push({ f: D.board_fire.fire_frame, name: "board fired (fire record)", color: C.gate, dash: "dot" });
   return ev;
 }
 function frameAt(t) {
@@ -505,7 +522,7 @@ function renderAll() {
   $("#title").textContent = current || D.name;
   renderCtx(); renderChips();
   $("#slider").max = D.n_frames - 1;
-  render3d(); renderMap(); renderTimeline(); renderLanes(); setFrame(frame);
+  render3d(); renderMap(); renderTimeline(); renderClutter(); renderLanes(); setFrame(frame);
   $("#report").textContent = D.firmware.ok ? D.firmware.report : D.firmware.error;
 }
 
@@ -516,11 +533,60 @@ function renderCtx() {
     ["self-trigger", c.self_trigger], ["shot #", c.shot_number], ["OPS ball", c.ball_speed_mph != null ? fmt(c.ball_speed_mph) + " mph" : "–"],
     ["club", c.shot && c.shot.club_speed_mph != null ? fmt(c.shot.club_speed_mph) + " mph" : "–"],
     ["trig Δ", c.trigger_delta_ms != null ? fmt(c.trigger_delta_ms) + " ms" : "–"], ["capture", c.capture_error || "ok"]];
+  const a = c.trigger_aim;
+  if (a) rows.push(["aim", `${a.aim ?? "–"} · trigger ${a.trigger_bin ?? "–"} · tape ${a.tape_bin ?? "–"} · locked ${a.locked_bin ?? "–"}` +
+    (a.mismatch_bins != null ? ` (${a.mismatch_bins > 0 ? "+" : ""}${a.mismatch_bins})` : "")]);
   $("#ctx").innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><span title="${v ?? ""}">${v ?? "–"}</span></div>`).join("");
 }
 
 function chip(color, label, value) {
   return `<span class="chip">${color ? `<span class="dot" style="background:${color}"></span>` : ""}${label} <b>${value}</b></span>`;
+}
+// The board's own fire record (dump v11+); v12 adds where it aimed (#386).
+function boardFireText(b, version) {
+  if (!b) return version >= 11 ? "no fire" : `no record (v${version})`;
+  const aim = b.dest_source == null ? `aim bin ${b.dest_bin}` : `aim bin ${b.dest_bin} (${b.dest_source})`;
+  const more = b.dest_source == null ? "" :
+    ` · locked ${b.locked_bin ?? "–"} · lead ${b.lead_bins} · notice ${b.notice_us != null ? fmt(b.notice_us / 1000) + " ms" : "–"}`;
+  const floor = b.floor > 0 ? ` · floor ${fmt(db(b.floor))} dB, threshold ${fmt(db(b.threshold))} dB (snr ${fmt(b.snr)})` : "";
+  const built = b.trig_frames != null ? ` over ${b.trig_frames} frames` : "";
+  const impact = b.impact_ms != null ? ` · impact ${fmt(b.impact_ms)} ms` : "";
+  const rules = b.end_m != null ? ` · end ${fmt(b.end_m, 2)} m ≥ ${fmt(b.end_min_mps)} m/s · leave ${b.leave_fired ? `fired ${fmt(b.leave_speed_mps)} m/s from bin ${fmt(b.leave_start_bin)}` : "no"}` : "";
+  return `${b.source}/${b.cause} · ${aim} · tee ${b.tee_bin}${more}${floor}${built}${impact}${rules} · ${b.points.length}/${b.points_held} club pts`;
+}
+
+// The board's clutter map and, with a fire record, the strongest return per
+// bin since arming: a moving club or ball rises above the static scene,
+// a golfer standing still sits in it (#424, #429).
+function renderClutter() {
+  const el = $("#pclutter");
+  const K = D.clutter, B = D.board_fire;
+  const hasMap = !!(K && K.bins.length), hasPeaks = !!(B && B.max_stat && B.max_stat.length);
+  $("#clutterCard").hidden = !(hasMap || hasPeaks);
+  if (!hasMap && !hasPeaks) return;
+  const traces = [];
+  if (hasMap) {
+    const x = K.bins.map(binM);
+    const hi = K.avg.map((a, i) => db(a + K.dev[i])), mean = K.avg.map(db);
+    traces.push(
+      { type: "scatter", mode: "lines", name: "mean + deviation", x, y: hi, line: { width: 0 }, hoverinfo: "skip", showlegend: false },
+      { type: "scatter", mode: "lines", name: `static mean (${K.updates} idle frames, range window ${K.window || "?"})`, x, y: mean,
+        fill: "tonexty", fillcolor: "rgba(134,142,150,.25)", line: { color: C.muted, width: 2 },
+        customdata: K.bins.map((b, i) => [b, K.seen[i]]), hovertemplate: "bin %{customdata[0]} · %{x:.3f} m<br>%{y:.1f} dB · seen %{customdata[1]}<extra></extra>" });
+  }
+  if (hasPeaks) traces.push({ type: "scatter", mode: "markers", name: "strongest since arming (fire record)",
+    x: B.max_stat.map(([b]) => binM(b)), y: B.max_stat.map(([, v]) => db(v)), marker: { color: C.gate, size: 6 },
+    hovertemplate: "%{x:.3f} m · %{y:.1f} dB<extra></extra>" });
+  const shapes = [];
+  const mark = (name, shape) => marking(shapes, traces, name, shape);
+  mark("tee", vmark(D.tee_bin, "#ffffff", "dash"));
+  if (B) {
+    if (B.band) mark("board tee band (fire record)", vband(B.band[0], B.band[1], "rgba(255,105,180,.10)"));
+    if (B.region) mark("board trigger region (fire record)", vband(B.region[0], B.region[1], "rgba(0,0,0,0)", { color: C.gate, width: 1, dash: "dot" }));
+    if (B.dest_bin != null) mark("board aim (fire record)", vmark(B.dest_bin, C.gate, "dot"));
+    if (B.locked_bin != null) mark("board locked ball (fire record)", vmark(B.locked_bin, C.ball, "dot"));
+  }
+  Plotly.react(el, traces, layout({ xaxis: axis("range (m)"), yaxis: axis("dB"), shapes, margin: { l: 55, r: 15, t: 10, b: 40 }, legend: { orientation: "h", y: -0.3 } }), PLOT_CFG);
 }
 function renderChips() {
   const m = D.meta, F = fw();
@@ -532,10 +598,17 @@ function renderChips() {
   if (m.retention) out.push(chip(null, "retention", `${m.retention.reason} ${m.retention.pre_frames}/${m.retention.planned_frames}`));
   if (D.freeze_frame != null) out.push(chip(C.freeze, "freeze", at(D.freeze_frame)));
   out.push(F ? chip(C.gate, "C trigger", at(F.fired_frame)) : chip(C.gate, "C trigger", `<span class="err">${D.firmware.error}</span>`));
+  out.push(chip(C.gate, "board fire", boardFireText(D.board_fire, m.version)));
+  // The mount the replay's ball fit and swing zone used, and where each came from (#431).
+  if (D.heights) {
+    const H = D.heights;
+    out.push(chip(null, "mount", `radar ${fmt(H.radar_height_m, 3)} m (${H.radar_source}) · ball ${fmt(H.ball_height_m, 3)} m (${H.ball_source})`));
+  }
   if (F) {
     out.push(chip(C.club, "club pts", `${F.points.length} · run ${F.longest_run} · ${fmt(F.speed_mps)} m/s`));
     if (F.delivery) out.push(chip(C.club, "delivery", `${fmt(F.delivery.speed_mps)} m/s path ${fmt(F.delivery.path_deg)}° aoa ${fmt(F.delivery.attack_deg)}°`));
-    out.push(chip(C.ball, "ball pts", F.ball_points.length));
+    const ballDropped = droppedPts(F.ball_points).length;
+    out.push(chip(C.ball, "ball pts", `${heldPts(F.ball_points).length}${ballDropped ? ` · ${ballDropped} dropped` : ""}`));
     if (F.launch) {
       const missing = F.launch.hla_deg == null || F.launch.vla_deg == null;
       const why = missing ? ` · angles: ${F.launch.angle_why} (n=${F.launch.angles_accepted})` : "";
@@ -578,7 +651,8 @@ function render3d() {
       hovertemplate: `${name}<br>%{x:.3f} m · %{y:.1f} ms<extra></extra>`,
     });
     if (F.points.length) traces.push(pts(F.points, "club track", C.club));
-    if (F.ball_points.length) traces.push(pts(F.ball_points, "ball track", C.ball));
+    if (heldPts(F.ball_points).length) traces.push(pts(heldPts(F.ball_points), "ball track", C.ball));
+    if (droppedPts(F.ball_points).length) traces.push({ ...pts(droppedPts(F.ball_points), "ball dropped", C.ball), mode: "markers", marker: { size: 4, color: C.ball, symbol: "circle-open" } });
   }
   events().forEach((e) => traces.push({
     type: "scatter3d", mode: "lines", name: e.name, x: [x[0], x[x.length - 1]], y: [T(e.f), T(e.f)], z: [zmax + 2, zmax + 2],
@@ -639,7 +713,7 @@ function renderTraj(el) {
     if (trajShow !== "raw") fitted(list, name, color);
   };
   if (F) {
-    add(F.points, "club track", C.club); add(F.ball_points, "ball track", C.ball);
+    add(F.points, "club track", C.club); add(heldPts(F.ball_points), "ball track", C.ball);
   }
   const tee = binM(D.tee_bin);
   traces.push({ type: "scatter3d", mode: "markers+text", name: "tee (boresight)", x: [tee], y: [0], z: [0], text: ["tee"], textposition: "top center", marker: { size: 4, color: C.freeze } });
@@ -683,7 +757,7 @@ function renderDtl() {
   // The zone's verdict per club point, by the point's frame (club points only).
   const zoneWhy = new Map();
   if (Z) (F.points || []).forEach((p, i) => zoneWhy.set(p, Z.verdicts[i] || []));
-  const tracks = (F ? [[F.points, "club", C.club], [F.ball_points, "ball", C.ball]] : [])
+  const tracks = (F ? [[F.points, "club", C.club], [heldPts(F.ball_points), "ball", C.ball]] : [])
     .map(([list, name, color]) => [(list || []).filter((p) => dtlPos(p)), name, color]);
   // The labels, placed as the board places a tracked point (/api/place).
   const labelled = ann.on && ann.placed
@@ -895,7 +969,7 @@ $("#ann-seed").addEventListener("click", () => {
   if (!ann.labels) return;
   const F = fw();
   if (!F) { annStatus("no firmware track to seed from", true); return; }
-  const src = ann.obj === "ball" ? F.ball_points : F.points;
+  const src = ann.obj === "ball" ? heldPts(F.ball_points) : F.points;
   // Frame and bin only: the firmware's doppler is aliased, so copying it would make the label circular.
   ann.labels[ann.obj].points = src.map((p) => ({ frame: p.frame, range_bin: p.range_bin }));
   annChanged("seeded from firmware (unsaved)"); annRedraw();
@@ -933,7 +1007,8 @@ function renderMap() {
     const pl = (list, name, color) => ({ type: "scatter", mode: "lines+markers", name, x: list.map((p) => binM(p.range_bin)), y: list.map((p) => p.timestamp_us / 1000),
       marker: { size: 7, color }, line: { color, width: 2 }, hovertemplate: `${name} %{x:.3f} m @ %{y:.1f} ms<extra></extra>` });
     if (F.points.length) traces.push(pl(F.points, "club track", C.club));
-    if (F.ball_points.length) traces.push(pl(F.ball_points, "ball track", C.ball));
+    if (heldPts(F.ball_points).length) traces.push(pl(heldPts(F.ball_points), "ball track", C.ball));
+    if (droppedPts(F.ball_points).length) traces.push({ ...pl(droppedPts(F.ball_points), "ball dropped", C.ball), mode: "markers", marker: { symbol: "x-thin-open", size: 8, color: C.ball, opacity: 0.6 } });
     const latest = {};
     F.frames.forEach((fr) => (fr.ball_hypotheses || []).forEach((h) => (latest[h.id] = h.points)));
     const hx = [], hy = [];
@@ -957,6 +1032,17 @@ function renderMap() {
   const mark = (name, shape) => marking(shapes, traces, name, shape);
   mark("tee", vmark(D.tee_bin, "#ffffff", "dash"));
   if (F && F.config.dest_bin != null) mark("C aim", vmark(F.config.dest_bin, C.ball, "dash"));
+  const B = D.board_fire;  // the board's own aim and lock, dotted (#386)
+  if (B && B.dest_bin != null) mark("board aim (fire record)", vmark(B.dest_bin, C.gate, "dot"));
+  if (B && B.locked_bin != null) mark("board locked ball (fire record)", vmark(B.locked_bin, C.ball, "dot"));
+  // The board's tee band and trigger region (dotted boxes) and the impact it predicted (#386).
+  if (B && B.band) mark("board tee band (fire record)", vband(B.band[0], B.band[1], "rgba(0,0,0,0)", { color: "rgba(255,105,180,.7)", width: 1, dash: "dot" }));
+  if (B && B.region) mark("board trigger region (fire record)", vband(B.region[0], B.region[1], "rgba(0,0,0,0)", { color: C.gate, width: 1, dash: "dot" }));
+  if (B && B.impact_ms != null) mark("board impact (fire record)", hmark(B.impact_ms, "#ffd43b", "dot"));
+  if (B && B.points.length) traces.push({ type: "scatter", mode: "markers", name: "board club points (fire record)",
+    x: B.points.map((p) => binM(p.range_bin)), y: B.points.map((p) => T(p.dump_frame)),
+    marker: { symbol: "diamond-open", size: 9, color: C.gate, line: { width: 2 } },
+    hovertemplate: "board club point %{x:.3f} m · %{y:.2f} ms<extra></extra>" });
   events().forEach((e) => mark(e.name, hmark(T(e.f), e.color, e.dash)));
   cursorLegend(traces);
   if (ann.on && ann.labels) {
@@ -994,7 +1080,7 @@ function renderTimeline() {
   cursorLegend(traces);
   const annotations = events().map((e, i) => ({ x: T(e.f), y: 1, yref: "paper", yanchor: "bottom", text: e.name, showarrow: false, font: { color: e.color, size: 10 }, yshift: (i % 3) * 11 }));
   base.ptime = shapes;
-  Plotly.react(el, traces, layout({ xaxis: axis("time (ms)"), yaxis: axis("dB"), shapes, annotations, margin: { l: 55, r: 15, t: 26, b: 40 }, legend: { orientation: "h", y: -0.28 } }), PLOT_CFG);
+  Plotly.react(el, traces, layout({ xaxis: axis("time (ms)"), yaxis: axis("dB"), shapes, annotations, margin: { l: 55, r: 15, t: 38, b: 40 }, legend: { orientation: "h", y: -0.28 } }), PLOT_CFG);
   if (!el._click) { el._click = true; el.on("plotly_click", (ev) => setFrame(frameAt(ev.points[0].x))); }
 }
 
@@ -1126,9 +1212,10 @@ function renderDetails() {
 // ---------- wiring ----------
 $("#filter").oninput = renderFiles;
 $("#run").onclick = () => run(false);
-$("#reset").onclick = () => { resetForm(); if (ctx && !upload) applyDefaults(ctx.defaults); saveForm(); run(false); };
-$("#useFreeze").onclick = () => { if (D && D.freeze_frame != null) { $("#post_from_frame").value = D.freeze_frame; saveForm(); run(false); } };
-OPTS.forEach((k) => $("#" + k).addEventListener("change", () => { saveForm(); if ($("#auto").checked) run(false); }));
+$("#reset").onclick = () => { clearEdits(); formFor(ctx && !upload ? ctx.defaults : {}); run(false); };
+// The freeze frame belongs to this capture: set it without keeping it for the next.
+$("#useFreeze").onclick = () => { if (D && D.freeze_frame != null) { $("#post_from_frame").value = D.freeze_frame; run(false); } };
+OPTS.forEach((k) => $("#" + k).addEventListener("change", () => { saveEdit(k); if ($("#auto").checked) run(false); }));
 $("#hide").onclick = () => hideCurrent();
 $("#show-hidden").onclick = () => { setHidden(new Set()); renderFiles(); };
 $("#slider").oninput = (e) => setFrame(+e.target.value);
@@ -1177,7 +1264,7 @@ function useUpload(file) {
   if (!file) return;
   if (ann.on && !annOff(true)) return;
   $("#annotate").checked = false; annStatus(ANN_NEEDS_CAPTURE, true);
-  upload = file; current = null; ctx = null; renderFiles(); if (!keepSettings) resetForm();
+  upload = file; current = null; ctx = null; renderFiles(); formFor({});
   history.replaceState(null, "", "#");
   run(true);
 }
@@ -1195,8 +1282,9 @@ const HELP = {
   hide: "Hide this capture from the list (kept on disk). 'Show hidden' brings them back.",
   drop: "Open a .l3dump from anywhere. Annotating works only on captures chosen from the list.",
   // --- replay settings ---
-  tee_bin: "Range bin of the tee the self-trigger watches. Empty: from the session log, else 32.",
+  tee_bin: "Range bin of the tee the self-trigger watches. Empty: from the fire record, else the session log, else 32.",
   dest_bin: "A locked ball the trigger aims at (the ball detector's follow mode). Empty: the tee, as with the detector off.",
+  follow_lead_bins: "ball cfg followLeadBins (firmware 1.0.6): aim this many bins short of the locked ball.",
   snr: "How far over the noise floor a return must stand for the trigger to take it. Higher: fewer false fires, more missed swings.",
   ball_snr: "The ball tracker's own SNR: a departing ball returns weaker than the club. Empty: the firmware's.",
   stat: "What each bin is scored by: peak = strongest single loop, energy = sum over every loop.",
@@ -1210,10 +1298,11 @@ const HELP = {
   stop_at_fire: "Ignore frames after the trigger fires, as the board does. Off: keep replaying to see what came after.",
   board_calibration: "Use this board's calibration as the kiosk loads it (~/.config/openflight, else the reference).",
   zone: "The swing zone around the tee (l3_zone.h): points outside it are not the club. Blank keeps the firmware's starting value.",
+  radar_height_m: "Antenna centre above the ground. Empty: the session log's, else the board calibration's.",
   ball_height_m: "Resting ball centre above the ground. Empty: the session log's, else the board calibration's.",
   useFreeze: "Treat the recorded freeze as impact so the ball tracker runs from it (sound-triggered captures).",
   run: "Replay this capture through the firmware's own C code with the settings above.",
-  reset: "Back to the values the capture was recorded with (session log).",
+  reset: "Back to the values the capture was recorded with (fire record, session log).",
   auto: "Replay again whenever a setting changes.",
   sumSession: "Click to fold or unfold: the session log's view of this capture (OPS speeds, trigger, cfg).",
   sumReplay: "Click to fold or unfold the replay settings. Annotate tracks folds them, to leave room for labelling.",
@@ -1242,6 +1331,7 @@ const HELP = {
   "card:3D": "Drag to rotate. The surface is the range × time map in 3D; Trajectory shows the fitted flight.",
   "card:Range × time": "Range across, time up: anything moving draws a diagonal. Club points in green, ball in blue, the tee as a dashed line, the fire in red, the freeze in yellow. Click here to label.",
   "card:Trigger timeline": "Per frame: the watched bins' score against the noise floor and the threshold. The trigger fires where the score crosses it. Click a frame to inspect it.",
+  "card:Static scene": "What stands still in each bin (dump v10+): the board's clutter map, and the fire record's strongest return per bin since arming.",
   "card:State lanes": "What each firmware state machine was doing on each frame. Hover a bar for its state and frames.",
   "card:Down the line": "The shot seen from behind the radar: side against downrange. Follows the frame slider.",
   "card:Frame inspector": "One frame up close: its range profile and its range-Doppler map. ◀ ▶ step, play runs through them.",
@@ -1250,6 +1340,8 @@ const HELP = {
   "chip:retention": "Why the board kept these frames and how many were before the fire.",
   "chip:freeze": "Where the board froze its ring: the end of the capture.",
   "chip:C trigger": "Where the replayed firmware fires with the settings on the left.",
+  "chip:board fire": "What the board itself fired on (fire record, firmware 1.0.5+): rule, frame and where it aimed.",
+  "chip:mount": "Radar and ball heights the replay used, and where each came from.",
   "chip:club pts": "Club points found, the longest run of consecutive frames, and the club's speed.",
   "chip:delivery": "Club delivery at impact: speed, path and angle of attack.",
   "chip:ball pts": "Ball points found after impact.",
@@ -1265,6 +1357,7 @@ const HELP = {
   "ctx:club": "The OPS243's club speed.",
   "ctx:trig Δ": "Time between the IWR's trigger and the OPS capture.",
   "ctx:capture": "Whether reading the capture off the board went fine.",
+  "ctx:aim": "Where the trigger aimed: the rule, the trigger bin, the tape's bin and the locked ball (mismatch in bins).",
 };
 
 (function () {

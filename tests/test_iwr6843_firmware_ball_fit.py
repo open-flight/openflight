@@ -138,7 +138,7 @@ def test_defaults_are_the_measured_scatter_and_a_three_level_grid(lib):
     assert (cfg.hlaMinRad, cfg.hlaMaxRad) == pytest.approx((-45.0 * DEG, 45.0 * DEG))
     assert (cfg.vlaMinRad, cfg.vlaMaxRad) == pytest.approx((-10.0 * DEG, 60.0 * DEG))
     assert cfg.gridSteps == 10 and cfg.gridLevels == 3
-    assert cfg.maxAngleSigmaRad == pytest.approx(3.0 * DEG)
+    assert cfg.maxAngleSigmaRad == pytest.approx(4.0 * DEG)
 
 
 def test_why_names_match_the_firmware(lib):
@@ -335,17 +335,60 @@ def test_realistic_angle_scatter_never_reports_a_confident_wrong_direction(lib):
     for fit, err in noisy_shots(lib, 12.0, 200, 20261002):
         if fit.valid:
             valid += 1
-            assert fit.hlaSigmaRad <= 3.0 * DEG + 1e-6 and fit.vlaSigmaRad <= 3.0 * DEG + 1e-6
+            assert fit.hlaSigmaRad <= 4.0 * DEG + 1e-6 and fit.vlaSigmaRad <= 4.0 * DEG + 1e-6
             wrong += err > 9.0
     assert wrong <= 10
+
+
+def test_the_sigmas_do_not_depend_on_the_confidences_unit(lib):
+    """Weighted least squares: scaling every weight scales the cost's curvature
+    and the residual variance alike, so the direction's sigma stays."""
+    rng = random.Random(20261211)
+    errors = [(rng.gauss(0, 1.0) * DEG, rng.gauss(0, 1.0) * DEG) for _ in range(8)]
+    sigmas = []
+    for confidence in (1.0, 0.25):
+        shot = Shot(lib, hla_deg=2.0, vla_deg=14.0)
+        for index, truth in enumerate(shot.truth):
+            az_err, el_err = errors[index]
+            shot.measure(index, truth, az_err=az_err, el_err=el_err, confidence=confidence)
+        _, fit = shot.run()
+        sigmas.append((fit.hlaSigmaRad, fit.vlaSigmaRad))
+    assert sigmas[1][0] == pytest.approx(sigmas[0][0], rel=1e-3)
+    assert sigmas[1][1] == pytest.approx(sigmas[0][1], rel=1e-3)
+
+
+def test_the_sigmas_match_the_scatter_of_the_fitted_direction(lib):
+    """Two residual components a point (azimuth, elevation) and two fitted
+    angles: the variance is sum(w r^2) / (2a - 2). The old rms^2 a / (a - 2)
+    overstated the sigma ~1.5x, so a 1-sigma band held ~87% of the errors and
+    the uncertain gate refused shots it could take."""
+    shots = 300
+    inside_h = inside_v = 0
+    rng = random.Random(20261212)
+    for _ in range(shots):
+        shot = Shot(lib, hla_deg=2.0, vla_deg=14.0, cfg=defaults(lib, maxAngleSigmaRad=1.0))
+        for index, truth in enumerate(shot.truth):
+            shot.measure(
+                index, truth, az_err=rng.gauss(0, 1.0) * DEG, el_err=rng.gauss(0, 1.0) * DEG
+            )
+        _, fit = shot.run()
+        assert fit.valid
+        inside_h += abs(fit.hlaRad / DEG - 2.0) <= fit.hlaSigmaRad / DEG
+        inside_v += abs(fit.vlaRad / DEG - 14.0) <= fit.vlaSigmaRad / DEG
+    assert 0.58 <= inside_h / shots <= 0.78
+    assert 0.58 <= inside_v / shots <= 0.78
 
 
 def test_small_angle_noise_still_reports_a_direction(lib):
     results = list(noisy_shots(lib, 1.0, 100, 20261003))
     valid = [(f, e) for f, e in results if f.valid]
     assert len(valid) >= 95
-    for fit, err in valid:
-        assert err <= 3.0 * max(fit.hlaSigmaRad, fit.vlaSigmaRad) / DEG + 0.5
+    # The error is 2-D: beyond 3 sigma is a chi-square(2) > 9 tail, ~1% a shot.
+    outside = sum(
+        err > 3.0 * max(fit.hlaSigmaRad, fit.vlaSigmaRad) / DEG + 0.5 for fit, err in valid
+    )
+    assert outside <= 3
+    assert all(err <= 5.0 * max(f.hlaSigmaRad, f.vlaSigmaRad) / DEG + 0.5 for f, err in valid)
 
 
 def test_too_few_minaccepted_is_clamped(lib):

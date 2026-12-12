@@ -40,6 +40,11 @@
  *     per-bin max-hold and the club track's points. valid=0 when the board
  *     did not fire since its last rearm (a GPIO edge). A replay starts from
  *     it instead of cold (#387).
+ *   aim extension (version 12: version 11 plus this, firmware 1.0.6): the
+ *     fire record grows a tail -- where the trigger aimed (tee, ball or the
+ *     fallback), the locked ball's bin, the follow lead and how long after
+ *     its frame was stored the Triggered notice was queued (#386). The rest
+ *     of the record is laid out as in version 11.
  * Chirp order is TDM-interleaved: chirp c -> tx = c % n_tx, loop = c / n_tx.
  */
 #ifndef L3_DUMP_FORMAT_H
@@ -57,6 +62,7 @@
 #define L3_DUMP_VERSION_CAPTURE_TEMPERATURE 7
 #define L3_DUMP_VERSION_CLUTTER 10
 #define L3_DUMP_VERSION_FIRE 11
+#define L3_DUMP_VERSION_AIM  12  /* v11 plus the fire record's aim and notice tail (firmware 1.0.6) */
 #define L3_SAMPLE_INT16_IQ  0
 #define L3_SAMPLE_RANGE_FFT_IQ16 1
 #define L3_SAMPLE_RANGE_FFT_IQ16_WINDOWED 2

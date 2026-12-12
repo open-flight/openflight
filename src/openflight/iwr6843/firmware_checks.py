@@ -265,8 +265,19 @@ def expected_tee_bin(ctx: Context) -> int:
     return tee_global_bin(antenna_range_m(ctx.tee_m, depth_m), ctx.config)
 
 
+def _bench_radar_minus_tape_m(ctx: Context) -> float:
+    """Radar range minus tee tape for the setup bands: this bench's array depth
+    with the reference board's bias and the unmeasured correction (the bench
+    reads no calibration)."""
+    from openflight.iwr6843.calibration import ARRAY_DEPTH_M
+    from openflight.iwr6843.trigger_aim import REFERENCE_RANGE_BIAS_M, radar_minus_tape_m
+
+    depth_m = ARRAY_DEPTH_M if ctx.array_depth_m is None else ctx.array_depth_m
+    return radar_minus_tape_m(depth_m, REFERENCE_RANGE_BIAS_M, None)
+
+
 def _tee_bin(ctx: Context) -> int:
-    """Bin ``triggerCfg`` watches: the locked ball if known, else two short of the tee."""
+    """Bin ``triggerCfg`` watches: the locked ball if known, else the tee's tape bin."""
     if ctx.observed_tee_bin is not None:
         return ctx.observed_tee_bin
     return self_trigger_bin(ctx.tee_m, ctx.config, array_depth_m=ctx.array_depth_m)
@@ -1831,7 +1842,9 @@ def ball_detect_section() -> Section:
         occupied = _averaged_scan(ctx, state.scan_first, state.scan_count)
         expected = expected_tee_bin(ctx)
         found = detect_ball(state.baseline, occupied, expected)
-        setup = classify_setup(bin_range_m(found.detected_bin))
+        setup = classify_setup(
+            bin_range_m(found.detected_bin), radar_minus_tape_m=_bench_radar_minus_tape_m(ctx)
+        )
         detail = (
             f"expected={ctx.tee_m:.3f}m expected_bin={expected} detected_bin={found.detected_bin} "
             f"detected_range={setup.range_m:.2f}m "
