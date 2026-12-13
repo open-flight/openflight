@@ -31,6 +31,7 @@
 #include "l3_frames.h"
 #include "l3_ball_anchor.h"
 #include "l3_ball_fit.h"
+#include "l3_ball_line.h"
 #include "l3_launch.h"
 
 typedef struct {
@@ -115,6 +116,8 @@ typedef struct {
     uint8_t   confirmed;
     uint8_t   why;
     uint8_t   done;               /* nothing more will be added: lost after confirmation */
+    uint8_t   fromLine;           /* the points are the outward line's (#389,
+                                   * l3_ball_track_adopt_line), not the tracker's */
     uint32_t  impactTimestampUs;
     float     originBin;          /* global bin of the ball at impact */
     float     searchFromBin;      /* acquisition starts beyond this: originBin,
@@ -224,6 +227,16 @@ uint32_t l3_ball_track_reconstruct(l3_ball_track_t *track, l3_launch_t *launch);
  * unconfirmed track, without a speed, with fewer than
  * L3_BALL_ANGLES_MEDIAN_MIN usable points, or for a speed over cfg.maxSpeedMps.
  * Returns the points the speed is the median of (launch->dopplerPoints). */
+/* The ball search at RESULT (#389, l3_ball_line.h): the track's points
+ * replaced by the outward line's coherent ones, each with the line's speed as
+ * its range rate and no angles yet (the caller keeps each point's channels for
+ * l3_ball_track_settle_angles). The arming stays: the tee, the origin and the
+ * impact time are the shot's. The track is confirmed and done, and
+ * l3_ball_track_launch then fits every point: the search found the whole
+ * line at once, so there is no head to skip and no reason to stop at
+ * launchPoints. Returns the points held; 0, the track untouched, for an
+ * unarmed track or a line that was not adopted. */
+uint32_t l3_ball_track_adopt_line(l3_ball_track_t *track, const l3_ball_line_t *line);
 uint32_t l3_ball_track_doppler_speed(const l3_ball_track_t *track,
                                      const l3_ball_angles_report_t *report,
                                      l3_launch_t *launch);

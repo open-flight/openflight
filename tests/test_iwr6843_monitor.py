@@ -2326,3 +2326,100 @@ def test_no_result_no_verdict(tmp_path):
 
     assert capture is not None and capture.outward is None
     assert radar.outward_times == []
+
+
+# --- the board's ball search at RESULT (#389) --------------------------------------------
+#
+# "triggerLog outward" may give the shot another ball track: its reply then says
+# launch=1, and the result the kiosk read before it is the live tracker's, not
+# the shot's.
+
+_REPLACED = OutwardVerdict(
+    ready=True, no_ball=False, score_db=9.1, shot_id=3, cost_us=52000,
+    line_why="adopt", line_points=14, line_coherent=13, line_speed_mps=48.2, launch_replaced=True,
+)
+
+
+class BallSearchRadar(OutwardRadar):
+    """The board's result is another once its ball search has adopted the line."""
+
+    def __init__(self, raw: bytes, *, verdicts, after):
+        super().__init__(raw, verdicts=verdicts)
+        self.before = self.result
+        self.after = after
+
+    def outward_verdict(self):
+        verdict = super().outward_verdict()
+        if getattr(verdict, "launch_replaced", False):
+            self.result = self.after
+        return verdict
+
+    def shot_result(self):
+        result = super().shot_result()
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+def _line_result():
+    return SimpleNamespace(shot_id=3, verdict="valid", club_points=4, ball_points=13)
+
+
+def test_the_result_is_read_again_when_the_board_replaced_the_launch(tmp_path, caplog):
+    radar = BallSearchRadar(_raw_dump(), verdicts=[_REPLACED], after=_line_result())
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+    with caplog.at_level(logging.INFO):
+        capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture is not None and capture.valid
+    assert capture.onboard_result is radar.after, "the line's result, not the live tracker's"
+    assert capture.outward is _REPLACED
+    assert len(radar.result_read_times) == 2
+    # The second read is after the verdict and still before the readback rearms the ring.
+    assert radar.outward_times[0] < radar.result_read_times[1] < radar.read_started_at
+    assert any("after the ball search" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        _READY,
+        OutwardVerdict(ready=True, no_ball=False, score_db=6.0, shot_id=3, line_why="live"),
+        OutwardVerdict(ready=False, why="iq8"),
+    ],
+)
+def test_the_result_is_read_once_when_nothing_was_replaced(tmp_path, verdict):
+    radar = BallSearchRadar(_raw_dump(), verdicts=[verdict], after=_line_result())
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+    capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture.onboard_result is radar.before
+    assert len(radar.result_read_times) == 1
+
+
+@pytest.mark.parametrize("after", [None, RuntimeError("serial timeout")])
+def test_a_second_read_that_fails_keeps_the_first_result(tmp_path, caplog, after):
+    """Never worse than before the search: the capture and the first result stay."""
+    radar = BallSearchRadar(_raw_dump(), verdicts=[_REPLACED], after=after)
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+    with caplog.at_level(logging.WARNING):
+        capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture is not None and capture.valid
+    assert capture.onboard_result is radar.before
+    assert any("after the ball search" in r.getMessage() for r in caplog.records)
+
+
+def test_the_veto_judges_the_result_after_the_ball_search(tmp_path):
+    """The live tracker saw no ball flight, the search found the ball: no veto."""
+    radar = BallSearchRadar(_raw_dump(), verdicts=[_REPLACED], after=_ResultPacket(ball_flight=True))
+    radar.result = radar.before = _ResultPacket(ball_flight=False)
+    monitor = _vetoing(tmp_path, radar, result_wait_s=1.0)
+    capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture is not None and capture.valid and not capture.vetoed
+    assert capture.onboard_result is radar.after

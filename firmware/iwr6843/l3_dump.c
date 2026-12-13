@@ -58,6 +58,7 @@
 #include <math.h>
 
 #include "l3_angle.h"
+#include "l3_ball_line.h"
 #include "l3_ball_track.h"
 #include "l3_club_track.h"
 #include "l3_adaptive.h"
@@ -5566,13 +5567,117 @@ static uint32_t           gOutwardShotId;  /* the gShotId it answers; 0: none ye
 static uint32_t           gOutwardUs;
 static uint8_t            gOutwardNoBall;
 
+/* The ball search at RESULT (#389, l3_ball_line.h): the outward line's points
+ * and their scratch in HS-RAM (reset per request, so never read uncleared),
+ * and whether the last shot's launch is the line's. */
+static l3_ball_line_t      gBallLine L3_HSRAM_DIAG;
+static l3_bin_obs_t        gBallLineObs[2U * L3_BALL_LINE_HALF + 1U] L3_HSRAM_DIAG;
+static l3_angle_snapshot_t gBallLineSnapshot L3_HSRAM_DIAG;
+static uint8_t             gBallLineAdopted;
+
+/* The outward line's point on every frozen frame it crosses, judged, and --
+ * when the points are one mover the live launch is not already on -- the ball
+ * track, its angles, the launch and the result built again from them
+ * (firmware_replay._ball_search). The shot keeps its id: it is the same shot
+ * with a better ball. The impact fit is not run again. Rows are stamped in
+ * the trackers' own clocks: a pre frame at its number times the period (the
+ * club track's), a post frame by the measured deltas after the last pre
+ * frame (the ball track's). */
+static void l3_ballLineRun(void)
+{
+    l3_ball_line_cfg_t cfg;
+    l3_obs_params_t params;
+    uint32_t actualPre = (gPreFramesCaptured < gCapturePlan.preFrames)
+                             ? gPreFramesCaptured : gCapturePlan.preFrames;
+    uint32_t postUs = gPreFramesCaptured * (uint32_t)gFramePeriodUs;
+    uint32_t row;
+    uint32_t index;
+
+    l3_ball_line_cfg_defaults(&cfg);
+    l3_ball_line_reset(&gBallLine, &cfg);
+    gBallLineAdopted = 0U;
+    if (gOutwardNoBall || !gBallTrack.armed || gCapturePlan.loops == 0U) {
+        return;
+    }
+    params.stat = gTrigCfg.stat;
+    params.snr = L3_BALL_LINE_SNR;
+    params.loopPeriodS = gTrigLoopPeriodS;
+    params.subBin = gObsSubBin;
+    for (row = 0U; row < gOutwardWindow.nFrames; row++) {
+        uint32_t slot = gOutwardWindow.slots[row];
+        uint32_t start = gOutwardWindow.starts[row];
+        uint32_t frameIndex;
+        uint32_t frameUs;
+        uint32_t cell = 0U;
+        uint32_t first = 0U;
+        uint32_t count;
+        uint32_t k;
+
+        if (row < actualPre) {
+            frameIndex = gPreFramesCaptured - (actualPre - 1U - row);
+            frameUs = frameIndex * (uint32_t)gFramePeriodUs;
+        } else {
+            postUs += gFrameDeltaUs[slot];
+            frameIndex = gPreFramesCaptured + (row - actualPre) + 1U;
+            frameUs = postUs;
+        }
+        if (!l3_ball_line_cell(&gOutwardLine, row, &cell)) {
+            continue;
+        }
+        count = l3_ball_line_span(cell, start, gOutwardWindow.counts[row], &first);
+        if (count != 0U) {
+            l3_detect_frame_t ringFrame = l3_ringFrameOf(slot);
+
+            for (k = 0U; k < count; k++) {
+                l3_verticalResidual(&ringFrame, first - start + k, NULL, &gBallLineObs[k]);
+            }
+            (void)l3_ball_line_push(&gBallLine, &params, frameIndex, frameUs, cell, first,
+                                    gBallLineObs, count);
+        }
+    }
+    if (!l3_ball_line_judge(&gBallLine, gBallTrack.core.cfg.binWidthM,
+                            gBallTrack.core.cfg.velocitySpanMps) ||
+        !l3_ball_line_replaces(&gBallLine, &gLaunch) ||
+        l3_ball_track_adopt_line(&gBallTrack, &gBallLine) == 0U) {
+        return;
+    }
+    /* The adopted points' channels, kept for the settle as the live frames
+     * keep theirs; the line's speed names the alias. */
+    l3_ball_angles_init(&gBallAngles);
+    for (index = 0U; index < gBallLine.count; index++) {
+        const l3_ball_line_point_t *point = &gBallLine.points[index];
+        l3_detect_frame_t ringFrame;
+
+        if (!point->coherent) {
+            continue;
+        }
+        row = point->frame + actualPre - 1U - gPreFramesCaptured;
+        ringFrame = l3_ringFrameOf(gOutwardWindow.slots[row]);
+        l3_channelSnapshot(&ringFrame, (uint32_t)point->peakBin - ringFrame.binStart,
+                           point->dopplerPhaseRad, gBallLine.speedMps, &gBallLineSnapshot);
+        l3_ball_angles_keep(&gBallAngles, point->timestampUs, point->rangeBin,
+                            &gBallLineSnapshot);
+    }
+    /* RESULT's own sequence (l3_considerBallTrack), on the line's points. */
+    (void)l3_ball_track_launch(&gBallTrack, &gLaunch);
+    (void)l3_ball_track_settle_angles(&gBallTrack, &gBallAngles, &gRadarCal, &gLaunch,
+                                      &gBallAnglesReport);
+    (void)l3_ball_track_reconstruct(&gBallTrack, &gLaunch);
+    (void)l3_ball_track_doppler_speed(&gBallTrack, &gBallAnglesReport, &gLaunch);
+    l3_result_build(&gShot, &gBallTrack, &gLaunch, &gImpactFit, gShotId, gTrigDestBall,
+                    &gShotResult);
+    gBallLineAdopted = 1U;
+}
+
 /* "triggerLog outward": did anything leave the tee at ball speed? Scored
  * from the frozen ring once the shot has its result, at the configured tee
  * (the fire record's tee_bin), and kept for that shot. It never freezes,
  * stops or rearms the ring (the readback that follows does) and waits for
  * nothing: it returns why it cannot answer yet, or NULL with the answer in
  * gOutwardLine and gOutwardNoBall. About 48-73 us a scored bin, so only here,
- * never on the live frames. */
+ * never on the live frames. A line that is a ball then gives the shot its
+ * ball track (#389, l3_ballLineRun): the result may be another after this
+ * returns, which gBallLineAdopted says. */
 static const char *l3_outwardRun(void)
 {
     l3_outward_cfg_t cfg;
@@ -5623,6 +5728,7 @@ static const char *l3_outwardRun(void)
                               gOutwardEnergy, count);
     }
     gOutwardNoBall = l3_outward_search(&gOutward, gFramePeriodUs, &gOutwardLine);
+    l3_ballLineRun();
     gOutwardUs = l3_cyclesToUs(Cycleprofiler_getTimeStamp() - ticks);
     gOutwardShotId = gShotId;
     return NULL;
@@ -5747,7 +5853,10 @@ static int32_t l3_cli_triggerLog(int32_t argc, char *argv[])
     }
     if (argc == 2 && strcmp(argv[1], "outward") == 0) {
         /* The no-ball verdict (#425): "outward no_ball=.. score=.. ... ready=1
-         * shot=<id> us=<cost>", or "outward ready=0 why=<result|freeze|iq8|frames>". */
+         * shot=<id> us=<cost>", or "outward ready=0 why=<result|freeze|iq8|frames>".
+         * Then the ball search (#389): "ball_line why=.. points=.. coherent=..
+         * speed=.. offset=.. launch=<0|1>"; launch=1: the shot's result is now
+         * the line's, so "triggerLog result" is to be read again. */
         const char *why = l3_outwardRun();
 
         if (why != NULL) {
@@ -5756,6 +5865,8 @@ static int32_t l3_cli_triggerLog(int32_t argc, char *argv[])
             (void)l3_outward_format(&gOutwardLine, gOutwardNoBall, line, sizeof(line));
             CLI_write("%s ready=1 shot=%u us=%u\n", line, (unsigned)gOutwardShotId,
                       (unsigned)gOutwardUs);
+            (void)l3_ball_line_format(&gBallLine, line, sizeof(line));
+            CLI_write("%s launch=%u\n", line, (unsigned)gBallLineAdopted);
         }
         CLI_write("Done\n");
         return 0;

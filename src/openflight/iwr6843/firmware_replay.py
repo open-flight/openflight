@@ -463,6 +463,10 @@ class ReplayConfig:
     # as the recordings were made. board_calibration.replay_overrides fills it.
     elem_phase_rad: tuple[float, ...] | None = None
     elem_gain: tuple[float, ...] | None = None
+    # The ball search at RESULT (#389): what "triggerLog outward" does on the
+    # board once the shot has its result. Off, the replay ends where the
+    # result packet does, with the live tracker's launch.
+    ball_search: bool = False
     # Firmware config constants (tunables.py) set over the defaults; applied last, so they win.
     overrides: Mapping[str, float] = field(default_factory=dict)
 
@@ -534,6 +538,20 @@ class BallAnglesSummary:
     added: int  # of those, had no angles before (the track's first point)
     missing: int  # no kept channels: left as they were
     doppler_mps: float  # the settled points' median Doppler speed; 0 under three
+
+
+@dataclass(frozen=True)
+class BallLineSummary:
+    """The ball search at RESULT (#389): the outward line and what was made of it."""
+
+    no_ball: bool  # the outward search's verdict
+    score_db: float | None  # None: no line fitted
+    why: str  # l3_ball_line_why_name: none, few, incoherent, offset, live, adopt
+    points: int
+    coherent: int  # points sharing the line's Doppler
+    speed_mps: float  # along the line of sight; 0 when not judged
+    offset_mps: float  # the points' Doppler less the line's range rate
+    adopted: bool  # the ball track and the launch are the line's
 
 
 @dataclass(frozen=True)
@@ -772,6 +790,11 @@ class ReplayResult:
     ball_track_frames_known: bool = False
     # What settling the ball's angles at RESULT did (l3_ball_angles.h).
     ball_angles: BallAnglesSummary | None = None
+    # With ReplayConfig.ball_search: the search's line, and the live tracker's
+    # launch as the result packet first held it (``launch`` is the line's
+    # once adopted; the live points the line replaced read held=False).
+    ball_line: BallLineSummary | None = None
+    live_launch: LaunchSummary | None = None
     recovered_frames: tuple[int, ...] = ()  # frames the backward pass added at adoption
     # The board's fire record from a version 11 dump (fire_record.parse_fire_record),
     # when it fired; the replay's trigger floor started from it.
@@ -1671,6 +1694,23 @@ def replay_dump(
     lib.l3_ball_track_doppler_speed(
         ctypes.byref(ball_track), ctypes.byref(ball_angles_report), ctypes.byref(launch)
     )
+    live_launch = _launch_summary(launch)
+    ball_line = None
+    if config.ball_search and ball_track.armed:
+        ball_line, ball_points = _ball_search(
+            lib,
+            meta,
+            cube,
+            int(trig_cfg.teeBin),
+            params,
+            cal,
+            chirp_period_s,
+            ball_track,
+            ball_kept,
+            launch,
+            ball_angles_report,
+            ball_points,
+        )
     points = _reconstructed(lib, track, points)
     ball_points = _settled_dopplers(
         lib, ball_track.core, ball_angles_report, _reconstructed(lib, ball_track.core, ball_points)
@@ -1694,6 +1734,8 @@ def replay_dump(
             missing=int(ball_angles_report.missing),
             doppler_mps=float(ball_angles_report.dopplerMps),
         ),
+        ball_line=ball_line,
+        live_launch=live_launch,
         ball_points=ball_points,
         ball_angle=ball_angle,
         shot_status=fw.c_text(lib.l3_shot_format, ctypes.byref(shot), cap=240),
@@ -2082,6 +2124,120 @@ def _follow_club(  # pylint: disable=too-many-arguments
     lib.l3_track_point(ctypes.byref(track), track.count - 1, ctypes.byref(newest))
     points.append(_point_summary(newest))
     return float(newest.rangeBin)
+
+
+def _ball_search(  # pylint: disable=too-many-arguments,too-many-locals
+    lib,
+    meta,
+    cube,
+    tee_bin,
+    params,
+    cal,
+    chirp_period_s,
+    ball_track,
+    ball_kept,
+    launch,
+    report,
+    ball_points,
+) -> tuple[BallLineSummary, list[PointSummary]]:
+    """``triggerLog outward`` after the result (l3_outwardRun, #389): the
+    outward search on the whole capture, the line's point per frame
+    (``l3_ball_line.c``), and, when the line is one mover the live launch is
+    not already on, the ball track rebuilt from it with the same settle,
+    fit and Doppler speed RESULT ran. Returns the summary and the ball
+    points with the line's added; ``launch`` and ``report`` are the line's
+    when it was adopted."""
+    from openflight.iwr6843.outward_line import (  # pylint: disable=import-outside-toplevel
+        firmware_verdict,
+    )
+
+    n_tx = int(meta["n_tx"])
+    timestamps = frame_timestamps_us(meta)
+    no_ball, line = firmware_verdict(lib, meta, cube, tee_bin)
+    line_cfg = fw.BallLineCfg()
+    lib.l3_ball_line_cfg_defaults(ctypes.byref(line_cfg))
+    ball_line = fw.BallLine()
+    lib.l3_ball_line_reset(ctypes.byref(ball_line), ctypes.byref(line_cfg))
+    adopted = False
+    if not no_ball:
+        cell = ctypes.c_uint32()
+        first = ctypes.c_uint32()
+        for frame in range(int(line.firstFrame), int(meta["n_frames"])):
+            if not lib.l3_ball_line_cell(ctypes.byref(line), frame, ctypes.byref(cell)):
+                continue
+            start, count = frame_window(meta, frame)
+            span = lib.l3_ball_line_span(cell.value, start, count, ctypes.byref(first))
+            if not span:
+                continue
+            obs = bin_observations(cube, frame, first.value - start, span, n_tx)
+            lib.l3_ball_line_push(
+                ctypes.byref(ball_line),
+                ctypes.byref(params),
+                frame,
+                timestamps[frame],
+                cell.value,
+                first.value,
+                obs,
+                span,
+            )
+        core_cfg = ball_track.core.cfg
+        if lib.l3_ball_line_judge(
+            ctypes.byref(ball_line), core_cfg.binWidthM, core_cfg.velocitySpanMps
+        ) and lib.l3_ball_line_replaces(ctypes.byref(ball_line), ctypes.byref(launch)):
+            adopted = bool(
+                lib.l3_ball_track_adopt_line(ctypes.byref(ball_track), ctypes.byref(ball_line))
+            )
+    if adopted:
+        lib.l3_ball_angles_init(ctypes.byref(ball_kept))
+        logged = {summary.timestamp_us for summary in ball_points}
+        point = fw.TrackPoint()
+        held = 0
+        for index in range(int(ball_line.count)):
+            taken = ball_line.points[index]
+            if not taken.coherent:
+                continue
+            start, _ = frame_window(meta, int(taken.frame))
+            snapshot = channel_snapshot(
+                cube,
+                int(taken.frame),
+                int(taken.peakBin) - start,
+                n_tx,
+                lag1_phase_rad=float(taken.dopplerPhaseRad),
+                radial_velocity_mps=float(ball_line.speedMps),
+                chirp_period_s=chirp_period_s,
+            )
+            lib.l3_ball_angles_keep(
+                ctypes.byref(ball_kept), taken.timestampUs, taken.rangeBin, ctypes.byref(snapshot)
+            )
+            if int(taken.timestampUs) not in logged and lib.l3_track_point(
+                ctypes.byref(ball_track.core), held, ctypes.byref(point)
+            ):
+                ball_points.append(_point_summary(point))
+            held += 1
+        ball_points.sort(key=lambda summary: summary.timestamp_us)
+        lib.l3_ball_track_launch(ctypes.byref(ball_track), ctypes.byref(launch))
+        lib.l3_ball_track_settle_angles(
+            ctypes.byref(ball_track),
+            ctypes.byref(ball_kept),
+            ctypes.byref(cal),
+            ctypes.byref(launch),
+            ctypes.byref(report),
+        )
+        lib.l3_ball_track_reconstruct(ctypes.byref(ball_track), ctypes.byref(launch))
+        lib.l3_ball_track_doppler_speed(
+            ctypes.byref(ball_track), ctypes.byref(report), ctypes.byref(launch)
+        )
+    summary = BallLineSummary(
+        no_ball=bool(no_ball),
+        score_db=float(line.scoreDb) if line.found else None,
+        why=fw.BALL_LINE_WHY_NAMES[ball_line.why],
+        points=int(ball_line.count),
+        coherent=int(ball_line.coherent),
+        speed_mps=float(ball_line.speedMps),
+        offset_mps=float(ball_line.offsetMps),
+        adopted=adopted,
+    )
+    return summary, ball_points
 
 
 def _reconstructed(lib, core, summaries: list[PointSummary]) -> list[PointSummary]:

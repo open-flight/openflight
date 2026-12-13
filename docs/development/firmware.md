@@ -202,6 +202,61 @@ faster than its club by a smash of 1.0-2.4. Only with
 practice swing and sent to no simulator. On 144 recorded OPS shots the
 fallback keeps all but one (a 49 mph shot without a club speed).
 
+#### Ball search at RESULT (#389)
+
+The live ball tracker has 2 ms a frame and follows what it sees first. The
+line the verdict found is searched over the whole frozen ring, so the same
+command also gives the shot its ball track when that line is a ball. The
+reply carries a second line:
+
+```text
+ball_line why=<none|few|incoherent|offset|live|adopt> points=<n> coherent=<n> speed=<m/s> offset=<m/s> launch=<0|1>
+```
+
+`l3_ball_line.c` takes the strongest return within a bin of the line on
+every frame it crosses, then judges the points on evidence the search did
+not use, their Doppler:
+
+| `why` | Meaning |
+| --- | --- |
+| `none` | No line to judge: the verdict was no ball, or the ball tracker never armed |
+| `few` | Under 6 points on the line |
+| `incoherent` | Under 4 points, or under 60 % of them, share a Doppler within 1 m/s: not one mover |
+| `offset` | The shared Doppler is more than 4.5 m/s (a quarter of the alias span) from the line's own range rate |
+| `live` | One mover, and the live launch stays: it has its vertical angle and moves at the line's speed (within 4.5 m/s), or the line has under 6 coherent points |
+| `adopt` | One mover: the line's coherent points replace the ball track |
+
+On `adopt` (`launch=1`) the board runs RESULT's own sequence on the line's
+points (the launch fitted through all of them, the angles settled, the
+direction fit, the Doppler speed) and builds the result again under the same
+shot id. The impact fit is not run again. The kiosk then reads `triggerLog
+result` a second time before the readback; a second read that fails keeps
+the first result. The verdict's session-log entry carries `line_why`,
+`line_points`, `line_coherent`, `line_speed_mps` and `launch_replaced`.
+
+Replaying the 590 shared captures of 2026-12-13 (`ReplayConfig.ball_search`),
+327 of them real shots and 299 known to have no ball:
+
+| | Live tracker | After the search |
+| --- | --- | --- |
+| Real shots with a launch | 188 | 204 |
+| Ball speed within 5 mph of a monitor or the OPS | 91 of 128 | 113 of 136 |
+| Ball speed more than 10 mph off | 35 | 20 |
+| Launches on the hand-labelled ball | 93 of 119 | 119 of 132 |
+| Vertical angle within 2° of a launch monitor | 18 of 28 | 21 of 44 |
+| Vertical angle more than 5° off | 1 | 5 |
+| Launches on a capture without a ball | 18 of 299 | 18 of 299 |
+
+The line was adopted on 44 captures and left the live launch in place on 99.
+The five angles more than 5° off are all in the Studio set of 2026-11-01,
+whose angles read high either way (median +4° on 18 after the search, +2.7°
+on the live tracker's five). A capture the trigger does not fire on
+is not searched: there is no shot and no frozen ring. The line's points and
+scratch take 1.4 KB of HS-RAM (3.6 KB left) and 8 B of DATA_RAM (602 B
+left). It has not run on a board: the cost in `us=` and the stack it uses are
+not measured (RESULT's sequence, which runs on the detect task's 3 KB stack,
+here runs on the CLI task's 4 KB).
+
 Firmware 1.0.6 adds a `fireaim` line after it, and dumps become version 12
 with the same fields at the record's end (#386):
 
