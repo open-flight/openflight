@@ -187,8 +187,9 @@ points with valid angles and marks the result `uncertain` above 4°. With about
 2 ms gives at most about 11 ball frames. Since the 1.0.6 image of 2026-12-12
 the limit judges the VLA on the elevations alone, which scatter 1 to 2° a
 point on a clean ball track, and the points' angles are estimated again at
-RESULT: over the 590 shared captures the board's VLA went from 59 shots to
-119. The HLA needs the azimuths to agree and is reported on fewer.
+RESULT, and the fit no longer takes a dive's mirror image for a low launch:
+over the 590 shared captures the board's VLA went from 59 shots to 126. The
+HLA needs the azimuths to agree and is reported on fewer.
 
 ![Angled ball points needed](../assets/angle-points-needed.svg)
 

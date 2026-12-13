@@ -26,7 +26,7 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
 | Flash image size | 523,908 bytes |
-| Flash SHA-256 | `7f28ef678fdaa50b3ea470155a2edceef873055925a11a18125aa3bfb72e3b9f` |
+| Flash SHA-256 | `cf21f5a4f3000422669b2e8af5e263db26d2d7ee9b059e9f6351fac884289836` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
 | Release version | 1.0.6 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
@@ -1093,6 +1093,7 @@ own scatter (firmware 1.0.6):
 | At RESULT each held point's angles are estimated again with the launch's speed naming the alias (`l3_ball_track_settle_angles`, before the direction fit) | A track's first points have a two- or three-point range rate, off by more than half an alias step (9 m/s) nearly as often as not: on the 2026-11-01 and 2026-12-10 TrackMan sessions 16 of the 38 angles on a ball track's first three points took another alias class, which throws the direction tens of degrees off, and 1 of the 78 after them |
 | A track's first point gets its angles there too | It had no range rate when it was appended |
 | `triggerLog shot` prints `ballangles held= settled= realiased= added= missing= doppler=` | `doppler` is the settled points' median Doppler speed, finer than the range rate that named the alias |
+| The direction fit searches no lower than -2 degrees (`ball.fit.vlaMinRad`, was -10) | A dive puts the ball under the floor, and that ball's mirror image climbs like a real one from 8 cm lower. Launches of 7 to 10 degrees fitted as that image: over the 590 shared captures 4 were shown at -9 to -10 degrees and 7 stopped on the limit (`grid_edge`, `vla_min`). -2 keeps a rolled or topped ball and a radar that is not quite level; at 0 both sit on the limit. Elevations read on the floor line (a ball and its image the array does not separate) now stop on `vla_min` instead of coming out as -3 degrees |
 | The VLA's sigma comes from the elevations' scatter and the HLA's from the azimuths' (`l3_ball_fit_sigmas`); `uncertain` judges the VLA alone, and the HLA is reported only when its own sigma is inside `maxAngleSigmaRad` too | The elevation is an 8-element beam, the azimuth one baseline. Pooled, the azimuths' scatter was charged to the VLA and withheld it on shots whose VLA was within a degree of TrackMan |
 
 `stallFrames 0` turns the rule off. Both are tunables (`ball.stallFrames`,

@@ -9,26 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Docs: the IWR6843 firmware tunables table.** Constants → IWR6843
-  firmware tunables lists all 51 constants a replay may override, with the
+  firmware tunables lists all 52 constants a replay may override, with the
   firmware's default, the sweep range and what each does, generated from the
   registry (`uv run python -m openflight.iwr6843.tunables --docs`). A test
   fails when it falls behind the C defaults.
 - No-ball verdict prototype (#425): `openflight.iwr6843.outward_line` looks for anything leaving the tee outward at ball speed in a dump's MTI map, and `scripts/analysis/no_ball_replay.py` scores it. Clean on labelled swings (0 of 71 real shots lost, 5 of 5 no-ball swings caught), not yet safe on range sessions, so nothing acts on it.
 - **IWR6843 firmware 1.0.6: the board reports a launch angle on about twice
-  as many shots (#452).** Three changes to the ball's angles. A ball faster than
+  as many shots (#452).** Four changes to the ball's angles. A ball faster than
   62.7 m/s (140 mph) no longer takes a wrong TDM alias on every point. Every
   ball point's channels are kept and its angles estimated again at RESULT
   with the launch's speed naming the alias (`l3_ball_angles.c`): a track's
   first points had too rough a range rate for it, and 16 of 38 such angles
-  on the TrackMan sessions were tens of degrees off. And the direction fit
+  on the TrackMan sessions were tens of degrees off. The direction fit
   judges the VLA on the elevations' scatter and the HLA on the azimuths'
-  instead of pooling them, so noisy azimuths cost the HLA, not the VLA.
+  instead of pooling them, so noisy azimuths cost the HLA, not the VLA. And
+  it searches no lower than -2 degrees (`ball.fit.vlaMinRad`, was -10): a
+  dive puts the ball under the floor, and that ball's mirror image climbs
+  like a real low launch, so 11 launches of 7 to 10 degrees came out at -9
+  degrees or stopped on the limit. A `vla_min` fit now means elevations
+  under a level launch's: the tilt, the mount heights or returns off the
+  floor.
   Replayed over all 590 shared captures, the angles the kiosk would show
-  went from 59 to 119. Beside a monitor (TrackMan, TopTracer; 112 reference
-  shots) from 12 to 24, 15 of them within 2 degrees and 1 over 5, as before.
+  went from 59 to 126. Beside a monitor (TrackMan, TopTracer; 112 reference
+  shots) from 12 to 25, 17 of them within 2 degrees and 1 over 5, as before.
   On the 2026-11-01 studio set 4 of the 5 shown are on tracks that the hand
-  labels say are not the ball. The HLA is now reported on fewer shots (64 to
-  55): only where the azimuths pin it. `triggerLog shot` prints a
+  labels say are not the ball. The HLA is reported on slightly fewer shots
+  (64 to 61): only where the azimuths pin it. `triggerLog shot` prints a
   `ballangles` line.
 - **IWR6843 firmware 1.0.6: `Triggered` goes out first (#386).** The
   notice jumps ahead of debug lines already queued and is never dropped for
@@ -83,7 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--iwr6843-follow-lead-bins` (default 0, which sends the same `ball cfg`
   as before).
 - **IWR6843 firmware 1.0.6 ships in `firmware/releases/`.**
-  `openflight_iwr6843_v1.0.6.bin` (523,908 bytes, SHA-256 `7f28ef67...3b9f`)
+  `openflight_iwr6843_v1.0.6.bin` (523,908 bytes, SHA-256 `cf21f5a4...9836`)
   carries the follow lead and the aim in the fire record (dump version 12),
   the ball tracker that drops still returns (#429), `Triggered` first, the
   ball tracker's post-impact floor, ball snr 2.5, the launch that starts on
