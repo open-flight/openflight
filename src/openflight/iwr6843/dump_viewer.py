@@ -731,8 +731,13 @@ def _session_entry(dump_path: Path, search_dirs: list[Path] | None) -> dict | No
                 defaults["tee_range_m"] = float(iwr["tee_slant_range_m"])
             if iwr.get("array_depth_m") is not None:
                 defaults["array_depth_m"] = float(iwr["array_depth_m"])
-            if iwr.get("tilt_deg") is not None:
-                defaults["pitch_deg"] = float(iwr["tilt_deg"])
+            # The tilt the board's fit ran: tilt_deg plus the enclosure's pitch
+            # when an inclinometer was read at startup (board_tilt_deg).
+            tilt = iwr.get("board_tilt_deg")
+            if tilt is None:
+                tilt = iwr.get("tilt_deg")
+            if tilt is not None:
+                defaults["pitch_deg"] = float(tilt)
             for key in ("radar_height_m", "ball_height_m"):  # the rig's mount (#431)
                 if iwr.get(key) is not None:
                     defaults[key] = float(iwr[key])

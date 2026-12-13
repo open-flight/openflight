@@ -75,7 +75,7 @@ void l3_ball_fit_cfg_defaults(l3_ball_fit_cfg_t *cfg)
     cfg->vlaMaxRad = 60.0F * L3_BALL_FIT_DEG;
     cfg->gridSteps = 10U;
     cfg->gridLevels = 3U;
-    cfg->maxAngleSigmaRad = 3.0F * L3_BALL_FIT_DEG;
+    cfg->maxAngleSigmaRad = 4.0F * L3_BALL_FIT_DEG; /* with the 2a - 2 variance */
 }
 
 uint8_t l3_ball_fit_edges(const l3_ball_fit_cfg_t *cfg, float hlaRad, float vlaRad)
@@ -285,10 +285,11 @@ static uint32_t l3_ball_fit_search(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t
 
 /* The direction's 1-sigma from the cost's curvature: a central-difference
  * Hessian in (HLA, VLA), inverted, scaled by the observed scatter's variance
- * relative to the assumed sigma. Returns 0 (and infinite sigmas) when the curvature is not
- * positive definite. */
+ * relative to the assumed sigma. sumWSq is sum(w r^2) over the accepted angles,
+ * r the angle to the nearer prediction. Returns 0 (and infinite sigmas) when the
+ * curvature is not positive definite. */
 static uint32_t l3_ball_fit_sigmas(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *tee,
-                                   const l3_ball_fit_obs_t *obs, uint32_t n, float rmsRad,
+                                   const l3_ball_fit_obs_t *obs, uint32_t n, float sumWSq,
                                    uint32_t accepted, float hla, float vla, float *hlaSigma,
                                    float *vlaSigma)
 {
@@ -319,9 +320,11 @@ static uint32_t l3_ball_fit_sigmas(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t
     if (!(hhh > 0.0F) || !(hvv > 0.0F) || !(det > 0.0F)) {
         return 0U;
     }
-    /* Two fitted parameters (hla, vla): the residual variance is rms^2 * a / (a - 2),
-     * a the accepted angles (a >= 3, the minAccepted clamp). */
-    scale = rmsRad * rmsRad * (float)accepted / ((float)accepted - 2.0F) /
+    /* Weighted least squares: each accepted angle is two residual components
+     * (azimuth, elevation) and two parameters are fitted (hla, vla), so the
+     * unit-weight variance is sum(w r^2) / (2a - 2), a >= 3 (the minAccepted
+     * clamp). The weights' unit cancels against the curvature's. */
+    scale = sumWSq / (2.0F * (float)accepted - 2.0F) /
             (cfg->angleSigmaRad * cfg->angleSigmaRad);
     *hlaSigma = sqrtf(scale * hvv / det);
     *vlaSigma = sqrtf(scale * hhh / det);
@@ -441,7 +444,7 @@ uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
         }
     }
     out->rmsRad = sqrtf(sumWSq / sumW);
-    curved = l3_ball_fit_sigmas(cfg, &out->tee, obs, n, out->rmsRad, out->accepted, out->hlaRad, out->vlaRad,
+    curved = l3_ball_fit_sigmas(cfg, &out->tee, obs, n, sumWSq, out->accepted, out->hlaRad, out->vlaRad,
                                 &out->hlaSigmaRad, &out->vlaSigmaRad);
     out->evaluations += L3_BALL_FIT_CURV_EVALS;
     out->edges = l3_ball_fit_edges(cfg, out->hlaRad, out->vlaRad);

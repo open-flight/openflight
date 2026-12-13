@@ -543,7 +543,7 @@ N = np.arange(2, 61)
 fig, ax = plt.subplots(figsize=(10, 3.8))
 for sp, col in ((12, C['imp']), (8, C['club']), (6, C['ball'])):
     ax.plot(N, sp/np.sqrt(N), color=col, lw=2, label=f'{sp}° per point' + (' (measured 2026-09-29)' if sp == 12 else ''))
-ax.axhline(3, color=C['text'], ls='--', lw=1); ax.text(45, 3.2, "board's limit: above 3° = 'uncertain'", fontsize=8.5)
+ax.axhline(4, color=C['text'], ls='--', lw=1); ax.text(45, 4.2, "board's limit: above 4° = 'uncertain'", fontsize=8.5)
 ax.axvline(4, color='#888780', ls=':', lw=1); ax.text(4.3, 9.5, 'min 4 angled\npoints to try', fontsize=8, color='#5F5E5A')
 ax.axvspan(2, 11, color=C['pre'], alpha=0.08); ax.text(6, 0.6, 'wide 2 ms: up to ~11', fontsize=8.5, color=C['pre'])
 ax.axvspan(13, 35, color=C['ball'], alpha=0.08); ax.text(18, 0.6, 'adaptive 2 ms: ~13-35', fontsize=8.5, color=C['ball'])
