@@ -1902,3 +1902,15 @@ def test_the_viewer_draws_dropped_ball_points_apart_from_the_track():
     assert 'add(heldPts(F.ball_points), "ball track", C.ball)' in html
     # Seeding labels from the firmware takes the held track, not the dropped candidates.
     assert 'ann.obj === "ball" ? heldPts(F.ball_points) : F.points' in html
+
+
+def test_the_label_map_keeps_the_plot_toolbar_off_its_cells():
+    """Plotly draws its toolbar (download, zoom) in the top right corner. With a
+    small top margin it lies over the map's last range bins, and a click there
+    presses a toolbar button instead of placing a label point."""
+    html = _page()
+    margin = re.search(r"const MAP_MARGIN = \{([^}]*)\}", html)
+    assert margin, "the range x time map has no named margin"
+    top = re.search(r"\bt:\s*(\d+)", margin.group(1))
+    assert top and int(top.group(1)) >= 34
+    assert 'uirevision: "map", margin: MAP_MARGIN' in html
