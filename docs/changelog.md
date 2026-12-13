@@ -180,6 +180,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OPS 24-59 m/s) are gone and 2 shots now match OPS (47.1 vs 45.9, 21.1 vs
   20.3 m/s); one labelled home swing gains its launch angles. One studio shot
   moved away from OPS (34.0 to 20.6 m/s against 35.4).
+- **The UI gets the current state when it connects, with python-socketio
+  5.19.1 too.** The server broadcast that state from its connect handler, and
+  that release no longer delivers a broadcast to a client whose connect handler
+  is still running. On a fresh install the UI then got no simulator or battery
+  status until the next update of each, and was not told that the server runs
+  in mock or debug mode. The state is now addressed to the connecting client.
 - **IWR6843 board tilt with an inclinometer.** The board was given only the
   configured tilt at startup. With an inclinometer, the phone calibration
   saves that tilt relative to the enclosure, so the board's own ball fit
