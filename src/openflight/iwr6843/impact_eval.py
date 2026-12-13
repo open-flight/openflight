@@ -138,7 +138,8 @@ def impact_outcome(name: str, result) -> ImpactOutcome:
         return ImpactOutcome(name, "none", (), None, None, None, in_band)
     club_in = [(p.timestamp_us, p.range_m) for p in result.points if p.frame <= impact_frame]
     club_out = [(p.timestamp_us, p.range_m) for p in result.points if p.frame > impact_frame]
-    ball_out = [(p.timestamp_us, p.range_m) for p in result.ball_points]
+    # As the firmware's ball out: the points the track still holds.
+    ball_out = [(p.timestamp_us, p.range_m) for p in result.ball_points if getattr(p, "held", True)]
     return ImpactOutcome(
         name,
         fit.verdict,

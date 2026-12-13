@@ -89,7 +89,7 @@ command will ask for another RESET after it opens the UART.
 
 ```bash
 uv run python firmware/flash_iwr6843.py \
-  firmware/releases/openflight_iwr6843_v1.0.5.bin \
+  firmware/releases/openflight_iwr6843_v1.0.6.bin \
   --port /dev/ttyUSB0
 ```
 
@@ -131,8 +131,8 @@ With OpenFlight still stopped, ask the board which image it runs:
 uv run openflight-firmware query --port /dev/ttyUSB0
 ```
 
-It should print `Flashed firmware: 1.0.5 (git ..., built ...)`. The kiosk logs
-the same version (`[IWR6843] Firmware 1.0.5 ...`) at startup, and warns
+It should print `Flashed firmware: 1.0.6 (git ..., built ...)`. The kiosk logs
+the same version (`[IWR6843] Firmware 1.0.6 ...`) at startup, and warns
 when the board runs anything older.
 
 !!! warning "Flashed before December 2026?"

@@ -130,10 +130,14 @@ def fly(
 def test_defaults_are_a_wide_gate_a_fast_departure_and_six_launch_points(lib):
     cfg = fw.BallTrackCfg()
     lib.l3_ball_track_cfg_defaults(ctypes.byref(cfg))
-    assert cfg.core.gateBins == pytest.approx(6.0) and cfg.core.maxMisses == 1
+    # Three misses: a departing ball drops below the floor on about a quarter of
+    # its labelled frames (2026-12-03), and one miss used to end its flight.
+    assert cfg.core.gateBins == pytest.approx(6.0) and cfg.core.maxMisses == 3
     assert cfg.minDepartureMps == pytest.approx(10.0) and cfg.maxSpeedMps == pytest.approx(100.0)
     assert cfg.originGateBins == pytest.approx(8.0) and cfg.launchPoints == 6
-    assert cfg.minDepartureBins == pytest.approx(1.0) and cfg.snr == pytest.approx(1.0)
+    assert cfg.minDepartureBins == pytest.approx(1.0) and cfg.snr == pytest.approx(2.5)
+    # The launch skips a head more than 0.5 bins off the ball's line.
+    assert cfg.launchHeadTolBins == pytest.approx(0.5)
 
 
 def test_unarmed_track_ignores_everything(lib):
@@ -178,8 +182,11 @@ def test_launch_position_is_extrapolated_back_to_the_impact_time(lib):
 
 
 def test_launch_fits_the_earliest_points_not_the_newest(lib):
-    """Drag takes speed off from the first metre; the launch reads the start."""
-    ball = Ball(lib, launchPoints=4)
+    """Drag takes speed off from the first metre; the launch reads the start.
+
+    The head check is off: this drag (7% a frame) is ~100x a real ball's, and
+    its curve reads as a bad head (test_real_drag_keeps_the_head)."""
+    ball = Ball(lib, launchPoints=4, launchHeadTolBins=0.0)
     ball.arm()
     speed_bins = 4.0  # bins per frame at first
     rng = ORIGIN_BIN + 1.0
@@ -264,10 +271,13 @@ def test_an_impossibly_fast_return_is_dropped(lib):
 
 def test_a_confirmed_flight_that_leaves_the_window_is_done(lib):
     ball, _ = fly(lib, frames=4)
-    assert ball.update(12, []) is False and ball.why == "coasted"
-    assert ball.update(13, []) is False and ball.why == "lost"
+    # It coasts through maxMisses (3) empty frames, then is lost for good.
+    for frame in (12, 13, 14):
+        assert ball.update(frame, []) is False and ball.why == "coasted"
+        assert ball.track.done == 0
+    assert ball.update(15, []) is False and ball.why == "lost"
     assert ball.track.done == 1
-    assert ball.update(14, [target(14, 80.0)]) is False and ball.why == "lost"
+    assert ball.update(16, [target(16, 80.0)]) is False and ball.why == "lost"
     # The launch is still readable from what was gathered.
     assert ball.launch()[0] == 4
 
@@ -641,8 +651,8 @@ def test_fastest_credible_keeps_an_unclaimed_follow_through_off_the_ball(lib, de
     deceleration reject) still adopts it."""
     scene = TwoTracks(frames=10, club_decel_mps2=decel, club_stat=1400.0)
 
-    def launch_speed(**hyps):
-        track = hyp_track(lib)
+    def launch_speed(stall_frames=None, **hyps):
+        track = hyp_track(lib) if stall_frames is None else hyp_track(lib, stallFrames=stall_frames)
         for name, value in hyps.items():
             setattr(track.cfg.hyps, name, value)
             setattr(track.hyps.cfg, name, value)
@@ -657,9 +667,14 @@ def test_fastest_credible_keeps_an_unclaimed_follow_through_off_the_ball(lib, de
         return launch_of(lib, track)[1].speedMps
 
     assert launch_speed() == pytest.approx(42.0, rel=0.1), "the A3 score takes the ball"
-    assert (
-        launch_speed(wBack=0.0, wVel=0.0, wCoherence=0.0, maxDecelMps2=0.0) < 30.0
-    ), "the old score takes the follow-through"
+    old_score = {"wBack": 0.0, "wVel": 0.0, "wCoherence": 0.0, "maxDecelMps2": 0.0}
+    assert launch_speed(stall_frames=0, **old_score) < 30.0, "the old score takes the follow-through"
+    # The still-return test (#429) alone keeps off a follow-through that stops
+    # (1500 m/s2); one still moving away (300 m/s2) needs the score above.
+    if decel >= 1500.0:
+        assert launch_speed(**old_score) == pytest.approx(42.0, rel=0.1)
+    else:
+        assert launch_speed(**old_score) < 30.0
     assert launch_speed(fastBallMps=30.0) == pytest.approx(42.0, rel=0.1)
 
 
@@ -1261,3 +1276,263 @@ def test_the_launch_line_names_the_search_limit_on_a_grid_edge(lib):
     launch.angleWhy = fw.BALL_FIT_WHY_NAMES.index("scatter")
     launch.angleEdges = 0
     assert " edge=" not in fw.c_text(lib.l3_launch_format, ctypes.byref(launch))
+
+
+# --- #429: a track that stops moving outward is a still return ------------------
+
+
+def test_defaults_drop_a_track_that_stops_moving_outward_for_two_frames(lib):
+    cfg = fw.BallTrackCfg()
+    lib.l3_ball_track_cfg_defaults(ctypes.byref(cfg))
+    assert cfg.stallFrames == 2
+    assert cfg.stallToleranceBins == pytest.approx(0.5)
+
+
+def test_a_confirmed_track_that_stops_moving_is_dropped_and_the_search_restarts(lib):
+    """Two still returns a few bins apart (the golfer's body) confirm as a
+    departure by jumping from one to the other; neither then moves. The
+    track is dropped and the tracker searches again, so the ball leaving
+    later can still be found (Max 2026-12-03, 131347_004)."""
+    ball = Ball(lib)
+    ball.arm()
+    assert ball.update(8, [target(8, 48.0)]) and ball.why == "acquired"
+    assert ball.update(9, [target(9, 52.0)]) and ball.why == "confirmed"
+    assert ball.update(10, [target(10, 52.2)]) and ball.why == "tracked"
+    assert ball.update(11, [target(11, 52.1)]) is False
+    assert ball.why == "stalled"
+    assert ball.track.core.count == 0
+    assert ball.track.confirmed == 0 and ball.track.done == 0
+    assert ball.track.counters[WHY["stalled"]] == 1
+    # Searching again (beyond the dropped track): the real ball is acquired.
+    assert ball.update(12, [target(12, 54.0)]) and ball.why == "acquired"
+
+
+def test_a_stalled_track_gives_no_launch(lib):
+    ball = Ball(lib)
+    ball.arm()
+    for frame, range_bin in ((8, 48.0), (9, 52.0), (10, 52.2), (11, 52.1)):
+        ball.update(frame, [target(frame, range_bin)])
+    assert ball.launch()[0] == 0
+
+
+@pytest.mark.parametrize("speed", [20.0, 35.0, 70.0])
+def test_a_real_flight_is_never_stalled(lib, speed):
+    # From frame 9: at 20 m/s the ball is still within a bin of the tee on frame 8.
+    ball, _ = fly(lib, speed=speed, vla_deg=30.0, frames=8, first_frame=9)
+    assert ball.track.counters[WHY["stalled"]] == 0
+    assert ball.why == "tracked" and ball.track.core.count == 8
+
+
+def test_the_stall_test_measures_time_so_a_coasted_frame_does_not_trip_it(lib):
+    """A missed frame leaves two frames between points: the expected advance
+    scales with the time between them, and a moving ball meets it."""
+    ball = Ball(lib)
+    ball.arm()
+    step = 25.0 * FRAME_US * 1e-6 / BIN_M  # 25 m/s radially
+    bins = {f: 48.0 + step * (f - 8) for f in range(8, 14)}
+    for frame in (8, 9, 10):
+        assert ball.update(frame, [target(frame, bins[frame])])
+    assert ball.update(11, []) is False and ball.why == "coasted"
+    assert ball.update(12, [target(12, bins[12])]) and ball.why == "tracked"
+    assert ball.update(13, [target(13, bins[13])]) and ball.why == "tracked"
+
+
+def test_stall_frames_zero_turns_the_test_off(lib):
+    ball = Ball(lib, stallFrames=0)
+    ball.arm()
+    for frame, range_bin in ((8, 48.0), (9, 52.0), (10, 52.2)):
+        ball.update(frame, [target(frame, range_bin)])
+    assert ball.update(11, [target(11, 52.1)]) is True and ball.why == "tracked"
+
+
+def test_after_a_stall_the_search_starts_beyond_the_still_return(lib):
+    """The golfer stands beside the tee and the ball flies past them: a new
+    search from the tee would take the next still return again (131829_001).
+    It starts beyond the dropped track's furthest point instead."""
+    ball = Ball(lib)
+    ball.arm()
+    assert ball.track.searchFromBin == pytest.approx(ORIGIN_BIN)
+    for frame, range_bin in ((8, 48.0), (9, 52.0), (10, 52.2)):
+        ball.update(frame, [target(frame, range_bin)])
+    assert ball.update(11, [target(11, 52.1)]) is False and ball.why == "stalled"
+    assert ball.track.searchFromBin == pytest.approx(52.2)
+    # The still return again, and a weaker return beyond it: the latter is taken.
+    still, beyond = target(12, 50.0, confidence=0.95), target(12, 54.0, confidence=0.2)
+    assert ball.update(12, [still, beyond]) and ball.why == "acquired"
+    assert ball.track.core.lastBin == pytest.approx(54.0)
+
+
+def test_rearming_resets_the_search_start(lib):
+    ball = Ball(lib)
+    ball.arm()
+    for frame, range_bin in ((8, 48.0), (9, 52.0), (10, 52.2), (11, 52.1)):
+        ball.update(frame, [target(frame, range_bin)])
+    ball.arm()
+    assert ball.track.searchFromBin == pytest.approx(ORIGIN_BIN)
+
+
+def test_a_launch_faster_than_any_ball_is_refused(lib):
+    """The second point's ceiling is not enough: a track that walks through
+    noise can confirm at a believable rate and then fit faster than any
+    ball (Mathijs 2026-12-04, 112938_038: 132.8 m/s). The launch is refused."""
+    ball = Ball(lib, maxSpeedMps=60.0)
+    ball.arm()
+    for frame, range_bin in ((8, 48.0), (9, 51.0), (10, 56.0), (11, 61.0), (12, 66.0), (13, 71.0)):
+        assert ball.update(frame, [target(frame, range_bin)]), ball.why
+    used, launch = ball.launch()
+    assert used == 0
+    assert launch.speedValid == 0 and launch.points == 0
+
+
+def test_on_the_stall_frame_a_ball_beyond_the_still_return_is_taken_at_once(lib):
+    """Waiting a frame loses it: once nothing is tracked the post scan covers
+    only the bins just beyond the band, and the ball has flown past them
+    (home swing 20260916_184825_002, labelled). The track has slowed onto a
+    still return, so the core predicts there and takes it over the ball."""
+    ball = Ball(lib)
+    ball.arm()
+    for frame, range_bin in ((8, 48.0), (9, 51.0), (10, 51.3)):
+        assert ball.update(frame, [target(frame, range_bin)]), ball.why
+    still, flying = target(11, 51.4, confidence=0.95), target(11, 54.5, confidence=0.3)
+    assert ball.update(11, [still, flying]) is True
+    assert ball.why == "acquired"
+    assert ball.track.counters[WHY["stalled"]] == 1
+    assert ball.track.searchFromBin == pytest.approx(51.4)
+    assert ball.track.core.lastBin == pytest.approx(54.5)
+    assert ball.track.lastTargetIndex == 1
+
+
+# --- launchHeadTolBins: the launch starts on the ball's line ----------------------
+
+STEP_BINS = 4.0  # 4 bins a frame: about 63 m/s radial at these tests' 3 ms frames
+
+
+def _line_bin(frame):
+    return ORIGIN_BIN + 2.0 + STEP_BINS * (frame - 8)
+
+
+def _flight(lib, head, *, frames=6, **cfg):
+    """A straight flight from frame 8; ``head`` replaces the first frames' bins.
+    Six frames by default: one short of the seven (launchPoints after the head)
+    at which a head off the line is dropped from the track."""
+    ball = Ball(lib, **cfg)
+    ball.arm()
+    for i, frame in enumerate(range(8, 8 + frames)):
+        rng = head[i] if i < len(head) else _line_bin(frame)
+        assert ball.update(frame, [target(frame, rng)]), (frame, ball.why)
+    return ball
+
+
+def _first(lib, ball):
+    return lib.l3_ball_track_launch_first(ctypes.byref(ball.track))
+
+
+def _line_speed():
+    return STEP_BINS * BIN_M / (FRAME_US * 1e-6)
+
+
+def test_a_stray_beyond_the_line_does_not_start_the_launch(lib):
+    """Max's 2026-12-03 labels: most launches began on a point beyond the ball's
+    line traced back. Skipped, the launch reads the line's speed."""
+    head = [_line_bin(8) + 2.5]  # still short of frame 9's point, so it is tracked
+    on = _flight(lib, head, launchHeadTolBins=0.75)
+    off = _flight(lib, head, launchHeadTolBins=0.0)
+    assert _first(lib, on) == 1
+    assert _first(lib, off) == 0
+    assert on.launch()[1].radialSpeedMps == pytest.approx(_line_speed(), rel=0.02)
+    assert abs(off.launch()[1].radialSpeedMps - _line_speed()) > 0.05 * _line_speed()
+
+
+def test_a_return_short_of_the_line_is_skipped_too(lib):
+    """The club or the impact echo taken at acquisition sits behind the ball."""
+    # O + 1 bin: the nearest the departure band lets a track start.
+    ball = _flight(lib, [ORIGIN_BIN + 1.0], launchHeadTolBins=0.75)
+    assert _first(lib, ball) == 1
+    assert ball.launch()[1].radialSpeedMps == pytest.approx(_line_speed(), rel=0.02)
+
+
+def test_a_clean_line_keeps_its_first_point(lib):
+    ball = _flight(lib, [], frames=9, launchHeadTolBins=0.75)
+    assert _first(lib, ball) == 0
+    assert ball.track.core.count == 9
+    assert ball.launch()[0] == ball.track.cfg.launchPoints
+
+
+def test_two_strays_are_both_skipped(lib):
+    head = [_line_bin(8) + 2.5, _line_bin(9) + 2.0]
+    ball = _flight(lib, head, launchHeadTolBins=0.75)
+    assert _first(lib, ball) == 2
+    assert ball.track.core.count == 6
+
+
+def test_the_launch_keeps_three_points(lib):
+    """Four points with a stray head: it is skipped and three are fitted. Three
+    points: nothing is skipped, the line behind the head needs three."""
+    ball = _flight(lib, [_line_bin(8) + 2.5], frames=4, launchHeadTolBins=0.75)
+    assert _first(lib, ball) == 1
+    assert ball.launch()[0] == 3
+    short = _flight(lib, [_line_bin(8) + 2.5], frames=3, launchHeadTolBins=0.75)
+    assert _first(lib, short) == 0
+
+
+def test_real_drag_keeps_the_head(lib):
+    """A ball loses ~17 m/s^2 to drag at 60 m/s: under 0.1% of its speed a
+    3 ms frame. At 1% a frame, ten times that, the head still lies on the line."""
+    ball = Ball(lib, launchHeadTolBins=0.5)
+    ball.arm()
+    rng, step = ORIGIN_BIN + 2.0, STEP_BINS
+    for frame in range(8, 16):
+        assert ball.update(frame, [target(frame, rng)]), (frame, ball.why)
+        rng += step
+        step *= 0.99
+    assert _first(lib, ball) == 0
+    assert ball.track.core.count == 8
+
+
+def test_a_skipped_head_stays_held_until_launch_points_follow_it(lib):
+    """Six points: the head is judged on five, so the launch skips it but the
+    track keeps it."""
+    ball = _flight(lib, [_line_bin(8) + 2.5], frames=6, launchHeadTolBins=0.75)
+    assert _first(lib, ball) == 1
+    assert ball.track.core.count == 6
+
+
+def _held_bins(lib, ball):
+    point = fw.TrackPoint()
+    bins = []
+    for i in range(ball.track.core.count):
+        assert lib.l3_track_point(ctypes.byref(ball.track.core), i, ctypes.byref(point))
+        bins.append(point.rangeBin)
+    return bins
+
+
+def test_a_head_off_the_line_is_dropped_once_launch_points_follow_it(lib):
+    """Swisscanuck 20261210_202431: the track's first two points were the club's
+    follow-through and stayed in the impact fit's ball out and the direction
+    fit. With launchPoints points after it, a head off their line leaves the
+    track."""
+    ball = _flight(lib, [_line_bin(8) + 2.5], frames=7, launchHeadTolBins=0.75)
+    assert ball.track.core.count == 6
+    assert _first(lib, ball) == 0
+    assert _held_bins(lib, ball) == pytest.approx([_line_bin(f) for f in range(9, 15)])
+    assert ball.launch()[1].radialSpeedMps == pytest.approx(_line_speed(), rel=0.02)
+    assert ball.why == "tracked" and ball.track.confirmed == 1
+
+
+def test_two_heads_off_the_line_are_both_dropped(lib):
+    head = [_line_bin(8) + 2.5, _line_bin(9) + 2.0]
+    ball = _flight(lib, head, frames=8, launchHeadTolBins=0.75)
+    assert _held_bins(lib, ball) == pytest.approx([_line_bin(f) for f in range(10, 16)])
+
+
+def test_the_head_is_not_dropped_with_the_check_off(lib):
+    ball = _flight(lib, [_line_bin(8) + 2.5], frames=9, launchHeadTolBins=0.0)
+    assert ball.track.core.count == 9
+
+
+def test_drop_oldest_forgets_only_the_head(lib):
+    ball = _flight(lib, [], frames=5, launchHeadTolBins=0.0)
+    lib.l3_track_drop_oldest(ctypes.byref(ball.track.core), 2)
+    assert _held_bins(lib, ball) == pytest.approx([_line_bin(f) for f in range(10, 13)])
+    lib.l3_track_drop_oldest(ctypes.byref(ball.track.core), 99)
+    assert ball.track.core.count == 0

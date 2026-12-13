@@ -356,6 +356,10 @@ l3_track_point_t *l3_track_point_mut(l3_club_track_t *track, uint32_t index);
 /* Mark one point, or every held point, not reconstructed. */
 void l3_track_point_unfilter(l3_track_point_t *point);
 void l3_track_unfilter_all(l3_club_track_t *track);
+/* Forget the n oldest held points (all of them when n is more): the ball
+ * track's head when it is not the ball's (l3_ball_track.h). The newer points,
+ * the association state and the counters are untouched. */
+void l3_track_drop_oldest(l3_club_track_t *track, uint32_t n);
 /* The index of the first of the newest maxPoints held points. */
 uint32_t l3_track_newest_first(const l3_club_track_t *track, uint32_t maxPoints);
 /* Point index 0 is the oldest held. Returns 0 when out of range. */

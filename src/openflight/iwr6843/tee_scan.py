@@ -193,6 +193,7 @@ class BallStatus:
     width: int | None = None
     persistence: float | None = None
     angle: BallAngle | None = None  # from the ballangle line, when the firmware prints one
+    follow_lead_bins: int = 0  # ball cfg followLeadBins (firmware 1.0.6; 0 before it)
 
     @property
     def locked(self) -> bool:
@@ -241,6 +242,7 @@ def parse_ball_status(text: str) -> BallStatus:
         width=int(debug["width"]) if "width" in debug else None,
         persistence=(int(seen) / int(total)) if total and int(total) else None,
         angle=angle,
+        follow_lead_bins=int(status.get("lead", 0)),
     )
 
 

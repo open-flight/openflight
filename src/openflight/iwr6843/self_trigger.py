@@ -23,7 +23,7 @@ FIRMWARE_TRIGGER_DEFAULT_BIN = 32
 FIRMWARE_TRIGGER_DEFAULT_SNR = 1.0
 # The ball tracker's own snr on the board (l3_ball_track_cfg_defaults), which
 # "trackCfg ballSnr 0" restores.
-FIRMWARE_BALL_DEFAULT_SNR = 1.0
+FIRMWARE_BALL_DEFAULT_SNR = 2.5
 # The tee band's width the Pi sends by default ("trackCfg impactFit"):
 # l3_impact_fit_cfg_defaults', the ridge on the 2026-09-28 capture. 0: off.
 TEE_BAND_DEFAULT_BINS = 6.0

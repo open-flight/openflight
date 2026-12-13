@@ -96,14 +96,49 @@ def resolve_array_depth_m(
     """
     if explicit is not None:
         return check_array_depth_m(float(explicit)), "flag"
+    value = calibration_value(calibration_path, "array_depth_m")
+    if value is not None:
+        return check_array_depth_m(value), "calibration"
+    return ARRAY_DEPTH_M, "default"
+
+
+def calibration_value(calibration_path: str | Path, key: str) -> float | None:
+    """``key`` from a calibration JSON as a float, or None when the file
+    cannot be read or does not hold it (loading it reports its own error)."""
     try:
         with open(calibration_path, encoding="utf-8") as fh:
             raw = json.load(fh)
     except (OSError, ValueError):
-        return ARRAY_DEPTH_M, "default"
-    if isinstance(raw, dict) and raw.get("array_depth_m") is not None:
-        return check_array_depth_m(float(raw["array_depth_m"])), "calibration"
-    return ARRAY_DEPTH_M, "default"
+        return None
+    if isinstance(raw, dict) and raw.get(key) is not None:
+        return float(raw[key])
+    return None
+
+
+def resolve_range_correction_m(
+    explicit: float | None, calibration_path: str | Path
+) -> tuple[float | None, str]:
+    """This rig's range correction (#386, trigger_aim.py), and where it came from.
+
+    An explicit value (the command line) wins, then the calibration JSON's
+    ``range_correction_m``. Neither: (None, "unmeasured"), and the
+    self-trigger keeps its tape + offset aim. Raises ValueError for a
+    correction past trigger_aim.MAX_RANGE_CORRECTION_M from either source.
+    """
+    from .trigger_aim import check_range_correction_m  # pylint: disable=import-outside-toplevel
+
+    if explicit is not None:
+        return check_range_correction_m(float(explicit)), "flag"
+    value = calibration_value(calibration_path, "range_correction_m")
+    if value is not None:
+        return check_range_correction_m(value), "calibration"
+    return None, "unmeasured"
+
+
+def calibration_range_bias_m(calibration_path: str | Path) -> float:
+    """The calibration's ``range_bias_const_m``, 0 when it holds none."""
+    value = calibration_value(calibration_path, "range_bias_const_m")
+    return 0.0 if value is None else value
 
 
 @dataclass

@@ -29,6 +29,10 @@ void l3_fire_record_take(l3_fire_record_t *record, uint8_t source, uint32_t fram
     l3_fire_record_clear(record);
     record->valid = 1U;
     record->source = source;
+    /* Until l3_fire_record_set_aim says otherwise: the tee, no lock, no time. */
+    record->destSource = (uint8_t)L3_TRIG_DEST_TEE;
+    record->lockedBin = (uint16_t)L3_TRIG_NO_BIN;
+    record->noticeUs = L3_FIRE_NO_TIME;
     record->cause = impact->cause;
     record->frame = frame;
     record->impactTimestampUs =
@@ -104,6 +108,38 @@ int32_t l3_fire_record_format(const l3_fire_record_t *record, char *out, uint32_
                     (unsigned)record->trigFrames, offsetText,
                     (unsigned)record->impactTimestampUs, (unsigned)record->points,
                     (unsigned)record->bandValid, (unsigned)record->leaveFired);
+}
+
+void l3_fire_record_set_aim(l3_fire_record_t *record, const l3_trig_dest_t *dest,
+                            uint32_t noticeUs)
+{
+    record->destSource = dest->source;
+    record->leadBins = dest->leadBins;
+    record->lockedBin = l3_fire_u16(dest->lockedBin);
+    record->noticeUs = noticeUs;
+}
+
+int32_t l3_fire_record_format_aim(const l3_fire_record_t *record, char *out, uint32_t cap)
+{
+    char lockedText[8];
+    char noticeText[12];
+
+    if (record->valid == 0U) {
+        return 0;
+    }
+    if (record->lockedBin == (uint16_t)L3_TRIG_NO_BIN) {
+        (void)snprintf(lockedText, sizeof(lockedText), "-");
+    } else {
+        (void)snprintf(lockedText, sizeof(lockedText), "%u", (unsigned)record->lockedBin);
+    }
+    if (record->noticeUs == L3_FIRE_NO_TIME) {
+        (void)snprintf(noticeText, sizeof(noticeText), "-");
+    } else {
+        (void)snprintf(noticeText, sizeof(noticeText), "%u", (unsigned)record->noticeUs);
+    }
+    return snprintf(out, cap, "fireaim dest=%s locked=%s lead=%u noticeus=%s",
+                    l3_trig_dest_name(record->destSource), lockedText,
+                    (unsigned)record->leadBins, noticeText);
 }
 
 int32_t l3_fire_record_format_point(const l3_fire_record_t *record, uint32_t index, char *out,

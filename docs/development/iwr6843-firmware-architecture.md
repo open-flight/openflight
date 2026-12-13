@@ -157,8 +157,10 @@ notes whether it is **behind** (a newer frame already landed). Then:
 - The locked ball's direction (`l3_channels_snapshot_static` →
   `l3_angle_estimate`) only when due (`l3_ball_angle_due`: a new or moved
   lock, then every 20 updates ≈ 0.5 s).
-- With `ball cfg ... follow`, the locked bin becomes the trigger's
-  destination; else the configured tee bin.
+- With `ball cfg ... follow`, the locked bin less `followLeadBins`
+  becomes the trigger's destination (`l3_trig_destination`); else the
+  configured tee bin. The ball itself stays at the locked bin for the band,
+  the ball position, the impact fit and the ball track.
 
 ### 6.2 Self-trigger (`l3_considerSelfTrigger`)
 

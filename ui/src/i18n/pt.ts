@@ -212,6 +212,7 @@ export const pt: Messages = {
   'setup.title': 'Ajuste',
   'setup.ballAt': 'Bola a {range} m',
   'setup.ready': 'Pronto',
+  'setup.aimMismatch': 'Bola a {bins} bins da fita: verifique a fita e a correção',
   'setup.usableMove': 'Utilizável. Mova o OpenFlight cerca de {cm} cm {direction} para melhores resultados',
   'setup.move': 'Mova o OpenFlight cerca de {cm} cm {direction}',
   'setup.closer': 'em direção à bola',

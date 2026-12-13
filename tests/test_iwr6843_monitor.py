@@ -2086,38 +2086,74 @@ def test_ball_fit_heights_on_firmware_before_1_0_5_warn_and_start_continues(tmp_
         monitor.stop()
 
 
-# --- firmware 1.0.5 is required: fire records and fitGeom (#387) ------------------------
+# --- the required firmware: fire records and fitGeom (1.0.5, #387), the aim (1.0.6, #386) -
 
 
 def _version(text):
     return FirmwareVersion(version=text, git="abc123", variant="hybrid-cadence", built="x")
 
 
-@pytest.mark.parametrize("version", ["1.0.4", "1.0.2", "0.9.9"])
-def test_firmware_before_1_0_5_is_told_to_flash(tmp_path, caplog, version):
+def _firmware_warnings(tmp_path, caplog, version) -> list[str]:
+    caplog.clear()
     radar = SelfTriggerRadar(_raw_dump())
     radar.version_reply = _version(version)
     monitor = _self_trigger_monitor(tmp_path, radar)
     with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
         monitor.start(armed=False)
     try:
-        warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
-        assert any(version in m and "1.0.5" in m and "fire record" in m for m in warnings)
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno >= logging.WARNING and "older than" in r.getMessage()
+        ]
     finally:
         monitor.stop()
 
 
-@pytest.mark.parametrize("version", ["1.0.5", "1.2.3", "2.0.0", "dev-build"])
-def test_firmware_1_0_5_or_unparseable_is_not_told_to_flash(tmp_path, caplog, version):
-    radar = SelfTriggerRadar(_raw_dump())
-    radar.version_reply = _version(version)
-    monitor = _self_trigger_monitor(tmp_path, radar)
-    with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
-        monitor.start(armed=False)
-    try:
-        assert not [r for r in caplog.records if "1.0.5" in r.getMessage()]
-    finally:
-        monitor.stop()
+def test_the_required_firmware_is_the_release_firmware_version_names():
+    """The kiosk asks for the image firmware/releases/ ships, never one not built."""
+    version = (Path(__file__).parents[1] / "firmware" / "VERSION").read_text().strip()
+    assert str(iwr_monitor.REQUIRED_FIRMWARE) == version
+
+
+@pytest.mark.parametrize("version", ["1.0.5", "1.0.4", "1.0.2", "0.9.9"])
+def test_firmware_before_1_0_6_is_told_to_flash(tmp_path, caplog, version):
+    (message,) = _firmware_warnings(tmp_path, caplog, version)
+    assert version in message and "openflight_iwr6843_v1.0.6.bin" in message
+    assert "no follow lead and no aim in the fire record" in message
+
+
+def test_the_required_firmware_is_the_release_in_the_repo():
+    """REQUIRED_FIRMWARE moves with firmware/VERSION and its shipped image."""
+    root = Path(__file__).parents[1] / "firmware"
+    version = (root / "VERSION").read_text(encoding="utf-8").strip()
+    assert str(iwr_monitor.REQUIRED_FIRMWARE) == version == "1.0.6"
+    assert (root / "releases" / f"openflight_iwr6843_v{version}.bin").is_file()
+
+
+def test_a_feature_past_the_required_firmware_is_not_asked_for(tmp_path, caplog, monkeypatch):
+    """A feature listed for a later version is not named until REQUIRED_FIRMWARE says it."""
+    monkeypatch.setattr(iwr_monitor, "REQUIRED_FIRMWARE", iwr_monitor.FIRMWARE_FEATURES[-2][0])
+    (message,) = _firmware_warnings(tmp_path, caplog, "1.0.4")
+    assert "follow lead" not in message
+
+
+def test_the_warning_names_every_feature_up_to_the_required_one(tmp_path, caplog):
+    """With REQUIRED_FIRMWARE at 1.0.6, a 1.0.5 board is told about the aim only."""
+    assert iwr_monitor.REQUIRED_FIRMWARE == iwr_monitor.FIRMWARE_FEATURES[-1][0]
+    (message,) = _firmware_warnings(tmp_path, caplog, "1.0.5")
+    assert "openflight_iwr6843_v1.0.6.bin" in message
+    assert "no follow lead and no aim in the fire record" in message
+    assert "fitGeom" not in message
+    (older,) = _firmware_warnings(tmp_path, caplog, "1.0.4")
+    assert "no fire record in the dumps" in older and "no follow lead" in older
+
+
+@pytest.mark.parametrize("version", ["1.0.6", "1.0.7", "1.2.3", "2.0.0", "dev-build"])
+def test_the_required_firmware_or_later_or_unparseable_is_not_told_to_flash(
+    tmp_path, caplog, version
+):
+    assert not _firmware_warnings(tmp_path, caplog, version)
 
 
 def _fire_dump(record):

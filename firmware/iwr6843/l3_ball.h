@@ -68,6 +68,9 @@ enum {
 typedef struct {
     uint8_t  enabled;
     uint8_t  follow;          /* the trigger's destination is the locked ball */
+    /* Following: aim this many bins short of the locked ball (0..
+     * L3_TRIG_FOLLOW_LEAD_MAX, l3_trig_destination; #386). Default 0. */
+    uint8_t  followLeadBins;
     float    minRatio;        /* (current - background) / background to be a candidate */
     uint32_t buildUpdates;    /* updates before the background counts as learned */
     uint32_t stableUpdates;   /* candidate updates in place before locking */
@@ -145,7 +148,7 @@ float l3_ball_persistence(const l3_ball_t *ball);
 float l3_ball_confidence(const l3_ball_t *ball);
 const char *l3_ball_state_name(uint8_t state);
 const char *l3_ball_reason_name(uint8_t reason);
-/* "ball state=locked follow=1 bin=48 ratio=8.65 ..." (one line) */
+/* "ball state=locked follow=1 lead=0 bin=48 ratio=8.65 ..." (one line) */
 int32_t l3_ball_format_status(const l3_ball_t *ball, char *out, uint32_t cap);
 /* "balldbg centroid=48.27 width=2 persistence=47/50 confidence=0.93 ..." */
 int32_t l3_ball_format_debug(const l3_ball_t *ball, char *out, uint32_t cap);

@@ -9,7 +9,7 @@ import re
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -31,6 +31,13 @@ from openflight.iwr6843.self_trigger import (
 )
 from openflight.iwr6843.sparse import OnboardTrack, SlicePlanner
 from openflight.iwr6843.tracking import RANGE_SPAN_M, same_tx_loop_period_s
+from openflight.iwr6843.trigger_aim import (
+    AIM_BIN_FLAG,
+    AIM_MEASURED,
+    AIM_UNMEASURED,
+    TriggerAim,
+    tape_bin,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +54,16 @@ _REARM_RETRY_BACKOFF_S = 0.5
 # when the cfg does not say how long its tail is (onboard_result_wait_s).
 _RESULT_WAIT_MARGIN_S = 0.1
 RESULT_WAIT_FALLBACK_S = 0.5
-# The oldest firmware the kiosk is built for: the fire record (#387) and
-# trackCfg fitGeom arrive with it.
-REQUIRED_FIRMWARE = SemVer(1, 0, 5)
+# What each firmware release added that the kiosk uses, as the warning
+# words its absence.
+FIRMWARE_FEATURES = (
+    (SemVer(1, 0, 5), "no fire record in the dumps and no trackCfg fitGeom"),  # #387
+    (SemVer(1, 0, 6), "no follow lead and no aim in the fire record"),  # #386
+)
+# The oldest firmware the kiosk is built for: the release firmware/VERSION
+# names and firmware/releases/ ships. A feature past it is not asked for yet
+# (1.0.6 until its image is built and VERSION bumped with it).
+REQUIRED_FIRMWARE = SemVer(1, 0, 6)
 # Between ``triggerLog result`` reads while the tail lands (a read is ~1 kB
 # at 1 Mbaud, about 10 ms on the wire).
 _RESULT_POLL_S = 0.005
@@ -321,6 +335,29 @@ SELF_TRIGGER_MAX_OFFSET_M = 1.0
 # catching those swings) and range sessions confirm club speed survives it.
 # Decide it then, from data.
 SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS = 16
+OPS_SEGMENT_MS = 128 / 30.0  # one S#n segment: 128 samples at 30 ksps, ~4.27 ms
+# What the pre-trigger must hold under the self-trigger (above): ~34 ms of club
+# before the ball plus the ~16 ms worst fire-to-freeze chain.
+SELF_TRIGGER_PRE_TRIGGER_NEEDED_MS = 50.0
+
+
+def self_trigger_pre_trigger_warning(segments: int) -> str | None:
+    """A startup warning when the self-trigger runs below S#16 (#386 step 9).
+
+    The chain from impact to the OPS freezing is not measured end to end yet
+    (#388), so until it is, anything below the default is a guess.
+    """
+    if segments >= SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS:
+        return None
+    held = segments * OPS_SEGMENT_MS
+    margin = held - SELF_TRIGGER_PRE_TRIGGER_NEEDED_MS
+    return (
+        f"--sound-pre-trigger {segments} with the IWR self-trigger keeps {held:.0f} ms "
+        f"before S!, {margin:+.0f} ms against the ~{SELF_TRIGGER_PRE_TRIGGER_NEEDED_MS:.0f} ms "
+        "it needs (34 ms of club before the ball plus a fire-to-freeze chain not yet "
+        f"measured, #388). Keep {SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS} "
+        f"({SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS * OPS_SEGMENT_MS:.0f} ms) until #388 has a number."
+    )
 
 
 def self_trigger_bin(
@@ -352,6 +389,22 @@ def self_trigger_bin(
     )
 
 
+def self_trigger_bin_from_tape(
+    tape: int, config_path: str | Path, offset_m: float = 0.0, fft_size: int = 128
+) -> int:
+    """``triggerCfg`` bin for a measured aim: the tape bin (trigger_aim.tape_bin)
+    moved ``offset_m`` downrange in whole bins, checked against the cfg's first
+    window. No lead: the tape bin already is where the radar sees the ball."""
+    if not math.isfinite(offset_m) or abs(offset_m) > SELF_TRIGGER_MAX_OFFSET_M:
+        raise ValueError(
+            f"self-trigger offset must be within +/-{SELF_TRIGGER_MAX_OFFSET_M:g} m, got {offset_m}"
+        )
+    watched = tape + int(round(offset_m / (RANGE_SPAN_M / fft_size)))
+    return check_first_window_bin(
+        watched, config_path, f"self-trigger bin {watched} (tape bin {tape}, {offset_m:+.2f} m)"
+    )
+
+
 @dataclass(frozen=True)
 class SelfTriggerConfig:
     """Firmware ``triggerCfg``: freeze when the club track reaches the tee.
@@ -367,6 +420,8 @@ class SelfTriggerConfig:
 
     tee_bin: int  # global range-FFT bin (tee_global_bin), not a window offset
     snr: float
+    # How the bin was chosen (trigger_aim.py): recorded with every shot.
+    aim: TriggerAim | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.tee_bin < 0:
@@ -391,6 +446,9 @@ def self_trigger_from_flags(
     snr: float | None = None,
     flag: str = "--self-trigger",
     array_depth_m: float | None = None,
+    range_bias_m: float = 0.0,
+    range_correction_m: float | None = None,
+    follow_lead_bins: int = 0,
 ) -> SelfTriggerConfig | None:
     """The firmware trigger a command line asks for, or None when it is off.
 
@@ -400,6 +458,13 @@ def self_trigger_from_flags(
     trigger here, so the same flags arm the same ``triggerCfg``.
     ``array_depth_m`` is the array's depth behind the enclosure front (None:
     ARRAY_DEPTH_M), which turns the tee tape into the range the bin is from.
+
+    With a measured ``range_correction_m`` (#386) the bin is the tape bin:
+    tape + depth + the board's ``range_bias_m`` + the correction, with no
+    lead and no offset unless ``offset_m`` asks. Without one (None) it is
+    today's: SELF_TRIGGER_TEE_LEAD_BINS short of tape + depth, then the
+    default offset, which lands where the ball was measured; that is logged
+    once. ``follow_lead_bins`` is only recorded here (``ball cfg`` sends it).
 
     Raises ValueError for tuning without the switch (a partial command line
     must not silently change which trigger drives the shot), for an offset
@@ -414,22 +479,56 @@ def self_trigger_from_flags(
         if tuning:
             raise ValueError(f"{', '.join(tuning)} requires {flag}")
         return None
-    if bin_index is None:
-        bin_index = self_trigger_bin(
-            tee_from_front_m,
-            config_path,
-            offset_m=SELF_TRIGGER_DEFAULT_OFFSET_M if offset_m is None else offset_m,
-            array_depth_m=array_depth_m,
-        )
-    elif offset_m is not None:
+    from openflight.iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+        ARRAY_DEPTH_M,
+        antenna_range_m,
+    )
+
+    depth_m = ARRAY_DEPTH_M if array_depth_m is None else array_depth_m
+    expected = tape_bin(
+        antenna_range_m(tee_from_front_m, depth_m), range_bias_m, range_correction_m
+    )
+    if bin_index is not None and offset_m is not None:
         raise ValueError(
             f"{flag}-offset-m moves the default bin; it cannot be combined with {flag}-bin"
         )
-    else:
+    if bin_index is not None:
         check_first_window_bin(bin_index, config_path, f"self-trigger bin {bin_index}")
+        source, lead, offset = AIM_BIN_FLAG, 0, 0.0
+    elif range_correction_m is not None:
+        source, lead, offset = AIM_MEASURED, 0, 0.0 if offset_m is None else offset_m
+        bin_index = self_trigger_bin_from_tape(expected, config_path, offset)
+    else:
+        source, lead = AIM_UNMEASURED, SELF_TRIGGER_TEE_LEAD_BINS
+        offset = SELF_TRIGGER_DEFAULT_OFFSET_M if offset_m is None else offset_m
+        bin_index = self_trigger_bin(
+            tee_from_front_m, config_path, offset_m=offset, array_depth_m=array_depth_m
+        )
+        logger.info(
+            "[IWR6843] No range correction measured: the self-trigger watches bin %d "
+            "(%d short of tape + array depth, %+.2f m offset); the tape bin with the "
+            "board's range bias is %d. Measure the correction with "
+            "scripts/analysis/tee_range_offset.py and set range_correction_m in the "
+            "calibration JSON (#386)",
+            bin_index,
+            lead,
+            offset,
+            expected,
+        )
+    aim = TriggerAim(
+        source=source,
+        trigger_bin=bin_index,
+        tape_bin=expected,
+        lead_bins=lead,
+        offset_m=offset,
+        range_bias_m=range_bias_m,
+        range_correction_m=range_correction_m,
+        follow_lead_bins=follow_lead_bins,
+    )
     return SelfTriggerConfig(
         tee_bin=bin_index,
         snr=SELF_TRIGGER_DEFAULT_SNR if snr is None else snr,
+        aim=aim,
     )
 
 
@@ -697,19 +796,24 @@ class IWR6843CaptureMonitor:
 
     @staticmethod
     def _warn_if_firmware_is_too_old(version: str) -> None:
-        """Firmware before REQUIRED_FIRMWARE runs, but its dumps carry no fire
-        record and its ball fit keeps the default mount heights. A version that
-        is not MAJOR.MINOR.PATCH (a local build) is left alone."""
+        """Firmware before REQUIRED_FIRMWARE runs, without what the later
+        releases added (FIRMWARE_FEATURES): the warning names only what this
+        one lacks. A version that is not MAJOR.MINOR.PATCH (a local build) is
+        left alone."""
         try:
             flashed = SemVer.parse(version)
         except ValueError:
             return
-        if flashed < REQUIRED_FIRMWARE:
+        missing = [
+            what for since, what in FIRMWARE_FEATURES if flashed < since <= REQUIRED_FIRMWARE
+        ]
+        if missing:
             logger.warning(
-                "[IWR6843] Firmware %s is older than %s: no fire record in the dumps and "
-                "no trackCfg fitGeom. Flash firmware/releases/openflight_iwr6843_v%s.bin",
+                "[IWR6843] Firmware %s is older than %s: %s. "
+                "Flash firmware/releases/openflight_iwr6843_v%s.bin",
                 flashed,
                 REQUIRED_FIRMWARE,
+                "; ".join(missing),
                 REQUIRED_FIRMWARE,
             )
 
@@ -1389,6 +1493,7 @@ class IWR6843CaptureMonitor:
 
 
 __all__ = [
+    "FIRMWARE_FEATURES",
     "REQUIRED_FIRMWARE",
     "SELF_TRIGGER_DEFAULT_BIN",
     "SELF_TRIGGER_TEE_LEAD_BINS",

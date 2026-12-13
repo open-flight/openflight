@@ -123,6 +123,39 @@ static void l3_trig_trace(l3_trig_t *trig, uint32_t frame, uint32_t teeBin, uint
     trig->traceQuiet = 0U;
 }
 
+void l3_trig_destination(uint32_t teeBin, uint8_t follow, uint8_t locked, uint32_t ballBin,
+                         uint32_t leadBins, l3_trig_dest_t *out)
+{
+    uint32_t lead = (leadBins > L3_TRIG_FOLLOW_LEAD_MAX) ? L3_TRIG_FOLLOW_LEAD_MAX : leadBins;
+
+    out->lockedBin = L3_TRIG_NO_BIN;
+    out->leadBins = 0U;
+    if (!follow) {
+        out->bin = teeBin;
+        out->source = (uint8_t)L3_TRIG_DEST_TEE;
+        return;
+    }
+    if (!locked) {
+        out->bin = teeBin;
+        out->source = (uint8_t)L3_TRIG_DEST_FALLBACK;
+        return;
+    }
+    if (lead > ballBin) {
+        lead = ballBin;
+    }
+    out->lockedBin = ballBin;
+    out->bin = ballBin - lead;
+    out->leadBins = (uint8_t)lead;
+    out->source = (uint8_t)L3_TRIG_DEST_BALL;
+}
+
+const char *l3_trig_dest_name(uint8_t source)
+{
+    static const char *const names[] = {"tee", "ball", "fallback"};
+
+    return (source < (uint8_t)(sizeof(names) / sizeof(names[0]))) ? names[source] : "?";
+}
+
 int32_t l3_trig_region(const l3_trig_cfg_t *cfg, uint32_t teeBin, uint32_t windowStart,
                        uint32_t binCount, uint32_t *firstLocal, uint32_t *count)
 {

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "l3_ball.h"
+#include "l3_trigger.h"
 
 static const char *const kStateNames[5] = {
     "off", "building", "waiting", "candidate", "locked"
@@ -61,6 +62,9 @@ static float l3_ball_rate(float rate, uint32_t framesPerUpdate)
 int32_t l3_ball_cfg_check(const l3_ball_cfg_t *cfg)
 {
     if (!(cfg->minRatio > 0.0F)) {
+        return -1;
+    }
+    if (cfg->followLeadBins > L3_TRIG_FOLLOW_LEAD_MAX) {
         return -1;
     }
     if (cfg->buildUpdates == 0U || cfg->stableUpdates == 0U || cfg->goneUpdates == 0U ||
@@ -479,9 +483,10 @@ int32_t l3_ball_format_status(const l3_ball_t *ball, char *out, uint32_t cap)
         background = 4.0e9F;
     }
     return snprintf(out, cap,
-                    "ball state=%s follow=%u bin=%u ratio=%s confidence=%s delta=%u "
+                    "ball state=%s follow=%u lead=%u bin=%u ratio=%s confidence=%s delta=%u "
                     "background=%u age=%u locks=%u releases=%u reason=%s window=%u+%u",
                     l3_ball_state_name(ball->state), (unsigned)ball->cfg.follow,
+                    (unsigned)ball->cfg.followLeadBins,
                     (unsigned)((ball->state == L3_BALL_STATE_LOCKED) ? ball->ballBin : 0U),
                     ratioText, confidenceText, (unsigned)delta, (unsigned)background,
                     (unsigned)ball->ballAge, (unsigned)ball->locks, (unsigned)ball->releases,

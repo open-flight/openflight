@@ -1,8 +1,11 @@
-"""The fire record extension of the IWR6843 dump (version 11, firmware 1.0.5, #387).
+"""The fire record extension of the IWR6843 dump (version 11, firmware 1.0.5, #387;
+version 12, firmware 1.0.6, #386).
 
 Version 11 is version 10 plus, after the clutter map, l3_fire_record_t
 (firmware/iwr6843/l3_fire.h): the state the self-trigger fired from. A replay
 that starts cold cannot reproduce a false trigger; it starts from this.
+Version 12 adds the record's aim tail: the destination's source, the locked
+ball, the follow lead and when the Triggered notice was queued.
 """
 
 from __future__ import annotations
@@ -55,6 +58,10 @@ def fire_record(**overrides):
                 "energy": 5000.0,
             }
         ],
+        "dest_source": "ball",
+        "locked_bin": 37,
+        "lead_bins": 1,
+        "notice_us": 412,
     }
     record.update(overrides)
     return record
@@ -66,7 +73,7 @@ def timed_cube(n_frames=3, width=4):
     return cube
 
 
-def pack(version=d.DUMP_VERSION_FIRE, **overrides):
+def pack(version=d.DUMP_VERSION_AIM, **overrides):
     n_frames = 3
     kwargs = dict(
         n_tx=3,
@@ -97,13 +104,29 @@ def test_the_fire_record_round_trips_through_the_dump():
     assert np.allclose(cube[..., 1], 100 + 50j)
 
 
-def test_the_header_accounts_for_the_record():
-    raw = pack()
+def test_a_version_11_dump_still_reads_with_no_aim():
+    meta, cube = d.parse_dump(pack(version=d.DUMP_VERSION_FIRE))
+    record = meta["fire_record"]
+    assert (record["dest_bin"], record["tee_bin"], record["snr"]) == (36, 34, 6.0)
+    assert {k: record[k] for k in ("dest_source", "locked_bin", "lead_bins", "notice_us")} == {
+        "dest_source": None,
+        "locked_bin": None,
+        "lead_bins": None,
+        "notice_us": None,
+    }
+    assert np.allclose(cube[..., 1], 100 + 50j)
+
+
+@pytest.mark.parametrize(
+    ("version", "layout"),
+    [(d.DUMP_VERSION_FIRE, fr.FIRE_RECORD_V11), (d.DUMP_VERSION_AIM, fr.FIRE_RECORD)],
+    ids=["v11", "v12"],
+)
+def test_the_header_accounts_for_the_record(version, layout):
+    raw = pack(version=version)
     meta = d.parse_header(raw)
     clutter = d.CLUTTER_REPORT.size
-    assert meta["header_nbytes"] == (
-        d.HEADER.size + d.TEMP_REPORT.size + clutter + fr.FIRE_RECORD.size
-    )
+    assert meta["header_nbytes"] == (d.HEADER.size + d.TEMP_REPORT.size + clutter + layout.size)
     assert len(raw) == meta["header_nbytes"] + d.payload_nbytes(meta, raw)
 
 
@@ -135,7 +158,7 @@ def test_rewriting_a_dump_keeps_its_record():
     assert d.parse_header(again)["fire_record"]["dest_bin"] == 36
 
 
-def test_version_12_is_still_refused():
+def test_version_13_is_still_refused():
     raw = bytearray(pack())
     raw[4:6] = (d.MAX_SUPPORTED_DUMP_VERSION + 1).to_bytes(2, "little")
     with pytest.raises(ValueError, match="unsupported dump version"):
@@ -153,13 +176,13 @@ GOLFER_DUMP = (
 
 
 def with_record(raw: bytes, record: dict | None) -> bytes:
-    """A recorded v7 capture re-packed as v11 carrying ``record``."""
+    """A recorded v7 capture re-packed as v12 carrying ``record``."""
     meta, cube = d.parse_dump(raw)
     return d.pack_dump(
         cube,
         n_tx=meta["n_tx"],
         trigger_frame=meta["trigger_frame"],
-        version=d.DUMP_VERSION_FIRE,
+        version=d.DUMP_VERSION_AIM,
         frame_period_us=meta["frame_period_us"],
         sample_fmt=meta["sample_fmt"],
         range_bin_starts=meta["range_bin_starts"],

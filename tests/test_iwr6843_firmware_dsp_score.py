@@ -610,6 +610,7 @@ def _plan_spans(lib, window_first: int, window_count: int, tee: int):
         ctypes.byref(band),
         1,
         float(tee + 6),
+        0.0,
         1,
         float(tee + 3),
         ctypes.byref(ball),
