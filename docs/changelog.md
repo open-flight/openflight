@@ -123,7 +123,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--iwr6843-follow-lead-bins` (default 0, which sends the same `ball cfg`
   as before).
 - **IWR6843 firmware 1.0.6 ships in `firmware/releases/`.**
-  `openflight_iwr6843_v1.0.6.bin` (527,300 bytes, SHA-256 `05d06fd1...7443`)
+  `openflight_iwr6843_v1.0.6.bin` (530,244 bytes, SHA-256 `5322614f...75b2`)
   carries the follow lead and the aim in the fire record (dump version 12),
   the ball tracker that drops still returns (#429), `Triggered` first, the
   ball tracker's post-impact floor, ball snr 2.5, the launch that starts on
@@ -131,7 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ball fit's
   corrected sigmas with the 4 deg limit (#443), the ball angles settled
   at RESULT with a sigma per launch angle (#452), the ball speed from
-  the Doppler (#453), and the no-ball verdict, `triggerLog outward` (#425).
+  the Doppler (#453), the no-ball verdict, `triggerLog outward` (#425),
+  and the ball search at RESULT (#389).
   The kiosk now asks for 1.0.6; `flash_iwr6843.py` flashes it by default.
 - **Labels in the dump viewer's down-the-line view.** With **Annotate tracks**
   on, the labelled ball and club are drawn beside the firmware's tracks, each
