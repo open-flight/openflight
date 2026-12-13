@@ -229,7 +229,10 @@ not use, their Doppler:
 On `adopt` (`launch=1`) the board runs RESULT's own sequence on the line's
 points (the launch fitted through all of them, the angles settled, the
 direction fit, the Doppler speed) and builds the result again under the same
-shot id. The impact fit is not run again. The kiosk then reads `triggerLog
+shot id. The impact fit runs again too, with the line's points as its ball
+out and against the impact time the shot froze (not the time the first fit
+left on it), so the result's impact time and fit verdict are the adopted
+track's. The kiosk then reads `triggerLog
 result` a second time before the readback; a second read that fails keeps
 the first result. The verdict's session-log entry carries `line_why`,
 `line_points`, `line_coherent`, `line_speed_mps` and `launch_replaced`.
@@ -254,9 +257,21 @@ The line was adopted on 44 captures and left the live launch in place on 99.
 The five angles more than 5° off are all in the Studio set of 2026-11-01,
 whose angles read high either way (median +4° on 18 after the search, +2.7°
 on the live tracker's five). A capture the trigger does not fire on
-is not searched: there is no shot and no frozen ring. The line's points and
-scratch take 1.4 KB of HS-RAM (3.6 KB left) and 8 B of DATA_RAM (602 B
-left). It has not run on a board: the cost in `us=` and the stack it uses are
+is not searched: there is no shot and no frozen ring.
+
+The impact fit on the 43 adopted captures that reach RESULT in the replay:
+its ball out is usable on 39, from 16 on the live track. Seven had no
+verdict and all have one. Fits whose tracks agree go from 5 to 17. Fits
+whose tracks disagree go from 8 to 12: four become consistent, and eight of
+Studio's, where the ball's line run back reaches the tee 10 to 25 ms before
+the club does, now say so instead of resting on the club alone. The impact
+time moves by more than 1 ms on 7. On the 8 adopted shots of the December
+sessions with a hand-labelled ball line, the fused impact is a median
+1.1 ms from that line traced back to the tee (1.7 ms on the live track) and
+3.7 ms at worst (2.7 ms).
+
+The line's points and scratch take 1.4 KB of HS-RAM (3.6 KB left) and 8 B of
+DATA_RAM (602 B left). It has not run on a board: the cost in `us=` and the stack it uses are
 not measured (RESULT's sequence, which runs on the detect task's 3 KB stack,
 here runs on the CLI task's 4 KB).
 

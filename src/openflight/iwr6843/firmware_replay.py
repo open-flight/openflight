@@ -795,6 +795,9 @@ class ReplayResult:
     # once adopted; the live points the line replaced read held=False).
     ball_line: BallLineSummary | None = None
     live_launch: LaunchSummary | None = None
+    # The impact fit as RESULT first ran it, on the live ball track;
+    # ``impact_fit`` is the fit run again on the line's points once adopted.
+    live_impact_fit: ImpactFitSummary | None = None
     recovered_frames: tuple[int, ...] = ()  # frames the backward pass added at adoption
     # The board's fire record from a version 11 dump (fire_record.parse_fire_record),
     # when it fired; the replay's trigger floor started from it.
@@ -1695,6 +1698,7 @@ def replay_dump(
         ctypes.byref(ball_track), ctypes.byref(ball_angles_report), ctypes.byref(launch)
     )
     live_launch = _launch_summary(launch)
+    live_impact_fit = _impact_fit_summary(fit) if fitted_frozen_us is not None else None
     ball_line = None
     if config.ball_search and ball_track.armed:
         ball_line, ball_points = _ball_search(
@@ -1711,6 +1715,20 @@ def replay_dump(
             ball_angles_report,
             ball_points,
         )
+        if ball_line.adopted and fitted_frozen_us is not None:
+            # l3_ballLineRun: the impact fit again, its ball out now the
+            # line's points, measured against the impact time the shot froze.
+            shot.impactTimestampUs = fitted_frozen_us
+            _run_impact_fit(
+                lib,
+                fit_cfg,
+                shot,
+                track,
+                ball_track,
+                destination * bin_width_m,
+                config.dest_bin is None,
+                fit,
+            )
     points = _reconstructed(lib, track, points)
     ball_points = _settled_dopplers(
         lib, ball_track.core, ball_angles_report, _reconstructed(lib, ball_track.core, ball_points)
@@ -1736,6 +1754,7 @@ def replay_dump(
         ),
         ball_line=ball_line,
         live_launch=live_launch,
+        live_impact_fit=live_impact_fit,
         ball_points=ball_points,
         ball_angle=ball_angle,
         shot_status=fw.c_text(lib.l3_shot_format, ctypes.byref(shot), cap=240),

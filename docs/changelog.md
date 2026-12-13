@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verdict finds leaving the tee becomes the shot's ball track when its points
   share one Doppler and the live tracker's launch is not already on it
   (`l3_ball_line.c`, in `triggerLog outward`): the board builds the launch
-  and the result again from the line's points, and the kiosk reads the
-  result again. Replaying the 590 shared captures, launches go from 188 to
+  and the result again from the line's points, the impact fit included,
+  and the kiosk reads the result again. Replaying the 590 shared captures, launches go from 188 to
   204 of 327 real shots, ball speeds more than 10 mph off a monitor or the
   OPS from 35 to 20, launches on the hand-labelled ball from 93 of 119 to
   119 of 132; launches on the 299 captures without a ball stay at 18. Not

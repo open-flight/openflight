@@ -537,6 +537,10 @@ static l3_angle_queue_t gAngleQueue L3_HSRAM_DIAG;
  * (l3_ball_angles.h), and what settling did ("triggerLog shot"). */
 static l3_ball_angles_t gBallAngles L3_HSRAM_DIAG;
 static l3_ball_angles_report_t gBallAnglesReport L3_HSRAM_DIAG;
+/* The impact time the shot froze: what the impact fit measures against, and
+ * what a verdict replaces on the shot. Kept so the fit can run again on the
+ * track the ball search adopts (#389). Set at RESULT, before the first fit. */
+static uint32_t gImpactFrozenUs L3_HSRAM_DIAG;
 static uint8_t gAngleTaskStack[L3_ANGLE_TASK_STACK_BYTES] L3_HSRAM_DIAG;
 static Semaphore_Handle gAngleSemaphore = NULL;
 static uint8_t             gProfileReady;
@@ -3674,8 +3678,9 @@ static void l3_considerBall(uint32_t slot)
 
 /* SOLVE: impact from the tracks either side of the band (club in as the shot
  * froze it, club out after the impact frame, ball out); a verdict other than
- * none replaces the frozen impact time. firmware_replay runs the same call
- * when the shot first reaches RESULT, as here. */
+ * none replaces the frozen impact time (gImpactFrozenUs), anything else leaves
+ * the shot on it. firmware_replay runs the same call when the shot first
+ * reaches RESULT, as here, and again when the ball search adopts a line. */
 static void l3_impactFitRun(void)
 {
     l3_fit_list_t clubIn = { gShot.clubTrajectory, gShot.clubPoints };
@@ -3685,7 +3690,8 @@ static void l3_impactFitRun(void)
     l3_fit_span_after(&gClubTrack, gShot.impactFrame, &clubOut);
     l3_impact_fit_run(&gImpactFitCfg, &clubIn, &clubOut, &ballOut,
                       (float)gClubTrackDest * gClubTrack.cfg.binWidthM,
-                      (uint8_t)(gTrigDestBall ? 0U : 1U), gShot.impactTimestampUs, &gImpactFit);
+                      (uint8_t)(gTrigDestBall ? 0U : 1U), gImpactFrozenUs, &gImpactFit);
+    gShot.impactTimestampUs = gImpactFrozenUs;
     if (gImpactFit.verdict != L3_FIT_VERDICT_NONE && gImpactFit.impactUs > 0.0F) {
         gShot.impactTimestampUs = l3_round_us(gImpactFit.impactUs);
     }
@@ -3926,6 +3932,7 @@ static void l3_considerBallTrack(uint32_t slot)
         /* Once per shot. */
         l3_ballSolve();
         l3_profileStage(L3_PROF_RECONSTRUCT, reconstructTicks);
+        gImpactFrozenUs = gShot.impactTimestampUs;
         l3_impactFitRun();
         l3_result_build(&gShot, &gBallTrack, &gLaunch, &gImpactFit, ++gShotId, gTrigDestBall,
                         &gShotResult);
@@ -5665,9 +5672,11 @@ static void l3_ballLineRun(void)
         l3_ball_angles_keep(&gBallAngles, point->timestampUs, point->rangeBin,
                             &gBallLineSnapshot);
     }
-    /* RESULT's own sequence (l3_considerBallTrack), on the line's points. */
+    /* RESULT's own sequence (l3_considerBallTrack), on the line's points:
+     * the launch, the solve, and the impact fit with the line as its ball out. */
     (void)l3_ball_track_launch(&gBallTrack, &gLaunch);
     l3_ballSolve();
+    l3_impactFitRun();
     l3_result_build(&gShot, &gBallTrack, &gLaunch, &gImpactFit, gShotId, gTrigDestBall,
                     &gShotResult);
     gBallLineAdopted = 1U;

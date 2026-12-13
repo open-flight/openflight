@@ -563,6 +563,34 @@ def test_a_shot_the_live_tracker_lost_gets_its_launch_from_the_line(lib):
     assert held == sorted(held, key=lambda point: point.timestamp_us)
 
 
+def test_the_impact_fit_runs_again_with_the_adopted_line_as_its_ball_out(lib):
+    """Shot 005: the live tracker gave the impact fit no ball out and it had no
+    verdict. Run again on the line's points, the ball's own crossing of the tee
+    range gives it one, measured against the same frozen impact time."""
+    result = replay(lib, NO_LIVE_LAUNCH, ball_search=True)
+    live, fit = result.live_impact_fit, result.impact_fit
+    assert live.verdict == "none" and live.impact_us is None
+    assert live.tracks["ball_out"].why == "missing"
+    ball_out = fit.tracks["ball_out"]
+    assert ball_out.why == "ok" and ball_out.points >= 3
+    assert fit.verdict != "none" and fit.impact_us is not None
+    # The line's own speed along the line of sight, and a time just before the
+    # line's first point.
+    assert ball_out.speed_mps == pytest.approx(result.ball_line.speed_mps, abs=2.0)
+    held = [point for point in result.ball_points if point.held]
+    assert 0.0 < held[0].timestamp_us - ball_out.time_us < 20_000.0
+    # Against the time the shot froze, not against a time an earlier fit left.
+    frozen = result.frozen_impact_timestamp_us
+    assert fit.refined_minus_trigger_us == pytest.approx(fit.impact_us - frozen, abs=1.0)
+    assert int(result.shot.impactTimestampUs) == fw.round_us(fit.impact_us)
+
+
+def test_without_the_search_the_impact_fit_is_the_live_one(lib):
+    result = replay(lib, NO_LIVE_LAUNCH, ball_search=False)
+    assert result.live_impact_fit == result.impact_fit
+    assert result.impact_fit.verdict == "none"
+
+
 def test_a_live_launch_on_the_ball_is_left_as_it_was(lib):
     """Shot 029: the live launch has its angle and moves at the line's speed."""
     before = replay(lib, LIVE_ON_THE_BALL, ball_search=False)
@@ -572,6 +600,9 @@ def test_a_live_launch_on_the_ball_is_left_as_it_was(lib):
     assert not after.ball_track.fromLine
     assert after.launch == before.launch == after.live_launch
     assert after.ball_points == before.ball_points
+    # Nothing adopted: the impact fit is not run again.
+    assert after.impact_fit == before.impact_fit == after.live_impact_fit
+    assert int(after.shot.impactTimestampUs) == int(before.shot.impactTimestampUs)
     assert abs(after.ball_line.speed_mps - after.launch.radial_speed_mps) <= 4.5 or abs(
         after.ball_line.speed_mps - after.launch.speed_mps
     ) <= 4.5
@@ -619,14 +650,17 @@ def test_the_board_rebuilds_the_result_as_result_built_it_under_the_same_shot():
         "l3_ball_track_launch(&gBallTrack, &gLaunch)",
         # RESULT's own solve (settle, direction fit, Doppler speed), shared with it.
         "l3_ballSolve();",
+        # The impact fit again, the line now its ball out.
+        "l3_impactFitRun();",
         "l3_result_build(&gShot, &gBallTrack, &gLaunch, &gImpactFit, gShotId, gTrigDestBall,",
         "gBallLineAdopted = 1U;",
     ]
     at = [body.index(step) for step in order]
     assert at == sorted(at)
     assert "++gShotId" not in body, "the same shot, not a new one"
-    assert "l3_impactFitRun" not in body
+    assert body.count("l3_impactFitRun();") == 1
     assert "gShotResultReady" not in body
+    assert "gImpactFrozenUs" not in body, "the frozen time is RESULT's, never the search's"
 
 
 def test_the_board_keeps_each_adopted_points_channels_with_the_lines_speed():

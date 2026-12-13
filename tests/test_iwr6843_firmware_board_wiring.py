@@ -219,6 +219,27 @@ def test_impact_fit_runs_before_the_result_is_built():
     assert "gShot.impactTimestampUs = l3_round_us(gImpactFit.impactUs);" in run
 
 
+def test_the_impact_fit_measures_against_the_time_the_shot_froze():
+    """The fit replaces the shot's impact time, and the ball search runs it a
+    second time (#389): both runs measure against the frozen time, kept at
+    RESULT, and a run without a verdict leaves the shot on it."""
+    assert "static uint32_t gImpactFrozenUs L3_HSRAM_DIAG;" in SOURCE
+    flat = " ".join(SOURCE.split())
+    gate = flat.index("if (gShot.state == L3_SHOT_RESULT && !gShotResultReady) {")
+    keep = flat.index("gImpactFrozenUs = gShot.impactTimestampUs;", gate)
+    first = flat.index("l3_impactFitRun();", gate)
+    assert gate < keep < first < flat.index("gShotResultReady = 1U;", gate)
+    assert SOURCE.count("gImpactFrozenUs = gShot.impactTimestampUs;") == 1
+    run = " ".join(body("l3_impactFitRun").split())
+    call = run.index("(uint8_t)(gTrigDestBall ? 0U : 1U), gImpactFrozenUs, &gImpactFit);")
+    reset = run.index("gShot.impactTimestampUs = gImpactFrozenUs;")
+    refined = run.index("gShot.impactTimestampUs = l3_round_us(gImpactFit.impactUs);")
+    assert call < reset < refined
+    # RESULT, and the ball search on the track it adopts.
+    assert SOURCE.count("l3_impactFitRun();") == 2
+    assert body("l3_ballLineRun").count("l3_impactFitRun();") == 1
+
+
 def test_rearm_forgets_the_range_impact_and_the_fit():
     rearm = body("l3_trigRearm")
     assert "l3_impact_rearm(&gRangeImpact);" in rearm
