@@ -25,8 +25,8 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 524,420 bytes |
-| Flash SHA-256 | `5b70abc617e2db851509e2c8c5ca1335f4090c766878f983ba985fd4dedbb9d3` |
+| Flash image size | 527,300 bytes |
+| Flash SHA-256 | `05d06fd123054281d43f54053ac730b4efab6ae72dbd2af1edae8065e9d47443` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
 | Release version | 1.0.6 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
@@ -165,7 +165,7 @@ offset, the band, and then one `firept` line per club point, oldest first.
 (version 11, `dump_format.h`), and the replay starts its trigger floor from it
 instead of cold (#387).
 
-`triggerLog outward` (#425, after 1.0.6) answers whether anything left the
+`triggerLog outward` (#425, firmware 1.0.6) answers whether anything left the
 tee at ball speed, so an air swing can be told from a shot:
 
 ```text
