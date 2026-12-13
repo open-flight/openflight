@@ -42,6 +42,16 @@ static float l3_ball_fit_dot(const l3_vec3_t *a, const l3_vec3_t *b)
     return a->x * b->x + a->y * b->y + a->z * b->z;
 }
 
+/* The squared angle between two unit directions from their cosine, 2 (1 - cos).
+ * Rounding takes the cosine of an exact hit a hair over 1; never negative, so
+ * the residual and the sigmas, square roots of sums of these, are never NaN. */
+static float l3_ball_fit_chord_sq(float cosine)
+{
+    float chordSq = 2.0F * (1.0F - cosine);
+
+    return (chordSq > 0.0F) ? chordSq : 0.0F;
+}
+
 static uint32_t l3_ball_fit_steps(const l3_ball_fit_cfg_t *cfg)
 {
     if (cfg->gridSteps < 1U) {
@@ -71,11 +81,16 @@ void l3_ball_fit_cfg_defaults(l3_ball_fit_cfg_t *cfg)
     cfg->teeBallHeightM = 0.04F;                   /* a ball on a mat */
     cfg->hlaMinRad = -45.0F * L3_BALL_FIT_DEG;
     cfg->hlaMaxRad = 45.0F * L3_BALL_FIT_DEG;
-    cfg->vlaMinRad = -10.0F * L3_BALL_FIT_DEG;
+    /* Just under level, for a rolled or topped ball and a radar that is not
+     * quite level. A steeper dive puts the ball under the floor, and that
+     * ball's mirror image climbs like a real one from 2 teeBallHeightM lower:
+     * at -10 degrees, low launches (7 to 10 degrees beside a monitor) fitted
+     * as that image, shown at -9 degrees or stopped on the limit. */
+    cfg->vlaMinRad = -2.0F * L3_BALL_FIT_DEG;
     cfg->vlaMaxRad = 60.0F * L3_BALL_FIT_DEG;
     cfg->gridSteps = 10U;
     cfg->gridLevels = 3U;
-    cfg->maxAngleSigmaRad = 4.0F * L3_BALL_FIT_DEG; /* with the 2a - 2 variance */
+    cfg->maxAngleSigmaRad = 4.0F * L3_BALL_FIT_DEG; /* each angle's own sigma */
 }
 
 uint8_t l3_ball_fit_edges(const l3_ball_fit_cfg_t *cfg, float hlaRad, float vlaRad)
@@ -179,20 +194,34 @@ static void l3_ball_fit_predict(float mirrorZ, const l3_vec3_t *tee, const l3_ve
     out->p.x = tee->x + s * u->x;
     out->p.y = tee->y + s * u->y;
     out->p.z = tee->z + s * u->z;
-    out->directSq = 2.0F * (1.0F - l3_ball_fit_dot(&out->p, &o->m) / o->r);
+    out->directSq = l3_ball_fit_chord_sq(l3_ball_fit_dot(&out->p, &o->m) / o->r);
     out->q.x = out->p.x;
     out->q.y = out->p.y;
     out->q.z = mirrorZ - out->p.z;
     qSq = l3_ball_fit_dot(&out->q, &out->q);
     out->qNorm = (qSq > 0.0F) ? sqrtf(qSq) : 0.0F;
     out->imageSq = (out->qNorm > 0.0F)
-                       ? 2.0F * (1.0F - l3_ball_fit_dot(&out->q, &o->m) / out->qNorm)
+                       ? l3_ball_fit_chord_sq(l3_ball_fit_dot(&out->q, &o->m) / out->qNorm)
                        : 4.0F;
 }
 
 static float l3_ball_fit_nearer(const l3_ball_fit_pred_t *pred)
 {
     return (pred->directSq <= pred->imageSq) ? pred->directSq : pred->imageSq;
+}
+
+/* The vertical part of a point's squared residual: the elevations of the
+ * measured direction and of the nearer prediction differ by dz / cos(el),
+ * z being sin(el). Never more than the whole residual. */
+static float l3_ball_fit_elevation_sq(const l3_ball_fit_obs_t *o, const l3_ball_fit_pred_t *pred)
+{
+    float nearer = l3_ball_fit_nearer(pred);
+    float z = (pred->directSq <= pred->imageSq) ? pred->p.z / o->r : pred->q.z / pred->qNorm;
+    float dz = o->m.z - z;
+    float cosSq = 1.0F - z * z;
+    float elSq = (cosSq > 1.0e-6F) ? dz * dz / cosSq : nearer;
+
+    return (elSq < nearer) ? elSq : nearer;
 }
 
 /* Sum over the points in use of w * huber(angle / sigma). */
@@ -284,14 +313,15 @@ static uint32_t l3_ball_fit_search(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t
 }
 
 /* The direction's 1-sigma from the cost's curvature: a central-difference
- * Hessian in (HLA, VLA), inverted, scaled by the observed scatter's variance
- * relative to the assumed sigma. sumWSq is sum(w r^2) over the accepted angles,
- * r the angle to the nearer prediction. Returns 0 (and infinite sigmas) when the
- * curvature is not positive definite. */
+ * Hessian in (HLA, VLA), inverted, each angle scaled by its own axis'
+ * observed scatter relative to the assumed sigma. sumWEl and sumWAz are
+ * sum(w r^2) over the accepted angles, r the vertical and the horizontal part
+ * of the angle to the nearer prediction. Returns 0 (and infinite sigmas) when
+ * the curvature is not positive definite. */
 static uint32_t l3_ball_fit_sigmas(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *tee,
-                                   const l3_ball_fit_obs_t *obs, uint32_t n, float sumWSq,
-                                   uint32_t accepted, float hla, float vla, float *hlaSigma,
-                                   float *vlaSigma)
+                                   const l3_ball_fit_obs_t *obs, uint32_t n, float sumWEl,
+                                   float sumWAz, uint32_t accepted, float hla, float vla,
+                                   float *hlaSigma, float *vlaSigma)
 {
     float d = L3_BALL_FIT_CURV_STEP;
     float f[3][3];
@@ -299,7 +329,7 @@ static uint32_t l3_ball_fit_sigmas(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t
     float hvv;
     float hhv;
     float det;
-    float scale;
+    float unit;
     int32_t i;
     int32_t j;
 
@@ -320,14 +350,18 @@ static uint32_t l3_ball_fit_sigmas(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t
     if (!(hhh > 0.0F) || !(hvv > 0.0F) || !(det > 0.0F)) {
         return 0U;
     }
-    /* Weighted least squares: each accepted angle is two residual components
-     * (azimuth, elevation) and two parameters are fitted (hla, vla), so the
-     * unit-weight variance is sum(w r^2) / (2a - 2), a >= 3 (the minAccepted
-     * clamp). The weights' unit cancels against the curvature's. */
-    scale = sumWSq / (2.0F * (float)accepted - 2.0F) /
-            (cfg->angleSigmaRad * cfg->angleSigmaRad);
-    *hlaSigma = sqrtf(scale * hvv / det);
-    *vlaSigma = sqrtf(scale * hhh / det);
+    /* Weighted least squares, an axis at a time: the radar looks down the
+     * flight line, so the vertical residuals pin the VLA and the horizontal
+     * ones the HLA, and the two scatter very differently (the elevation is an
+     * 8-element beam, the azimuth one half-wavelength baseline: 1 to 2
+     * degrees against 3 to 8 on the 2026-12 TrackMan sessions). Pooled, the
+     * azimuth's scatter was charged to the VLA. Each axis has a residuals and
+     * one fitted parameter: its unit-weight variance is sum(w r^2) / (a - 1),
+     * a >= 3 (the minAccepted clamp). The weights' unit cancels against the
+     * curvature's. */
+    unit = 1.0F / (((float)accepted - 1.0F) * cfg->angleSigmaRad * cfg->angleSigmaRad);
+    *hlaSigma = sqrtf(sumWAz * unit * hvv / det);
+    *vlaSigma = sqrtf(sumWEl * unit * hhh / det);
     return 1U;
 }
 
@@ -353,6 +387,7 @@ uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
     float teeSq;
     float sumW = 0.0F;
     float sumWSq = 0.0F;
+    float sumWEl = 0.0F;
     l3_vec3_t u;
     uint32_t minAccepted = (cfg->minAccepted < L3_BALL_FIT_MIN_ANGLES) ? L3_BALL_FIT_MIN_ANGLES
                                                                        : cfg->minAccepted;
@@ -428,10 +463,11 @@ uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
         }
         sumW += obs[i].w;
         sumWSq += obs[i].w * l3_ball_fit_nearer(&pred);
+        sumWEl += obs[i].w * l3_ball_fit_elevation_sq(&obs[i], &pred);
         {
             float sepSq = (pred.qNorm > 0.0F)
-                              ? 2.0F * (1.0F - l3_ball_fit_dot(&pred.p, &pred.q) /
-                                                   (obs[i].r * pred.qNorm))
+                              ? l3_ball_fit_chord_sq(l3_ball_fit_dot(&pred.p, &pred.q) /
+                                                     (obs[i].r * pred.qNorm))
                               : 4.0F;
 
             if (sepSq < sepMinSq) {
@@ -444,8 +480,8 @@ uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
         }
     }
     out->rmsRad = sqrtf(sumWSq / sumW);
-    curved = l3_ball_fit_sigmas(cfg, &out->tee, obs, n, sumWSq, out->accepted, out->hlaRad, out->vlaRad,
-                                &out->hlaSigmaRad, &out->vlaSigmaRad);
+    curved = l3_ball_fit_sigmas(cfg, &out->tee, obs, n, sumWEl, sumWSq - sumWEl, out->accepted,
+                                out->hlaRad, out->vlaRad, &out->hlaSigmaRad, &out->vlaSigmaRad);
     out->evaluations += L3_BALL_FIT_CURV_EVALS;
     out->edges = l3_ball_fit_edges(cfg, out->hlaRad, out->vlaRad);
     if (out->edges != 0U) {
@@ -454,11 +490,11 @@ uint32_t l3_ball_fit_run(const l3_ball_fit_cfg_t *cfg, const l3_vec3_t *origin,
     if (out->rmsRad > cfg->maxRmsRad) {
         return l3_ball_fit_fail(core, out, L3_BALL_FIT_WHY_SCATTER);
     }
-    if (!curved || out->hlaSigmaRad > cfg->maxAngleSigmaRad ||
-        out->vlaSigmaRad > cfg->maxAngleSigmaRad) {
+    if (!curved || out->vlaSigmaRad > cfg->maxAngleSigmaRad) {
         return l3_ball_fit_fail(core, out, L3_BALL_FIT_WHY_UNCERTAIN);
     }
     out->valid = 1U;
+    out->hlaValid = (uint8_t)(out->hlaSigmaRad <= cfg->maxAngleSigmaRad);
     out->why = L3_BALL_FIT_WHY_OK;
     return out->accepted;
 }

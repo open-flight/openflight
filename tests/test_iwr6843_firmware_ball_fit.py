@@ -136,7 +136,7 @@ def test_defaults_are_the_measured_scatter_and_a_three_level_grid(lib):
     assert cfg.imageSepMinRad == pytest.approx(2.0 * DEG)
     assert cfg.radarHeightM == pytest.approx(0.152) and cfg.teeBallHeightM == pytest.approx(0.04)
     assert (cfg.hlaMinRad, cfg.hlaMaxRad) == pytest.approx((-45.0 * DEG, 45.0 * DEG))
-    assert (cfg.vlaMinRad, cfg.vlaMaxRad) == pytest.approx((-10.0 * DEG, 60.0 * DEG))
+    assert (cfg.vlaMinRad, cfg.vlaMaxRad) == pytest.approx((-2.0 * DEG, 60.0 * DEG))
     assert cfg.gridSteps == 10 and cfg.gridLevels == 3
     assert cfg.maxAngleSigmaRad == pytest.approx(4.0 * DEG)
 
@@ -218,6 +218,54 @@ def test_floor_reflections_count_for_the_same_direction(lib):
     assert all(labels[i] in (HYP["image"], HYP["ambiguous"]) for i in (0, 2, 4, 6))
     assert sum(labels[i] == HYP["image"] for i in (0, 2, 4, 6)) >= 2
     assert all(labels[i] == HYP["direct"] for i in (1, 3, 5, 7))
+
+
+def mirrored_dive(lib, dive_deg):
+    """A rising ball whose elevations read low near the tee: every point is
+    measured at the floor reflection of a dive, which climbs from
+    teeBallHeightM under the floor instead of above it. A low launch's blended
+    direct and floor returns read like that."""
+    shot = Shot(lib, hla_deg=0.0, vla_deg=-dive_deg)
+    for index in range(len(shot.truth)):
+        shot.reflect(index)
+    return shot
+
+
+@pytest.mark.parametrize("dive_deg", [9.0, 12.0, 14.0])
+def test_a_rising_ball_is_never_fitted_as_the_mirror_image_of_a_dive(lib, dive_deg):
+    """Recorded low launches (7 to 10 degrees beside a monitor) came out at -9
+    degrees or stopped on the old -10 degree limit: a direction into the floor
+    puts the ball under it, and that ball's mirror image climbs like the real
+    one from 8 cm lower. The search no longer reaches such directions."""
+    accepted, fit = mirrored_dive(lib, dive_deg).run()
+    assert fit.valid and why(fit) == "ok" and accepted == 8, (why(fit), fit.vlaRad / DEG)
+    assert 0.0 < fit.vlaRad / DEG < dive_deg
+
+
+@pytest.mark.parametrize("vla_deg", [-1.0, 0.0, 1.0])
+def test_a_ball_along_the_ground_still_fits(lib, vla_deg):
+    """The lower limit keeps room under level for a rolled or topped ball and
+    for a radar that is not quite level: a limit at 0 would put both on it."""
+    _, fit = Shot(lib, hla_deg=0.0, vla_deg=vla_deg).run()
+    assert fit.valid and fit.edges == 0, (why(fit), fit.vlaRad / DEG)
+    assert fit.vlaRad / DEG == pytest.approx(vla_deg, abs=0.3)
+
+
+def test_an_exact_fit_has_a_zero_residual_not_a_nan(lib):
+    """The squared angle to a prediction is 2 (1 - cos), which rounding takes a
+    hair under zero on an exact hit: the residual and the sigmas came out NaN,
+    and a NaN passes every "greater than" check."""
+    for hla_deg in (-30.0, -10.0, 0.0, 10.0, 30.0):
+        for vla_deg in (-1.0, 0.0, 2.0, 5.0, 9.0, 12.0, 20.0, 35.0):
+            for mirrored in (False, True):
+                shot = Shot(lib, hla_deg=hla_deg, vla_deg=vla_deg)
+                if mirrored:
+                    for index in range(len(shot.truth)):
+                        shot.reflect(index)
+                _, fit = shot.run()
+                case = (hla_deg, vla_deg, mirrored, why(fit))
+                assert math.isfinite(fit.rmsRad) and fit.rmsRad >= 0.0, case
+                assert math.isfinite(fit.hlaSigmaRad) and math.isfinite(fit.vlaSigmaRad), case
 
 
 def test_too_few_angles_report_no_direction_and_leave_points_unfiltered(lib):
@@ -316,13 +364,19 @@ def test_the_search_stays_inside_its_evaluation_budget(lib):
     assert fit.evaluations == 2 * 3 * 11 * 11 + 9
 
 
-def noisy_shots(lib, noise_deg, count, seed, **cfg):
+def noisy_shots(lib, noise_deg, count, seed, az_noise_deg=None, **cfg):
+    """Shots with Gaussian angle noise (the azimuth's own when given); yields
+    the fit and the error of the direction, both angles together."""
+    az_noise_deg = noise_deg if az_noise_deg is None else az_noise_deg
     rng = random.Random(seed)
     for _ in range(count):
         shot = Shot(lib, hla_deg=2.0, vla_deg=14.0, cfg=defaults(lib, **cfg))
         for index, truth in enumerate(shot.truth):
             shot.measure(
-                index, truth, az_err=rng.gauss(0, noise_deg) * DEG, el_err=rng.gauss(0, noise_deg) * DEG
+                index,
+                truth,
+                az_err=rng.gauss(0, az_noise_deg) * DEG,
+                el_err=rng.gauss(0, noise_deg) * DEG,
             )
         _, fit = shot.run()
         yield fit, math.hypot(fit.hlaRad / DEG - 2.0, fit.vlaRad / DEG - 14.0)
@@ -330,14 +384,52 @@ def noisy_shots(lib, noise_deg, count, seed, **cfg):
 
 def test_realistic_angle_scatter_never_reports_a_confident_wrong_direction(lib):
     """At the measured 12 deg scatter the geometry (the radar looks down the
-    flight line) cannot support a direction: the fit must say so, not guess."""
-    wrong = valid = 0
-    for fit, err in noisy_shots(lib, 12.0, 200, 20261002):
+    flight line) cannot support a direction: the fit must say so, not guess.
+    Each angle is reported on its own sigma."""
+    wrong = 0
+    for fit, _ in noisy_shots(lib, 12.0, 200, 20261002):
         if fit.valid:
-            valid += 1
-            assert fit.hlaSigmaRad <= 4.0 * DEG + 1e-6 and fit.vlaSigmaRad <= 4.0 * DEG + 1e-6
-            wrong += err > 9.0
+            assert fit.vlaSigmaRad <= 4.0 * DEG + 1e-6
+            wrong += abs(fit.vlaRad / DEG - 14.0) > 9.0
+        if fit.hlaValid:
+            assert fit.valid and fit.hlaSigmaRad <= 4.0 * DEG + 1e-6
+            wrong += abs(fit.hlaRad / DEG - 2.0) > 9.0
     assert wrong <= 10
+
+
+def test_the_azimuths_scatter_is_not_charged_to_the_vla(lib):
+    """The elevation is an 8-element beam, the azimuth one baseline: on the
+    2026-12 TrackMan sessions 1 to 2 degrees against 3 to 8. Pooled, the
+    azimuth's scatter put the VLA's sigma past the gate on 8 of 10 shots whose
+    VLA was within 1 degree. The VLA stands on the elevations' scatter, and the
+    HLA is simply not reported when the azimuths do not pin it."""
+    results = list(noisy_shots(lib, 1.0, 100, 20261213, az_noise_deg=10.0))
+    valid = [fit for fit, _ in results if fit.valid]
+    assert len(valid) >= 95
+    assert all(fit.vlaSigmaRad < 0.5 * fit.hlaSigmaRad for fit in valid)
+    assert sum(abs(fit.vlaRad / DEG - 14.0) > 3.0 * fit.vlaSigmaRad / DEG + 0.3 for fit in valid) <= 3
+    assert sum(fit.hlaValid for fit in valid) <= 10
+
+
+def test_each_angles_sigma_matches_its_own_scatter(lib):
+    """With the azimuth five times noisier than the elevation, each angle's
+    1-sigma band still holds about 68% of its errors."""
+    shots = 300
+    inside_h = inside_v = 0
+    for fit, _ in noisy_shots(lib, 1.0, shots, 20261214, az_noise_deg=5.0, maxAngleSigmaRad=1.0):
+        assert fit.valid and fit.hlaValid
+        inside_h += abs(fit.hlaRad / DEG - 2.0) <= fit.hlaSigmaRad / DEG
+        inside_v += abs(fit.vlaRad / DEG - 14.0) <= fit.vlaSigmaRad / DEG
+    assert 0.58 <= inside_h / shots <= 0.78
+    assert 0.58 <= inside_v / shots <= 0.78
+
+
+def test_a_failed_fit_pins_neither_angle(lib):
+    shot = Shot(lib, hla_deg=0.0, vla_deg=12.0)
+    _, fit = shot.run(origin=fw.Vec3(0.0, 0.0, 0.0))
+    assert (fit.valid, fit.hlaValid) == (0, 0)
+    _, fit = Shot(lib, hla_deg=3.0, vla_deg=12.0).run()
+    assert (fit.valid, fit.hlaValid) == (1, 1), "noise-free: both pinned"
 
 
 def test_the_sigmas_do_not_depend_on_the_confidences_unit(lib):
@@ -358,10 +450,10 @@ def test_the_sigmas_do_not_depend_on_the_confidences_unit(lib):
 
 
 def test_the_sigmas_match_the_scatter_of_the_fitted_direction(lib):
-    """Two residual components a point (azimuth, elevation) and two fitted
-    angles: the variance is sum(w r^2) / (2a - 2). The old rms^2 a / (a - 2)
-    overstated the sigma ~1.5x, so a 1-sigma band held ~87% of the errors and
-    the uncertain gate refused shots it could take."""
+    """One residual component a point and one fitted angle an axis: each
+    variance is sum(w r^2) / (a - 1) over its own axis. The old rms^2 a /
+    (a - 2) overstated the sigma ~1.5x, so a 1-sigma band held ~87% of the
+    errors and the uncertain gate refused shots it could take."""
     shots = 300
     inside_h = inside_v = 0
     rng = random.Random(20261212)
@@ -400,8 +492,9 @@ def test_too_few_minaccepted_is_clamped(lib):
 
 
 # Which search limit a grid-edge fit sat on (firmware 1.0.5): the limit names
-# what to suspect (vla_max: floor or net reflections; vla_min: tilt or mount
-# height; hla_*: walls, the azimuth calibration or aim).
+# what to suspect (vla_max: floor or net reflections; vla_min: elevations under
+# a level launch's, so the tilt, the mount heights or returns off the floor;
+# hla_*: walls, the azimuth calibration or aim).
 
 
 @pytest.mark.parametrize(
@@ -409,10 +502,10 @@ def test_too_few_minaccepted_is_clamped(lib):
     [
         (-45.0, 12.0, ("hla_min",)),
         (45.0, 12.0, ("hla_max",)),
-        (0.0, -10.0, ("vla_min",)),
+        (0.0, -2.0, ("vla_min",)),
         (0.0, 60.0, ("vla_max",)),
         (45.0, 60.0, ("hla_max", "vla_max")),
-        (-45.0, -10.0, ("hla_min", "vla_min")),
+        (-45.0, -2.0, ("hla_min", "vla_min")),
         (0.0, 12.0, ()),
         (44.9, 59.9, ()),
     ],
@@ -430,6 +523,19 @@ def test_a_fit_on_a_search_limit_reports_which_one(lib, hla_deg, vla_deg, edge):
     _, fit = shot.run()
     assert fit.valid == 0 and why(fit) == "grid_edge"
     assert edge in fw.ball_fit_edge_names(fit.edges)
+
+
+@pytest.mark.parametrize("vla_deg", [4.0, 8.0, 20.0])
+def test_elevations_on_the_floor_line_stop_on_the_lower_limit(lib, vla_deg):
+    """A ball and its floor image that the array does not separate read as one
+    return on the floor. No launch explains that: at the old -10 degree limit
+    it came out as a confident -3 degrees, whatever the real launch."""
+    shot = Shot(lib, hla_deg=0.0, vla_deg=vla_deg)
+    for index, (x, y, _) in enumerate(shot.truth):
+        shot.measure(index, (x, y, -shot.cfg.radarHeightM))
+    _, fit = shot.run()
+    assert fit.valid == 0 and why(fit) == "grid_edge", (why(fit), fit.vlaRad / DEG)
+    assert fw.ball_fit_edge_names(fit.edges) == ("vla_min",)
 
 
 def test_a_fit_inside_the_box_reports_no_edge(lib):

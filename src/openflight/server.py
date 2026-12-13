@@ -2529,7 +2529,7 @@ def _delete_session_row(timestamp: str) -> bool:
     return False
 
 
-def _emit_sim_snapshot() -> None:
+def _emit_sim_snapshot(to: str | None = None) -> None:
     """Emit the current status of every configured simulator connector.
 
     The UI builds its connector buttons from ``sim_status`` events, which
@@ -2539,6 +2539,9 @@ def _emit_sim_snapshot() -> None:
     "sometimes the sim status shows, sometimes it doesn't". Replaying a snapshot
     on connect guarantees a button for every enabled connector (sim_connectors
     holds only the enabled ones) carrying its live state.
+
+    ``to`` is one client's Socket.IO session id; without it every client gets
+    the snapshot.
     """
     for connector in sim_connectors:
         socketio.emit(
@@ -2549,6 +2552,7 @@ def _emit_sim_snapshot() -> None:
                 "host": connector.host,
                 "port": connector.port,
             },
+            to=to,
         )
 
 
@@ -2590,16 +2594,22 @@ def start_power_monitor(provider: str) -> None:
 
 @socketio.on("connect")
 def handle_connect():
-    """Handle client connection."""
+    """Send the connecting client the current state.
+
+    Every event is addressed to that client. A broadcast does not reach a
+    client whose connect handler is still running (python-socketio 5.19.1),
+    and the clients already connected have this state.
+    """
     print("Client connected")
-    _emit_sim_snapshot()
-    _emit_profiles()
+    sid = request.sid
+    _emit_sim_snapshot(to=sid)
+    _emit_profiles(to=sid)
     if power_monitor and power_monitor.status:
-        socketio.emit("power_status", power_monitor.status.to_dict())
-    socketio.emit("club_changed", {"club": active_club.value})
+        socketio.emit("power_status", power_monitor.status.to_dict(), to=sid)
+    socketio.emit("club_changed", {"club": active_club.value}, to=sid)
     if monitor:
-        socketio.emit("session_state", _session_state_payload(include_runtime_meta=True))
-        socketio.emit("trigger_status", _get_trigger_status())
+        socketio.emit("session_state", _session_state_payload(include_runtime_meta=True), to=sid)
+        socketio.emit("trigger_status", _get_trigger_status(), to=sid)
 
 
 @socketio.on("disconnect")
@@ -2631,14 +2641,17 @@ def _payload_dict(data) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _emit_profiles() -> None:
+def _emit_profiles(to: str | None = None) -> None:
     """Broadcast the authoritative roster + selection.
 
     Sent after every mutation, including rejected ones, so a stale client
     self-heals on the next round trip instead of needing an error event.
+
+    ``to`` is one client's Socket.IO session id; without it every client gets
+    the roster. The phones get it either way.
     """
     snapshot = get_profile_store().snapshot()
-    socketio.emit("profiles", snapshot)
+    socketio.emit("profiles", snapshot, to=to)
     _publish_phone_event(build_profiles_event(snapshot))
 
 

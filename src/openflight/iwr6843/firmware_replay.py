@@ -21,7 +21,7 @@ from __future__ import annotations
 import ctypes
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -525,6 +525,18 @@ class DeliverySummary:
 
 
 @dataclass(frozen=True)
+class BallAnglesSummary:
+    """``l3_ball_angles_report_t``: the ball points' angles as RESULT settled them."""
+
+    held: int
+    settled: int  # estimated again with the launch's speed
+    realiased: int  # of those, first estimated with another alias class
+    added: int  # of those, had no angles before (the track's first point)
+    missing: int  # no kept channels: left as they were
+    doppler_mps: float  # the settled points' median Doppler speed; 0 under three
+
+
+@dataclass(frozen=True)
 class LaunchSummary:
     """``l3_launch_t`` copied out: ball speed and launch angles at impact."""
 
@@ -750,6 +762,8 @@ class ReplayResult:
     # the dump said (retention report / window change) or it fell back to all.
     ball_track_frames: int = 0
     ball_track_frames_known: bool = False
+    # What settling the ball's angles at RESULT did (l3_ball_angles.h).
+    ball_angles: BallAnglesSummary | None = None
     recovered_frames: tuple[int, ...] = ()  # frames the backward pass added at adoption
     # The board's fire record from a version 11 dump (fire_record.parse_fire_record),
     # when it fired; the replay's trigger floor started from it.
@@ -878,11 +892,15 @@ def _estimate_angles(
     chirp_period_s: float,
     *,
     track_rate_mps: float | None = None,
+    keep: Callable[[fw.AngleSnapshot], None] | None = None,
+    estimate: bool = True,
 ) -> tuple[fw.AngleObs | None, int]:
     """One target's angles as the board would estimate them; (obs, flags).
 
     ``track_rate_mps`` (the fitted range rate), when given, replaces the radial
     velocity that picks the TDM branch; the measured lag-1 phase stays the rotor.
+    ``keep`` is handed the channel snapshot first (the ball's, kept for RESULT);
+    ``estimate`` False stops there: (None, 0).
     """
     if track_rate_mps:
         radial_velocity_mps = track_rate_mps
@@ -895,6 +913,17 @@ def _estimate_angles(
         radial_velocity_mps=radial_velocity_mps,
         chirp_period_s=chirp_period_s,
     )
+    if keep is not None:
+        keep(snapshot)
+    if not estimate:
+        return None, 0
+    return _snapshot_angles(lib, cal, snapshot)
+
+
+def _snapshot_angles(
+    lib: ctypes.CDLL, cal: fw.RadarCal, snapshot: fw.AngleSnapshot
+) -> tuple[fw.AngleObs | None, int]:
+    """A snapshot's angles (``l3_angle_estimate``); (obs, flags), (None, 0) refused."""
     obs = fw.AngleObs()
     if not lib.l3_angle_estimate(ctypes.byref(cal), ctypes.byref(snapshot), ctypes.byref(obs)):
         return None, 0
@@ -1194,6 +1223,10 @@ def replay_dump(
     tunables.apply_overrides(config.overrides, "ball", ball_cfg)
     ball_track = fw.BallTrack()
     lib.l3_ball_track_init(ctypes.byref(ball_track), ctypes.byref(ball_cfg))
+    # Every ball point's channels, for the angles RESULT settles (gBallAngles).
+    ball_kept = fw.BallAngles()
+    lib.l3_ball_angles_init(ctypes.byref(ball_kept))
+    ball_angles_report = fw.BallAnglesReport()
     launch = fw.Launch()
     ball_points: list[PointSummary] = []
     ball_floor = ctypes.c_float(0.0)  # the post window's own floor, as gBallFloor
@@ -1340,6 +1373,7 @@ def replay_dump(
                     destination,
                     bin_width_m,
                     frame_us,
+                    ball_kept,
                     scan_cfg=scan_cfg if band_enabled else None,
                     frozen_floor=(
                         _post_floor(lib, leave_floor, trig, swing_floor) if band_enabled else None
@@ -1617,6 +1651,13 @@ def replay_dump(
     lib.l3_track_kf_run(
         ctypes.byref(track.cfg.kf), ctypes.byref(track), kf_work, ctypes.byref(kf_result)
     )
+    lib.l3_ball_track_settle_angles(
+        ctypes.byref(ball_track),
+        ctypes.byref(ball_kept),
+        ctypes.byref(cal),
+        ctypes.byref(launch),
+        ctypes.byref(ball_angles_report),
+    )
     lib.l3_ball_track_reconstruct(ctypes.byref(ball_track), ctypes.byref(launch))
     points = _reconstructed(lib, track, points)
     ball_points = _reconstructed(lib, ball_track.core, ball_points)
@@ -1631,6 +1672,14 @@ def replay_dump(
         delivery=_delivery_summary(delivery),
         impact_status=fw.c_text(lib.l3_impact_format, ctypes.byref(impact), cap=240),
         launch=_launch_summary(launch),
+        ball_angles=BallAnglesSummary(
+            held=int(ball_angles_report.held),
+            settled=int(ball_angles_report.settled),
+            realiased=int(ball_angles_report.realiased),
+            added=int(ball_angles_report.added),
+            missing=int(ball_angles_report.missing),
+            doppler_mps=float(ball_angles_report.dopplerMps),
+        ),
         ball_points=ball_points,
         ball_angle=ball_angle,
         shot_status=fw.c_text(lib.l3_shot_format, ctypes.byref(shot), cap=240),
@@ -2067,6 +2116,7 @@ def _replay_post_frame(  # pylint: disable=too-many-arguments,too-many-locals
     destination,
     bin_width_m,
     frame_us,
+    ball_kept,
     *,
     scan_cfg: fw.ScanCfg | None = None,
     frozen_floor: float | None = None,
@@ -2132,9 +2182,21 @@ def _replay_post_frame(  # pylint: disable=too-many-arguments,too-many-locals
         newest = fw.TrackPoint()
         core = ball_track.core
         lib.l3_track_point(ctypes.byref(core), core.count - 1, ctypes.byref(newest))
-        if core.count > 1 and ball_track.lastTargetIndex < found:
+        if ball_track.lastTargetIndex < found:
             hit = targets[ball_track.lastTargetIndex]
             if hit is not None:
+                # The channels are kept for RESULT whatever the rate is worth
+                # now (l3_ball_angles.h); a first point has none and waits.
+                rated = core.count > 1
+
+                def keep(snapshot: fw.AngleSnapshot, point: fw.TrackPoint = newest) -> None:
+                    lib.l3_ball_angles_keep(
+                        ctypes.byref(ball_kept),
+                        point.timestampUs,
+                        point.rangeBin,
+                        ctypes.byref(snapshot),
+                    )
+
                 obs_angle, flags = _estimate_angles(
                     lib,
                     cal,
@@ -2143,11 +2205,15 @@ def _replay_post_frame(  # pylint: disable=too-many-arguments,too-many-locals
                     window_start,
                     n_tx,
                     hit,
-                    float(newest.radialVelocityMps),
+                    float(newest.radialVelocityMps) if rated else 0.0,
                     chirp_period_s,
                     track_rate_mps=(
-                        lib.l3_track_recent_rate(ctypes.byref(core)) * bin_width_m or None
+                        lib.l3_track_recent_rate(ctypes.byref(core)) * bin_width_m
+                        if rated
+                        else None
                     ),
+                    keep=keep,
+                    estimate=rated,
                 )
                 if obs_angle is not None:
                     lib.l3_ball_track_set_angles(

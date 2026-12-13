@@ -326,8 +326,66 @@ def test_ball_angles_take_the_ball_tracks_rate_for_the_tdm_branch():
     )
     # the measured lag-1 phase stays the rotor; the fitted rate is the radial velocity
     flat = " ".join(ball.split())
-    assert "hit->dopplerPhaseRad, (rateMps != 0.0F) ? rateMps : newest.radialVelocityMps" in flat
+    assert "if (rateMps == 0.0F) { rateMps = newest.radialVelocityMps; }" in flat
+    assert "hit->dopplerPhaseRad, rated ? rateMps : 0.0F, &snapshot);" in flat
     assert "continuousTdm" not in SOURCE
+
+
+def test_every_appended_ball_points_channels_are_kept_for_result():
+    """As firmware_replay._replay_post_frame: the channels of every appended
+    point are kept, the track's first included (it has no rate, so no estimate
+    yet), and the first estimate only runs with a rate."""
+    flat = " ".join(body("l3_considerBallTrack").split())
+    appended = flat.index(
+        "if (ballAppended && gBallTrack.lastTargetIndex < found && "
+        "l3_track_point(&gBallTrack.core, gBallTrack.core.count - 1U, &newest)) {"
+    )
+    rated = flat.index("uint8_t rated = (uint8_t)(gBallTrack.core.count > 1U);", appended)
+    keep = flat.index(
+        "l3_ball_angles_keep(&gBallAngles, newest.timestampUs, newest.rangeBin, &snapshot);", rated
+    )
+    estimate = flat.index("if (rated && l3_angle_estimate(&gRadarCal, &snapshot, &angle)) {", keep)
+    assert appended < rated < keep < estimate
+    assert SOURCE.count("l3_ball_angles_keep(") == 1
+
+
+def test_result_settles_the_ball_angles_once_before_the_direction_fit():
+    flat = " ".join(SOURCE.split())
+    gate = flat.index("if (gShot.state == L3_SHOT_RESULT && !gShotResultReady) {")
+    settle = flat.index(
+        "(void)l3_ball_track_settle_angles(&gBallTrack, &gBallAngles, &gRadarCal, &gLaunch, "
+        "&gBallAnglesReport);",
+        gate,
+    )
+    fit = flat.index("l3_ball_track_reconstruct(&gBallTrack, &gLaunch);", gate)
+    assert gate < settle < fit
+    assert SOURCE.count("l3_ball_track_settle_angles(") == 1
+
+
+def test_the_kept_channels_live_in_hs_ram_and_are_cleared_with_the_ball_track():
+    """DATA_RAM is full (L3_HSRAM_DIAG); HS-RAM is not zeroed at load, so the
+    store is cleared wherever the ball track is initialised or rearmed."""
+    assert "static l3_ball_angles_t gBallAngles L3_HSRAM_DIAG;" in SOURCE
+    assert "static l3_ball_angles_report_t gBallAnglesReport L3_HSRAM_DIAG;" in SOURCE
+    flat = " ".join(SOURCE.split())
+    for site in ("l3_ball_track_reset(&gBallTrack);", "l3_ball_track_init(&gBallTrack, &gBallTrackCfg);"):
+        assert flat.count(site) == 1, site
+        after = flat[flat.index(site) :][:200]
+        assert "l3_ball_angles_init(&gBallAngles);" in after, site
+        assert "memset(&gBallAnglesReport, 0, sizeof(gBallAnglesReport));" in after, site
+
+
+def test_the_shot_status_prints_what_settling_did():
+    flat = " ".join(SOURCE.split())
+    launch = flat.index("(void)l3_launch_format(&gLaunch, line, sizeof(line));")
+    report = flat.index("(void)l3_ball_angles_format(&gBallAnglesReport, line, sizeof(line));", launch)
+    assert report - launch < 200
+
+
+def test_the_board_build_compiles_the_ball_angles_module():
+    makefile = (FIRMWARE_DIR / "makefile").read_text(encoding="utf-8")
+    sources = next(line for line in makefile.splitlines() if line.startswith("SOURCES"))
+    assert " l3_ball_angles.c " in sources
 
 
 def test_hypothesis_angles_take_their_fitted_rate_for_the_tdm_branch():

@@ -1,4 +1,5 @@
 /* See l3_ball_track.h. */
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -710,6 +711,20 @@ uint32_t l3_ball_track_launch(const l3_ball_track_t *track, l3_launch_t *out)
     return used;
 }
 
+uint32_t l3_ball_track_settle_angles(l3_ball_track_t *track, const l3_ball_angles_t *kept,
+                                     const l3_radar_cal_t *cal, const l3_launch_t *launch,
+                                     l3_ball_angles_report_t *report)
+{
+    if (report != NULL) {
+        memset(report, 0, sizeof(*report));
+        report->held = track->core.count;
+    }
+    if (!track->confirmed || !launch->speedValid || !(launch->radialSpeedMps > 0.0F)) {
+        return 0U;
+    }
+    return l3_ball_angles_settle(kept, cal, launch->radialSpeedMps, &track->core, report);
+}
+
 uint32_t l3_ball_track_reconstruct(l3_ball_track_t *track, l3_launch_t *launch)
 {
     l3_ball_fit_t fit;
@@ -735,13 +750,15 @@ uint32_t l3_ball_track_reconstruct(l3_ball_track_t *track, l3_launch_t *launch)
     if (!fit.valid) {
         return 0U;
     }
-    launch->hlaRad = fit.hlaRad;
+    /* The VLA is pinned; the HLA only when its own sigma says so, and the
+     * velocity then lies on the flight line (HLA 0). */
+    launch->hlaRad = fit.hlaValid ? fit.hlaRad : 0.0F;
     launch->vlaRad = fit.vlaRad;
-    launch->hlaValid = 1U;
+    launch->hlaValid = fit.hlaValid;
     launch->vlaValid = 1U;
     launch->launchPosition = fit.tee;
     if (launch->speedValid) {
-        l3_ball_fit_direction(fit.hlaRad, fit.vlaRad, &u);
+        l3_ball_fit_direction(launch->hlaRad, fit.vlaRad, &u);
         launch->velocity.x = launch->speedMps * u.x;
         launch->velocity.y = launch->speedMps * u.y;
         launch->velocity.z = launch->speedMps * u.z;

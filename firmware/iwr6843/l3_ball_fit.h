@@ -9,15 +9,21 @@
  * scores each point's measured direction against the direct return at p and
  * against its floor reflection (mirrored about the floor at radarHeightM),
  * the nearer counting, weighted by the point's angle confidence under a Huber
- * cap. A point further than gateK sigma from that fit is rejected and the
+ * cap. The search stops just under level (vlaMinRad): a steeper dive puts the
+ * ball under the floor, and that ball's reflection climbs like a real one from
+ * 2 teeBallHeightM lower, which low launches fitted better than their own
+ * line. A point further than gateK sigma from that fit is rejected and the
  * fit is redone without it. Too few kept points, too large a residual or a
  * best direction on the search limit gives no angles rather than a confident
  * wrong one. So does a direction the geometry cannot pin: the radar looks
  * nearly down the flight line, so an angle error shows at the antenna at a
  * fraction of its size and the residual stays at noise level. The cost's
  * curvature at the optimum (finite differences, 0.5 deg) gives the direction's
- * covariance, scaled by the observed scatter relative to angleSigmaRad; a sigma over
- * maxAngleSigmaRad is uncertain. Checked after the grid-edge and scatter checks.
+ * covariance, each angle scaled by its own axis' observed scatter relative to
+ * angleSigmaRad: the elevations' for the VLA, the azimuths' for the HLA. A VLA
+ * sigma over maxAngleSigmaRad is uncertain (no direction); the HLA is reported
+ * (hlaValid) only when its own sigma is inside it too. Checked after the
+ * grid-edge and scatter checks.
  *
  * The tee: the ball track's origin gives the tee's slant range and bearing;
  * its height is teeBallHeightM above the floor, the antenna radarHeightM.
@@ -45,11 +51,11 @@ typedef struct {
     float    teeBallHeightM;  /* ball centre above the floor at rest */
     float    hlaMinRad;       /* search limits */
     float    hlaMaxRad;
-    float    vlaMinRad;
+    float    vlaMinRad;       /* just under level: see the mirror image above */
     float    vlaMaxRad;
     uint32_t gridSteps;       /* intervals per axis per level (at most 16) */
     uint32_t gridLevels;      /* each level spans one step either side of the last best (1 to 4) */
-    float    maxAngleSigmaRad; /* either launch angle's 1-sigma beyond this: uncertain, no direction */
+    float    maxAngleSigmaRad; /* the VLA's 1-sigma beyond this: uncertain; the HLA's: no HLA */
 } l3_ball_fit_cfg_t;
 
 enum {
@@ -59,14 +65,15 @@ enum {
     L3_BALL_FIT_WHY_SCATTER,      /* the kept angles' RMS exceeds maxRmsRad */
     L3_BALL_FIT_WHY_GRID_EDGE,    /* the best direction is on a search limit */
     L3_BALL_FIT_WHY_NO_TEE,       /* the origin gives no tee (range under the tee height) */
-    L3_BALL_FIT_WHY_UNCERTAIN,    /* the geometry cannot pin the direction: a sigma exceeds maxAngleSigmaRad */
+    L3_BALL_FIT_WHY_UNCERTAIN,    /* the geometry cannot pin the VLA: its sigma exceeds maxAngleSigmaRad */
     L3_BALL_FIT_WHY_COUNT
 };
 
 /* Which search limits a grid-edge fit's best direction sat on, a bit each
  * (two at a corner). The limit names what to suspect: vla_max floor or net
- * reflections or a wrong motion-correction speed; vla_min the tilt or the
- * mount heights; hla_* walls, the azimuth calibration or the aim. */
+ * reflections or a wrong motion-correction speed; vla_min elevations under a
+ * level launch's (the tilt, the mount heights, returns off the floor); hla_*
+ * walls, the azimuth calibration or the aim. */
 #define L3_BALL_FIT_EDGE_HLA_MIN 0x01U
 #define L3_BALL_FIT_EDGE_HLA_MAX 0x02U
 #define L3_BALL_FIT_EDGE_VLA_MIN 0x04U
@@ -82,9 +89,10 @@ typedef struct {
     uint32_t  used;           /* points whose angles were weighed */
     uint32_t  accepted;       /* of those, kept by the gate */
     uint32_t  evaluations;    /* candidate directions scored */
-    uint8_t   valid;
+    uint8_t   valid;          /* the VLA is pinned: vlaSigmaRad within maxAngleSigmaRad */
     uint8_t   why;            /* L3_BALL_FIT_WHY_* */
     uint8_t   edges;          /* L3_BALL_FIT_EDGE_* bits; non-zero only with GRID_EDGE */
+    uint8_t   hlaValid;       /* valid, and the HLA is pinned too */
 } l3_ball_fit_t;
 
 void l3_ball_fit_cfg_defaults(l3_ball_fit_cfg_t *cfg);

@@ -138,9 +138,14 @@ TUNABLES: tuple[Tunable, ...] = (
     _t("ball", "fit.minAccepted", "int", 3, 8, 1,
        "Ball fit: fewer kept angles gives no direction (the firmware clamps it to at least 3)."),
     _t("ball", "fit.maxAngleSigmaRad", "float", 0.01, 0.2, 0.01,
-       "Ball fit: either launch angle's 1-sigma beyond this is uncertain, no direction."),
+       "Ball fit: a VLA 1-sigma beyond this is uncertain, no direction; the HLA is reported "
+       "only when its own 1-sigma is inside it too."),
     _t("ball", "fit.maxRmsRad", "float", 0.05, 0.6, 0.05,
        "Ball fit: kept points' RMS beyond this is scatter, no direction."),
+    _t("ball", "fit.vlaMinRad", "float", -0.2, 0.0, 0.01,
+       "Ball fit: the lowest vertical launch searched, just under level. A steeper dive puts "
+       "the ball under the floor, where its mirror image fits a low launch better than the "
+       "launch itself."),
     # The firmware's trackCfg fitGeom limits (L3_FIT_GEOM_MIN_M/MAX_M): a
     # recessed antenna sits ~0.05 m up, a ball on the floor 0.021 m.
     _t("ball", "fit.radarHeightM", "float", 0.02, 0.6, 0.01,

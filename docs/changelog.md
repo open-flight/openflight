@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Docs: the IWR6843 firmware tunables table.** Constants → IWR6843
-  firmware tunables lists all 51 constants a replay may override, with the
+  firmware tunables lists all 52 constants a replay may override, with the
   firmware's default, the sweep range and what each does, generated from the
   registry (`uv run python -m openflight.iwr6843.tunables --docs`). A test
   fails when it falls behind the C defaults.
@@ -21,6 +21,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to see (under 15 m/s) or faster than its club (smash 1.0-2.4).
   `--iwr6843-no-ball-practice`, off by default, labels the rest a practice
   swing on the Live screen and sends it to no simulator.
+- **IWR6843 firmware 1.0.6: the board reports a launch angle on about twice
+  as many shots (#452).** Four changes to the ball's angles. A ball faster than
+  62.7 m/s (140 mph) no longer takes a wrong TDM alias on every point. Every
+  ball point's channels are kept and its angles estimated again at RESULT
+  with the launch's speed naming the alias (`l3_ball_angles.c`): a track's
+  first points had too rough a range rate for it, and 16 of 38 such angles
+  on the TrackMan sessions were tens of degrees off. The direction fit
+  judges the VLA on the elevations' scatter and the HLA on the azimuths'
+  instead of pooling them, so noisy azimuths cost the HLA, not the VLA. And
+  it searches no lower than -2 degrees (`ball.fit.vlaMinRad`, was -10): a
+  dive puts the ball under the floor, and that ball's mirror image climbs
+  like a real low launch, so 11 launches of 4 to 9 degrees came out at -9
+  degrees or stopped on the limit. A `vla_min` fit now means elevations
+  under a level launch's: the tilt, the mount heights or returns off the
+  floor.
+  Replayed over all 590 shared captures, the angles the kiosk would show
+  went from 59 to 126. Beside a monitor (TrackMan, TopTracer; 112 reference
+  shots) from 12 to 25, 17 of them within 2 degrees and 1 over 5, as before.
+  On the 2026-11-01 studio set 4 of the 5 shown are on tracks that the hand
+  labels say are not the ball. The HLA is reported on slightly fewer shots
+  (64 to 61): only where the azimuths pin it. `triggerLog shot` prints a
+  `ballangles` line.
 - **IWR6843 firmware 1.0.6: `Triggered` goes out first (#386).** The
   notice jumps ahead of debug lines already queued and is never dropped for
   them (`l3_notice.c`), and the `ball status` and `stats` replies yield before
@@ -74,13 +96,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--iwr6843-follow-lead-bins` (default 0, which sends the same `ball cfg`
   as before).
 - **IWR6843 firmware 1.0.6 ships in `firmware/releases/`.**
-  `openflight_iwr6843_v1.0.6.bin` (522,692 bytes, SHA-256 `4c3c5be4...b1a3`)
+  `openflight_iwr6843_v1.0.6.bin` (523,908 bytes, SHA-256 `cf21f5a4...9836`)
   carries the follow lead and the aim in the fire record (dump version 12),
   the ball tracker that drops still returns (#429), `Triggered` first, the
   ball tracker's post-impact floor, ball snr 2.5, the launch that starts on
   the ball's line and the track that holds the ball alone (#441), and the
   ball fit's
-  corrected sigmas with the 4 deg limit (#443).
+  corrected sigmas with the 4 deg limit (#443), and the ball angles settled
+  at RESULT with a sigma per launch angle (#452).
   The kiosk now asks for 1.0.6; `flash_iwr6843.py` flashes it by default.
 - **Labels in the dump viewer's down-the-line view.** With **Annotate tracks**
   on, the labelled ball and club are drawn beside the firmware's tracks, each
@@ -227,6 +250,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OPS 24-59 m/s) are gone and 2 shots now match OPS (47.1 vs 45.9, 21.1 vs
   20.3 m/s); one labelled home swing gains its launch angles. One studio shot
   moved away from OPS (34.0 to 20.6 m/s against 35.4).
+- **The UI gets the current state when it connects, with python-socketio
+  5.19.1 too.** The server broadcast that state from its connect handler, and
+  that release no longer delivers a broadcast to a client whose connect handler
+  is still running. On a fresh install the UI then got no simulator or battery
+  status until the next update of each, and was not told that the server runs
+  in mock or debug mode. The state is now addressed to the connecting client.
 - **IWR6843 board tilt with an inclinometer.** The board was given only the
   configured tilt at startup. With an inclinometer, the phone calibration
   saves that tilt relative to the enclosure, so the board's own ball fit
