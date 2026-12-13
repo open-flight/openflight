@@ -359,7 +359,9 @@ def test_iq16_frames_take_the_exact_integer_statistics_path():
 def test_the_sub_bin_estimator_is_configurable_and_reaches_both_extractions():
     source = _source()
     assert "static uint32_t          gObsSubBin = L3_OBS_SUBBIN_PARABOLIC;" in source
-    assert source.count("params.subBin = gObsSubBin;") == 2, "the club and the ball extraction"
+    assert source.count("params.subBin = gObsSubBin;") == 3, (
+        "the club extraction, the ball extraction and the ball search's (#389)"
+    )
     track_cfg = _function("static int32_t l3_cli_trackCfg(")
     assert 'strcmp(argv[1], "subbin") == 0' in track_cfg
     assert "gObsSubBin = L3_OBS_SUBBIN_CENTROID;" in track_cfg

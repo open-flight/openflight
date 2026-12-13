@@ -3691,6 +3691,19 @@ static void l3_impactFitRun(void)
     }
 }
 
+/* The ball's solve on a finished track: every held point's angles with the
+ * launch's speed naming the alias (l3_ball_angles.h), then the ball's
+ * direction from the tee (l3_ball_fit.h), then its speed from the settled
+ * points' Doppler along that direction (#453). RESULT runs it once a shot;
+ * the ball search runs it again on the track it adopts (#389). */
+static void l3_ballSolve(void)
+{
+    (void)l3_ball_track_settle_angles(&gBallTrack, &gBallAngles, &gRadarCal, &gLaunch,
+                                      &gBallAnglesReport);
+    (void)l3_ball_track_reconstruct(&gBallTrack, &gLaunch);
+    (void)l3_ball_track_doppler_speed(&gBallTrack, &gBallAnglesReport, &gLaunch);
+}
+
 /* Per kept post-impact slot: the whole window as observations, ranked
  * targets against the trigger's floor, into the ball tracker (which only
  * looks at or beyond the origin), angles for the appended point, the launch
@@ -3910,14 +3923,8 @@ static void l3_considerBallTrack(uint32_t slot)
     if (gShot.state == L3_SHOT_RESULT && !gShotResultReady) {
         uint32_t reconstructTicks = Cycleprofiler_getTimeStamp();
 
-        /* Once per shot: every held point's angles with the launch's speed
-         * naming the alias (l3_ball_angles.h), then the ball's direction from
-         * the tee (l3_ball_fit.h), then its speed from the settled points'
-         * Doppler along that direction (#453). */
-        (void)l3_ball_track_settle_angles(&gBallTrack, &gBallAngles, &gRadarCal, &gLaunch,
-                                          &gBallAnglesReport);
-        (void)l3_ball_track_reconstruct(&gBallTrack, &gLaunch);
-        (void)l3_ball_track_doppler_speed(&gBallTrack, &gBallAnglesReport, &gLaunch);
+        /* Once per shot. */
+        l3_ballSolve();
         l3_profileStage(L3_PROF_RECONSTRUCT, reconstructTicks);
         l3_impactFitRun();
         l3_result_build(&gShot, &gBallTrack, &gLaunch, &gImpactFit, ++gShotId, gTrigDestBall,
@@ -5660,10 +5667,7 @@ static void l3_ballLineRun(void)
     }
     /* RESULT's own sequence (l3_considerBallTrack), on the line's points. */
     (void)l3_ball_track_launch(&gBallTrack, &gLaunch);
-    (void)l3_ball_track_settle_angles(&gBallTrack, &gBallAngles, &gRadarCal, &gLaunch,
-                                      &gBallAnglesReport);
-    (void)l3_ball_track_reconstruct(&gBallTrack, &gLaunch);
-    (void)l3_ball_track_doppler_speed(&gBallTrack, &gBallAnglesReport, &gLaunch);
+    l3_ballSolve();
     l3_result_build(&gShot, &gBallTrack, &gLaunch, &gImpactFit, gShotId, gTrigDestBall,
                     &gShotResult);
     gBallLineAdopted = 1U;

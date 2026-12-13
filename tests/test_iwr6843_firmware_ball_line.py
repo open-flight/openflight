@@ -617,9 +617,8 @@ def test_the_board_rebuilds_the_result_as_result_built_it_under_the_same_shot():
     body = _source("static void l3_ballLineRun(void)\n{")
     order = [
         "l3_ball_track_launch(&gBallTrack, &gLaunch)",
-        "l3_ball_track_settle_angles(&gBallTrack, &gBallAngles, &gRadarCal, &gLaunch,",
-        "l3_ball_track_reconstruct(&gBallTrack, &gLaunch)",
-        "l3_ball_track_doppler_speed(&gBallTrack, &gBallAnglesReport, &gLaunch)",
+        # RESULT's own solve (settle, direction fit, Doppler speed), shared with it.
+        "l3_ballSolve();",
         "l3_result_build(&gShot, &gBallTrack, &gLaunch, &gImpactFit, gShotId, gTrigDestBall,",
         "gBallLineAdopted = 1U;",
     ]
