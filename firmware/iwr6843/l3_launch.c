@@ -63,9 +63,11 @@ int32_t l3_launch_format(const l3_launch_t *launch, char *out, uint32_t cap)
     valid[v] = '\0';
     (void)l3_ball_fit_edge_text(launch->angleEdges, edgeText, sizeof(edgeText));
     return snprintf(out, cap,
-                    "launch points=%u speed=%s radial=%s hla=%s vla=%s residualmm=%s conf=%s "
+                    "launch points=%u speed=%s radial=%s doppler=%u hla=%s vla=%s residualmm=%s "
+                    "conf=%s "
                     "angles=%u rms=%s why=%s%s%s valid=%s",
-                    (unsigned)launch->points, speedText, radialText, hlaText, vlaText,
+                    (unsigned)launch->points, speedText, radialText,
+                    (unsigned)launch->dopplerPoints, hlaText, vlaText,
                     residualText, confidenceText, (unsigned)launch->anglesAccepted, rmsText,
                     l3_ball_fit_why_name(launch->angleWhy),
                     (launch->angleEdges != 0U) ? " edge=" : "",

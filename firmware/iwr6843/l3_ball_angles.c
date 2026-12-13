@@ -6,14 +6,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "l3_ball_fit.h"
 #include "l3_observation.h"
 #include "l3_text.h"
 
 /* Two estimates took the same alias when their per-chirp phases agree: one
  * alias step apart they differ by 2 pi / ntx. */
 #define L3_BALL_ANGLES_SAME_PHASE_RAD 0.01F
-/* A median of fewer points is one of them or their mean. */
-#define L3_BALL_ANGLES_MEDIAN_MIN 3U
 
 uint32_t l3_ball_angles_size(void)
 {
@@ -124,6 +123,8 @@ uint32_t l3_ball_angles_settle(const l3_ball_angles_t *kept, const l3_radar_cal_
         (void)l3_track_set_point_angles(core, i, obs.azimuthRad, obs.elevationRad, flags,
                                         obs.confidence);
         doppler[local.settled] = l3_angle_doppler_mps(obs.chirpPhaseRad, snapshot.chirpPeriodS);
+        local.pointDopplerMps[i] = doppler[local.settled];
+        local.settledMask |= (uint32_t)1U << i;
         local.settled++;
     }
     if (local.settled >= L3_BALL_ANGLES_MEDIAN_MIN) {
@@ -133,6 +134,41 @@ uint32_t l3_ball_angles_settle(const l3_ball_angles_t *kept, const l3_radar_cal_
         *report = local;
     }
     return local.settled;
+}
+
+uint32_t l3_ball_angles_speed(const l3_ball_angles_report_t *report,
+                              const l3_club_track_t *core, const l3_vec3_t *tee,
+                              const l3_vec3_t *u, float *speedMps)
+{
+    float speed[L3_TRACK_POINTS];
+    uint32_t n = 0U;
+    uint32_t i;
+
+    for (i = 0U; i < core->count && i < L3_TRACK_POINTS; i++) {
+        l3_track_point_t point;
+        float value = report->pointDopplerMps[i];
+
+        if (!((report->settledMask >> i) & 1U) || !l3_track_point(core, i, &point)) {
+            continue;
+        }
+        if (tee != NULL && u != NULL) {
+            float range = sqrtf(point.position.x * point.position.x +
+                                point.position.y * point.position.y +
+                                point.position.z * point.position.z);
+            float cosine = l3_ball_fit_radial_cosine(tee, u, range);
+
+            if (cosine < L3_BALL_ANGLES_MIN_COSINE) {
+                continue;
+            }
+            value /= cosine;
+        }
+        speed[n++] = value;
+    }
+    if (n < L3_BALL_ANGLES_MEDIAN_MIN) {
+        return 0U;
+    }
+    *speedMps = l3_ball_angles_median(speed, n);
+    return n;
 }
 
 int32_t l3_ball_angles_format(const l3_ball_angles_report_t *report, char *out, uint32_t cap)

@@ -140,7 +140,10 @@ void l3_result_build(const l3_shot_t *shot, const l3_ball_track_t *ball, const l
         quality |= L3_QUALITY_IMPACT_UNCERTAIN;
     }
     /* Any launch speed, range-only included: that is what the evidence was
-     * measured on, and a 3D speed only reads higher. */
+     * measured on, and a 3D speed only reads higher. The Doppler speed (#453)
+     * flags the same tracks: over the 590 shared captures 9 of 92 launches on
+     * the labelled ball (8 with the range walk's speed) and 13 of 27 on
+     * something else (12). */
     if (launch != NULL && (out->validFlags & (1U << L3_METRIC_BALL_SPEED)) &&
         delivery->speedValid &&
         delivery->radialSpeedMps > 0.0F &&

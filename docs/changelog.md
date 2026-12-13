@@ -14,6 +14,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registry (`uv run python -m openflight.iwr6843.tunables --docs`). A test
   fails when it falls behind the C defaults.
 - No-ball verdict prototype (#425): `openflight.iwr6843.outward_line` looks for anything leaving the tee outward at ball speed in a dump's MTI map, and `scripts/analysis/no_ball_replay.py` scores it. Clean on labelled swings (0 of 71 real shots lost, 5 of 5 no-ball swings caught), not yet safe on range sessions, so nothing acts on it.
+- **IWR6843 firmware 1.0.6: ball speed from the Doppler (#453).** At RESULT
+  the board's ball speed is the median of the settled points' Doppler speeds
+  (`l3_ball_track_doppler_speed`), each divided by the cosine between the
+  fitted flight line and its line of sight. The range rate still names the
+  alias and stays beside it as `radial`. A ball launched upward is seen from
+  below its line, so the Doppler alone read 3 mph under the monitors. The
+  correction uses the fitted VLA and takes the HLA as 0: the fitted HLA moved
+  the speed 4.8 mph on a session whose azimuth is off. Without a VLA the speed
+  is the line-of-sight Doppler, flagged `radial` as before; under three
+  settled points the range walk's speed stays.
+  Replayed over the 590 shared captures: beside a launch monitor (28 launches
+  within 20 mph of it) the median error went from 4.3 to 1.3 mph and 23 are
+  within 2 mph (7 before). Against the OPS on meiguopiwang's 2026-12-11 set,
+  which nothing was tuned on, 43 of 44 are within 5 mph (32 before) and none
+  is over 10 (4 before); it reads 2.3 mph under the OPS there. A track that
+  is not the ball still gives a wrong speed. `triggerLog shot`'s `launch`
+  line gains `doppler=N`, the points the speed is from.
 - **IWR6843 firmware 1.0.6: the board reports a launch angle on about twice
   as many shots (#452).** Four changes to the ball's angles. A ball faster than
   62.7 m/s (140 mph) no longer takes a wrong TDM alias on every point. Every
@@ -89,14 +106,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--iwr6843-follow-lead-bins` (default 0, which sends the same `ball cfg`
   as before).
 - **IWR6843 firmware 1.0.6 ships in `firmware/releases/`.**
-  `openflight_iwr6843_v1.0.6.bin` (523,908 bytes, SHA-256 `cf21f5a4...9836`)
+  `openflight_iwr6843_v1.0.6.bin` (524,420 bytes, SHA-256 `5b70abc6...b9d3`)
   carries the follow lead and the aim in the fire record (dump version 12),
   the ball tracker that drops still returns (#429), `Triggered` first, the
   ball tracker's post-impact floor, ball snr 2.5, the launch that starts on
   the ball's line and the track that holds the ball alone (#441), and the
   ball fit's
-  corrected sigmas with the 4 deg limit (#443), and the ball angles settled
-  at RESULT with a sigma per launch angle (#452).
+  corrected sigmas with the 4 deg limit (#443), the ball angles settled
+  at RESULT with a sigma per launch angle (#452), and the ball speed from
+  the Doppler (#453).
   The kiosk now asks for 1.0.6; `flash_iwr6843.py` flashes it by default.
 - **Labels in the dump viewer's down-the-line view.** With **Annotate tracks**
   on, the labelled ball and club are drawn beside the firmware's tracks, each
