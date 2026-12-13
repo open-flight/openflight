@@ -101,6 +101,14 @@ void l3_ball_fit_cfg_defaults(l3_ball_fit_cfg_t *cfg);
 uint32_t l3_ball_fit_max_evaluations(const l3_ball_fit_cfg_t *cfg);
 /* Unit vector for (HLA, VLA) in the golf frame. */
 void l3_ball_fit_direction(float hlaRad, float vlaRad, l3_vec3_t *u);
+/* The cosine of the angle between the flight line (through tee along the unit
+ * u) and the line of sight from the antenna to the line's point at slant range
+ * rangeM, going forward: a ball on the line closes range at its speed times
+ * this, which is what a range rate and a Doppler speed both read. sqrt(r^2 -
+ * b^2) / r, b the line's distance from the antenna: 0.92 at 2 m for a tee
+ * 1.9 m out and a 20 degree launch, 1 far away. 0 for a range the line never
+ * reaches. */
+float l3_ball_fit_radial_cosine(const l3_vec3_t *tee, const l3_vec3_t *u, float rangeM);
 /* Fit the core's held points from origin (the ball track's golf-frame origin)
  * and write each point's reconstruction. Returns the accepted count, 0 when
  * the fit is not valid (out->why says why). */

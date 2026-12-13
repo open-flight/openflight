@@ -1473,6 +1473,28 @@ def test_a_replayed_shots_ball_angles_are_settled_at_result(lib):
     assert report.doppler_mps == pytest.approx(60.0, abs=3.0)
 
 
+def test_a_replayed_shots_ball_speed_is_the_doppler_along_the_fitted_line(lib):
+    """The launch speed is the settled points' Doppler, each divided by the cosine
+    between the fitted flight line and its line of sight (#453): closer to the
+    ball's 60 m/s than the line-of-sight median, and each point carries its own."""
+    raw = synth_shot_dump(
+        ball_speed_ms=60.0, vla_deg=12.0, hla_deg=0.0, tee_range_m=TEE_RANGE_M, n_frames=24
+    )
+    result = replay_dump(raw, _synthetic_shot_config(), lib=lib)
+    launch, report = result.launch, result.ball_angles
+    assert launch is not None and launch.vla_deg is not None
+    assert launch.doppler_points == report.settled >= 6
+    assert launch.speed_mps == pytest.approx(60.0, abs=0.6)
+    assert launch.speed_mps > report.doppler_mps, "the line of sight reads low"
+    assert abs(launch.speed_mps - 60.0) < abs(report.doppler_mps - 60.0)
+    speed = math.sqrt(sum(v * v for v in launch.velocity))
+    assert speed == pytest.approx(launch.speed_mps, rel=1e-4)
+    settled = [p.settled_doppler_mps for p in result.ball_points if p.held]
+    assert all(v is not None for v in settled)
+    assert sorted(settled)[len(settled) // 2] == pytest.approx(report.doppler_mps)
+    assert f"Doppler points {launch.doppler_points}" in fr._launch_line(result)
+
+
 def test_the_launch_line_says_why_the_angles_are_missing():
     from types import SimpleNamespace
 

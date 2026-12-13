@@ -25,8 +25,8 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 523,908 bytes |
-| Flash SHA-256 | `cf21f5a4f3000422669b2e8af5e263db26d2d7ee9b059e9f6351fac884289836` |
+| Flash image size | 524,420 bytes |
+| Flash SHA-256 | `5b70abc617e2db851509e2c8c5ca1335f4090c766878f983ba985fd4dedbb9d3` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
 | Release version | 1.0.6 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
@@ -394,7 +394,9 @@ points and extrapolated to the impact time: ball speed, horizontal launch
 and vertical launch. When the angled positions do not lie on a line (a fast
 ball crosses bins within a burst), the launch keeps the radial speed and
 reports no angles rather than a precise-looking wrong direction; the club
-delivery applies the same rule. `triggerLog shot` prints the machine, the
+delivery applies the same rule. At RESULT the ball's speed becomes the
+settled points' Doppler speed along the fitted flight line (#453, below);
+the range walk's stays as `radial`. `triggerLog shot` prints the machine, the
 ball track, the launch, what settling the angles did (`ballangles`, below)
 and the ball points.
 
@@ -1130,6 +1132,9 @@ own scatter (firmware 1.0.6):
 | At RESULT each held point's angles are estimated again with the launch's speed naming the alias (`l3_ball_track_settle_angles`, before the direction fit) | A track's first points have a two- or three-point range rate, off by more than half an alias step (9 m/s) nearly as often as not: on the 2026-11-01 and 2026-12-10 TrackMan sessions 16 of the 38 angles on a ball track's first three points took another alias class, which throws the direction tens of degrees off, and 1 of the 78 after them |
 | A track's first point gets its angles there too | It had no range rate when it was appended |
 | `triggerLog shot` prints `ballangles held= settled= realiased= added= missing= doppler=` | `doppler` is the settled points' median Doppler speed, finer than the range rate that named the alias |
+| The launch's speed is the median of the settled points' Doppler speeds, each divided by the cosine between the flight line and its line of sight (`l3_ball_track_doppler_speed`, after the direction fit; `launch ... doppler=N` says how many points; #453). The report's per-point speeds take 136 B of HS-RAM (13.6 KB left); DATA_RAM is unchanged at 642 B free | A range rate and a Doppler both read the speed along the line of sight, and a ball launched upward is seen from below its line: the cosine is 0.92 at 2 m for a 20 degree launch. Beside the launch monitors (28 launches within 20 mph) the range walk's speed was a median 4.3 mph off, the Doppler alone 3.0 (all of it low), the corrected Doppler 1.3, 23 within 2 mph against 7 |
+| The correction uses the fitted VLA and takes the HLA as 0 | A true HLA moves the speed under half a percent; a fitted HLA 15 degrees off (the azimuths are not calibrated) moved it 4.8 mph on Max's 2026-12-03 session |
+| Without a VLA the speed is the line-of-sight Doppler (flagged `radial`); under three settled points, or over `maxSpeedMps`, the range walk's speed stays | A nominal launch angle would correct a driver too much and a wedge too little. The alias is still the range rate's: a launch more than 9 m/s off stays wrong |
 | The direction fit searches no lower than -2 degrees (`ball.fit.vlaMinRad`, was -10) | A dive puts the ball under the floor, and that ball's mirror image climbs like a real one from 8 cm lower. Launches of 4 to 9 degrees fitted as that image: over the 590 shared captures 4 were shown at -9 to -10 degrees (4.2 to 6.7 with the limit) and 7 stopped on the old one (`grid_edge`, `vla_min`; now 6.7 to 8.7, one of them 8.7 against TopTracer's 8.4). -2 keeps a rolled or topped ball and a radar that is not quite level; at 0 both sit on the limit. Elevations read on the floor line (a ball and its image the array does not separate) now stop on `vla_min` instead of coming out as -3 degrees |
 | The VLA's sigma comes from the elevations' scatter and the HLA's from the azimuths' (`l3_ball_fit_sigmas`); `uncertain` judges the VLA alone, and the HLA is reported only when its own sigma is inside `maxAngleSigmaRad` too | The elevation is an 8-element beam, the azimuth one baseline. Pooled, the azimuths' scatter was charged to the VLA and withheld it on shots whose VLA was within a degree of TrackMan |
 

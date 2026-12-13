@@ -403,6 +403,8 @@ class AngleJob(ctypes.Structure):
 
 # l3_ball_angles.h; L3_TRACK_POINTS
 L3_BALL_ANGLES_DEPTH = 32
+L3_BALL_ANGLES_MEDIAN_MIN = 3
+L3_BALL_ANGLES_MIN_COSINE = 0.5
 
 
 class BallAnglesSlot(ctypes.Structure):
@@ -435,6 +437,8 @@ class BallAnglesReport(ctypes.Structure):
         ("added", ctypes.c_uint32),
         ("missing", ctypes.c_uint32),
         ("dopplerMps", ctypes.c_float),
+        ("settledMask", ctypes.c_uint32),
+        ("pointDopplerMps", ctypes.c_float * TRACK_POINTS),
     ]
 
 
@@ -1591,6 +1595,7 @@ class Launch(ctypes.Structure):
         ("anglesAccepted", ctypes.c_uint8),
         ("angleWhy", ctypes.c_uint8),
         ("angleEdges", ctypes.c_uint8),
+        ("dopplerPoints", ctypes.c_uint8),
     ]
 
 
@@ -2228,6 +2233,7 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_ball_fit_cfg_defaults": ([_P(BallFitCfg)], None),
     "l3_ball_fit_max_evaluations": ([_P(BallFitCfg)], _U32),
     "l3_ball_fit_direction": ([_F32, _F32, _P(Vec3)], None),
+    "l3_ball_fit_radial_cosine": ([_P(Vec3), _P(Vec3), _F32], _F32),
     "l3_ball_fit_run": ([_P(BallFitCfg), _P(Vec3), _P(ClubTrack), _P(BallFit)], _U32),
     "l3_ball_fit_why_name": ([ctypes.c_uint8], ctypes.c_char_p),
     "l3_ball_fit_edges": ([_P(BallFitCfg), ctypes.c_float, ctypes.c_float], ctypes.c_uint8),
@@ -2264,6 +2270,7 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     ),
     "l3_ball_track_launch": ([_P(BallTrack), _P(Launch)], _U32),
     "l3_ball_track_reconstruct": ([_P(BallTrack), _P(Launch)], _U32),
+    "l3_ball_track_doppler_speed": ([_P(BallTrack), _P(BallAnglesReport), _P(Launch)], _U32),
     # l3_ball_angles.h
     "l3_ball_angles_size": ([], _U32),
     "l3_ball_angles_init": ([_P(BallAngles)], None),
@@ -2271,6 +2278,10 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_ball_angles_find": ([_P(BallAngles), _U32, _F32], _P(BallAnglesSlot)),
     "l3_ball_angles_settle": (
         [_P(BallAngles), _P(RadarCal), _F32, _P(ClubTrack), _P(BallAnglesReport)],
+        _U32,
+    ),
+    "l3_ball_angles_speed": (
+        [_P(BallAnglesReport), _P(ClubTrack), _P(Vec3), _P(Vec3), _P(ctypes.c_float)],
         _U32,
     ),
     "l3_ball_angles_format": ([_P(BallAnglesReport), *_TEXT], ctypes.c_int32),

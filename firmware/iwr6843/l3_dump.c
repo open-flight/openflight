@@ -3911,10 +3911,12 @@ static void l3_considerBallTrack(uint32_t slot)
 
         /* Once per shot: every held point's angles with the launch's speed
          * naming the alias (l3_ball_angles.h), then the ball's direction from
-         * the tee (l3_ball_fit.h). */
+         * the tee (l3_ball_fit.h), then its speed from the settled points'
+         * Doppler along that direction (#453). */
         (void)l3_ball_track_settle_angles(&gBallTrack, &gBallAngles, &gRadarCal, &gLaunch,
                                           &gBallAnglesReport);
         (void)l3_ball_track_reconstruct(&gBallTrack, &gLaunch);
+        (void)l3_ball_track_doppler_speed(&gBallTrack, &gBallAnglesReport, &gLaunch);
         l3_profileStage(L3_PROF_RECONSTRUCT, reconstructTicks);
         l3_impactFitRun();
         l3_result_build(&gShot, &gBallTrack, &gLaunch, &gImpactFit, ++gShotId, gTrigDestBall,
