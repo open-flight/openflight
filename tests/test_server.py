@@ -2628,38 +2628,109 @@ class TestShotToDict:
         assert result["spin_rejection_reason"] == "SNR too low (2.96, need 3.0)"
 
 
+@pytest.fixture
+def socket_client(monkeypatch):
+    """Connect Socket.IO test clients to the server, as the UI does.
+
+    Flask-SocketIO's test client replaces the server's packet sender and makes
+    its handlers synchronous; monkeypatch puts both back.
+    """
+    sio = server_module.socketio.server
+    monkeypatch.setattr(sio, "_send_packet", sio._send_packet)  # pylint: disable=protected-access
+    monkeypatch.setattr(sio, "async_handlers", sio.async_handlers)
+    monkeypatch.setattr(sio.eio, "async_handlers", sio.eio.async_handlers)
+    clients = []
+
+    def connect():
+        client = server_module.socketio.test_client(server_module.app)
+        clients.append(client)
+        return client
+
+    yield connect
+    for client in clients:
+        if client.is_connected():
+            client.disconnect()
+
+
 class TestSessionStateClub:
     """Connect snapshots must include the active club so a UI reload can restore it."""
 
     @staticmethod
-    def _connect_session_state(monkeypatch, monitor):
-        emitted = []
+    def _connect_session_state(monkeypatch, socket_client, monitor):
         monkeypatch.setattr(server_module, "monitor", monitor)
         monkeypatch.setattr(server_module, "mock_mode", True)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "power_monitor", None)
-        monkeypatch.setattr(server_module, "_emit_sim_snapshot", lambda: None)
+        monkeypatch.setattr(server_module, "sim_connectors", [])
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
-        monkeypatch.setattr(
-            server_module.socketio, "emit", lambda *args, **kwargs: emitted.append(args)
-        )
-        server_module.handle_connect()
-        return next(data for name, data in emitted if name == "session_state")
+        received = socket_client().get_received()
+        return next(event["args"][0] for event in received if event["name"] == "session_state")
 
-    def test_connect_session_state_includes_current_club(self, monkeypatch):
+    def test_connect_session_state_includes_current_club(self, monkeypatch, socket_client):
         """Reload/dismiss keeps the server club, not a reset to driver."""
         monitor = MockLaunchMonitor()
         monitor.set_club(ClubType.IRON_7)
 
-        payload = self._connect_session_state(monkeypatch, monitor)
+        payload = self._connect_session_state(monkeypatch, socket_client, monitor)
 
         assert payload["club"] == "7-iron"
 
-    def test_connect_session_state_defaults_to_driver(self, monkeypatch):
+    def test_connect_session_state_defaults_to_driver(self, monkeypatch, socket_client):
         """A fresh monitor with no set_club still reports driver."""
-        payload = self._connect_session_state(monkeypatch, MockLaunchMonitor())
+        payload = self._connect_session_state(monkeypatch, socket_client, MockLaunchMonitor())
 
         assert payload["club"] == "driver"
+
+
+class TestConnectSnapshot:
+    """The connect handler's state has to reach the client that is connecting."""
+
+    @staticmethod
+    def _serve(monkeypatch, *, connectors=(), power=None):
+        monkeypatch.setattr(server_module, "monitor", MockLaunchMonitor())
+        monkeypatch.setattr(server_module, "mock_mode", True)
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "active_club", ClubType.DRIVER)
+        monkeypatch.setattr(server_module, "power_monitor", power)
+        monkeypatch.setattr(server_module, "sim_connectors", list(connectors))
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+
+    def test_a_connecting_client_receives_the_current_state(self, monkeypatch, socket_client):
+        """python-socketio 5.19.1 no longer delivers a broadcast to a client whose
+        connect handler is still running; the UI then never learned it was in mock mode."""
+        connector = SimpleNamespace(
+            name="gspro", state=SimpleNamespace(value="connected"), host="127.0.0.1", port=921
+        )
+        power = SimpleNamespace(status=SimpleNamespace(to_dict=lambda: {"state": "battery"}))
+        self._serve(monkeypatch, connectors=[connector], power=power)
+
+        received = {event["name"]: event["args"][0] for event in socket_client().get_received()}
+
+        assert set(received) == {
+            "sim_status",
+            "profiles",
+            "power_status",
+            "club_changed",
+            "session_state",
+            "trigger_status",
+        }
+        assert received["session_state"]["mock_mode"] is True
+        assert received["session_state"]["debug_mode"] is False
+        assert received["sim_status"]["target"] == "gspro"
+        assert received["power_status"] == {"state": "battery"}
+        assert received["club_changed"] == {"club": "driver"}
+
+    def test_a_connect_sends_nothing_to_the_clients_already_connected(
+        self, monkeypatch, socket_client
+    ):
+        """The state is addressed to the newcomer; the others already have it."""
+        self._serve(monkeypatch)
+        first = socket_client()
+        first.get_received()
+
+        socket_client()
+
+        assert first.get_received() == []
 
 
 class TestSwingSpeedMode:
