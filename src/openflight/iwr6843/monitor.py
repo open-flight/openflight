@@ -68,6 +68,9 @@ REQUIRED_FIRMWARE = SemVer(1, 0, 6)
 # Between ``triggerLog result`` reads while the tail lands (a read is ~1 kB
 # at 1 Mbaud, about 10 ms on the wire).
 _RESULT_POLL_S = 0.005
+# How long the no-ball verdict may wait for the self-trigger's freeze to land
+# after the result (#425): the tail lands with RESULT, so this is a margin.
+_OUTWARD_WAIT_S = 0.25
 # The board's state in a ``stats`` reply: a capture running, the trigger latched.
 _STATS_ACTIVE = re.compile(r"\bactive=(\d+)")
 _STATS_LATCHED = re.compile(r"\blatched=(\d+)")
@@ -600,6 +603,10 @@ class IWR6843Capture:
     # The board's fire record from a version 11 dump (fire_record.parse_fire_record):
     # why the self-trigger fired. None for older dumps or a cleared record.
     fire_record: dict | None = None
+    # The board's no-ball verdict (outward_line.OutwardVerdict, #425), read
+    # after the result and before the readback; None on firmware without it,
+    # without a self-trigger, or without a result this shot.
+    outward: object | None = None
 
     @property
     def valid(self) -> bool:
@@ -670,6 +677,9 @@ class IWR6843CaptureMonitor:
         # (raking a ball over, a waggle). Off by default: the board's ball
         # tracker still misses real balls.
         self.veto_no_ball = veto_no_ball
+        # Asked once per self-triggered shot; off for good on an image
+        # without triggerLog outward (#425).
+        self.outward_supported = True
         # "not <=" also refuses NaN.
         if not 0.0 <= tee_band_bins <= TEE_BAND_MAX_BINS:
             raise ValueError(
@@ -1234,6 +1244,46 @@ class IWR6843CaptureMonitor:
         )
         return result
 
+    def _read_outward_verdict(self, onboard_result):
+        """The board's no-ball verdict for this shot (#425), or None.
+
+        Only for a self-triggered shot with a result: the board scores its
+        frozen ring, which only the self-trigger's freeze holds still. Asked
+        before the readback, which takes the freeze and rearms the ring. While
+        the freeze has not landed (``why=freeze``) it asks again for up to
+        _OUTWARD_WAIT_S. Never vetoes anything and never costs the capture: a
+        failure is logged and the shot goes on without it.
+        """
+        if not (self.watch_self_trigger and self.outward_supported) or onboard_result is None:
+            return None
+        outward_verdict = getattr(self.radar, "outward_verdict", None)
+        if outward_verdict is None:
+            return None
+        deadline = time.time() + _OUTWARD_WAIT_S
+        while True:
+            try:
+                verdict = outward_verdict()
+            except UnsupportedCommand as exc:
+                logger.info("[IWR6843] No onboard no-ball verdict: %s", exc)
+                self.outward_supported = False
+                return None
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                logger.warning("[IWR6843] No-ball verdict unreadable: %s", exc)
+                return None
+            if verdict.ready or verdict.why != "freeze" or time.time() >= deadline:
+                break
+            time.sleep(_RESULT_POLL_S)
+        if verdict.ready:
+            logger.info(
+                "[IWR6843] No-ball verdict: %s (score %s dB, %s us)",
+                "no ball" if verdict.no_ball else "ball left the tee",
+                "none" if verdict.score_db is None else f"{verdict.score_db:.2f}",
+                verdict.cost_us,
+            )
+        else:
+            logger.info("[IWR6843] No-ball verdict not ready: %s", verdict.why)
+        return verdict
+
     def _shot_machine_line(self) -> str:
         """The first line of ``triggerLog shot`` (the machine's state), for a log."""
         shot_status = getattr(self.radar, "shot_status", None)
@@ -1329,6 +1379,8 @@ class IWR6843CaptureMonitor:
         onboard_track = None
         # Every edge, self-trigger or sound: the result carries the shot's angles.
         onboard_result = self._read_onboard_result(edge_timestamp)
+        # Before the readback: it takes the freeze the verdict reads under.
+        outward = self._read_outward_verdict(onboard_result)
         # No result (not ready, unreadable) never vetoes: the capture is kept.
         vetoed = self.veto_no_ball and onboard_result is not None and not onboard_result.ball_flight
         if vetoed:
@@ -1366,6 +1418,7 @@ class IWR6843CaptureMonitor:
             onboard_result=onboard_result,
             vetoed=vetoed,
             onboard_only=not self.readback,
+            outward=outward,
         )
         with self._condition:
             self._capture_active = False

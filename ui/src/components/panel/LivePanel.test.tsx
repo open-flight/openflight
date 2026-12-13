@@ -101,6 +101,23 @@ describe('LivePanel', () => {
     expect(html).not.toContain('metric-card--interactive');
   });
 
+  it('labels a practice swing in the header and keeps its metrics', () => {
+    const html = render(makeShot({ practice_swing: true }));
+
+    expect(html).toContain('live-panel__practice');
+    expect(html).toContain('Practice swing');
+    expect(html).toContain('James');
+    expect(tileLabels(html)).toHaveLength(10);
+  });
+
+  it('shows no practice label on a shot', () => {
+    for (const shot of [makeShot(), makeShot({ practice_swing: false })]) {
+      const html = render(shot);
+      expect(html).not.toContain('live-panel__practice');
+      expect(html).not.toContain('Practice swing');
+    }
+  });
+
   it('renders all ten metrics in a table with no hero slot', () => {
     const html = render(makeShot());
 

@@ -21,6 +21,7 @@ export const pt: Messages = {
 
   'live.ready': 'Pronto',
   'live.readyDetail': 'Comece uma tacada ou uma sessão de velocidade de swing',
+  'live.practiceSwing': 'Swing de treino',
   'live.tiRadarFailed': 'Falha na captura do radar TI',
   'live.tiRadarDetail': 'Esta tacada usou um ângulo de saída estimado. {reason}',
   'live.dismiss': 'Fechar',

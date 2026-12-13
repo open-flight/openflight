@@ -515,6 +515,11 @@
   padding: 0 32px;
 }
 
+.live-panel__practice {
+  color: var(--color-warning);
+  font-weight: 600;
+}
+
 .live-panel__empty-title {
   font-size: clamp(3.5rem, 16vh, 7rem);
   line-height: 0.95;

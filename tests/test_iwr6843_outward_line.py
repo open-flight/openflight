@@ -11,9 +11,12 @@ from openflight.iwr6843.dump import parse_dump
 from openflight.iwr6843.dump_viewer import bin_width_m, frame_maps
 from openflight.iwr6843.outward_line import (
     OutwardLineCfg,
+    OutwardVerdict,
     best_outward_line,
     no_ball,
+    no_ball_decision,
     ops_ball_fits,
+    parse_outward_reply,
 )
 
 BIN_M = 6.0 / 128
@@ -108,9 +111,15 @@ def test_bad_input_finds_no_line(grid, period, width):
     [
         (50.0, 36.0, True),
         (36.0, 36.0, True),
-        (8.1, 30.0, False),
-        (60.0, 30.0, False),
+        (20.0, 30.0, False),  # slower than the club
+        (60.0, 30.0, True),  # smash 2.0: the club misread low
+        (86.8, 38.0, True),  # the studio's 2.28 driver
+        (75.0, 30.0, False),  # smash 2.5
+        (8.1, None, True),  # a chip too slow for the radar
+        (14.9, 30.0, True),
+        (15.0, 30.0, False),
         (None, 30.0, False),
+        (0.0, 30.0, False),
         (50.0, None, False),
         (50.0, 0.0, False),
     ],
@@ -138,3 +147,41 @@ def test_a_labelled_real_shot_is_not_no_ball():
 )
 def test_labelled_swings_without_a_ball_are_no_ball(name):
     assert no_ball(_recorded(name))
+
+
+_NO_BALL = OutwardVerdict(ready=True, no_ball=True, score_db=0.8, shot_id=5, cost_us=41000)
+_BALL = OutwardVerdict(ready=True, no_ball=False, score_db=9.5, shot_id=5, cost_us=41000)
+_NOT_READY = OutwardVerdict(ready=False, why="freeze")
+
+
+@pytest.mark.parametrize(
+    ("verdict", "ball", "club", "fits", "practice"),
+    [
+        (_NO_BALL, 60.0, 20.0, False, True),  # smash 3.0: does not fit
+        (_NO_BALL, 50.0, None, False, True),  # one speed only, fast enough to see
+        (_NO_BALL, 50.0, 36.0, True, False),  # the OPS ball fits: kept
+        (_NO_BALL, 10.0, None, True, False),  # too slow for the radar: kept
+        (_BALL, 60.0, 20.0, False, False),  # the board saw a ball leave
+        (_NOT_READY, 60.0, 20.0, False, False),  # no verdict yet keeps the shot
+    ],
+)
+def test_a_practice_swing_needs_the_board_and_the_ops_to_agree(verdict, ball, club, fits, practice):
+    decision = no_ball_decision(verdict, ball, club)
+    assert decision["ops_ball_fits"] is fits
+    assert decision["practice_swing"] is practice
+    assert decision["verdict"] == verdict.to_dict()
+
+
+def test_no_verdict_no_decision():
+    assert no_ball_decision(None, 60.0, 20.0) is None
+
+
+def test_a_garbled_number_in_the_boards_reply_reads_as_unknown():
+    verdict = parse_outward_reply("outward no_ball=0 score=4.x frame=3 bin=? ready=1 shot=1 us=9\n")
+    assert verdict.ready and verdict.no_ball is False
+    assert verdict.score_db is None and verdict.start_bin is None
+    assert verdict.first_frame == 3 and verdict.shot_id == 1
+
+
+def test_a_reply_without_the_line_is_none():
+    assert parse_outward_reply("Done\nl3dump:/>") is None

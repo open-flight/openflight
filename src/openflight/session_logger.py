@@ -382,6 +382,7 @@ class SessionLogger:
         temperature_report: Optional[Dict[str, Any]] = None,
         fire_record: Optional[Dict[str, Any]] = None,
         trigger_aim: Optional[Dict[str, Any]] = None,
+        no_ball: Optional[Dict[str, Any]] = None,
     ):
         """Log the TI raw-dump reference and complete LCMF evidence.
 
@@ -389,6 +390,8 @@ class SessionLogger:
         self-trigger fired. ``trigger_aim`` is where it aimed (#386,
         iwr6843.trigger_aim.shot_aim): the destination's source, the locked
         and tape bins, the leads, the offset and the range correction.
+        ``no_ball`` is the board's no-ball verdict and what the kiosk made of
+        it (#425, outward_line.no_ball_decision); None without a verdict.
         """
         if not self.enabled:
             return
@@ -414,6 +417,7 @@ class SessionLogger:
                 "temperature_report": temperature_report,
                 "fire_record": fire_record,
                 "trigger_aim": trigger_aim,
+                "no_ball": no_ball,
             },
         )
 

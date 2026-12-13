@@ -33,6 +33,7 @@ from openflight.iwr6843.monitor import (
     tee_global_bin,
     tx_order_from_config,
 )
+from openflight.iwr6843.outward_line import OutwardVerdict
 from openflight.iwr6843.sparse import SparseCapture
 
 
@@ -2215,3 +2216,113 @@ def test_a_capture_without_a_fire_record_has_none(tmp_path, raw):
         assert capture.fire_record is None
     finally:
         monitor.stop()
+
+
+# --- the board's no-ball verdict (#425) -------------------------------------------------
+
+
+class OutwardRadar(TailRadar):
+    """The board after a self-trigger with ``triggerLog outward``: the verdict
+    is asked after the result and before the readback."""
+
+    def __init__(self, raw: bytes, *, verdicts):
+        super().__init__(raw, not_ready_reads=0)
+        self.result = SimpleNamespace(shot_id=3, verdict="valid", club_points=4, ball_points=9)
+        self.verdicts = list(verdicts)
+        self.outward_times: list[float] = []
+
+    def outward_verdict(self):
+        self.outward_times.append(time.monotonic())
+        answer = self.verdicts.pop(0) if len(self.verdicts) > 1 else self.verdicts[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def read_dump(self):
+        self.read_started_at = time.monotonic()
+        return super().read_dump()
+
+
+_READY = OutwardVerdict(ready=True, no_ball=True, score_db=1.2, shot_id=3, cost_us=41000)
+
+
+def test_the_no_ball_verdict_is_read_after_the_result_and_before_the_readback(tmp_path):
+    radar = OutwardRadar(_raw_dump(), verdicts=[_READY])
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+    capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture is not None and capture.valid
+    assert capture.outward is _READY
+    assert radar.result_read_times[-1] < radar.outward_times[0] < radar.read_started_at
+
+
+def test_the_verdict_waits_for_the_freeze_to_land(tmp_path):
+    waiting = OutwardVerdict(ready=False, why="freeze")
+    radar = OutwardRadar(_raw_dump(), verdicts=[waiting, waiting, _READY])
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+    capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture.outward is _READY
+    assert len(radar.outward_times) == 3
+
+
+def test_a_verdict_that_never_gets_ready_is_bounded_and_kept_as_not_ready(tmp_path):
+    waiting = OutwardVerdict(ready=False, why="freeze")
+    radar = OutwardRadar(_raw_dump(), verdicts=[waiting])
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+    started = time.monotonic()
+    capture = _self_triggered_capture(monitor, radar)
+    elapsed = time.monotonic() - started
+    monitor.stop()
+
+    assert capture is not None and capture.valid, "a missing verdict never costs the capture"
+    assert capture.outward is waiting
+    assert elapsed < iwr_monitor._OUTWARD_WAIT_S + 0.5
+
+
+def test_a_not_ready_reason_other_than_the_freeze_is_not_retried(tmp_path):
+    radar = OutwardRadar(_raw_dump(), verdicts=[OutwardVerdict(ready=False, why="iq8")])
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+    capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture.outward.why == "iq8" and len(radar.outward_times) == 1
+
+
+def test_an_image_without_the_verdict_is_asked_once(tmp_path):
+    radar = OutwardRadar(
+        _raw_dump(), verdicts=[UnsupportedCommand("IWR6843 firmware has no triggerLog outward")]
+    )
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+    capture = _self_triggered_capture(monitor, radar)
+    assert capture is not None and capture.valid and capture.outward is None
+    assert monitor.outward_supported is False
+    capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert len(radar.outward_times) == 1
+
+
+def test_an_unreadable_verdict_is_logged_and_the_capture_kept(tmp_path, caplog):
+    radar = OutwardRadar(_raw_dump(), verdicts=[RuntimeError("serial timeout")])
+    monitor = _started(tmp_path, radar, result_wait_s=1.0)
+    with caplog.at_level(logging.WARNING):
+        capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture is not None and capture.valid and capture.outward is None
+    assert monitor.outward_supported is True, "a glitch is not an old image"
+    assert any("No-ball verdict unreadable" in r.getMessage() for r in caplog.records)
+
+
+def test_no_result_no_verdict(tmp_path):
+    radar = OutwardRadar(_raw_dump(), verdicts=[_READY])
+    radar.result = None
+    monitor = _started(tmp_path, radar, result_wait_s=0.02)
+    capture = _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert capture is not None and capture.outward is None
+    assert radar.outward_times == []

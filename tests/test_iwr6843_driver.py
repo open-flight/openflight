@@ -947,3 +947,55 @@ def test_ball_fit_heights_on_a_silent_board_fail(monkeypatch):
     monkeypatch.setattr(radar, "cmd", lambda *_a, **_k: "")
     with pytest.raises(RuntimeError, match="did not acknowledge"):
         radar.set_ball_fit_heights(0.0525, 0.061)
+
+
+@pytest.mark.parametrize(
+    "reply, want",
+    [
+        (
+            "triggerLog outward\noutward no_ball=1 score=1.25 frame=4 bin=37 speed=2.40 points=15 "
+            "ready=1 shot=9 us=41250\nDone\nl3dump:/>",
+            {"ready": True, "no_ball": True, "score_db": 1.25, "first_frame": 4, "start_bin": 37,
+             "bins_per_frame": 2.4, "points": 15, "shot_id": 9, "cost_us": 41250},
+        ),
+        (
+            "triggerLog outward\noutward no_ball=1 score=none ready=1 shot=2 us=9000\nDone\n",
+            {"ready": True, "no_ball": True, "score_db": None, "first_frame": None, "shot_id": 2},
+        ),
+        (
+            "triggerLog outward\noutward ready=0 why=freeze\nDone\n",
+            {"ready": False, "why": "freeze", "no_ball": None},
+        ),
+    ],
+    ids=["line", "no-line", "not-ready"],
+)
+def test_outward_verdict_parses_the_boards_line(monkeypatch, reply, want):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    calls = []
+
+    def fake_cmd(command, window):
+        calls.append(command)
+        return reply
+
+    monkeypatch.setattr(radar, "cmd", fake_cmd)
+    verdict = radar.outward_verdict().to_dict()
+    assert calls == ["triggerLog outward"]
+    for key, value in want.items():
+        assert verdict[key] == value, key
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "triggerLog outward\nError: triggerLog [trace|track|shot|fire|result|perf|timing|frames|cal|clear]\n",
+        "'triggerLog' is not recognized as a CLI command\n",
+    ],
+    ids=["older-image", "no-triggerlog"],
+)
+def test_outward_verdict_on_an_image_without_it_is_unsupported(monkeypatch, reply):
+    from openflight.iwr6843.driver import UnsupportedCommand
+
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    monkeypatch.setattr(radar, "cmd", lambda *_a, **_k: reply)
+    with pytest.raises(UnsupportedCommand, match="triggerLog outward"):
+        radar.outward_verdict()

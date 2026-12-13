@@ -27,6 +27,7 @@ from openflight.iwr6843.firmware_version import (
     find_version_line,
     parse_version_reply,
 )
+from openflight.iwr6843.outward_line import parse_outward_reply
 from openflight.iwr6843.shot_result import parse_result_reply
 from openflight.iwr6843.sparse import (
     POWER_MAGIC,
@@ -754,6 +755,22 @@ class IWR6843Radar:
         if " ready=1" not in reply:
             return None
         return parse_result_reply(reply)
+
+    def outward_verdict(self):
+        """The board's no-ball verdict for the last shot (``triggerLog
+        outward``, #425): an ``OutwardVerdict``, ready or with why not yet.
+        The board scores its frozen ring once per shot (about 40-55 ms) and
+        never takes the freeze, so ask after the result and before the
+        readback.
+
+        Raises UnsupportedCommand on an image without the command (it answers
+        with the triggerLog usage, or the CLI does not know triggerLog).
+        """
+        reply = self.cmd("triggerLog outward", 3.0)
+        verdict = parse_outward_reply(reply)
+        if verdict is None:
+            raise UnsupportedCommand("IWR6843 firmware has no triggerLog outward")
+        return verdict
 
     def perf(self) -> str:
         """``triggerLog perf``: per-stage microseconds and the adaptive window state."""

@@ -296,6 +296,10 @@ class Shot:
     # agree / disagree / unchecked verdict per speed
     # (ops_compare.OpsComparison.to_dict). Saved for comparison, never applied.
     iwr6843_ops_check: Optional[dict] = None
+    # The board saw no ball leave the tee and the OPS ball did not fit its club
+    # (outward_line.no_ball_decision, #425). Set only with
+    # --iwr6843-no-ball-practice: shown as a practice swing, not sent to sims.
+    practice_swing: bool = False
     experimental_camera_horizontal_deg: Optional[float] = None
     experimental_camera_horizontal_confidence: Optional[float] = None
     experimental_camera_horizontal_status: Optional[str] = None
@@ -457,6 +461,7 @@ class Shot:
             "iwr6843_horizontal_confidence": self.iwr6843_horizontal_confidence,
             "iwr6843_onboard": self.iwr6843_onboard,
             "iwr6843_ops_check": self.iwr6843_ops_check,
+            "practice_swing": self.practice_swing,
             "experimental_camera_horizontal_deg": self.experimental_camera_horizontal_deg,
             "experimental_camera_horizontal_confidence": (
                 self.experimental_camera_horizontal_confidence
