@@ -234,8 +234,11 @@ result` a second time before the readback; a second read that fails keeps
 the first result. The verdict's session-log entry carries `line_why`,
 `line_points`, `line_coherent`, `line_speed_mps` and `launch_replaced`.
 
-Replaying the 590 shared captures of 2026-12-13 (`ReplayConfig.ball_search`),
-327 of them real shots and 299 known to have no ball:
+Replaying the 590 shared captures of 2026-12-13 (`ReplayConfig.ball_search`).
+327 are real shots (a hand-labelled ball, a launch monitor's shot or an OPS
+ball speed) and 299 are known to have no ball (rejected by the kiosk, or
+reviewed by hand with no ball line). 36 are in both groups: reviewed with no
+ball line to see, yet with an OPS or monitor speed.
 
 | | Live tracker | After the search |
 | --- | --- | --- |
