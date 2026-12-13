@@ -1456,6 +1456,23 @@ def test_synthetic_shot_vla_is_read_back_by_the_direction_fit(lib):
     assert result.launch.angle_why == "ok"
 
 
+def test_a_replayed_shots_ball_angles_are_settled_at_result(lib):
+    """Every held ball point's channels are kept and its angles estimated again
+    with the launch's speed (l3_ball_angles.h): the track's first point, which
+    had no range rate when it was appended, carries angles too."""
+    raw = synth_shot_dump(
+        ball_speed_ms=60.0, vla_deg=12.0, hla_deg=0.0, tee_range_m=TEE_RANGE_M, n_frames=24
+    )
+    result = replay_dump(raw, _synthetic_shot_config(), lib=lib)
+    report = result.ball_angles
+    assert report is not None and report.held == len(result.ball_points) >= 6
+    assert report.settled == report.held and report.missing == 0
+    assert report.added >= 1, "the first point"
+    assert result.ball_points[0].angles_valid and result.ball_points[0].angle_confidence > 0.0
+    # 60 m/s along a 12 deg launch, seen from the radar: the radial Doppler.
+    assert report.doppler_mps == pytest.approx(60.0, abs=3.0)
+
+
 def test_the_launch_line_says_why_the_angles_are_missing():
     from types import SimpleNamespace
 

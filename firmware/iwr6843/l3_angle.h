@@ -82,9 +82,15 @@ void l3_angle_snapshot_init(l3_angle_snapshot_t *snapshot, uint32_t ntx, uint32_
  * turns in T seconds. */
 float l3_angle_motion_phase(float radialVelocityMps, float periodS);
 /* The per-chirp TDM phase: the aliased per-loop phase unwrapped by the alias
- * that best matches the coarse radial velocity, divided by the TX count. */
+ * that best matches the coarse radial velocity, divided by the TX count. One
+ * alias step is lambda / (2 x the loop period), 17.9 m/s at 135 us: the
+ * velocity must be within half of that, or the phase is another class's and
+ * both angles are wrong (elevation by about 10 degrees, azimuth by more). */
 float l3_angle_chirp_phase(float lag1PhaseRad, uint32_t ntx, float radialVelocityMps,
                            float chirpPeriodS);
+/* The radial velocity a per-chirp phase is (l3_angle_motion_phase inverted):
+ * with l3_angle_obs_t.chirpPhaseRad, the target's unaliased Doppler speed. */
+float l3_angle_doppler_mps(float chirpPhaseRad, float chirpPeriodS);
 /* Conventional beamforming on n (<= 8) elements already in physical order
  * and corrected. Returns the peak angle (radians, positive up) and the
  * peak-to-mean power ratio. */

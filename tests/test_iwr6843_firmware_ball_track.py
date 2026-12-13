@@ -354,7 +354,10 @@ def test_why_names_and_formats(lib):
     assert text.startswith("launch points=6 speed=60.") or text.startswith(
         "launch points=6 speed=59."
     )
-    assert " hla=2." in text and " vla=12." in text and text.endswith(" why=ok valid=shv")
+    # The grid's last step is a quarter of a degree: 11.9 is as good as 12.0.
+    vla_deg = float(text.split(" vla=")[1].split()[0])
+    assert " hla=2." in text and vla_deg == pytest.approx(12.0, abs=0.3)
+    assert text.endswith(" why=ok valid=shv")
     empty = fw.Launch()
     assert fw.c_text(lib.l3_launch_format, ctypes.byref(empty)).endswith(" valid=none")
 
@@ -725,6 +728,33 @@ def test_reconstruct_sets_the_direction_the_velocity_and_the_launch_position(lib
     assert (launch.launchPosition.x, launch.launchPosition.y, launch.launchPosition.z) == pytest.approx(
         ORIGIN, abs=1e-3
     )
+
+
+def test_reconstruct_reports_the_vla_alone_when_the_azimuths_do_not_pin_the_hla(lib):
+    """Each angle on its own sigma (l3_ball_fit.h): scattered azimuths cost
+    the HLA, not the VLA, and the velocity then lies on the flight line."""
+    ball, _ = fly(lib, speed=60.0, hla_deg=0.0, vla_deg=12.0, frames=8)
+    for index in range(8):
+        point = fw.TrackPoint()
+        assert lib.l3_track_point(ctypes.byref(ball.track.core), index, ctypes.byref(point)) == 1
+        skew = (10.0 if index % 2 else -10.0) * DEG
+        assert (
+            lib.l3_track_set_point_angles(
+                ctypes.byref(ball.track.core),
+                index,
+                point.azimuthRad + skew,
+                point.elevationRad,
+                fw.ANGLE_AZIMUTH | fw.ANGLE_ELEVATION,
+                1.0,
+            )
+            == 1
+        )
+    _, launch = ball.launch()
+    assert fw.BALL_FIT_WHY_NAMES[launch.angleWhy] == "ok"
+    assert launch.vlaValid and not launch.hlaValid
+    assert launch.vlaRad / DEG == pytest.approx(12.0, abs=1.0)
+    assert launch.hlaRad == 0.0 and launch.velocity.y == pytest.approx(0.0, abs=1e-6)
+    assert launch.velocity.z == pytest.approx(launch.speedMps * math.sin(launch.vlaRad), rel=1e-5)
 
 
 def test_reconstruct_on_an_unconfirmed_track_leaves_everything_unfiltered(lib):

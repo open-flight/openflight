@@ -25,8 +25,8 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 522,692 bytes |
-| Flash SHA-256 | `4c3c5be42d32f6963c23c84da85b71144a8cf298626ec70651887fc5ad96b1a3` |
+| Flash image size | 523,908 bytes |
+| Flash SHA-256 | `cf21f5a4f3000422669b2e8af5e263db26d2d7ee9b059e9f6351fac884289836` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
 | Release version | 1.0.6 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
@@ -358,7 +358,8 @@ and vertical launch. When the angled positions do not lie on a line (a fast
 ball crosses bins within a burst), the launch keeps the radial speed and
 reports no angles rather than a precise-looking wrong direction; the club
 delivery applies the same rule. `triggerLog shot` prints the machine, the
-ball track, the launch and the ball points.
+ball track, the launch, what settling the angles did (`ballangles`, below)
+and the ball points.
 
 The first ten recorded swings (`tests/radar/recordings/`) shaped these
 rules: a strong return at bin 44 (hands or body) is the most confident
@@ -1082,6 +1083,19 @@ The ball tracker no longer holds a still return (#429, firmware 1.0.6):
 | With no ball tracked, the post scan's ball window starts at the search's start (`searchFromBin`) once that is beyond the tee band | After a stall the tracker searched beyond the still return while the scan stayed at the band: the two did not overlap and a ball already past the return was never scored |
 | The track's oldest point is dropped once `launchPoints` (6) points follow it and it lies more than `launchHeadTolBins` (0.5) off their line | The club's follow-through or a still return taken at acquisition stayed on the track: in the impact fit's ball out, the direction fit and the dump |
 
+The ball's angles are settled at RESULT, and each launch angle stands on its
+own scatter (firmware 1.0.6):
+
+| Rule | Why |
+| --- | --- |
+| A point's TDM alias is the nearest whole turn to the speed it is given, however fast (`l3_angle_chirp_phase`) | The search stopped three alias steps out: any ball over 62.7 m/s (140 mph) at the 135 us loop took a wrong alias on every point |
+| Every appended ball point's channels are kept (`l3_ball_angles.c`, a 32-slot ring keyed by the point's timestamp and bin: 4.0 KB of HS-RAM, 13.7 KB of it left, DATA_RAM unchanged at 642 B free) | Compact IQ16 keeps detect frames in a transient scratch: at RESULT the frames are gone |
+| At RESULT each held point's angles are estimated again with the launch's speed naming the alias (`l3_ball_track_settle_angles`, before the direction fit) | A track's first points have a two- or three-point range rate, off by more than half an alias step (9 m/s) nearly as often as not: on the 2026-11-01 and 2026-12-10 TrackMan sessions 16 of the 38 angles on a ball track's first three points took another alias class, which throws the direction tens of degrees off, and 1 of the 78 after them |
+| A track's first point gets its angles there too | It had no range rate when it was appended |
+| `triggerLog shot` prints `ballangles held= settled= realiased= added= missing= doppler=` | `doppler` is the settled points' median Doppler speed, finer than the range rate that named the alias |
+| The direction fit searches no lower than -2 degrees (`ball.fit.vlaMinRad`, was -10) | A dive puts the ball under the floor, and that ball's mirror image climbs like a real one from 8 cm lower. Launches of 4 to 9 degrees fitted as that image: over the 590 shared captures 4 were shown at -9 to -10 degrees (4.2 to 6.7 with the limit) and 7 stopped on the old one (`grid_edge`, `vla_min`; now 6.7 to 8.7, one of them 8.7 against TopTracer's 8.4). -2 keeps a rolled or topped ball and a radar that is not quite level; at 0 both sit on the limit. Elevations read on the floor line (a ball and its image the array does not separate) now stop on `vla_min` instead of coming out as -3 degrees |
+| The VLA's sigma comes from the elevations' scatter and the HLA's from the azimuths' (`l3_ball_fit_sigmas`); `uncertain` judges the VLA alone, and the HLA is reported only when its own sigma is inside `maxAngleSigmaRad` too | The elevation is an 8-element beam, the azimuth one baseline. Pooled, the azimuths' scatter was charged to the VLA and withheld it on shots whose VLA was within a degree of TrackMan |
+
 `stallFrames 0` turns the rule off. Both are tunables (`ball.stallFrames`,
 `ball.stallToleranceBins`) for `scripts/analysis/fit_constants.py`.
 
@@ -1136,6 +1150,7 @@ matching host-parser change and regression tests in the same commit.
 | `firmware/iwr6843/l3_impact.c`, `l3_impact.h` | Geometric impact detector: closest approach of the club line to the ball, impact time between frames |
 | `firmware/iwr6843/l3_shot.c`, `l3_shot.h` | Shot state machine with the frozen impact record |
 | `firmware/iwr6843/l3_ball_track.c`, `l3_ball_track.h` | Post-impact ball tracker and launch fit (ball speed, HLA, VLA) |
+| `firmware/iwr6843/l3_ball_angles.c`, `l3_ball_angles.h` | Every ball point's channels kept until RESULT, where each held point's angles are estimated again with the launch's speed naming the TDM alias |
 | `firmware/iwr6843/l3_result.c`, `l3_result.h` | Measurements with confidence, shot validation, the versioned result packet |
 | `firmware/iwr6843/l3_profile.c`, `l3_profile.h` | Per-stage cycle counters for `triggerLog perf` |
 | `firmware/iwr6843/l3_timing.c`, `l3_timing.h` | Per-frame detect timing: latency, throughput and slot reuse margin (`triggerLog timing`) |
