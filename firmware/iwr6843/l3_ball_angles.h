@@ -14,8 +14,9 @@
  * A track's first point, which had no range rate at all when it was appended,
  * gets its angles here too.
  *
- * The report carries the settled points' median Doppler speed: the range
- * rate only names the alias, the Doppler it resolves is the finer speed.
+ * The report carries each settled point's Doppler speed and their median: the
+ * range rate only names the alias, the Doppler it resolves is the finer speed,
+ * and l3_ball_angles_speed makes the ball's speed of it (#453).
  * (Dropping the angles of a point whose Doppler is 3 m/s off that median,
  * another mover in the ball's bin, was tried on the same sessions and on
  * meiguopiwang's 2026-12-11: 18 points dropped, no launch angle gained and
@@ -39,6 +40,11 @@
 /* A kept slot is a point's when their range bins agree this closely: the
  * point's bin is a copy of the one kept, another target's is bins away. */
 #define L3_BALL_ANGLES_SAME_BIN 0.01F
+/* A median of fewer points is one of them or their mean. */
+#define L3_BALL_ANGLES_MEDIAN_MIN 3U
+/* A point whose line of sight is further than 60 degrees off the flight line
+ * is not corrected by its cosine: the division would be a guess. */
+#define L3_BALL_ANGLES_MIN_COSINE 0.5F
 
 typedef struct {
     uint32_t timestampUs;          /* the track point's */
@@ -59,6 +65,8 @@ typedef struct {
     uint32_t added;      /* of those, had no angles before (a track's first point) */
     uint32_t missing;    /* no kept channels: left as they were */
     float    dopplerMps; /* the settled points' median Doppler speed; 0 under three */
+    uint32_t settledMask;                    /* bit i: the track's point i was settled */
+    float    pointDopplerMps[L3_TRACK_POINTS]; /* point i's Doppler speed, where settled */
 } l3_ball_angles_report_t;
 
 uint32_t l3_ball_angles_size(void);
@@ -76,6 +84,20 @@ const l3_ball_angles_slot_t *l3_ball_angles_find(const l3_ball_angles_t *kept,
 uint32_t l3_ball_angles_settle(const l3_ball_angles_t *kept, const l3_radar_cal_t *cal,
                                float radialSpeedMps, l3_club_track_t *core,
                                l3_ball_angles_report_t *report);
+/* The ball's speed from the settled points' Doppler speeds (#453). A Doppler
+ * speed is along the line of sight, and a ball launched upward is seen from
+ * below its line: on the 2026-11 and 2026-12 monitor sessions the median
+ * Doppler read 3.0 mph under the monitor. With the flight line (through tee
+ * along the unit u) each point's Doppler is divided by the line's cosine to
+ * its line of sight at the point's range (l3_ball_fit_radial_cosine; the
+ * range is the length of the point's position, bias removed), a point under
+ * L3_BALL_ANGLES_MIN_COSINE left out. tee and u NULL: no flight line, the
+ * line-of-sight speeds as they are. The speed is the median (the upper
+ * middle) of the points' and needs L3_BALL_ANGLES_MEDIAN_MIN of them.
+ * Returns how many it is the median of; 0 leaves *speedMps untouched. */
+uint32_t l3_ball_angles_speed(const l3_ball_angles_report_t *report,
+                              const l3_club_track_t *core, const l3_vec3_t *tee,
+                              const l3_vec3_t *u, float *speedMps);
 /* "ballangles held=H settled=S realiased=R added=A missing=M doppler=D": the
  * report as a status line; snprintf semantics. */
 int32_t l3_ball_angles_format(const l3_ball_angles_report_t *report, char *out, uint32_t cap);

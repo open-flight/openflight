@@ -323,3 +323,213 @@ def test_fewer_than_three_points_have_no_median(lib):
     flight.keep(1, v_first=V_BALL, v_true=V_BALL + 7.0)
     settled, report = flight.settle()
     assert settled == 2 and report.dopplerMps == 0.0
+
+
+# --- the ball's speed from the settled points' Doppler (#453) ------------------------
+
+
+def _radial_cosine(tee, u, r):
+    """cos of the angle between the flight line (through tee along u) and the
+    line of sight to the line's point at slant range r."""
+    tee_u = sum(a * b for a, b in zip(tee, u))
+    miss_sq = sum(a * a for a in tee) - tee_u * tee_u
+    return math.sqrt(r * r - miss_sq) / r
+
+
+def _direction(hla_deg, vla_deg):
+    h, v = hla_deg * DEG, vla_deg * DEG
+    return (math.cos(v) * math.cos(h), math.cos(v) * math.sin(h), math.sin(v))
+
+
+TEE = (1.9, 0.0, -0.11)
+
+
+def _report(dopplers) -> fw.BallAnglesReport:
+    """A settle report by hand: point i settled with dopplers[i], None not settled."""
+    report = fw.BallAnglesReport()
+    report.held = len(dopplers)
+    for index, value in enumerate(dopplers):
+        if value is not None:
+            report.settledMask |= 1 << index
+            report.pointDopplerMps[index] = value
+            report.settled += 1
+    return report
+
+
+def _speed(lib, report, core, tee=None, u=None):
+    speed = ctypes.c_float(-1.0)
+    used = lib.l3_ball_angles_speed(
+        ctypes.byref(report),
+        ctypes.byref(core),
+        None if tee is None else ctypes.byref(fw.Vec3(*tee)),
+        None if u is None else ctypes.byref(fw.Vec3(*u)),
+        ctypes.byref(speed),
+    )
+    return used, speed.value
+
+
+def test_the_report_names_each_settled_point_and_its_doppler(lib):
+    flight = Flight(lib)
+    for index in range(6):
+        if index != 2:
+            flight.keep(index, v_first=V_BALL, v_true=V_BALL + 0.2 * index)
+    settled, report = flight.settle()
+    assert settled == 5
+    assert report.settledMask == 0b111011
+    for index in (0, 1, 3, 4, 5):
+        assert report.pointDopplerMps[index] == pytest.approx(V_BALL + 0.2 * index, abs=0.1)
+    assert report.pointDopplerMps[2] == 0.0
+
+
+def test_the_radial_cosine_is_the_flight_lines_angle_to_the_line_of_sight(lib):
+    u = _direction(0.0, 20.0)
+    tee, direction = fw.Vec3(*TEE), fw.Vec3(*u)
+    for r in (2.0, 2.5, 4.0):
+        got = lib.l3_ball_fit_radial_cosine(ctypes.byref(tee), ctypes.byref(direction), r)
+        assert got == pytest.approx(_radial_cosine(TEE, u, r), abs=1e-5)
+        assert 0.9 < got < 1.0, "a ball seen from behind flies nearly along the line of sight"
+    # Further out the line of sight swings onto the flight line.
+    far = lib.l3_ball_fit_radial_cosine(ctypes.byref(tee), ctypes.byref(direction), 50.0)
+    assert far == pytest.approx(1.0, abs=1e-3)
+    # A range the line never reaches has no cosine.
+    assert lib.l3_ball_fit_radial_cosine(ctypes.byref(tee), ctypes.byref(direction), 0.3) == 0.0
+    assert lib.l3_ball_fit_radial_cosine(ctypes.byref(tee), ctypes.byref(direction), 0.0) == 0.0
+
+
+def test_the_speed_along_the_flight_line_undoes_each_points_cosine(lib):
+    """A ball at 56 m/s launched 20 degrees up closes range at 52-54 m/s over
+    its first 0.7 m: the Doppler reads 2-4 m/s low until each point's is
+    divided by the cosine at its own range."""
+    flight = Flight(lib)
+    u = _direction(0.0, 20.0)
+    ranges = [flight.point(index).rangeM for index in range(6)]
+    report = _report([V_BALL * _radial_cosine(TEE, u, r) for r in ranges])
+    used, radial = _speed(lib, report, flight.core)
+    assert used == 6
+    assert radial == pytest.approx(V_BALL * _radial_cosine(TEE, u, ranges[3]), abs=1e-3)
+    assert V_BALL - radial > 2.5, "the line-of-sight speed is not the ball's"
+    used, along = _speed(lib, report, flight.core, TEE, u)
+    assert used == 6
+    assert along == pytest.approx(V_BALL, abs=0.01)
+
+
+def test_the_speed_is_the_median_so_one_other_mover_does_not_move_it(lib):
+    """A point beside the club can carry the club's Doppler (Swisscanuck's shot B:
+    60.4 on the first point, 56.0 on the rest)."""
+    flight = Flight(lib)
+    report = _report([V_BALL + 4.4, V_BALL, V_BALL + 0.1, V_BALL - 0.1, V_BALL, V_BALL + 0.2])
+    used, speed = _speed(lib, report, flight.core)
+    assert used == 6
+    assert speed == pytest.approx(V_BALL + 0.1), "the upper middle of six"
+
+
+def test_only_settled_points_count_and_three_are_needed(lib):
+    flight = Flight(lib)
+    used, speed = _speed(lib, _report([None, 50.0, None, 52.0, 51.0, None]), flight.core)
+    assert (used, speed) == (3, pytest.approx(51.0))
+    used, speed = _speed(lib, _report([None, 50.0, None, 52.0, None, None]), flight.core)
+    assert (used, speed) == (0, -1.0), "under three the speed is left as it was"
+    used, speed = _speed(lib, _report([None] * 6), flight.core)
+    assert (used, speed) == (0, -1.0)
+
+
+def test_a_point_seen_too_far_off_the_flight_line_is_left_out(lib):
+    """Under L3_BALL_ANGLES_MIN_COSINE the division is a guess, not a correction."""
+    flight = Flight(lib)
+    steep = _direction(0.0, 80.0)
+    ranges = [flight.point(index).rangeM for index in range(6)]
+    cosines = [_radial_cosine(TEE, steep, r) for r in ranges]
+    kept = [c for c in cosines if c >= fw.L3_BALL_ANGLES_MIN_COSINE]
+    assert 3 <= len(kept) < 6, "the test needs both kinds of point"
+    report = _report([30.0 * c for c in cosines])
+    used, speed = _speed(lib, report, flight.core, TEE, steep)
+    assert used == len(kept)
+    assert speed == pytest.approx(30.0, abs=0.01)
+    # With every point too far off, no speed.
+    flat = _report([30.0] * 6)
+    used, speed = _speed(lib, flat, flight.core, (0.2, 0.0, -2.9), _direction(0.0, 0.0))
+    assert (used, speed) == (0, -1.0)
+
+
+def _doppler_launch(*, vla_deg=None, hla_deg=None, speed=V_BALL - 3.0) -> fw.Launch:
+    launch = _launch(speed)
+    launch.launchPosition = fw.Vec3(*TEE)
+    if vla_deg is not None:
+        launch.vlaRad, launch.vlaValid = vla_deg * DEG, 1
+    if hla_deg is not None:
+        launch.hlaRad, launch.hlaValid = hla_deg * DEG, 1
+    return launch
+
+
+def _apply(lib, track, report, launch):
+    return lib.l3_ball_track_doppler_speed(
+        ctypes.byref(track), ctypes.byref(report), ctypes.byref(launch)
+    )
+
+
+def test_the_launch_takes_the_doppler_speed_along_its_fitted_vertical_angle(lib):
+    flight = Flight(lib)
+    u = _direction(0.0, 20.0)
+    ranges = [flight.point(index).rangeM for index in range(6)]
+    report = _report([V_BALL * _radial_cosine(TEE, u, r) for r in ranges])
+    track = _ball_track(lib, flight)
+    launch = _doppler_launch(vla_deg=20.0)
+    assert _apply(lib, track, report, launch) == 6
+    assert launch.speedMps == pytest.approx(V_BALL, abs=0.01)
+    assert launch.dopplerPoints == 6
+    assert launch.radialSpeedMps == pytest.approx(V_BALL - 3.0), "the range rate stays beside it"
+    assert launch.velocity.x == pytest.approx(V_BALL * u[0], abs=0.01)
+    assert launch.velocity.z == pytest.approx(V_BALL * u[2], abs=0.01)
+
+
+def test_the_horizontal_angle_steers_the_velocity_but_not_the_speed(lib):
+    """The azimuths are not calibrated: a horizontal angle 15 degrees off moved the
+    corrected speed 4.8 mph on Max's 2026-12-03 session, so the correction takes
+    the ball along the target line."""
+    flight = Flight(lib)
+    u = _direction(0.0, 20.0)
+    ranges = [flight.point(index).rangeM for index in range(6)]
+    report = _report([V_BALL * _radial_cosine(TEE, u, r) for r in ranges])
+    track = _ball_track(lib, flight)
+    launch = _doppler_launch(vla_deg=20.0, hla_deg=15.0)
+    assert _apply(lib, track, report, launch) == 6
+    assert launch.speedMps == pytest.approx(V_BALL, abs=0.01)
+    steered = _direction(15.0, 20.0)
+    assert launch.velocity.y == pytest.approx(V_BALL * steered[1], abs=0.01)
+
+
+def test_without_a_vertical_angle_the_launch_takes_the_line_of_sight_speed(lib):
+    flight = Flight(lib)
+    report = _report([52.0, 52.4, 52.2, 52.6, 52.8, 53.0])
+    track = _ball_track(lib, flight)
+    launch = _doppler_launch(hla_deg=4.0)
+    assert _apply(lib, track, report, launch) == 6
+    assert launch.speedMps == pytest.approx(52.6)
+    assert launch.dopplerPoints == 6
+    assert (launch.velocity.x, launch.velocity.y, launch.velocity.z) == (0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("case", ["unconfirmed", "no speed", "two settled", "faster than a ball"])
+def test_the_range_rate_stays_when_the_doppler_has_no_say(lib, case):
+    flight = Flight(lib)
+    dopplers = [52.0, 52.4, 52.2, 52.6, 52.8, 53.0]
+    if case == "two settled":
+        dopplers = [52.0, None, None, None, None, 53.0]
+    if case == "faster than a ball":
+        dopplers = [150.0] * 6
+    track = _ball_track(lib, flight, confirmed=case != "unconfirmed")
+    launch = _doppler_launch(vla_deg=20.0)
+    launch.speedValid = 0 if case == "no speed" else 1
+    launch.velocity = fw.Vec3(1.0, 2.0, 3.0)
+    assert _apply(lib, track, _report(dopplers), launch) == 0
+    assert launch.speedMps == pytest.approx(V_BALL - 3.0)
+    assert launch.dopplerPoints == 0
+    assert (launch.velocity.x, launch.velocity.y, launch.velocity.z) == (1.0, 2.0, 3.0)
+
+
+def test_the_launch_line_says_how_many_points_the_doppler_speed_is_from(lib):
+    launch = _doppler_launch(vla_deg=20.0)
+    assert " doppler=0 " in fw.c_text(lib.l3_launch_format, ctypes.byref(launch))
+    launch.dopplerPoints = 7
+    text = fw.c_text(lib.l3_launch_format, ctypes.byref(launch))
+    assert " radial=53.00 doppler=7 hla=" in text

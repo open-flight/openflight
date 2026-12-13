@@ -766,6 +766,38 @@ uint32_t l3_ball_track_reconstruct(l3_ball_track_t *track, l3_launch_t *launch)
     return fit.accepted;
 }
 
+uint32_t l3_ball_track_doppler_speed(const l3_ball_track_t *track,
+                                     const l3_ball_angles_report_t *report,
+                                     l3_launch_t *launch)
+{
+    l3_vec3_t u;
+    float speed = 0.0F;
+    uint32_t used;
+
+    launch->dopplerPoints = 0U;
+    if (!track->confirmed || !launch->speedValid) {
+        return 0U;
+    }
+    if (launch->vlaValid) {
+        l3_ball_fit_direction(0.0F, launch->vlaRad, &u);
+        used = l3_ball_angles_speed(report, &track->core, &launch->launchPosition, &u, &speed);
+    } else {
+        used = l3_ball_angles_speed(report, &track->core, NULL, NULL, &speed);
+    }
+    if (used == 0U || speed > track->cfg.maxSpeedMps) {
+        return 0U;
+    }
+    launch->speedMps = speed;
+    launch->dopplerPoints = (uint8_t)used;
+    if (launch->vlaValid) {
+        l3_ball_fit_direction(launch->hlaRad, launch->vlaRad, &u);
+        launch->velocity.x = speed * u.x;
+        launch->velocity.y = speed * u.y;
+        launch->velocity.z = speed * u.z;
+    }
+    return used;
+}
+
 const char *l3_ball_track_why_name(uint8_t why)
 {
     return (why < L3_BALL_TRACK_WHY_COUNT) ? kWhyNames[why] : "?";

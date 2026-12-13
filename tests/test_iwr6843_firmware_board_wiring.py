@@ -362,6 +362,20 @@ def test_result_settles_the_ball_angles_once_before_the_direction_fit():
     assert SOURCE.count("l3_ball_track_settle_angles(") == 1
 
 
+def test_result_takes_the_ball_speed_from_the_doppler_once_the_direction_is_fitted():
+    """The speed is corrected along the fitted direction (#453), so it follows the
+    fit, and the result packet is built from it."""
+    flat = " ".join(SOURCE.split())
+    gate = flat.index("if (gShot.state == L3_SHOT_RESULT && !gShotResultReady) {")
+    fit = flat.index("l3_ball_track_reconstruct(&gBallTrack, &gLaunch);", gate)
+    speed = flat.index(
+        "(void)l3_ball_track_doppler_speed(&gBallTrack, &gBallAnglesReport, &gLaunch);", fit
+    )
+    build = flat.index("l3_result_build(&gShot, &gBallTrack, &gLaunch,", fit)
+    assert fit < speed < build
+    assert SOURCE.count("l3_ball_track_doppler_speed(") == 1
+
+
 def test_the_kept_channels_live_in_hs_ram_and_are_cleared_with_the_ball_track():
     """DATA_RAM is full (L3_HSRAM_DIAG); HS-RAM is not zeroed at load, so the
     store is cleared wherever the ball track is initialised or rearmed."""

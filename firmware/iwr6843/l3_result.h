@@ -48,7 +48,7 @@ enum {
 /* l3_measurement_t flags */
 #define L3_MEAS_VALID        1U   /* a value exists */
 #define L3_MEAS_MEASURED     2U   /* measured by the radar, not inferred or modelled */
-#define L3_MEAS_RADIAL_ONLY  4U   /* speed from the range walk alone (no angles) */
+#define L3_MEAS_RADIAL_ONLY  4U   /* speed along the line of sight (no angles to correct it) */
 #define L3_MEAS_IMPLAUSIBLE  8U   /* outside the physical bounds below */
 #define L3_MEAS_FALLBACK     16U  /* the tee stood in for a locked ball */
 

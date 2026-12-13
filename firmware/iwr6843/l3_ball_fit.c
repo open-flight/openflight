@@ -156,6 +156,20 @@ void l3_ball_fit_direction(float hlaRad, float vlaRad, l3_vec3_t *u)
     u->z = sinf(vlaRad);
 }
 
+float l3_ball_fit_radial_cosine(const l3_vec3_t *tee, const l3_vec3_t *u, float rangeM)
+{
+    /* The point is tee + s u with |tee + s u| = r, and its line of sight's
+     * cosine with u is (tee.u + s) / r: the square root of l3_ball_fit_predict's
+     * discriminant over r. */
+    float teeU = l3_ball_fit_dot(tee, u);
+    float disc = teeU * teeU + rangeM * rangeM - l3_ball_fit_dot(tee, tee);
+
+    if (!(rangeM > 0.0F) || !(disc > 0.0F)) {
+        return 0.0F;
+    }
+    return sqrtf(disc) / rangeM;
+}
+
 const char *l3_ball_fit_why_name(uint8_t why)
 {
     return (why < L3_BALL_FIT_WHY_COUNT) ? kWhyNames[why] : "?";

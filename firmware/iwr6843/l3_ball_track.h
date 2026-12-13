@@ -213,6 +213,20 @@ uint32_t l3_ball_track_settle_angles(l3_ball_track_t *track, const l3_ball_angle
  * point unfiltered and the angles invalid. Returns the accepted angles, 0 when
  * the direction is not valid. */
 uint32_t l3_ball_track_reconstruct(l3_ball_track_t *track, l3_launch_t *launch);
+/* Once per shot, after l3_ball_track_reconstruct: the launch's speed from the
+ * settled points' Doppler (l3_ball_angles_speed, #453) in place of the range
+ * walk's, whose radialSpeedMps stays beside it. With a valid VLA the speed is
+ * along the flight line from the launch position, taken along the target line:
+ * the HLA is left out of the correction (the azimuths are not calibrated, and a
+ * true HLA moves the speed under half a percent), and the velocity is the
+ * speed along the fitted direction. Without a VLA it is the line-of-sight
+ * speed, which l3_result flags radial. The launch is left as it was for an
+ * unconfirmed track, without a speed, with fewer than
+ * L3_BALL_ANGLES_MEDIAN_MIN usable points, or for a speed over cfg.maxSpeedMps.
+ * Returns the points the speed is the median of (launch->dopplerPoints). */
+uint32_t l3_ball_track_doppler_speed(const l3_ball_track_t *track,
+                                     const l3_ball_angles_report_t *report,
+                                     l3_launch_t *launch);
 const char *l3_ball_track_why_name(uint8_t why);
 /* "balltrack armed=1 confirmed=1 done=0 why=tracked count=5 origin=47.0 ..." */
 int32_t l3_ball_track_format_status(const l3_ball_track_t *track, char *out, uint32_t cap);

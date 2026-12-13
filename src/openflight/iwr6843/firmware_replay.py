@@ -541,8 +541,11 @@ class LaunchSummary:
     """``l3_launch_t`` copied out: ball speed and launch angles at impact."""
 
     points: int
+    # The ball's speed: from the settled points' Doppler when doppler_points says
+    # so (along the flight line with a VLA, else along the line of sight), else
+    # the range walk's.
     speed_mps: float
-    radial_speed_mps: float
+    radial_speed_mps: float  # the range walk's range rate
     hla_deg: float | None
     vla_deg: float | None
     residual_m: float
@@ -553,6 +556,8 @@ class LaunchSummary:
     angle_why: str = "none"  # l3_ball_fit_why_name: why the angles are (not) valid
     # The search limits a grid_edge fit sat on (fw.BALL_FIT_EDGE_NAMES), else ().
     angle_edges: tuple[str, ...] = ()
+    # Settled points speed_mps is the Doppler median of (#453); 0: the range walk's.
+    doppler_points: int = 0
 
 
 @dataclass(frozen=True)
@@ -714,6 +719,9 @@ class PointSummary:
     # candidate the ball tracker dropped (too slow, too fast, stalled, a head
     # off the ball's line) or one that rolled off the ring.
     held: bool = True
+    # A ball point's Doppler speed with the alias the launch named (m/s, along the
+    # line of sight), where RESULT settled its angles (l3_ball_angles.h); else None.
+    settled_doppler_mps: float | None = None
 
 
 @dataclass
@@ -877,6 +885,7 @@ def _launch_summary(launch: fw.Launch) -> LaunchSummary | None:
         angle_rms_deg=math.degrees(launch.angleRmsRad) if launch.anglesAccepted else None,
         angle_why=fw.BALL_FIT_WHY_NAMES[launch.angleWhy],
         angle_edges=fw.ball_fit_edge_names(launch.angleEdges),
+        doppler_points=int(launch.dopplerPoints),
     )
 
 
@@ -1659,8 +1668,13 @@ def replay_dump(
         ctypes.byref(ball_angles_report),
     )
     lib.l3_ball_track_reconstruct(ctypes.byref(ball_track), ctypes.byref(launch))
+    lib.l3_ball_track_doppler_speed(
+        ctypes.byref(ball_track), ctypes.byref(ball_angles_report), ctypes.byref(launch)
+    )
     points = _reconstructed(lib, track, points)
-    ball_points = _reconstructed(lib, ball_track.core, ball_points)
+    ball_points = _settled_dopplers(
+        lib, ball_track.core, ball_angles_report, _reconstructed(lib, ball_track.core, ball_points)
+    )
     points = _confirmed_points(points, track)
     return ReplayResult(
         config=config,
@@ -2083,6 +2097,24 @@ def _reconstructed(lib, core, summaries: list[PointSummary]) -> list[PointSummar
         ) and lib.l3_track_point(ctypes.byref(core), index.value, ctypes.byref(point))
         out.append(_point_summary(point) if held else replace(summary, held=False))
     return out
+
+
+def _settled_dopplers(lib, core, report, summaries: list[PointSummary]) -> list[PointSummary]:
+    """The summaries with each settled point's Doppler speed from the report
+    (``l3_ball_angles_report_t.pointDopplerMps``), matched by timestamp as above."""
+    point = fw.TrackPoint()
+    settled = {}
+    for index in range(int(core.count)):
+        if report.settledMask >> index & 1 and lib.l3_track_point(
+            ctypes.byref(core), index, ctypes.byref(point)
+        ):
+            settled[int(point.timestampUs)] = float(report.pointDopplerMps[index])
+    return [
+        replace(s, settled_doppler_mps=settled[s.timestamp_us])
+        if s.held and s.timestamp_us in settled
+        else s
+        for s in summaries
+    ]
 
 
 def _confirmed_points(points: list[PointSummary], track) -> list[PointSummary]:
@@ -2613,7 +2645,8 @@ def _launch_line(result: ReplayResult) -> str:
     edge = f" edge={'+'.join(launch.angle_edges)}" if launch.angle_edges else ""
     return (
         f"launch: {launch.points} points, ball speed {launch.speed_mps:.1f} m/s "
-        f"(radial {launch.radial_speed_mps:.1f}), hla {hla}, vla {vla}, "
+        f"(range rate {launch.radial_speed_mps:.1f}, Doppler points {launch.doppler_points}), "
+        f"hla {hla}, vla {vla}, "
         f"residual {1000 * launch.residual_m:.1f} mm, confidence {launch.confidence:.2f}, "
         f"why={launch.angle_why}{edge} angles={launch.angles_accepted}"
     )
