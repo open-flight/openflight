@@ -224,6 +224,15 @@ class OutwardVerdict:  # pylint: disable=too-many-instance-attributes
     points: int | None = None
     shot_id: int | None = None
     cost_us: int | None = None
+    # The ball search at RESULT (#389), the reply's ``ball_line`` line; None
+    # from an image without it. line_why: none (no line to judge), few,
+    # incoherent, offset, live (the live launch stays) or adopt.
+    line_why: str | None = None
+    line_points: int | None = None
+    line_coherent: int | None = None  # points sharing the line's Doppler
+    line_speed_mps: float | None = None  # along the line of sight
+    # The board built its result again from the line: read it again.
+    launch_replaced: bool = False
 
     def to_dict(self) -> dict:
         """For the session log."""
@@ -241,26 +250,38 @@ def _reply_number(fields: dict, key: str, kind):
         return None
 
 
-def parse_outward_reply(reply: str) -> OutwardVerdict | None:
-    """The ``outward ...`` line of a ``triggerLog outward`` reply, or None when
-    the reply has none (an image without the command)."""
+def _reply_fields(reply: str, name: str) -> dict | None:
+    """The ``key=value`` fields of the reply's first ``<name> ...`` line."""
     for raw in reply.splitlines():
         line = raw.strip()
-        if not line.startswith("outward "):
-            continue
-        fields = dict(part.split("=", 1) for part in line.split()[1:] if "=" in part)
-
-        if fields.get("ready") != "1":
-            return OutwardVerdict(ready=False, why=fields.get("why"))
-        return OutwardVerdict(
-            ready=True,
-            no_ball=fields.get("no_ball") == "1",
-            score_db=_reply_number(fields, "score", float),
-            first_frame=_reply_number(fields, "frame", int),
-            start_bin=_reply_number(fields, "bin", int),
-            bins_per_frame=_reply_number(fields, "speed", float),
-            points=_reply_number(fields, "points", int),
-            shot_id=_reply_number(fields, "shot", int),
-            cost_us=_reply_number(fields, "us", int),
-        )
+        if line.startswith(name + " "):
+            return dict(part.split("=", 1) for part in line.split()[1:] if "=" in part)
     return None
+
+
+def parse_outward_reply(reply: str) -> OutwardVerdict | None:
+    """The ``outward ...`` line of a ``triggerLog outward`` reply, with the
+    ball search's ``ball_line ...`` line when the image sends one (#389), or
+    None when the reply has no verdict (an image without the command)."""
+    fields = _reply_fields(reply, "outward")
+    if fields is None:
+        return None
+    if fields.get("ready") != "1":
+        return OutwardVerdict(ready=False, why=fields.get("why"))
+    ball_line = _reply_fields(reply, "ball_line") or {}
+    return OutwardVerdict(
+        ready=True,
+        no_ball=fields.get("no_ball") == "1",
+        score_db=_reply_number(fields, "score", float),
+        first_frame=_reply_number(fields, "frame", int),
+        start_bin=_reply_number(fields, "bin", int),
+        bins_per_frame=_reply_number(fields, "speed", float),
+        points=_reply_number(fields, "points", int),
+        shot_id=_reply_number(fields, "shot", int),
+        cost_us=_reply_number(fields, "us", int),
+        line_why=ball_line.get("why"),
+        line_points=_reply_number(ball_line, "points", int),
+        line_coherent=_reply_number(ball_line, "coherent", int),
+        line_speed_mps=_reply_number(ball_line, "speed", float),
+        launch_replaced=ball_line.get("launch") == "1",
+    )

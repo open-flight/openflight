@@ -1244,6 +1244,30 @@ class IWR6843CaptureMonitor:
         )
         return result
 
+    def _reread_onboard_result(self, previous):
+        """The board's result again, after its ball search at RESULT replaced
+        the launch (#389): the same shot, with the ball track the outward line
+        gave it. A read that fails keeps ``previous``, the live tracker's
+        result, and is logged: the capture goes on either way.
+        """
+        try:
+            result = self.radar.shot_result()
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            logger.warning("[IWR6843] Result after the ball search unreadable: %s", exc)
+            return previous
+        if result is None:
+            logger.warning("[IWR6843] No result after the ball search; keeping the first")
+            return previous
+        if not self.calibration_applied:
+            result = result.with_onboard_angles_doubted()
+        logger.info(
+            "[IWR6843] Onboard result after the ball search: shot %d %s, %d ball points",
+            result.shot_id,
+            result.verdict,
+            result.ball_points,
+        )
+        return result
+
     def _read_outward_verdict(self, onboard_result):
         """The board's no-ball verdict for this shot (#425), or None.
 
@@ -1275,10 +1299,11 @@ class IWR6843CaptureMonitor:
             time.sleep(_RESULT_POLL_S)
         if verdict.ready:
             logger.info(
-                "[IWR6843] No-ball verdict: %s (score %s dB, %s us)",
+                "[IWR6843] No-ball verdict: %s (score %s dB, %s us); ball search: %s",
                 "no ball" if verdict.no_ball else "ball left the tee",
                 "none" if verdict.score_db is None else f"{verdict.score_db:.2f}",
                 verdict.cost_us,
+                verdict.line_why or "not in this image",
             )
         else:
             logger.info("[IWR6843] No-ball verdict not ready: %s", verdict.why)
@@ -1381,6 +1406,9 @@ class IWR6843CaptureMonitor:
         onboard_result = self._read_onboard_result(edge_timestamp)
         # Before the readback: it takes the freeze the verdict reads under.
         outward = self._read_outward_verdict(onboard_result)
+        if outward is not None and outward.launch_replaced:
+            # The board's ball search gave the shot another ball track (#389).
+            onboard_result = self._reread_onboard_result(onboard_result)
         # No result (not ready, unreadable) never vetoes: the capture is kept.
         vetoed = self.veto_no_ball and onboard_result is not None and not onboard_result.ball_flight
         if vetoed:

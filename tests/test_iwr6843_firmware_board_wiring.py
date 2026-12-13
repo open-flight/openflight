@@ -219,6 +219,27 @@ def test_impact_fit_runs_before_the_result_is_built():
     assert "gShot.impactTimestampUs = l3_round_us(gImpactFit.impactUs);" in run
 
 
+def test_the_impact_fit_measures_against_the_time_the_shot_froze():
+    """The fit replaces the shot's impact time, and the ball search runs it a
+    second time (#389): both runs measure against the frozen time, kept at
+    RESULT, and a run without a verdict leaves the shot on it."""
+    assert "static uint32_t gImpactFrozenUs L3_HSRAM_DIAG;" in SOURCE
+    flat = " ".join(SOURCE.split())
+    gate = flat.index("if (gShot.state == L3_SHOT_RESULT && !gShotResultReady) {")
+    keep = flat.index("gImpactFrozenUs = gShot.impactTimestampUs;", gate)
+    first = flat.index("l3_impactFitRun();", gate)
+    assert gate < keep < first < flat.index("gShotResultReady = 1U;", gate)
+    assert SOURCE.count("gImpactFrozenUs = gShot.impactTimestampUs;") == 1
+    run = " ".join(body("l3_impactFitRun").split())
+    call = run.index("(uint8_t)(gTrigDestBall ? 0U : 1U), gImpactFrozenUs, &gImpactFit);")
+    reset = run.index("gShot.impactTimestampUs = gImpactFrozenUs;")
+    refined = run.index("gShot.impactTimestampUs = l3_round_us(gImpactFit.impactUs);")
+    assert call < reset < refined
+    # RESULT, and the ball search on the track it adopts.
+    assert SOURCE.count("l3_impactFitRun();") == 2
+    assert body("l3_ballLineRun").count("l3_impactFitRun();") == 1
+
+
 def test_rearm_forgets_the_range_impact_and_the_fit():
     rearm = body("l3_trigRearm")
     assert "l3_impact_rearm(&gRangeImpact);" in rearm
@@ -346,34 +367,48 @@ def test_every_appended_ball_points_channels_are_kept_for_result():
     )
     estimate = flat.index("if (rated && l3_angle_estimate(&gRadarCal, &snapshot, &angle)) {", keep)
     assert appended < rated < keep < estimate
-    assert SOURCE.count("l3_ball_angles_keep(") == 1
+    assert body("l3_considerBallTrack").count("l3_ball_angles_keep(") == 1
+    # The other site is the ball search's adopted points (#389).
+    assert SOURCE.count("l3_ball_angles_keep(") == 2
+    assert body("l3_ballLineRun").count("l3_ball_angles_keep(") == 1
 
 
-def test_result_settles_the_ball_angles_once_before_the_direction_fit():
-    flat = " ".join(SOURCE.split())
-    gate = flat.index("if (gShot.state == L3_SHOT_RESULT && !gShotResultReady) {")
-    settle = flat.index(
+def test_the_ball_solve_settles_the_angles_before_the_direction_fit():
+    """l3_ballSolve is the one place the ball is solved: the angles settled, then
+    the direction fitted."""
+    solve = " ".join(body("l3_ballSolve").split())
+    settle = solve.index(
         "(void)l3_ball_track_settle_angles(&gBallTrack, &gBallAngles, &gRadarCal, &gLaunch, "
-        "&gBallAnglesReport);",
-        gate,
+        "&gBallAnglesReport);"
     )
-    fit = flat.index("l3_ball_track_reconstruct(&gBallTrack, &gLaunch);", gate)
-    assert gate < settle < fit
+    fit = solve.index("l3_ball_track_reconstruct(&gBallTrack, &gLaunch);")
+    assert settle < fit
     assert SOURCE.count("l3_ball_track_settle_angles(") == 1
 
 
-def test_result_takes_the_ball_speed_from_the_doppler_once_the_direction_is_fitted():
+def test_the_ball_solve_takes_the_speed_from_the_doppler_once_the_direction_is_fitted():
     """The speed is corrected along the fitted direction (#453), so it follows the
-    fit, and the result packet is built from it."""
+    fit."""
+    solve = " ".join(body("l3_ballSolve").split())
+    fit = solve.index("l3_ball_track_reconstruct(&gBallTrack, &gLaunch);")
+    speed = solve.index(
+        "(void)l3_ball_track_doppler_speed(&gBallTrack, &gBallAnglesReport, &gLaunch);"
+    )
+    assert fit < speed
+    assert SOURCE.count("l3_ball_track_doppler_speed(") == 1
+
+
+def test_result_solves_the_ball_once_and_builds_the_packet_from_it():
     flat = " ".join(SOURCE.split())
     gate = flat.index("if (gShot.state == L3_SHOT_RESULT && !gShotResultReady) {")
-    fit = flat.index("l3_ball_track_reconstruct(&gBallTrack, &gLaunch);", gate)
-    speed = flat.index(
-        "(void)l3_ball_track_doppler_speed(&gBallTrack, &gBallAnglesReport, &gLaunch);", fit
-    )
-    build = flat.index("l3_result_build(&gShot, &gBallTrack, &gLaunch,", fit)
-    assert fit < speed < build
-    assert SOURCE.count("l3_ball_track_doppler_speed(") == 1
+    solve = flat.index("l3_ballSolve();", gate)
+    build = flat.index("l3_result_build(&gShot, &gBallTrack, &gLaunch,", gate)
+    ready = flat.index("gShotResultReady = 1U;", gate)
+    assert gate < solve < build < ready
+    assert flat[gate:ready].count("l3_ballSolve();") == 1
+    # Two callers: RESULT, and the ball search on the track it adopts (#389).
+    assert SOURCE.count("l3_ballSolve();") == 2
+    assert body("l3_ballLineRun").count("l3_ballSolve();") == 1
 
 
 def test_the_kept_channels_live_in_hs_ram_and_are_cleared_with_the_ball_track():
@@ -567,9 +602,11 @@ def test_after_impact_the_ball_tracker_scores_the_post_spans_against_the_frozen_
 def test_result_reconstructs_the_ball_once_before_building_the_result():
     flat = " ".join(SOURCE.split())
     gate = flat.index("if (gShot.state == L3_SHOT_RESULT && !gShotResultReady) {")
-    fit = flat.index("l3_ball_track_reconstruct(&gBallTrack, &gLaunch);", gate)
+    # The reconstruction is in the ball solve (l3_ballSolve).
+    fit = flat.index("l3_ballSolve();", gate)
     build = flat.index("l3_result_build(&gShot, &gBallTrack, &gLaunch,", gate)
     assert gate < fit < build
+    assert "l3_ball_track_reconstruct(&gBallTrack, &gLaunch);" in body("l3_ballSolve")
 
 
 def test_the_ball_reconstruction_is_profiled():
@@ -577,9 +614,15 @@ def test_the_ball_reconstruction_is_profiled():
 
 
 def test_the_per_frame_paths_do_not_reconstruct():
-    """The ball's reconstruction has one call site (RESULT); the board never
-    reconstructs the club and its frozen delivery is the unfiltered one."""
+    """The ball's reconstruction has one call site, the ball solve, which the
+    per-frame path only reaches at RESULT; the board never reconstructs the
+    club and its frozen delivery is the unfiltered one."""
     assert SOURCE.count("l3_ball_track_reconstruct(") == 1
+    assert "l3_ball_track_reconstruct(" in body("l3_ballSolve")
+    per_frame = " ".join(body("l3_considerBallTrack").split())
+    gate = per_frame.index("if (gShot.state == L3_SHOT_RESULT && !gShotResultReady) {")
+    assert per_frame.count("l3_ballSolve();") == 1
+    assert per_frame.index("l3_ballSolve();") > gate
     assert "l3_track_kf_run(" not in SOURCE
     assert "l3_track_delivery_filtered(" not in SOURCE
 
@@ -591,10 +634,7 @@ def test_per_frame_launch_stops_once_the_result_is_ready():
         r"if \(!gShotResultReady\) \{\s*\(void\)l3_ball_track_launch\(&gBallTrack, &gLaunch\);\s*\}",
         ball_track,
     )
-    assert ball_track.index("l3_ball_track_launch(") < ball_track.index(
-        "l3_ball_track_reconstruct("
-
-    )
+    assert ball_track.index("l3_ball_track_launch(") < ball_track.index("l3_ballSolve();")
 
 
 # --- the range window (l3_window.h, "captureCfg window") ------------------------

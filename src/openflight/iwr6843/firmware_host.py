@@ -45,6 +45,7 @@ HOST_SOURCES = (
     "l3_zone.c",
     "l3_leave.c",
     "l3_outward.c",
+    "l3_ball_line.c",
     "l3_scan.c",
     "l3_shot.c",
     "l3_ball_angles.c",
@@ -1074,6 +1075,57 @@ class Outward(ctypes.Structure):
     ]
 
 
+# l3_ball_line.h
+BALL_LINE_POINTS = 32
+BALL_LINE_HALF = 2
+BALL_LINE_WHY_NAMES = ("none", "few", "incoherent", "offset", "live", "adopt")
+
+
+class BallLineCfg(ctypes.Structure):
+    """``l3_ball_line_cfg_t``."""
+
+    _fields_ = [
+        ("minPoints", ctypes.c_uint32),
+        ("minCoherent", ctypes.c_uint32),
+        ("minCoherentShare", ctypes.c_float),
+        ("coherentTolMps", ctypes.c_float),
+        ("maxOffsetMps", ctypes.c_float),
+        ("agreeMps", ctypes.c_float),
+    ]
+
+
+class BallLinePoint(ctypes.Structure):
+    """``l3_ball_line_point_t``: one frame's point on the outward line."""
+
+    _fields_ = [
+        ("frame", ctypes.c_uint32),
+        ("timestampUs", ctypes.c_uint32),
+        ("rangeBin", ctypes.c_float),
+        ("dopplerAliasMps", ctypes.c_float),
+        ("dopplerPhaseRad", ctypes.c_float),
+        ("energy", ctypes.c_float),
+        ("coherence", ctypes.c_float),
+        ("confidence", ctypes.c_float),
+        ("peakBin", ctypes.c_uint8),
+        ("coherent", ctypes.c_uint8),
+    ]
+
+
+class BallLine(ctypes.Structure):
+    """``l3_ball_line_t``: the ball's points along the outward line (#389)."""
+
+    _fields_ = [
+        ("cfg", BallLineCfg),
+        ("count", ctypes.c_uint32),
+        ("coherent", ctypes.c_uint32),
+        ("rateMps", ctypes.c_float),
+        ("offsetMps", ctypes.c_float),
+        ("speedMps", ctypes.c_float),
+        ("why", ctypes.c_uint8),
+        ("points", BallLinePoint * BALL_LINE_POINTS),
+    ]
+
+
 class Leave(ctypes.Structure):
     """``l3_leave_t``: the ball-leave fallback."""
 
@@ -1562,6 +1614,7 @@ class BallTrack(ctypes.Structure):
         ("confirmed", ctypes.c_uint8),
         ("why", ctypes.c_uint8),
         ("done", ctypes.c_uint8),
+        ("fromLine", ctypes.c_uint8),
         ("impactTimestampUs", ctypes.c_uint32),
         ("originBin", ctypes.c_float),
         ("searchFromBin", ctypes.c_float),
@@ -2118,6 +2171,20 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
         [_P(OutwardLineC), ctypes.c_uint8, ctypes.c_char_p, _U32],
         ctypes.c_int32,
     ),
+    # l3_ball_line.h
+    "l3_ball_line_cfg_defaults": ([_P(BallLineCfg)], None),
+    "l3_ball_line_reset": ([_P(BallLine), _P(BallLineCfg)], None),
+    "l3_ball_line_cell": ([_P(OutwardLineC), _U32, _P(ctypes.c_uint32)], _U32),
+    "l3_ball_line_span": ([_U32, _U32, _U32, _P(ctypes.c_uint32)], _U32),
+    "l3_ball_line_push": (
+        [_P(BallLine), _P(ObsParams), _U32, _U32, _U32, _U32, _P(BinObs), _U32],
+        _U32,
+    ),
+    "l3_ball_line_judge": ([_P(BallLine), _F32, _F32], _U32),
+    "l3_ball_line_replaces": ([_P(BallLine), _P(Launch)], _U32),
+    "l3_ball_line_why_name": ([ctypes.c_uint8], ctypes.c_char_p),
+    "l3_ball_line_format": ([_P(BallLine), *_TEXT], ctypes.c_int32),
+    "l3_ball_track_adopt_line": ([_P(BallTrack), _P(BallLine)], _U32),
     "l3_leave_init": ([_P(Leave), _P(LeaveCfg)], None),
     "l3_leave_rearm": ([_P(Leave)], None),
     "l3_leave_why_name": ([ctypes.c_uint8], ctypes.c_char_p),

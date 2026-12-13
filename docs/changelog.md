@@ -21,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to see (under 15 m/s) or faster than its club (smash 1.0-2.4).
   `--iwr6843-no-ball-practice`, off by default, labels the rest a practice
   swing on the Live screen and sends it to no simulator.
+- **IWR6843 firmware: ball search at RESULT (#389).** The line the no-ball
+  verdict finds leaving the tee becomes the shot's ball track when its points
+  share one Doppler and the live tracker's launch is not already on it
+  (`l3_ball_line.c`, in `triggerLog outward`): the board builds the launch
+  and the result again from the line's points, the impact fit included,
+  and the kiosk reads the result again. Replaying the 590 shared captures, launches go from 188 to
+  204 of 327 real shots, ball speeds more than 10 mph off a monitor or the
+  OPS from 35 to 20, launches on the hand-labelled ball from 93 of 119 to
+  119 of 132; launches on the 299 captures without a ball stay at 18. Not
+  run on a board yet.
 - **IWR6843 firmware 1.0.6: ball speed from the Doppler (#453).** At RESULT
   the board's ball speed is the median of the settled points' Doppler speeds
   (`l3_ball_track_doppler_speed`), each divided by the cosine between the
@@ -113,7 +123,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--iwr6843-follow-lead-bins` (default 0, which sends the same `ball cfg`
   as before).
 - **IWR6843 firmware 1.0.6 ships in `firmware/releases/`.**
-  `openflight_iwr6843_v1.0.6.bin` (527,300 bytes, SHA-256 `05d06fd1...7443`)
+  `openflight_iwr6843_v1.0.6.bin` (530,244 bytes, SHA-256 `5322614f...75b2`)
   carries the follow lead and the aim in the fire record (dump version 12),
   the ball tracker that drops still returns (#429), `Triggered` first, the
   ball tracker's post-impact floor, ball snr 2.5, the launch that starts on
@@ -121,7 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ball fit's
   corrected sigmas with the 4 deg limit (#443), the ball angles settled
   at RESULT with a sigma per launch angle (#452), the ball speed from
-  the Doppler (#453), and the no-ball verdict, `triggerLog outward` (#425).
+  the Doppler (#453), the no-ball verdict, `triggerLog outward` (#425),
+  and the ball search at RESULT (#389).
   The kiosk now asks for 1.0.6; `flash_iwr6843.py` flashes it by default.
 - **Labels in the dump viewer's down-the-line view.** With **Annotate tracks**
   on, the labelled ball and club are drawn beside the firmware's tracks, each

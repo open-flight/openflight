@@ -102,6 +102,7 @@ void l3_ball_track_reset(l3_ball_track_t *track)
     track->armed = 0U;
     track->confirmed = 0U;
     track->done = 0U;
+    track->fromLine = 0U;
     track->why = L3_BALL_TRACK_WHY_NONE;
     track->impactTimestampUs = 0U;
     track->originBin = 0.0F;
@@ -692,8 +693,15 @@ uint32_t l3_ball_track_launch(const l3_ball_track_t *track, l3_launch_t *out)
     if (!track->confirmed) {
         return 0U;
     }
-    used = l3_track_delivery_range(&track->core, l3_ball_track_launch_first(track),
-                                   track->cfg.launchPoints, track->cfg.launchPoints, &fit);
+    if (track->fromLine) {
+        /* The outward line's points: all of them are the ball's. */
+        used = l3_track_delivery_range(&track->core, 0U, track->core.count,
+                                       track->core.count, &fit);
+    } else {
+        used = l3_track_delivery_range(&track->core, l3_ball_track_launch_first(track),
+                                       track->cfg.launchPoints, track->cfg.launchPoints,
+                                       &fit);
+    }
     if (used == 0U) {
         return 0U;
     }
@@ -709,6 +717,41 @@ uint32_t l3_ball_track_launch(const l3_ball_track_t *track, l3_launch_t *out)
     out->hlaRad = 0.0F;
     out->vlaRad = 0.0F;
     return used;
+}
+
+uint32_t l3_ball_track_adopt_line(l3_ball_track_t *track, const l3_ball_line_t *line)
+{
+    uint32_t i;
+
+    if (!track->armed || line->why != L3_BALL_LINE_WHY_ADOPT || line->count == 0U) {
+        return 0U;
+    }
+    l3_track_reset(&track->core);
+    for (i = 0U; i < line->count && i < L3_TRACK_POINTS; i++) {
+        const l3_ball_line_point_t *from = &line->points[i];
+        l3_track_point_t point;
+
+        if (!from->coherent) {
+            continue;
+        }
+        memset(&point, 0, sizeof(point));
+        point.frame = from->frame;
+        point.timestampUs = from->timestampUs;
+        point.rangeBin = from->rangeBin;
+        point.rangeM = from->rangeBin * track->core.cfg.binWidthM;
+        point.radialVelocityMps = line->speedMps;
+        point.dopplerAliasMps = from->dopplerAliasMps;
+        point.energy = from->energy;
+        point.coherence = from->coherence;
+        point.confidence = from->confidence;
+        l3_track_append_point(&track->core, &point);
+    }
+    track->confirmed = 1U;
+    track->done = 1U;
+    track->fromLine = 1U;
+    track->why = L3_BALL_TRACK_WHY_TRACKED;
+    track->lastTargetIndex = L3_TRACK_NO_TARGET;
+    return track->core.count;
 }
 
 uint32_t l3_ball_track_settle_angles(l3_ball_track_t *track, const l3_ball_angles_t *kept,
