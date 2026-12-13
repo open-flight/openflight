@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of pooling them, so noisy azimuths cost the HLA, not the VLA. And
   it searches no lower than -2 degrees (`ball.fit.vlaMinRad`, was -10): a
   dive puts the ball under the floor, and that ball's mirror image climbs
-  like a real low launch, so 11 launches of 7 to 10 degrees came out at -9
+  like a real low launch, so 11 launches of 4 to 9 degrees came out at -9
   degrees or stopped on the limit. A `vla_min` fit now means elevations
   under a level launch's: the tilt, the mount heights or returns off the
   floor.
