@@ -1166,9 +1166,10 @@ def test_from_flags_names_every_stray_tuning_flag_with_the_callers_prefix():
     )
 
 
-def test_from_flags_defaults_to_the_offset_bin_at_the_default_snr():
+def test_from_flags_defaults_to_the_tape_bin_at_the_default_snr():
     config = _from_flags()
-    assert config.tee_bin == self_trigger_bin(1.575, DEFAULT_IWR6843_CONFIG, offset_m=0.2)
+    assert config.tee_bin == self_trigger_bin(1.575, DEFAULT_IWR6843_CONFIG)
+    assert config.aim.offset_m == 0.0
     assert config.snr == SELF_TRIGGER_DEFAULT_SNR
 
 
@@ -1224,15 +1225,17 @@ def test_tee_global_bin_is_the_absolute_fft_bin_inside_the_first_window(tmp_path
     assert tee_global_bin(1.575, path) == 34
 
 
-def test_self_trigger_bin_is_two_short_of_the_ball_for_a_face_tape(tmp_path):
+def test_self_trigger_bin_is_the_ball_bin_for_a_face_tape(tmp_path):
     """Stock tee 1.575 m from the front → array 1.602 m (27 mm behind the face)
-    → ball bin 34 → watch 32."""
+    → ball bin 34; + the typical 0.03 m correction → watch 35 (34.82): no lead,
+    no default offset."""
     from openflight.iwr6843.calibration import ARRAY_DEPTH_M
     from openflight.iwr6843.monitor import self_trigger_bin
 
     path = _cfg(tmp_path, "phaseCaptureCfg 20 53 9 32 53 7 47 53 47 8 1")
     assert ARRAY_DEPTH_M == pytest.approx(0.027)
-    assert self_trigger_bin(1.575, path) == 32
+    assert self_trigger_bin(1.575, path) == 35
+    assert self_trigger_bin(1.575, path, range_bias_m=0.066) == 36  # 36.22
 
 
 @pytest.mark.parametrize("tee_m", [0.5, 4.0])

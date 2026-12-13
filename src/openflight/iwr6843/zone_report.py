@@ -22,10 +22,10 @@ from pathlib import Path
 from openflight.iwr6843 import firmware_replay as fr, label_scoring as ls
 from openflight.iwr6843.board_calibration import BoardCalibration
 from openflight.iwr6843.labels import Labels
-from openflight.iwr6843.monitor import SELF_TRIGGER_TEE_LEAD_BINS
 from openflight.iwr6843.self_trigger import FIRMWARE_TRIGGER_DEFAULT_SNR, TEE_BAND_DEFAULT_BINS
 from openflight.iwr6843.swing_zone import SwingZone, ZoneVerdict, check_points, tee_forward_m
 from openflight.iwr6843.tracking import RANGE_SPAN_M
+from openflight.iwr6843.trigger_aim import replay_trigger_bin
 
 KINDS = ("impact", "club", "stray")
 # A labelled club point this many frames before launch (or on it) is impact.
@@ -87,10 +87,11 @@ def tally_recording(
 def kiosk_config(
     config: fr.ReplayConfig, ball_bin: int, board: BoardCalibration
 ) -> fr.ReplayConfig:
-    """What the kiosk sends for a ball at ``ball_bin``, with this board's calibration."""
+    """What the kiosk sends for a ball labelled at ``ball_bin``, with this board's
+    calibration; the bin is trigger_aim.replay_trigger_bin's (#398)."""
     return replace(
         config,
-        tee_bin=ball_bin - SELF_TRIGGER_TEE_LEAD_BINS,
+        tee_bin=replay_trigger_bin(ball_bin),
         dest_bin=None,
         snr=FIRMWARE_TRIGGER_DEFAULT_SNR,
         band_bins=TEE_BAND_DEFAULT_BINS,

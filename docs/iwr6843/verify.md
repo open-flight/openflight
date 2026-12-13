@@ -57,7 +57,7 @@ The startup log then arms on the firmware instead of BCM17:
 [IWR6843] Armed on firmware self-trigger
 ```
 
-`--iwr6843-self-trigger-offset-m` (default 0.2 m) and
+`--iwr6843-self-trigger-offset-m` (default 0, the tape bin) and
 `--iwr6843-self-trigger-snr` tune it; see the
 [CLI reference](../reference/cli.md). Disconnect a fitted sound detector's
 GATE from OPS `HOST_INT` first.
@@ -245,7 +245,7 @@ depth.
 
 | Result | Meaning |
 | --- | --- |
-| No `range_correction_m` | The trigger keeps tape + 0.2 m offset; the log says so once at startup |
+| No `range_correction_m` | The trigger aims at tape + depth + bias + the typical 0.03 m; the log says so once at startup |
 | `range_correction_m` set | The trigger aims at tape + depth + bias + correction, no offset |
 | Banner: "The radar sees the ball +3 bins from the tee tape" | The ball detector locked more than a bin from that bin: check the tape, the depth and the correction |
 

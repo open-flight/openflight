@@ -118,7 +118,11 @@ export interface IWRSetupStatus {
   state: IWRSetupState;
   follow: boolean;
   bin: number | null;
+  /** The radar's range to the ball. */
   range_m: number | null;
+  /** The same ball as a tape from the enclosure front, what the placement
+   * bands are in; absent from older servers. */
+  tape_m?: number | null;
   confidence: number;
   ratio: number;
   reason: string | null;

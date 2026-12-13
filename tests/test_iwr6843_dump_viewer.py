@@ -32,6 +32,7 @@ from openflight.iwr6843.dump import (
     synth_target,
 )
 from openflight.iwr6843.labels import LabelPoint, Labels, dump_sha256
+from openflight.iwr6843.trigger_aim import REFERENCE_RANGE_BIAS_M, tape_bin
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "iwr6843" / "dump_viewer.py"
 TEE_RANGE_M = 1.372
@@ -133,22 +134,61 @@ def test_options_reject_unknown_keys_and_bad_numbers():
         dv.ViewerOptions.from_mapping({"tee_bin": "forty"})
 
 
-def test_tee_bin_is_explicit_or_the_rounded_slant_range_when_cleared():
-    assert dv.tee_bin_for(dv.ViewerOptions(tee_bin=12)) == 12
-    # The tee distance is what was measured from the enclosure face (and logged):
-    # the array sits ARRAY_DEPTH_M behind it, and the bin is range from the array.
-    assert dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.845)) == 40
-    assert dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.524)) == 33
+REFERENCE_CAL = Path(__file__).parents[1] / "config" / "iwr6843_calibration_reference.json"
+
+
+def test_tee_bin_is_explicit_or_the_kiosks_tape_bin_when_cleared():
+    """Cleared, the tee bin is where the kiosk aims (#386): tape + array depth
+    + the calibration's range bias + the range correction (0.03 m unmeasured).
+    It used to round tape + depth alone, two bins short of the kiosk."""
+    assert dv.tee_bin_for(dv.ViewerOptions(tee_bin=12), calibration_path=REFERENCE_CAL) == 12
+    cleared = lambda tape, **kw: dv.tee_bin_for(  # noqa: E731
+        dv.ViewerOptions(tee_bin=None, tee_range_m=tape, **kw), calibration_path=REFERENCE_CAL
+    )
+    assert cleared(1.845) == 42
+    assert cleared(1.524) == 35
+    for i in range(201):
+        tape = 1.4 + 0.005 * i
+        expected = tape_bin(tape + 0.027, REFERENCE_RANGE_BIAS_M, None)
+        assert cleared(tape) == expected, tape
 
 
 def test_the_tee_bin_takes_the_array_depth():
-    """1.55 m tape: 27 mm deep is bin 34, the enclosure repo's v1 front (16 mm) bin 33."""
+    """1.55 m tape: 27 mm deep is bin 36, the enclosure repo's v1 front (16 mm) bin 35."""
     assert dv.ViewerOptions().array_depth_m == pytest.approx(0.027)
-    assert dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.55)) == 34
-    assert (
-        dv.tee_bin_for(dv.ViewerOptions(tee_bin=None, tee_range_m=1.55, array_depth_m=0.016)) == 33
-    )
+    options = dv.ViewerOptions(tee_bin=None, tee_range_m=1.55)
+    assert dv.tee_bin_for(options, calibration_path=REFERENCE_CAL) == 36
+    shallow = dv.ViewerOptions(tee_bin=None, tee_range_m=1.55, array_depth_m=0.016)
+    assert dv.tee_bin_for(shallow, calibration_path=REFERENCE_CAL) == 35
     assert dv.bin_width_m() == pytest.approx(6.0 / 128)
+
+
+def test_a_measured_correction_moves_the_cleared_tee_bin(tmp_path):
+    """A calibration's range_correction_m replaces the 0.03 m default, as on the kiosk."""
+    cal = json.loads(REFERENCE_CAL.read_text(encoding="utf-8"))
+    cal["range_correction_m"] = 0.15
+    path = tmp_path / "cal.json"
+    path.write_text(json.dumps(cal), encoding="utf-8")
+    options = dv.ViewerOptions(tee_bin=None, tee_range_m=1.55)
+    assert dv.tee_bin_for(options, calibration_path=path) == tape_bin(
+        1.577, REFERENCE_RANGE_BIAS_M, 0.15
+    )
+    assert dv.tee_bin_for(options, calibration_path=path) > dv.tee_bin_for(
+        options, calibration_path=REFERENCE_CAL
+    )
+
+
+def test_a_rejected_or_missing_calibration_aims_with_the_reference(tmp_path):
+    """A correction out of range is ignored (unmeasured), and with no
+    calibration file at all the reference bias stands in."""
+    cal = json.loads(REFERENCE_CAL.read_text(encoding="utf-8"))
+    cal["range_correction_m"] = 5.0
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps(cal), encoding="utf-8")
+    options = dv.ViewerOptions(tee_bin=None, tee_range_m=1.8)
+    reference = dv.tee_bin_for(options, calibration_path=REFERENCE_CAL)
+    assert dv.tee_bin_for(options, calibration_path=bad) == reference
+    assert dv.tee_bin_for(options, calibration_path=tmp_path / "missing.json") == reference
 
 
 @pytest.mark.parametrize(
@@ -995,20 +1035,24 @@ def test_hide_removes_the_open_dump_from_the_list_and_remembers_it(client):
     assert "hidden.has" in opening
 
 
-def test_switching_dumps_keeps_the_firmware_form(client):
-    """Session defaults fill an empty form once; later dumps keep what is on screen."""
+def test_switching_dumps_keeps_only_the_users_edits(client):
+    """Each capture opens on its own session's settings, with what the user
+    changed laid over them. A session's defaults are never saved as the user's:
+    opening a Studio capture after a Swisscanuck one used to replay it at
+    Swisscanuck's tee, trigger snr, tilt and heights."""
     page = client.get("/").data.decode()
-    select = page.split("async function selectFile", 1)[1].split("function resetForm", 1)[0]
-    assert "if (!keepSettings) resetForm();" in select
-    run = page.split("async function run(fresh)", 1)[1].split("function ", 1)[0]
-    assert "if (ctx && !keepSettings)" in run
-    assert "saveForm()" in run
-    assert "openflight.dumpViewer.settings:" in page
+    run = page.split("async function run(fresh)", 1)[1].split("\nfunction ", 1)[0]
+    assert "formFor(ctx.defaults)" in run
+    assert "saveForm" not in page and "keepSettings" not in page
+    form_for = page.split("function formFor(defaults)", 1)[1].split("\n}", 1)[0]
+    assert form_for.index("resetForm()") < form_for.index("applyDefaults(defaults)")
+    assert form_for.index("applyDefaults(defaults)") < form_for.index("applyDefaults(edits)")
+    assert "openflight.dumpViewer.edits:" in page
     load = page.split("async function loadFiles()", 1)[1].split("function openFromHash", 1)[0]
-    assert "restoreForm()" in load
+    assert "restoreEdits()" in load
     reset = page.split('$("#reset").onclick', 1)[1].split('$("#useFreeze")', 1)[0]
-    assert "saveForm()" in reset
-    assert 'OPTS.forEach((k) => $("#" + k).addEventListener("change", () => { saveForm();' in page
+    assert "clearEdits()" in reset and "formFor(" in reset
+    assert 'OPTS.forEach((k) => $("#" + k).addEventListener("change", () => { saveEdit(k);' in page
 
 
 def _page() -> str:

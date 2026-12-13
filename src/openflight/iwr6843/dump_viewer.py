@@ -32,7 +32,9 @@ from openflight.iwr6843.calibration import (
     ARRAY_DEPTH_M,
     DEFAULT_PITCH_DEG,
     antenna_range_m,
+    calibration_range_bias_m,
     resolve_calibration_path,
+    resolve_range_correction_m,
 )
 from openflight.iwr6843.dump import is_range_snapshot, parse_dump, parse_header, range_data
 from openflight.iwr6843.firmware_host import OBS_WAVELENGTH_M
@@ -45,6 +47,7 @@ from openflight.iwr6843.swing_zone import (
     zone_summary,
 )
 from openflight.iwr6843.tracking import RANGE_SPAN_M, same_tx_loop_period_s
+from openflight.iwr6843.trigger_aim import REFERENCE_RANGE_BIAS_M, tape_bin
 
 _TRIGGER_CFG = re.compile(r"triggerCfg\s+(\d+)\s+([0-9.]+)\s+(\d+)")
 # Floor for log power so empty bins plot instead of turning into -inf.
@@ -152,14 +155,35 @@ def bin_width_m(fft_size: int = fr.DEFAULT_FFT_SIZE) -> float:
     return RANGE_SPAN_M / fft_size
 
 
-def tee_bin_for(options: ViewerOptions, fft_size: int = fr.DEFAULT_FFT_SIZE) -> int:
-    """The firmware tee bin: the explicit one, else the tee's range from the array
-    (``tee_range_m`` is measured from the enclosure front, as the session log
-    holds it) rounded to a bin."""
+def kiosk_range_terms(calibration_path: str | Path | None = None) -> tuple[float, float | None]:
+    """The range bias and correction the kiosk aims with (#386): the
+    calibration's ``range_bias_const_m`` and ``range_correction_m`` (None:
+    unmeasured, or out of range). No calibration file: the reference bias."""
+    path = resolve_calibration_path() if calibration_path is None else Path(calibration_path)
+    if not path.is_file():
+        return REFERENCE_RANGE_BIAS_M, None
+    try:
+        correction, _ = resolve_range_correction_m(None, path)
+    except ValueError:
+        correction = None
+    return calibration_range_bias_m(path), correction
+
+
+def tee_bin_for(
+    options: ViewerOptions,
+    fft_size: int = fr.DEFAULT_FFT_SIZE,
+    *,
+    calibration_path: str | Path | None = None,
+) -> int:
+    """The firmware tee bin: the explicit one, else where the kiosk aims, the
+    tape bin (``tee_range_m`` is measured from the enclosure front, as the
+    session log holds it, plus the array depth, the range bias and the
+    correction; ``trigger_aim.tape_bin``)."""
     if options.tee_bin is not None:
         return options.tee_bin
-    return int(
-        round(antenna_range_m(options.tee_range_m, options.array_depth_m) / bin_width_m(fft_size))
+    bias, correction = kiosk_range_terms(calibration_path)
+    return tape_bin(
+        antenna_range_m(options.tee_range_m, options.array_depth_m), bias, correction, fft_size
     )
 
 

@@ -62,12 +62,11 @@ import numpy as np
 
 from openflight.iwr6843 import firmware_host as fw, firmware_replay as fr, label_scoring as ls
 from openflight.iwr6843.dump import parse_dump
-from openflight.iwr6843.monitor import SELF_TRIGGER_DEFAULT_OFFSET_M, SELF_TRIGGER_TEE_LEAD_BINS
 from openflight.iwr6843.self_trigger import FIRMWARE_TRIGGER_DEFAULT_SNR, TEE_BAND_DEFAULT_BINS
 from openflight.iwr6843.tracking import RANGE_SPAN_M
+from openflight.iwr6843.trigger_aim import legacy_trigger_bin
 
 BIN_M = RANGE_SPAN_M / fr.DEFAULT_FFT_SIZE
-OFFSET_BINS = round(SELF_TRIGGER_DEFAULT_OFFSET_M / BIN_M)
 # Step 1 (tee_range_offset.py on Max's 2026-12-03 session): the resting ball
 # sits a median 0.096 m (2.1 bins) past tape + array depth.
 DEFAULT_RANGE_OFFSET_BINS = 2
@@ -236,9 +235,9 @@ def with_common_reference(outcomes: list[Outcome]) -> list[Outcome]:
 
 
 def _kiosk_from_ball(ball_bin: int, range_offset_bins: int) -> int:
-    """The kiosk's bin for a rig whose tape was right: the tape bin (the ball
-    less the range offset), less the lead, plus the default offset."""
-    return ball_bin - range_offset_bins - SELF_TRIGGER_TEE_LEAD_BINS + OFFSET_BINS
+    """The bin the kiosk sent before the tape-bin aim, for a rig whose tape was
+    right: tape + depth (the ball less the range offset), 2 bins short, 0.2 m out."""
+    return legacy_trigger_bin(ball_bin - range_offset_bins)
 
 
 def _kiosk_base(config: fr.ReplayConfig) -> fr.ReplayConfig:

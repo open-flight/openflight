@@ -32,7 +32,8 @@ export function SetupBanner({ status }: SetupBannerProps) {
   let headline: string;
   let detail: string | null = null;
   if (status.state === 'locked' && status.range_m !== null) {
-    headline = t('setup.ballAt', { range: status.range_m.toFixed(2) });
+    // The tape distance, as the player measured it; an older server sends only the radar's range.
+    headline = t('setup.ballAt', { range: (status.tape_m ?? status.range_m).toFixed(2) });
     const cm = String(Math.abs(status.move_cm ?? 0));
     const direction = (status.move_cm ?? 0) > 0 ? t('setup.closer') : t('setup.back');
     if (status.aim_warning && status.aim_offset_bins != null) {

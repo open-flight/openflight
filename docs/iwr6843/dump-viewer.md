@@ -64,7 +64,9 @@ replay fires (`C trigger`), the club and ball points, and the launch.
 The settings on the left replay the capture with different firmware settings
 (trigger SNR, tee bin, band, heights). They start from what the board ran,
 taken from the fire record or the session log; **Reset** goes back to those.
-Changing them never changes the dump. For which source wins, see
+A field you change stays changed for the next capture you open; every other
+field follows that capture's own session, so a folder that mixes rigs replays
+each capture at its own tee, tilt and heights. Changing them never changes the dump. For which source wins, see
 [the CLI reference](../reference/cli.md#what-the-dump-viewer-replays-and-shows).
 
 ### Read the State Lanes

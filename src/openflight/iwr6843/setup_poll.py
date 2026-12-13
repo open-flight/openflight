@@ -19,7 +19,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .tee_scan import BallStatus, classify_setup, parse_ball_status
-from .trigger_aim import TriggerAim
+from .trigger_aim import TYPICAL_RADAR_MINUS_TAPE_M, TriggerAim
 
 logger = logging.getLogger(__name__)
 
@@ -37,8 +37,13 @@ def setup_payload(
     enabled: bool = True,
     timestamp: float | None = None,
     aim: TriggerAim | None = None,
+    radar_minus_tape_m: float = TYPICAL_RADAR_MINUS_TAPE_M,
 ) -> dict[str, Any]:
     """The ``iwr_setup`` event body: detector state, range and placement advice.
+
+    ``range_m`` is the radar's range to the ball, ``tape_m`` the same ball as a
+    tape from the enclosure front (``range_m - radar_minus_tape_m``): the
+    placement bands are in tape distances.
 
     ``label``/``ok``/``move_cm``/``message`` are present only while the ball is
     locked; the UI keys its wording on ``state`` and ``label`` and uses
@@ -53,6 +58,7 @@ def setup_payload(
         "follow": bool(status.follow) if status is not None else False,
         "bin": status.bin if status is not None else None,
         "range_m": None,
+        "tape_m": None,
         "confidence": round(status.confidence, 3) if status is not None else 0.0,
         "ratio": round(status.ratio, 2) if status is not None else 0.0,
         "reason": status.reason if status is not None else None,
@@ -70,9 +76,10 @@ def setup_payload(
         payload["aim_offset_bins"] = aim.mismatch_bins(status.bin)
         payload["aim_warning"] = aim.mismatch_warning(status.bin)
     if status is not None and status.locked and status.range_m is not None:
-        advice = classify_setup(status.range_m)
+        advice = classify_setup(status.range_m, radar_minus_tape_m=radar_minus_tape_m)
         payload.update(
             range_m=round(status.range_m, 3),
+            tape_m=round(advice.tape_m, 3),
             label=advice.label,
             ok=advice.ok,
             move_cm=round(advice.move_m * 100.0),
@@ -97,6 +104,7 @@ class SetupPoller:
         interval_s: float = DEFAULT_INTERVAL_S,
         clock: Callable[[], float] = time.time,
         aim: TriggerAim | None = None,
+        radar_minus_tape_m: float = TYPICAL_RADAR_MINUS_TAPE_M,
     ) -> None:
         if interval_s <= 0:
             raise ValueError("setup poll interval must be positive")
@@ -112,6 +120,7 @@ class SetupPoller:
         self.polls = 0
         self.failures = 0
         self.aim = aim
+        self.radar_minus_tape_m = float(radar_minus_tape_m)
         # The last locked bin, for the shot record, and the last one warned
         # about: a lock is warned about once, not every poll.
         self.locked_bin: int | None = None
@@ -169,7 +178,12 @@ class SetupPoller:
         self.polls += 1
         try:
             status = parse_ball_status(radar.ball_status())
-            payload = setup_payload(status, timestamp=self._clock(), aim=self.aim)
+            payload = setup_payload(
+                status,
+                timestamp=self._clock(),
+                aim=self.aim,
+                radar_minus_tape_m=self.radar_minus_tape_m,
+            )
             self._note_lock(status, payload)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self.failures += 1

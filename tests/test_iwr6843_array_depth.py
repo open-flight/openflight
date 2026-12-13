@@ -119,8 +119,9 @@ def test_the_depth_moves_the_tee_bin_on_a_v1_front():
 
 
 def test_the_self_trigger_bin_follows_the_depth():
-    default = self_trigger_bin(TEE_TAPE_M, DEFAULT_IWR6843_CONFIG)
-    v1 = self_trigger_bin(TEE_TAPE_M, DEFAULT_IWR6843_CONFIG, array_depth_m=V1_DEPTH_M)
+    """The tape bin adds the typical 0.03 m: at 1.565 m, 35 (34.60) and 34 (34.37)."""
+    default = self_trigger_bin(1.565, DEFAULT_IWR6843_CONFIG)
+    v1 = self_trigger_bin(1.565, DEFAULT_IWR6843_CONFIG, array_depth_m=V1_DEPTH_M)
     assert default - v1 == 1
 
 
@@ -132,5 +133,5 @@ def test_the_self_trigger_flags_pass_the_depth_on():
         array_depth_m=V1_DEPTH_M,
     )
     assert config.tee_bin == self_trigger_bin(
-        TEE_TAPE_M, DEFAULT_IWR6843_CONFIG, offset_m=0.2, array_depth_m=V1_DEPTH_M
+        TEE_TAPE_M, DEFAULT_IWR6843_CONFIG, array_depth_m=V1_DEPTH_M
     )

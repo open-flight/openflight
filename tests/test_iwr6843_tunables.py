@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from iwr6843_synth import synth_shot_dump
@@ -135,3 +136,59 @@ def test_overriding_every_constant_with_its_default_replays_the_committed_record
             got = [(p.frame, p.range_bin) for p in getattr(explicit, attr)]
             want = [(p.frame, p.range_bin) for p in getattr(plain, attr)]
             assert got == want, f"{path.name}: {attr} differ under the explicit defaults"
+
+
+CONSTANTS_DOC = Path(__file__).parents[1] / "docs" / "reference" / "constants.md"
+
+
+@pytest.mark.parametrize("tunable", tn.TUNABLES, ids=lambda t: t.name)
+def test_every_tunable_has_a_one_line_doc(tunable):
+    """The docs table is rendered from these: a cell, so one line and no pipe."""
+    assert tunable.doc.strip(), tunable.name
+    assert "\n" not in tunable.doc and "|" not in tunable.doc, tunable.name
+
+
+def test_the_docs_table_renders_every_tunable_once_by_config():
+    defaults = {t.name: t.low for t in tn.TUNABLES}
+    table = tn.docs_table(defaults)
+    rows = [line for line in table.splitlines() if line.startswith("| `")]
+    assert [row.split("`")[1] for row in rows] == [
+        t.name
+        for root in ("trig", "club", "ball", "fit", "scan")
+        for t in tn.TUNABLES
+        if t.root == root
+    ]
+    assert table.count("### ") == 5
+
+
+def test_the_docs_table_formats_ints_floats_and_radians():
+    defaults = {t.name: t.low for t in tn.TUNABLES}
+    defaults["trig.approachBins"] = 12.0
+    defaults["club.minConfidence"] = 0.20000000298023224
+    defaults["ball.fit.angleSigmaRad"] = 0.20943951606750488
+    rows = {
+        line.split("`")[1]: line
+        for line in tn.docs_table(defaults).splitlines()
+        if line.startswith("| `")
+    }
+    assert "| 12 | 4–24, step 2 |" in rows["trig.approachBins"]
+    assert "| 0.2 | 0–0.8, step 0.1 |" in rows["club.minConfidence"]
+    assert "| 0.2094 (12°) |" in rows["ball.fit.angleSigmaRad"]
+
+
+def test_replace_docs_block_keeps_the_text_around_the_markers():
+    text = f"before\n{tn.DOCS_BEGIN}\nold\n{tn.DOCS_END}\nafter\n"
+    assert tn.replace_docs_block(text, "NEW\n") == (
+        f"before\n{tn.DOCS_BEGIN}\n\nNEW\n\n{tn.DOCS_END}\nafter\n"
+    )
+    with pytest.raises(ValueError, match="markers"):
+        tn.replace_docs_block("no markers here", "NEW\n")
+
+
+@needs_compiler
+def test_the_published_table_matches_the_firmware():
+    """docs/reference/constants.md shows today's defaults: regenerate with
+    ``uv run python -m openflight.iwr6843.tunables --docs`` after changing one."""
+    defaults = tn.read_defaults(fr._default_library())  # pylint: disable=protected-access
+    text = CONSTANTS_DOC.read_text(encoding="utf-8")
+    assert tn.replace_docs_block(text, tn.docs_table(defaults)) == text
