@@ -193,6 +193,17 @@ def _apply_retry(log_dir: Path, session: Optional[str], out: OutFn) -> int:
     return matched
 
 
+def _prune_old_pushed(log_dir: Path, summary: Dict[str, Any], out: OutFn) -> None:
+    """Housekeeping: delete local copies of old, fully uploaded sessions."""
+    pruned = spool.prune_pushed(log_dir)
+    if pruned:
+        summary["pruned"] = len(pruned)
+        out(
+            f"Pruned {len(pruned)} session file(s) older than "
+            f"{spool.PUSHED_RETENTION_DAYS} days (already uploaded)."
+        )
+
+
 def cmd_push(
     config: CloudConfig,
     log_dir: Path,
@@ -217,6 +228,7 @@ def cmd_push(
         "dry_run": dry_run,
         "captures_uploaded": 0,
         "captures_failed": 0,
+        "pruned": 0,
     }
 
     if not dry_run and not config.is_active():
@@ -239,6 +251,10 @@ def cmd_push(
     )
     if not pending and not (has_captures and not dry_run):
         out("Nothing to upload.")
+        if not dry_run:
+            # Steady state: no new sessions, but old uploaded copies still
+            # take up disk — prune them so the spool stays bounded.
+            _prune_old_pushed(log_dir, summary, out)
         return summary
 
     for path in pending:
@@ -322,6 +338,9 @@ def cmd_push(
         _push_captures(log_dir, client, summary, out)
         if summary["captures_uploaded"]:
             out(f"Uploaded {summary['captures_uploaded']} raw capture file(s).")
+
+    if not dry_run and not stopped:
+        _prune_old_pushed(log_dir, summary, out)
 
     return summary
 

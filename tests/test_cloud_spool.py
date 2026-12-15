@@ -1,6 +1,8 @@
 """Tests for the openflight-cloud spool-and-retry sidecar mechanics."""
 
 import json
+import time
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -157,3 +159,75 @@ class TestStatusSummary:
         assert summary["parked"] == 1
         assert summary["pending"] == 1
         assert summary["total"] == 3
+
+
+class TestRetention:
+    """Old, fully uploaded local copies are pruned to bound disk growth."""
+
+    def test_prune_removes_old_pushed_session_and_sidecars(self, tmp_path):
+        path = _session(tmp_path)
+        spool.mark_pushed(path, "sid-1", 2)
+        future = time.time() + 31 * 86400  # marker now reads as 31 days old
+
+        deleted = spool.prune_pushed(tmp_path, now=future)
+
+        assert deleted == [path.name]
+        assert not path.exists()
+        assert not (tmp_path / (path.name + spool.PUSHED_SUFFIX)).exists()
+
+    def test_prune_keeps_recently_pushed_session(self, tmp_path):
+        path = _session(tmp_path)
+        spool.mark_pushed(path, "sid-1", 2)
+
+        assert spool.prune_pushed(tmp_path) == []
+        assert path.exists()
+
+    def test_prune_keeps_pushed_session_with_captures_queued(self, tmp_path):
+        path = _session(tmp_path)
+        spool.mark_pushed(
+            path,
+            "sid-1",
+            2,
+            captures=[{"path": "/tmp/l3.bin", "shot_number": 0, "kind": "l3"}],
+        )
+        future = time.time() + 31 * 86400
+
+        assert spool.prune_pushed(tmp_path, now=future) == []
+        assert path.exists()
+        assert spool.pending_captures(path)
+
+    def test_prune_never_touches_pending_or_parked_sessions(self, tmp_path):
+        pending = _session(tmp_path, "session_pending.jsonl")
+        parked = _session(tmp_path, "session_parked.jsonl")
+        spool.mark_parked(parked, reason="client_error", attempts=1, last_error="422")
+        future = time.time() + 400 * 86400
+
+        assert spool.prune_pushed(tmp_path, now=future) == []
+        assert pending.exists()
+        assert parked.exists()
+
+    def test_prune_keeps_session_with_unreadable_pushed_at(self, tmp_path):
+        path = _session(tmp_path)
+        spool.mark_pushed(path, "sid-1", 2)
+        marker = tmp_path / (path.name + spool.PUSHED_SUFFIX)
+        marker.write_text(json.dumps({"session_id": "sid-1"}))  # no pushed_at
+        future = time.time() + 400 * 86400
+
+        assert spool.prune_pushed(tmp_path, now=future) == []
+        assert path.exists()
+
+    def test_prune_removes_sidecars_but_keeps_newer_pushed_sessions(self, tmp_path):
+        old_session = _session(tmp_path, "session_old.jsonl")
+        new_session = _session(tmp_path, "session_new.jsonl")
+        spool.mark_pushed(old_session, "old", 1)
+        spool.mark_pushed(new_session, "new", 1)
+        marker = old_session.with_name(old_session.name + spool.PUSHED_SUFFIX)
+        data = json.loads(marker.read_text())
+        data["pushed_at"] = (datetime.now() - timedelta(days=31)).isoformat()
+        marker.write_text(json.dumps(data))
+
+        deleted = spool.prune_pushed(tmp_path)
+
+        assert deleted == ["session_old.jsonl"]
+        assert new_session.exists()
+        assert spool.is_pushed(new_session)

@@ -15,6 +15,19 @@ from typing import Protocol
 SYNC = 0xAA
 MAX_CHUNK_SIZE = 240
 
+# Per-chunk retry budget for OP_WRITE_FLASH: a transient serial failure (NACK,
+# lost ACK, checksum glitch) no longer aborts the whole image. Trade-off:
+# retrying a chunk whose ACK was lost *after* the device wrote it duplicates
+# data, but CLOSE's CRC check turns that — or any other corrupted image —
+# into a clean failure instead of a silently bad flash.
+WRITE_CHUNK_ATTEMPTS = 3
+
+# Device response packets carry no sync marker, so a corrupted packet cannot
+# be resynchronized mid-stream; the only recovery is re-reading. GET_STATUS is
+# idempotent and cheap, so wait_for_success tolerates a bounded number of
+# consecutive bad reads before giving up.
+STATUS_READ_ATTEMPTS = 3
+
 OP_PING = 0x20
 OP_OPEN = 0x21
 OP_CLOSE = 0x22
@@ -192,15 +205,43 @@ class IWR6843Bootloader:
     def wait_for_success(self, timeout_s: float = 20.0) -> None:
         """Poll until the previous operation succeeds or fails."""
         deadline = time.monotonic() + timeout_s
+        read_failures = 0
         while True:
-            status = self.get_status()
-            if status == STATUS_SUCCESS:
-                return
-            if status != STATUS_ACCESS_IN_PROGRESS:
-                raise BootloaderError(f"IWR6843 bootloader status 0x{status:02x}")
+            try:
+                status = self.get_status()
+            except (BootloaderError, OSError) as exc:
+                # A corrupted or lost status packet must not abort a long
+                # erase; re-read a bounded number of times before giving up.
+                read_failures += 1
+                if read_failures >= STATUS_READ_ATTEMPTS:
+                    raise BootloaderError(
+                        f"IWR6843 status read failed {read_failures} times: {exc}"
+                    ) from exc
+            else:
+                read_failures = 0
+                if status == STATUS_SUCCESS:
+                    return
+                if status != STATUS_ACCESS_IN_PROGRESS:
+                    raise BootloaderError(f"IWR6843 bootloader status 0x{status:02x}")
             if time.monotonic() >= deadline:
                 raise BootloaderError("timed out waiting for IWR6843 flash operation")
             time.sleep(0.1)
+
+    def _send_write_chunk(self, offset: int, chunk: bytes) -> None:
+        """Write one flash chunk, retrying transient bootloader failures."""
+        last_error: Exception | None = None
+        for _attempt in range(WRITE_CHUNK_ATTEMPTS):
+            try:
+                self._send(OP_WRITE_FLASH, chunk)
+                return
+            except (BootloaderError, OSError) as exc:
+                # BootloaderError covers NACKs and corrupted responses;
+                # OSError covers pyserial transport failures.
+                last_error = exc
+        raise BootloaderError(
+            f"IWR6843 bootloader write failed at offset {offset} "
+            f"after {WRITE_CHUNK_ATTEMPTS} attempts: {last_error}"
+        ) from last_error
 
     def flash(
         self,
@@ -224,6 +265,9 @@ class IWR6843Bootloader:
                 stage("Erasing existing SFLASH")
             erase_fields = struct.pack(">III", STORAGE_SFLASH, 0, 0)
             self._send(OP_ERASE, erase_fields, empty_read_limit=12)
+            # Erase is slow: opening and writing before it completes would
+            # corrupt the image, so wait for the erase to finish first.
+            self.wait_for_success()
 
         if stage is not None:
             stage("Opening firmware image")
@@ -241,7 +285,7 @@ class IWR6843Bootloader:
         sent = 0
         for offset in range(0, len(image), MAX_CHUNK_SIZE):
             chunk = image[offset : offset + MAX_CHUNK_SIZE]
-            self._send(OP_WRITE_FLASH, chunk)
+            self._send_write_chunk(offset, chunk)
             sent += len(chunk)
             if progress is not None:
                 progress(sent, len(image))

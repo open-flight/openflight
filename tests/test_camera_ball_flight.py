@@ -14,6 +14,7 @@ from openflight.camera.ball_flight import (
     _camera_model,
     _confidence_tier,
     _path_estimate,
+    _PathEstimate,
     _rough_path_score,
     estimate_camera_ball_flight,
     estimate_horizontal_launch,
@@ -52,6 +53,74 @@ def test_ball_flight_uses_established_anchor_when_detection_is_missing(monkeypat
     )
 
     assert result.status != "rejected_reference_ball_not_found"
+
+
+def test_ball_flight_sweep_reuses_cached_nodes_across_fallback_passes(monkeypatch):
+    """The camera-size fallback pass must not redo candidate detection."""
+    candidate_calls: list[dict] = []
+
+    def fake_candidates(_frame, _background, _anchor, **kwargs):
+        candidate_calls.append(kwargs)
+        return [
+            BallCandidate(
+                x=160.0,
+                y=90.0,
+                area=140,
+                width=14,
+                height=14,
+                fill=0.9,
+                circularity=0.9,
+                mean_intensity=250.0,
+            )
+        ]
+
+    estimate = _PathEstimate(
+        horizontal_deg=2.0,
+        vertical_deg=20.0,
+        speed_mph=100.0,
+        speed_error_mph=1.0,
+        fit_median_m=0.1,
+        step_speed_mad_mph=0.5,
+        window_mad_deg=0.2,
+        n_points=8,
+        first_frame=5,
+        last_frame=12,
+    )
+
+    def fake_path_estimate(*, range_evidence, **_kwargs):
+        if range_evidence is not None:
+            return None  # the IWR-range pass finds nothing -> withheld
+        return (1.0, estimate)
+
+    monkeypatch.setattr(
+        ball_flight_module,
+        "detect_reference_ball",
+        lambda _frames: ReferenceBall(x=160.0, y=100.0, diameter_px=14.0, area_px=140),
+    )
+    monkeypatch.setattr(ball_flight_module, "_candidates", fake_candidates)
+    monkeypatch.setattr(ball_flight_module, "_pixel_paths", lambda _nodes, _anchor: [[]])
+    monkeypatch.setattr(ball_flight_module, "_path_estimate", fake_path_estimate)
+
+    result = estimate_camera_ball_flight(
+        np.zeros((20, 200, 320), dtype=np.uint8),
+        np.arange(20, dtype=np.int64) * 2_000_000,
+        trigger_ns=10_000_000,
+        range_evidence=object(),
+        geometry=CameraBallGeometry(
+            camera_height_m=0.2032,
+            radar_height_m=0.1524,
+            tee_range_m=1.524,
+            ball_height_m=0.04,
+            image_width_px=320,
+            image_height_px=200,
+        ),
+        ops_ball_speed_mph=100.0,
+    )
+
+    # 27 threshold combos x 15 frames, computed once — not again for the
+    # camera-size fallback pass.
+    assert len(candidate_calls) == 27 * 15
+    assert result.status == "accepted_camera_only"
 
 
 def _project_world_point(

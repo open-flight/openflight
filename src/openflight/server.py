@@ -99,6 +99,11 @@ debug_mode: bool = False
 mock_swing_speed_mode: bool = False
 debug_log_file = None
 debug_log_path: Optional[Path] = None
+# Radar FileHandlers and pre-debug logger levels created by
+# start_debug_logging(); stop_debug_logging() removes, closes and restores
+# exactly what start added so repeated toggles cannot leak handlers.
+debug_radar_handlers: List[logging.Handler] = []
+debug_radar_logger_levels: List[tuple[logging.Logger, int]] = []
 # Created lazily so importing the server (in tests, in tooling) never writes
 # to the real config directory.
 profile_store: Optional[ProfileStore] = None
@@ -1911,6 +1916,11 @@ def start_debug_logging():
     """Start logging raw readings to a file."""
     global debug_log_file, debug_log_path  # pylint: disable=global-statement
 
+    if debug_log_file is not None:
+        # Idempotent: a second start reuses the open session instead of
+        # stacking another radar FileHandler on the ops243 loggers.
+        return str(debug_log_path)
+
     # Create logs directory
     log_dir = Path.home() / "openflight_logs"
     log_dir.mkdir(exist_ok=True)
@@ -1920,9 +1930,13 @@ def start_debug_logging():
     debug_log_path = log_dir / f"debug_{timestamp}.jsonl"
     debug_log_file = open(debug_log_path, "w")  # pylint: disable=consider-using-with
 
-    # Enable radar raw logging
+    # Enable radar raw logging, remembering the previous levels so
+    # stop_debug_logging can restore them.
     radar_logger = logging.getLogger("ops243")
     radar_raw_logger = logging.getLogger("ops243.raw")
+    debug_radar_logger_levels.extend(
+        [(radar_logger, radar_logger.level), (radar_raw_logger, radar_raw_logger.level)]
+    )
     radar_logger.setLevel(logging.DEBUG)
     radar_raw_logger.setLevel(logging.DEBUG)
 
@@ -1933,6 +1947,7 @@ def start_debug_logging():
     file_handler.setFormatter(logging.Formatter("%(asctime)s - %(message)s"))
     radar_raw_logger.addHandler(file_handler)
     radar_logger.addHandler(file_handler)
+    debug_radar_handlers.append(file_handler)
 
     print(f"Debug logging to: {debug_log_path}")
     print(f"Raw radar logging to: {raw_log_path}")
@@ -1942,6 +1957,15 @@ def start_debug_logging():
 def stop_debug_logging():
     """Stop logging and close the file."""
     global debug_log_file, debug_log_path  # pylint: disable=global-statement
+
+    for handler in debug_radar_handlers:
+        for logger_name in ("ops243", "ops243.raw"):
+            logging.getLogger(logger_name).removeHandler(handler)
+        handler.close()
+    debug_radar_handlers.clear()
+    for radar_logger, level in debug_radar_logger_levels:
+        radar_logger.setLevel(level)
+    debug_radar_logger_levels.clear()
 
     if debug_log_file:
         debug_log_file.close()
@@ -2027,7 +2051,8 @@ def _current_club_id() -> str:
     """Club id the kiosk should restore after a reload."""
     if monitor is None:
         return ClubType.DRIVER.value
-    club = getattr(monitor, "_current_club", None)
+    getter = getattr(monitor, "get_current_club", None)
+    club = getter() if callable(getter) else getattr(monitor, "_current_club", None)
     if club is None:
         return ClubType.DRIVER.value
     return club.value if hasattr(club, "value") else str(club)
@@ -2081,24 +2106,19 @@ def _delete_session_row(timestamp: str) -> bool:
         return False
 
     if isinstance(monitor, (SwingSpeedMonitor, MockSwingSpeedMonitor)):
-        events = getattr(monitor, "_events", None)
-        if events is None:
-            return False
-        for index, event in enumerate(events):
-            if event.timestamp.isoformat() == timestamp:
-                del events[index]
-                return True
-        return False
+        return monitor.delete_shot(timestamp)
 
-    shots = getattr(monitor, "_shots", None)
-    if shots is None:
+    # Snapshot first so the deleted shot's camera replay can be revoked;
+    # the delete itself goes through the monitor's locked mutator.
+    shot = next(
+        (row for row in monitor.get_shots() if row.timestamp.isoformat() == timestamp),
+        None,
+    )
+    if not monitor.delete_shot(timestamp):
         return False
-    for index, shot in enumerate(shots):
-        if shot.timestamp.isoformat() == timestamp:
-            _unregister_camera_replay(shot)
-            del shots[index]
-            return True
-    return False
+    if shot is not None:
+        _unregister_camera_replay(shot)
+    return True
 
 
 def _emit_sim_snapshot(to: str | None = None) -> None:
@@ -2323,18 +2343,12 @@ def _clear_profile_rows(profile_id: str) -> None:
         return
 
     if isinstance(monitor, (SwingSpeedMonitor, MockSwingSpeedMonitor)):
-        events = getattr(monitor, "_events", None)
-        if events is not None:
-            events[:] = [
-                event for event in events if getattr(event, "profile_id", "") != profile_id
-            ]
+        monitor.clear_profile_rows(profile_id)
         return
 
-    shots = getattr(monitor, "_shots", None)
-    if shots is not None:
-        removed = [shot for shot in shots if getattr(shot, "profile_id", "") == profile_id]
-        shots[:] = [shot for shot in shots if getattr(shot, "profile_id", "") != profile_id]
-        for shot in removed:
+    clear_rows = getattr(monitor, "clear_profile_rows", None)
+    if callable(clear_rows):
+        for shot in clear_rows(profile_id):
             _unregister_camera_replay(shot)
         return
 
@@ -4762,6 +4776,22 @@ class MockLaunchMonitor:
         """Get all recorded shots."""
         return self._shots.copy()
 
+    def delete_shot(self, timestamp: str) -> bool:
+        """Delete one simulated shot by its UI timestamp."""
+        for row_index, shot in enumerate(self._shots):
+            if shot.timestamp.isoformat() == timestamp:
+                del self._shots[row_index]
+                return True
+        return False
+
+    def clear_profile_rows(self, profile_id: str) -> List[Shot]:
+        """Remove and return simulated shots stamped with one profile id."""
+        removed = [shot for shot in self._shots if getattr(shot, "profile_id", "") == profile_id]
+        self._shots = [
+            shot for shot in self._shots if getattr(shot, "profile_id", "") != profile_id
+        ]
+        return removed
+
     def get_session_stats(self) -> dict:
         """Get session statistics."""
         return summarize_shots(self._shots, mode="mock")
@@ -4769,6 +4799,10 @@ class MockLaunchMonitor:
     def clear_session(self):
         """Clear all recorded shots."""
         self._shots = []
+
+    def get_current_club(self) -> ClubType:
+        """The club the simulator stamps onto future shots."""
+        return self._current_club
 
     def set_club(self, club: ClubType):
         """Set the current club for future shots."""
@@ -4876,6 +4910,24 @@ class MockSwingSpeedMonitor:
     def get_events(self) -> List[SwingSpeedEvent]:
         """Get all simulated swing speed reps."""
         return list(self._events)
+
+    def delete_shot(self, timestamp: str) -> bool:
+        """Delete one simulated swing-speed rep by its UI timestamp."""
+        for row_index, event in enumerate(self._events):
+            if event.timestamp.isoformat() == timestamp:
+                del self._events[row_index]
+                return True
+        return False
+
+    def clear_profile_rows(self, profile_id: str) -> List[SwingSpeedEvent]:
+        """Remove and return simulated reps stamped with one profile id."""
+        removed = [
+            event for event in self._events if getattr(event, "profile_id", "") == profile_id
+        ]
+        self._events = [
+            event for event in self._events if getattr(event, "profile_id", "") != profile_id
+        ]
+        return removed
 
     def get_session_stats(self) -> dict:
         """Get swing speed session statistics."""

@@ -351,6 +351,10 @@ class SoundTrigger(TriggerStrategy):
     CLOCK_SYNC_MAX_ROLLOVER_UNCERTAINTY_MS = 40.0
     CLOCK_SYNC_MAX_TIMEOUT_READ_MS = 50.0
     CLOCK_SYNC_MAX_FALLBACK_AGE_S = 60.0
+    # Consecutive trigger waits that end with no data before we proactively
+    # re-arm: an idle board delivers nothing, so repeated silent timeouts mean
+    # the board missed its re-arm and every later swing would be lost.
+    REARM_RETRY_AFTER_IDLE_TIMEOUTS = 2
 
     def __init__(
         self,
@@ -371,6 +375,9 @@ class SoundTrigger(TriggerStrategy):
         # the shot's critical path (see wait_for_trigger).
         self._housekeeping: Optional[threading.Thread] = None
         self._housekeeping_error: Optional[BaseException] = None
+        # Consecutive trigger waits that ended with no data at all (see
+        # REARM_RETRY_AFTER_IDLE_TIMEOUTS); reset by any real dump.
+        self._idle_trigger_timeouts = 0
         # Clock-synced minus first-byte-inferred trigger time, learned from the
         # last fresh sync: corrects first-byte timing when no sync is fresh.
         self._first_byte_bias_s: Optional[float] = None
@@ -597,6 +604,10 @@ class SoundTrigger(TriggerStrategy):
         # The previous shot's re-arm must finish before reading again.
         if not self.finish_housekeeping(cancel_event):
             return None
+        # If the previous re-arm timed out the board may sit idle, where
+        # HOST_INT pulses are ignored: re-arm before waiting, or the wait
+        # burns its whole timeout and loses the next swing.
+        self._recover_pending_rearm(radar)
         logger.info("[TRIGGER] Waiting for sound trigger (timeout=%.0fs)...", timeout)
 
         response = radar.wait_for_hardware_trigger(
@@ -606,8 +617,14 @@ class SoundTrigger(TriggerStrategy):
         )
 
         if not response:
+            self._idle_trigger_timeouts += 1
+            if not (cancel_event is not None and cancel_event.is_set()):
+                # Backstop for a board that went idle for any reason: after
+                # enough silent waits, proactively re-arm it.
+                self._recover_pending_rearm(radar)
             logger.info("[TRIGGER] Sound trigger timeout — no hardware trigger received")
             return None
+        self._idle_trigger_timeouts = 0
 
         response_len = len(response)
         logger.info("[TRIGGER] Sound trigger fired, %d bytes received", response_len)
@@ -632,7 +649,12 @@ class SoundTrigger(TriggerStrategy):
         )
 
         if not capture:
-            radar.rearm_rolling_buffer(self.pre_trigger_segments)
+            # A re-arm failure here must not mask the parse diagnostic; the
+            # board is recorded as re-arm-pending and the next cycle retries.
+            try:
+                radar.rearm_rolling_buffer(self.pre_trigger_segments)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.warning("[TRIGGER] Re-arm after parse failure failed", exc_info=True)
             logger.warning("[TRIGGER] Sound trigger parse failed (%d bytes received)", response_len)
             self._append_diagnostic(
                 accepted=False,
@@ -652,8 +674,12 @@ class SoundTrigger(TriggerStrategy):
 
         if not summary["valid_outbound_count"]:
             # False trigger: re-arm immediately (no clock sync) so the
-            # next real swing isn't missed.
-            radar.rearm_rolling_buffer(self.pre_trigger_segments)
+            # next real swing isn't missed. A re-arm failure is recorded as
+            # re-arm-pending on the radar; the next cycle retries.
+            try:
+                radar.rearm_rolling_buffer(self.pre_trigger_segments)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.warning("[TRIGGER] Re-arm after false trigger failed", exc_info=True)
             logger.info(
                 "[TRIGGER] Sound trigger rejected — no outbound speed >= %.0f mph "
                 "(peak=%.1f mph, %d readings)",
@@ -733,6 +759,28 @@ class SoundTrigger(TriggerStrategy):
             raise error
         return True
 
+    def _recover_pending_rearm(self, radar: "OPS243Radar") -> None:
+        """Re-arm a board whose last re-arm failed, or that has been silent.
+
+        ``rearm_rolling_buffer`` records its timeout (``rolling_buffer_rearm_pending``)
+        instead of returning silently; an idle board never delivers a hardware
+        trigger, so the failed re-arm is the difference between one retry and
+        every later swing being lost until a power cycle.
+        """
+        owed = bool(getattr(radar, "rolling_buffer_rearm_pending", False))
+        if not owed and self._idle_trigger_timeouts < self.REARM_RETRY_AFTER_IDLE_TIMEOUTS:
+            return
+        try:
+            if radar.rearm_rolling_buffer(self.pre_trigger_segments):
+                self._idle_trigger_timeouts = 0
+                logger.info("[TRIGGER] Re-arm recovery complete — board armed")
+            else:
+                logger.warning(
+                    "[TRIGGER] Re-arm recovery write timed out; will retry next cycle"
+                )
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("[TRIGGER] Re-arm recovery failed", exc_info=True)
+
     def _apply_provisional_timestamp(self, radar: "OPS243Radar", capture: IQCapture) -> None:
         """Trigger time without a new clock sync: a sync under 60 s old, else
         first-byte timing corrected by the bias learned from the last fresh sync."""
@@ -768,7 +816,14 @@ class SoundTrigger(TriggerStrategy):
                         self._first_byte_bias_s = capture.trigger_timestamp - inferred
             except Exception:  # pylint: disable=broad-exception-caught
                 logger.warning("[TRIGGER] Post-shot clock sync failed", exc_info=True)
-            radar.rearm_rolling_buffer(self.pre_trigger_segments)
+            if not radar.rearm_rolling_buffer(self.pre_trigger_segments):
+                # Timeout re-arm: recorded as re-arm-pending on the radar;
+                # the next trigger cycle retries before waiting. Not an
+                # error to propagate — recovery is built into the cycle.
+                logger.warning(
+                    "[TRIGGER] Post-shot re-arm deferred — board may be idle; "
+                    "next trigger cycle will retry"
+                )
         except BaseException as error:  # pylint: disable=broad-exception-caught
             logger.error("[TRIGGER] Post-shot re-arm failed: %s", error, exc_info=True)
             self._housekeeping_error = error
