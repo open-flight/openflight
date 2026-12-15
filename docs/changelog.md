@@ -95,6 +95,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Electron Kiosk Shell](electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 ### Fixed
+- **A lost radar re-arm no longer costs every later swing.** The
+  rolling-buffer re-arm is recorded when it times out, retried before the
+  next capture wait, and retried again after idle timeouts — a single
+  failed re-arm used to silence every later swing until a power cycle.
+  The same review pass hardened shot-list locking, the debug-handler
+  lifecycle, and eight more high-severity findings.
 - **The UI gets the current state when it connects, with python-socketio
   5.19.1 too.** The server broadcast that state from its connect handler, and
   that release no longer delivers a broadcast to a client whose connect handler
