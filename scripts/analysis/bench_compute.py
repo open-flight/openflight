@@ -215,23 +215,28 @@ def main(argv=None) -> int:
     if args.iterations < 1 or args.warmup < 0:
         parser.error("--iterations must be >= 1 and --warmup >= 0")
     logging.disable(logging.WARNING)
+    try:
+        captures = load_captures(args.captures)
+        if not captures:
+            print(f"No captures found for {args.captures}", file=sys.stderr)
+            return 1
 
-    captures = load_captures(args.captures)
-    if not captures:
-        print(f"No captures found for {args.captures}", file=sys.stderr)
-        return 1
+        report = {"machine": machine_info(), "iterations": args.iterations}
+        if args.sustained:
+            report["sustained"] = run_sustained(captures, args.interval_s, args.minutes)
+        else:
+            report["captures"] = bench_captures(captures, args.iterations, args.warmup)
+            report["ballistics"] = bench_ballistics(args.iterations, args.warmup)
 
-    report = {"machine": machine_info(), "iterations": args.iterations}
-    if args.sustained:
-        report["sustained"] = run_sustained(captures, args.interval_s, args.minutes)
-    else:
-        report["captures"] = bench_captures(captures, args.iterations, args.warmup)
-        report["ballistics"] = bench_ballistics(args.iterations, args.warmup)
-
-    print_summary(report)
-    if args.json_out:
-        Path(args.json_out).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    return 0
+        print_summary(report)
+        if args.json_out:
+            Path(args.json_out).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        return 0
+    finally:
+        # A CLI process exits here, but tests import main(); leaving the
+        # global threshold set would silently swallow every log record below
+        # WARNING for the rest of the importing process.
+        logging.disable(logging.NOTSET)
 
 
 if __name__ == "__main__":

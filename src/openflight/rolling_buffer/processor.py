@@ -1786,9 +1786,10 @@ class RollingBufferProcessor:
             # No repeated speeds — fall back to max
             return max(speeds)
 
-        # Among bins with meaningful repetition, pick the fastest.
-        # The ball is always the fastest real signal; club is slower.
-        frequent.sort(key=lambda x: x[0], reverse=True)
+        # Among bins with meaningful repetition, the densest cluster wins; the
+        # ball repeats across many windows while a noise spike (or a harmonic
+        # of it) repeats only 1-2 times, so count leads and speed breaks ties.
+        frequent.sort(key=lambda item: (-item[1], -item[0]))
         ball_bin = frequent[0][0]
 
         # Log if max speed differs significantly from mode (outlier rejected)

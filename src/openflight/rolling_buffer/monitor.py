@@ -6,6 +6,7 @@ and post-processing for higher resolution speed data and spin detection.
 """
 
 import logging
+import queue
 import threading
 import time
 from datetime import datetime
@@ -217,7 +218,11 @@ class RollingBufferMonitor:
         self._live_callback: Optional[Callable[[SpeedReading], None]] = None
         self._diagnostic_callback: Optional[Callable[[dict], None]] = None
         self._processing_callback: Optional[Callable[[str], None]] = None
+        # Guards _shots, _shot_callback and _shot_waiters: the capture thread
+        # appends while SocketIO handler threads delete/clear rows.
+        self._lock = threading.Lock()
         self._shots: List[Shot] = []
+        self._shot_waiters: List[Callable[[Shot], None]] = []
         self._shot_sequence_number = 0
         self._current_club: ClubType = ClubType.DRIVER
 
@@ -575,7 +580,7 @@ class RollingBufferMonitor:
                 if shot:
                     self._shot_sequence_number += 1
                     shot.shot_number = self._shot_sequence_number
-                    self._shots.append(shot)
+                    self._record_shot(shot)
                     logger.info(
                         "[MONITOR] Shot detected: ball=%.1f mph, club=%s, spin=%s",
                         shot.ball_speed_mph,
@@ -720,9 +725,13 @@ class RollingBufferMonitor:
                     )
                     trigger_event_recorded = True
 
-                    if self._shot_callback:
+                    with self._lock:
+                        has_listeners = (
+                            self._shot_callback is not None or bool(self._shot_waiters)
+                        )
+                    if has_listeners:
                         callback_start = time.time()
-                        self._shot_callback(shot)
+                        self._dispatch_shot(shot)
                         callback_ms = (time.time() - callback_start) * 1000
                         total_ms = (time.time() - trigger_start) * 1000
                         logger.info(
@@ -948,9 +957,30 @@ class RollingBufferMonitor:
             f"({floor_rpm:.0f} RPM)"
         )
 
+    def _record_shot(self, shot: Shot) -> None:
+        """Append one detected shot to the session list (capture-thread path)."""
+        with self._lock:
+            self._shots.append(shot)
+
+    def _dispatch_shot(self, shot: Shot) -> None:
+        """Deliver one shot to the production callback and every waiter.
+
+        Callbacks run outside the lock so a slow consumer cannot block the
+        capture thread's session-list access.
+        """
+        with self._lock:
+            callbacks = [self._shot_callback] if self._shot_callback else []
+            callbacks.extend(self._shot_waiters)
+        for callback in callbacks:
+            callback(shot)
+
     def wait_for_shot(self, timeout: float = 60) -> Optional[Shot]:
         """
         Wait for a shot to be detected.
+
+        Registers an extra listener: the production shot callback keeps
+        receiving every shot, and this waiter is unregistered when the wait
+        ends (including on timeout).
 
         Args:
             timeout: Maximum seconds to wait
@@ -958,33 +988,69 @@ class RollingBufferMonitor:
         Returns:
             Shot object or None if timeout
         """
-        shot_detected: List[Shot] = []
+        shot_queue: "queue.Queue[Shot]" = queue.Queue()
 
         def on_shot(shot: Shot):
-            shot_detected.append(shot)
+            shot_queue.put(shot)
 
-        original_callback = self._shot_callback
-        self._shot_callback = on_shot
-
-        start = time.time()
-        while not shot_detected and (time.time() - start) < timeout:
-            time.sleep(0.1)
-
-        self._shot_callback = original_callback
-
-        return shot_detected[0] if shot_detected else None
+        with self._lock:
+            self._shot_waiters.append(on_shot)
+        try:
+            try:
+                return shot_queue.get(timeout=timeout)
+            except queue.Empty:
+                return None
+        finally:
+            with self._lock:
+                self._shot_waiters.remove(on_shot)
 
     def get_session_stats(self) -> dict:
         """Get statistics for the current session."""
-        return summarize_shots(self._shots, mode="rolling-buffer")
+        with self._lock:
+            shots = self._shots.copy()
+        return summarize_shots(shots, mode="rolling-buffer")
 
     def get_shots(self) -> List[Shot]:
         """Get all detected shots."""
-        return self._shots.copy()
+        with self._lock:
+            return self._shots.copy()
+
+    def delete_shot(self, timestamp: str) -> bool:
+        """Delete the shot with the given ISO timestamp.
+
+        Returns:
+            True if a shot was removed, False if no shot matched.
+        """
+        with self._lock:
+            for row_index, shot in enumerate(self._shots):
+                if shot.timestamp.isoformat() == timestamp:
+                    del self._shots[row_index]
+                    return True
+            return False
+
+    def clear_profile_rows(self, profile_id: str) -> List[Shot]:
+        """Remove the shots stamped with one profile id and return them.
+
+        The returned shots let the caller run per-shot cleanup (e.g. camera
+        replay revocation) after the list mutation.
+        """
+        with self._lock:
+            removed = [
+                shot for shot in self._shots if getattr(shot, "profile_id", "") == profile_id
+            ]
+            self._shots = [
+                shot for shot in self._shots if getattr(shot, "profile_id", "") != profile_id
+            ]
+        return removed
 
     def clear_session(self):
         """Clear all recorded shots."""
-        self._shots = []
+        with self._lock:
+            self._shots = []
+
+    def get_current_club(self) -> ClubType:
+        """The club selected for future shots."""
+        return self._current_club
 
     def set_club(self, club: ClubType):
         """Set the current club for future shots."""

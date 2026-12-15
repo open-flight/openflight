@@ -244,6 +244,10 @@ class OPS243Radar:
         self._speed_read_buffer = ""
         self._internal_speed_trigger_config = None
         self._hardware_trigger_recovery_required = False
+        # Set when a rolling-buffer re-arm write timed out: the board may sit
+        # idle (HOST_INT pulses ignored) until the next trigger cycle re-arms
+        # it. See rearm_rolling_buffer() and SoundTrigger._recover_pending_rearm.
+        self._rolling_buffer_rearm_pending = False
         self.last_hardware_trigger_first_byte_timestamp: Optional[float] = None
         # Most recent OPS-clock -> host-epoch sync (see read_clock_sync).
         self.last_clock_sync: Optional[dict] = None
@@ -1324,6 +1328,8 @@ class OPS243Radar:
         # to ensure stable state before accepting triggers
         time.sleep(0.3)
 
+        self._rolling_buffer_rearm_pending = False
+
         print(
             f"[RADAR] Rolling buffer mode ACTIVE (S#{pre_trigger_segments}, {sample_rate_ksps}ksps)"
         )
@@ -1689,7 +1695,12 @@ class OPS243Radar:
 
         return full_response
 
-    def rearm_rolling_buffer(self, pre_trigger_segments: int = 16):
+    @property
+    def rolling_buffer_rearm_pending(self) -> bool:
+        """Whether the last rolling-buffer re-arm failed and the board may be idle."""
+        return self._rolling_buffer_rearm_pending
+
+    def rearm_rolling_buffer(self, pre_trigger_segments: int = 16) -> bool:
         """
         Re-arm rolling buffer for next capture.
 
@@ -1703,6 +1714,12 @@ class OPS243Radar:
         Args:
             pre_trigger_segments: Number of pre-trigger segments (0-32).
                 Each segment = 128 samples = ~4.27ms at 30ksps.
+
+        Returns:
+            True if the board was re-armed. False if a re-arm write timed
+            out: ``rolling_buffer_rearm_pending`` is then set and the next
+            trigger cycle re-arms before waiting (the board would otherwise
+            sit idle forever, silently losing every later swing).
         """
         if not self.serial or not self.serial.is_open:
             raise ConnectionError("Not connected to radar")
@@ -1766,17 +1783,21 @@ class OPS243Radar:
             time.sleep(0.15)
         except serial.SerialTimeoutException:
             # Radar not servicing commands (likely mid-dump from an
-            # immediate re-trigger). Don't hang the capture thread — the
-            # next wait cycle reads out whatever the radar is sending and
-            # re-arms again.
+            # immediate re-trigger). Don't hang the capture thread — but
+            # the board is NOT re-armed: record that so the next trigger
+            # cycle re-arms before waiting instead of blocking on a
+            # hardware trigger the idle board can never deliver.
+            self._rolling_buffer_rearm_pending = True
             logger.warning(
                 "[OPS] Re-arm write timed out — radar busy (mid-dump?); "
-                "re-arm will be retried after the next capture cycle"
+                "board may be idle, the next trigger cycle will re-arm it"
             )
-            return
+            return False
 
         self.serial.reset_input_buffer()
+        self._rolling_buffer_rearm_pending = False
         logger.info("[OPS] Rolling buffer re-armed (S#%d)", pre_trigger_segments)
+        return True
 
     def _drain_rearm_serial(self, quiet_period: float = 0.2):
         """Drain any tail bytes before changing the board mode.

@@ -37,6 +37,14 @@ MAX_ATTEMPTS = 20
 # rather than every timer tick.
 QUOTA_COOLDOWN_S = 24 * 60 * 60
 
+# Local copies of sessions the server already accepted are pruned after this
+# long. Unattended kiosks would otherwise grow the spool forever until ENOSPC
+# breaks shot recording itself. Parked/pending sessions are never pruned (the
+# server may not have them), and a pushed session whose raw capture queue is
+# not drained is kept until those uploads finish.
+PUSHED_RETENTION_DAYS = 30
+PUSHED_RETENTION_S = PUSHED_RETENTION_DAYS * 24 * 60 * 60
+
 
 def _sidecar(path: Path, suffix: str) -> Path:
     # Append (not replace) so "session_x.jsonl" -> "session_x.jsonl.pushed".
@@ -213,6 +221,53 @@ def save_capture_queue(
     marker["captures_pending"] = pending
     marker["captures_parked"] = list(marker.get("captures_parked") or []) + newly_parked
     _write_json(_sidecar(path, PUSHED_SUFFIX), marker)
+
+
+def _marker_age_s(marker: Dict[str, Any], now: float) -> Optional[float]:
+    """Seconds between a ``.pushed`` marker's ``pushed_at`` and ``now``.
+
+    None when the timestamp is missing or unusable (then the session is kept).
+    """
+    pushed_at = marker.get("pushed_at")
+    if not isinstance(pushed_at, str):
+        return None
+    try:
+        return now - datetime.fromisoformat(pushed_at).timestamp()
+    except ValueError:
+        return None
+
+
+def prune_pushed(
+    log_dir: Path,
+    retention_s: float = PUSHED_RETENTION_S,
+    now: Optional[float] = None,
+) -> List[str]:
+    """Delete local copies of old, fully uploaded sessions. Returns removed names.
+
+    A session is pruned only when the server accepted it (``.pushed``), its raw
+    capture queue is drained, and ``pushed_at`` is older than ``retention_s``.
+    Pending, parked, and timestamp-unreadable sessions are never touched, so
+    the server-side record stays the source of truth for anything not yet
+    safely uploaded.
+    """
+    now = time.time() if now is None else now
+    deleted: List[str] = []
+    for path in session_files(log_dir):
+        if not is_pushed(path):
+            continue
+        marker = read_pushed(path)
+        if marker.get("captures_pending"):
+            continue
+        age_s = _marker_age_s(marker, now)
+        if age_s is None or age_s < retention_s:
+            continue
+        for suffix in (PUSHED_SUFFIX, PARKED_SUFFIX, STATE_SUFFIX):
+            sidecar = _sidecar(path, suffix)
+            if sidecar.exists():
+                sidecar.unlink()
+        path.unlink(missing_ok=True)
+        deleted.append(path.name)
+    return deleted
 
 
 def summarize(log_dir: Path) -> Dict[str, int]:

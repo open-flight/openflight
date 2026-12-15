@@ -40,6 +40,9 @@ CameraCaptureStream = Literal["raw", "main-y"]
 RASPBERRY_PI_DIST_PACKAGES = Path("/usr/lib/python3/dist-packages")
 OV9281_VERTICAL_OFFSET_PATH = Path("/sys/module/ov9282/parameters/strip_y_offset")
 AUTO_EXPOSURE_STARTUP_SETTLE_S = 0.3
+# Bounds how long a save worker waits between generation/stop checks while
+# idle, so a worker that outlived stop()'s join timeout still exits promptly.
+_SAVE_LOOP_POLL_S = 0.5
 
 
 def vertical_crop_limits(width: int, height: int) -> dict[str, int] | None:
@@ -162,6 +165,10 @@ class CameraCaptureRuntime:
         self._ring = TriggeredFrameBuffer(self.settings.pre_frames, self.settings.post_frames)
         self._running = False
         self._sequence = 0
+        # Bumped on every start() and stop(). A save worker that outlived its
+        # generation (stop() join timeout) exits at its next poll instead of
+        # consuming the next generation's queue and fusing stale saves.
+        self._generation = 0
         self._worker: threading.Thread | None = None
         self._ready: queue.Queue[TriggeredCapture | None] = queue.Queue()
         self._captures: list[SavedCameraCapture] = []
@@ -221,8 +228,12 @@ class CameraCaptureRuntime:
             self._camera.set_controls({"ScalerCrop": self.settings.scaler_crop})
         self._camera.post_callback = self._on_frame
         self._running = True
+        with self._condition:
+            self._generation += 1
+            generation = self._generation
         self._worker = threading.Thread(
             target=self._save_loop,
+            args=(generation,),
             name="camera-capture-save",
             daemon=True,
         )
@@ -251,6 +262,11 @@ class CameraCaptureRuntime:
     def stop(self) -> None:
         """Stop camera capture and release hardware resources."""
         self._running = False
+        # Invalidate this generation's save worker immediately: if the join
+        # below times out (slow disk I/O), the survivor must not pick up the
+        # next generation's captures.
+        with self._condition:
+            self._generation += 1
         self._auto_exposure_stop.set()
         if self._button is not None:
             self._button.close()
@@ -447,6 +463,10 @@ class CameraCaptureRuntime:
         self._ready = queue.Queue()
         self._trigger_epochs = queue.Queue()
         self._trigger_auto_exposure = queue.Queue()
+        # A restart must not hand the previous run's saves to the next
+        # generation's shots.
+        with self._condition:
+            self._captures.clear()
         self._auto_exposure_policy.reset()
 
     def status(self) -> dict:
@@ -702,19 +722,35 @@ class CameraCaptureRuntime:
         except Exception as exc:  # pylint: disable=broad-except
             logger.warning("[CAMERA] Frame callback failed: %s", exc, exc_info=True)
 
-    def _save_loop(self) -> None:
-        while self._running:
-            capture = self._ready.get()
+    def _save_loop(self, generation: int) -> None:
+        # Pin this generation's queues: after a stop/restart the instance
+        # attributes point at fresh queues, and a stale worker (join timeout)
+        # must never consume them.
+        ready = self._ready
+        trigger_epochs = self._trigger_epochs
+        trigger_auto_exposure = self._trigger_auto_exposure
+        while self._running and generation == self._generation:
+            try:
+                capture = ready.get(timeout=_SAVE_LOOP_POLL_S)
+            except queue.Empty:
+                continue
             if capture is None:
                 break
-            trigger_epoch = self._trigger_epochs.get() if not self._trigger_epochs.empty() else 0.0
-            auto_exposure = (
-                self._trigger_auto_exposure.get()
-                if not self._trigger_auto_exposure.empty()
-                else None
-            )
-            self._sequence += 1
-            sequence = self._sequence
+            # Pair the capture with its trigger epoch atomically with respect
+            # to notify_trigger: the epoch is enqueued while holding
+            # _trigger_exposure_lock right after the ring accepts the trigger,
+            # so acquiring the same lock here can never observe a capture
+            # whose epoch is not in the queue yet. The old empty()-check
+            # pairing raced that window and permanently desynced every later
+            # capture-to-epoch assignment.
+            with self._trigger_exposure_lock:
+                trigger_epoch = trigger_epochs.get() if not trigger_epochs.empty() else 0.0
+                auto_exposure = (
+                    trigger_auto_exposure.get() if not trigger_auto_exposure.empty() else None
+                )
+            with self._condition:
+                self._sequence += 1
+                sequence = self._sequence
             try:
                 saved = self._save_capture(
                     sequence,
@@ -733,6 +769,14 @@ class CameraCaptureRuntime:
                     error=str(exc),
                 )
             with self._condition:
+                if generation != self._generation:
+                    # This generation was stopped while the save was in
+                    # flight; its result belongs to no shot.
+                    logger.warning(
+                        "[CAMERA] Discarding capture #%d saved by a stopped generation",
+                        sequence,
+                    )
+                    continue
                 self._captures.append(saved)
                 self._condition.notify_all()
 

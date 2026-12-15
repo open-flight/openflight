@@ -34,7 +34,12 @@ function loadEntries(): Record<string, ValidationEntry> {
 
 function saveEntries(entries: Record<string, ValidationEntry>) {
   if (typeof window === 'undefined') return;
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Storage can be unavailable (private mode, quota); entries still apply
+    // for this session.
+  }
 }
 
 export function getEmptyValidationEntry(): ValidationEntry {

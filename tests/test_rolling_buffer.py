@@ -4,7 +4,7 @@ import json
 import math
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -268,6 +268,39 @@ class TestSpeedReading:
             direction="inbound",
         )
         assert reading.is_outbound is False
+
+
+class TestFindConsistentBallSpeed:
+    """Regression tests for ball-speed cluster selection in the processor."""
+
+    @staticmethod
+    def _readings(speeds):
+        return [
+            SpeedReading(speed_mph=s, magnitude=500.0, timestamp_ms=float(i))
+            for i, s in enumerate(speeds)
+        ]
+
+    def test_repeated_ball_speed_beats_rarer_higher_spike(self):
+        """A 2-window noise spike must not outvote the 4-window ball return."""
+        readings = self._readings([145.0] * 4 + [160.0] * 2)
+        assert RollingBufferProcessor._find_consistent_ball_speed(readings) == 145.0
+
+    def test_sub_mph_precision_within_mode_bin(self):
+        """The reported speed is the max reading near the winning bin, not the bin."""
+        readings = self._readings([144.6, 145.2, 144.9, 145.4, 160.0, 160.0])
+        assert RollingBufferProcessor._find_consistent_ball_speed(readings) == 145.4
+
+    def test_equal_counts_prefer_higher_speed(self):
+        """Ties break toward the higher-speed cluster (the ball beats echoes)."""
+        readings = self._readings([140.0, 140.0, 155.0, 155.0])
+        assert RollingBufferProcessor._find_consistent_ball_speed(readings) == 155.0
+
+    def test_no_repeated_speed_falls_back_to_max(self):
+        readings = self._readings([100.0, 145.0, 152.0, 160.0])
+        assert RollingBufferProcessor._find_consistent_ball_speed(readings) == 160.0
+
+    def test_empty_readings_return_zero(self):
+        assert RollingBufferProcessor._find_consistent_ball_speed([]) == 0.0
 
 
 class TestSpeedTimeline:
@@ -738,6 +771,9 @@ class TestSoundTriggerTimestampPropagation:
         radar = MagicMock()
         radar.wait_for_hardware_trigger.return_value = '{"sample_time": 0.0}'
         radar.last_hardware_trigger_first_byte_timestamp = 12345.678
+        # A fresh radar owes no re-arm; a bare MagicMock attribute would be
+        # truthy and trip the re-arm recovery path in wait_for_trigger.
+        radar.rolling_buffer_rearm_pending = False
 
         capture = IQCapture(
             sample_time=100.000,
@@ -1409,6 +1445,205 @@ class TestRollingBufferShotIdentity:
             (1, 1000.0),
             (2, 1001.0),
         ]
+
+
+class TestMonitorSessionListSafety:
+    """The shot list is shared between the capture thread and UI handlers.
+
+    Deletion/clearing goes through locked public mutators so a shot detected
+    mid-clear cannot be silently dropped by a read-modify-write.
+    """
+
+    @staticmethod
+    def _shot(number: int, *, profile_id: str = "") -> Shot:
+        return Shot(
+            ball_speed_mph=100.0 + number,
+            timestamp=datetime(2026, 1, 1, 12, 0, 0) + timedelta(seconds=number),
+            profile_id=profile_id,
+        )
+
+    @staticmethod
+    def _processed(impact_timestamp: float) -> ProcessedCapture:
+        capture = IQCapture(
+            sample_time=100.0,
+            trigger_time=100.068,
+            i_samples=[2048] * 16,
+            q_samples=[2048] * 16,
+            trigger_timestamp=impact_timestamp,
+        )
+        return ProcessedCapture(
+            timeline=SpeedTimeline(readings=[], sample_rate_hz=937.5, capture=capture),
+            ball_speed_mph=100.0,
+            ball_timestamp_ms=68.0,
+            club_speed_mph=75.0,
+            capture=capture,
+        )
+
+    def test_delete_shot_removes_only_matching_timestamp(self):
+        from openflight.rolling_buffer import RollingBufferMonitor
+
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+        first = self._shot(0)
+        second = self._shot(1)
+        monitor._record_shot(first)  # pylint: disable=protected-access
+        monitor._record_shot(second)  # pylint: disable=protected-access
+
+        assert monitor.delete_shot(first.timestamp.isoformat()) is True
+        assert monitor.delete_shot("2020-01-01T00:00:00") is False
+        assert monitor.get_shots() == [second]
+
+    def test_clear_profile_rows_returns_removed_and_keeps_others(self):
+        from openflight.rolling_buffer import RollingBufferMonitor
+
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+        doomed = self._shot(0, profile_id="doomed")
+        keeper = self._shot(1, profile_id="keeper")
+        monitor._record_shot(doomed)  # pylint: disable=protected-access
+        monitor._record_shot(keeper)  # pylint: disable=protected-access
+
+        removed = monitor.clear_profile_rows("doomed")
+
+        assert removed == [doomed]
+        assert monitor.get_shots() == [keeper]
+
+    def test_get_shots_returns_an_independent_copy(self):
+        from openflight.rolling_buffer import RollingBufferMonitor
+
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+        monitor._record_shot(self._shot(0))  # pylint: disable=protected-access
+
+        snapshot = monitor.get_shots()
+        snapshot.append(self._shot(9))
+
+        assert len(monitor.get_shots()) == 1
+
+    def test_concurrent_record_and_profile_clear_lose_no_shots(self):
+        """Regression guard for the unlocked read-modify-write clear.
+
+        A capture thread appending while a handler clears one profile must
+        not lose any appended shot: keepers all survive, no exceptions.
+        """
+        from openflight.rolling_buffer import RollingBufferMonitor
+
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+        errors = []
+
+        def append_work():
+            try:
+                for number in range(300):
+                    monitor._record_shot(  # pylint: disable=protected-access
+                        self._shot(number, profile_id="keeper" if number % 2 else "doomed")
+                    )
+            except Exception as exc:  # pylint: disable=broad-except
+                errors.append(exc)
+
+        def clear_work():
+            try:
+                while append_thread.is_alive():
+                    monitor.clear_profile_rows("doomed")
+                    time.sleep(0.001)
+            except Exception as exc:  # pylint: disable=broad-except
+                errors.append(exc)
+
+        append_thread = threading.Thread(target=append_work)
+        clear_thread = threading.Thread(target=clear_work)
+        clear_thread.start()
+        append_thread.start()
+        append_thread.join(timeout=10.0)
+        clear_thread.join(timeout=10.0)
+
+        assert errors == []
+        monitor.clear_profile_rows("doomed")
+        remaining = monitor.get_shots()
+        assert len(remaining) == 150
+        assert all(shot.profile_id == "keeper" for shot in remaining)
+
+    def test_wait_for_shot_reaches_production_callback_and_waiter(self, monkeypatch):
+        """A shot produced while waiting must reach BOTH callback consumers."""
+        from openflight.rolling_buffer import RollingBufferMonitor, monitor as monitor_module
+
+        monkeypatch.setattr(monitor_module, "get_session_logger", lambda: None)
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+        production = []
+
+        def on_production(shot):
+            production.append(shot)
+
+        monitor._shot_callback = on_production  # pylint: disable=protected-access
+        processed = self._processed(1000.0)
+        go = threading.Event()
+
+        class GateTrigger:
+            calls = 0
+
+            def wait_for_trigger(self, **_kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    go.wait(timeout=5.0)
+                    return processed.capture
+                monitor._running = False
+                return None
+
+            @staticmethod
+            def drain_diagnostics():
+                return []
+
+            @staticmethod
+            def reset():
+                return None
+
+        monitor.trigger = GateTrigger()
+        monitor.processor = MagicMock(process_capture=MagicMock(return_value=processed))
+        monitor._running = True
+
+        result = {}
+
+        def wait_for_it():
+            result["shot"] = monitor.wait_for_shot(timeout=5.0)
+
+        waiter_thread = threading.Thread(target=wait_for_it)
+        capture_thread = threading.Thread(target=monitor._capture_loop)  # pylint: disable=protected-access
+        waiter_thread.start()
+        # The waiter must be registered before the capture loop may dispatch.
+        deadline = time.time() + 5.0
+        while not monitor._shot_waiters and time.time() < deadline:  # pylint: disable=protected-access
+            time.sleep(0.01)
+        capture_thread.start()
+        go.set()
+        capture_thread.join(timeout=5.0)
+        waiter_thread.join(timeout=5.0)
+
+        assert result.get("shot") is not None
+        assert production == [result["shot"]]
+        assert monitor.get_shots() == [result["shot"]]
+
+    def test_wait_for_shot_timeout_unregisters_waiter(self):
+        from openflight.rolling_buffer import RollingBufferMonitor
+
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+        production = []
+
+        def on_production(shot):
+            production.append(shot)
+
+        monitor._shot_callback = on_production  # pylint: disable=protected-access
+
+        assert monitor.wait_for_shot(timeout=0.1) is None
+        assert monitor._shot_waiters == []  # pylint: disable=protected-access
+        assert monitor._shot_callback is on_production
+
+        # The production callback is untouched by later shots.
+        shot = self._shot(0)
+        monitor._dispatch_shot(shot)  # pylint: disable=protected-access
+        assert production == [shot]
+
+    def test_get_current_club_round_trip(self):
+        from openflight.rolling_buffer import RollingBufferMonitor
+
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+        assert monitor.get_current_club() == ClubType.DRIVER
+        monitor.set_club(ClubType.PW)
+        assert monitor.get_current_club() == ClubType.PW
 
 
 # =============================================================================

@@ -1,6 +1,7 @@
 """Tests for openflight-cloud command orchestration (link/push/status)."""
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -156,6 +157,46 @@ class TestPush:
         result = commands.cmd_push(_linked_config(), tmp_path, client, out=lambda _m: None)
         assert client.uploaded == []
         assert result["deferred"] == 1
+
+    def _age_pushed_marker(self, path):
+        marker = path.with_name(path.name + spool.PUSHED_SUFFIX)
+        data = json.loads(marker.read_text())
+        data["pushed_at"] = (datetime.now() - timedelta(days=31)).isoformat()
+        marker.write_text(json.dumps(data))
+        return marker
+
+    def test_push_prunes_old_pushed_sessions(self, tmp_path):
+        old_session = _write_session(
+            tmp_path,
+            "session_old.jsonl",
+            {"type": "session_start", "session_uuid": "old"},
+        )
+        spool.mark_pushed(old_session, "old", 1)
+        marker = self._age_pushed_marker(old_session)
+
+        result = commands.cmd_push(
+            _linked_config(), tmp_path, FakeClient(), out=lambda _m: None
+        )
+
+        assert result["pruned"] == 1
+        assert not old_session.exists()
+        assert not marker.exists()
+
+    def test_dry_run_does_not_prune(self, tmp_path):
+        old_session = _write_session(
+            tmp_path,
+            "session_old.jsonl",
+            {"type": "session_start", "session_uuid": "old"},
+        )
+        spool.mark_pushed(old_session, "old", 1)
+        self._age_pushed_marker(old_session)
+
+        commands.cmd_push(
+            _linked_config(), tmp_path, FakeClient(), dry_run=True, out=lambda _m: None
+        )
+
+        assert old_session.exists()
+        assert spool.is_pushed(old_session)
 
 
 class TestPushRetry:
