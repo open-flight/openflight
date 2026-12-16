@@ -7,6 +7,7 @@
 #   - OPS243-A rolling buffer flash config
 #   - K-LD7 device naming + FTDI low-latency rules
 #   - Optional battery-provider telemetry
+#   - Optional OPS243-A idle at boot (until OpenFlight starts)
 #   - Optional charging for a RECHARGEABLE Pi 5 RTC backup battery
 #   - Optional LIS3DH inclinometer: I2C, and a check that +Y points at the ball
 #   - BlueZ config for the BLE phone app (no pairing prompts)
@@ -296,6 +297,23 @@ if [ "$PLATFORM" == "pi" ] && [ "$DEPS_ONLY" == "false" ] && [ "$INTERACTIVE" ==
         fi
     else
         info "Skipped. Run later with: ./scripts/battery/geekworm/setup.sh"
+    fi
+
+    # --- Idle the OPS243-A at boot ---
+    echo ""
+    if confirm "Idle the OPS243-A radar at boot until OpenFlight starts? (saves ~0.9 W; matters most on battery)" "N"; then
+        read -r -p "$(echo -e "${BLUE}[OpenFlight]${NC} Radar port (e.g. /dev/ttyAMA0 for the GPIO UART; Enter for USB auto-detect): ")" ops_port
+        # A port never contains whitespace; dropping it keeps a stray space or CR out of the unit.
+        ops_port="${ops_port//[[:space:]]/}"
+        ops_idle_args=()
+        [ -n "$ops_port" ] && ops_idle_args=(--port "$ops_port")
+        if "$SCRIPT_DIR/install_ops_idle_service.sh" "${ops_idle_args[@]}"; then
+            log "OPS243-A boot idle service installed ✓"
+        else
+            warn "The idle service did not install. See docs/setup/rolling-buffer.md → Idle While OpenFlight Is Not Running."
+        fi
+    else
+        info "Skipped. Run later with: ./scripts/setup/install_ops_idle_service.sh [--port PORT]"
     fi
 
     # --- RTC backup battery charging (Pi 5) ---

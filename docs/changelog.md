@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **The OPS243 idles while OpenFlight is not running.** OpenFlight sends
+  `PI` when it shuts down, so the radar stops sampling and powers its RF down
+  (about 0.6 W instead of 1.5 W) instead of running until power is removed.
+  `scripts/setup/install_ops_idle_service.sh` adds an optional boot service
+  that idles it from power-up until OpenFlight first starts, and
+  `scripts/setup/setup.sh` offers to install it. See
+  [Idle While OpenFlight Is Not Running](setup/rolling-buffer.md#idle-while-openflight-is-not-running).
 - **`scripts/setup/setup.sh` offers the low-battery shutdown.** Answering yes
   to the Geekworm X1202/X1206 question now also asks whether to install
   `openflight-battery-guard.service` (default yes). A failed Geekworm step,
