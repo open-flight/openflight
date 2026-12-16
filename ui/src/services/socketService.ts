@@ -3,6 +3,7 @@ import { useSystemStore } from '../stores/useSystemStore';
 import { useShotStore } from '../stores/useShotStore';
 import { useCameraStore, type CameraCaptureSettings } from '../stores/useCameraStore';
 import { useDebugStore } from '../stores/useDebugStore';
+import { useGeometryStore, type Iwr6843Geometry, type Iwr6843GeometryUpdate } from '../stores/useGeometryStore';
 import {
   type Shot,
   type SessionState,
@@ -52,6 +53,7 @@ class SocketService {
       this.socket?.emit('get_trigger_status');
       this.socket?.emit('get_radar_config');
       this.socket?.emit('get_camera_capture_settings');
+      this.socket?.emit('get_iwr6843_geometry');
       this.socket?.emit('get_profiles');
     });
 
@@ -152,6 +154,14 @@ class SocketService {
 
     this.socket.on('camera_capture_settings_error', (data: { error: string }) => {
       useCameraStore.getState().setCaptureSettingsError(data.error);
+    });
+
+    this.socket.on('iwr6843_geometry', (data: Iwr6843Geometry) => {
+      useGeometryStore.getState().setGeometry(data);
+    });
+
+    this.socket.on('iwr6843_geometry_error', (data: { error: string }) => {
+      useGeometryStore.getState().setError(data.error);
     });
 
     this.socket.on('session_cleared', (data?: { profile_id?: string; shots?: Shot[] }) => {
@@ -263,6 +273,11 @@ class SocketService {
 
   setCameraCaptureSettings(settings: Partial<CameraCaptureSettings>) {
     this.socket?.emit('set_camera_capture_settings', settings);
+  }
+
+  setIwr6843Geometry(geometry: Iwr6843GeometryUpdate) {
+    useGeometryStore.getState().setSaving(true);
+    this.socket?.emit('set_iwr6843_geometry', geometry);
   }
 }
 

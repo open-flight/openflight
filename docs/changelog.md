@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Radar setup in the kiosk menu.** With the IWR6843 enabled, the menu shows
+  the bay's measures and **Edit setup** opens a full-screen dialog to change
+  them by touch, without a restart or SSH: radar front to ball, mat height
+  above the unit, tee height and radar front to net, all taped from the bottom
+  edge of the radar front. The kiosk turns them into `tee-m`, `net-m` and
+  `ball-height-m`, and the mat height moves the antenna and camera heights to
+  the mat. The server takes them with the Socket.IO event
+  `set_iwr6843_geometry` (`get_iwr6843_geometry` reads them) and applies them
+  from the next shot. The change lasts until OpenFlight restarts; the
+  command-line values apply again then.
 - **`scripts/setup/setup.sh` offers the low-battery shutdown.** Answering yes
   to the Geekworm X1202/X1206 question now also asks whether to install
   `openflight-battery-guard.service` (default yes). A failed Geekworm step,

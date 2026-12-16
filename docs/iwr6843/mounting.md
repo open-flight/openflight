@@ -86,6 +86,18 @@ the CAD puts the antenna center:
     There, `tee-m` and `net-m` are taped from the front face and the software
     adds the depth itself, so do **not** add the 27 mm.
 
+!!! tip "Changing bays without SSH"
+
+    With the IWR6843 enabled, the kiosk menu has a **Radar setup** block.
+    **Edit setup** asks for four measures taped from the bottom edge of the
+    radar front: to the near side of the ball, the mat's height above the
+    surface the unit stands on, the tee height, and to the net. It works out
+    `tee-m`, `net-m` and `ball-height-m` from them, taking the antenna center
+    as 35 mm behind that edge (the 27 mm above plus the front's 10° lean), and
+    lowers the radar and camera heights by the mat height. Give
+    `--iwr6843-radar-height-m` and `--camera-capture-mount-height-m` above the
+    surface the unit stands on. The values last until OpenFlight restarts.
+
 The tilt can also come from the phone app; see
 [Calibrate TI radar tilt with the phone](../ios-ble.md#calibrate-ti-radar-tilt-with-the-phone).
 `--iwr6843-tilt-deg` wins over the saved phone value, which wins over the

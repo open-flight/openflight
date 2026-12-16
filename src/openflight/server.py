@@ -1110,6 +1110,154 @@ def apply_iwr6843_orientation_calibration(payload):  # pylint: disable=too-many-
     return response, 200
 
 
+# Bounds for the per-setup IWR6843 geometry the kiosk can change mid-session.
+# They catch a mistyped value, not a bad measurement.
+IWR6843_GEOMETRY_LIMITS_M = {
+    "tee_m": (0.5, 5.0),
+    "net_m": (1.0, 50.0),
+    "ball_height_m": (0.0, 0.3),
+    "mat_offset_m": (-0.2, 0.2),
+}
+# The antenna and the camera must stay above the mat.
+_IWR6843_MIN_HEIGHT_ABOVE_MAT_M = 0.005
+
+
+def _iwr6843_mat_offset_m() -> float:
+    """Mat surface above the surface the unit stands on (0 at start-up)."""
+    return float(iwr6843_runtime_config.get("mat_offset_m", 0.0))
+
+
+def _iwr6843_geometry_payload() -> dict:
+    """Return the per-setup geometry the TI estimator is using now.
+
+    Heights are above the mat, as the estimator wants them. ``mat_offset_m``
+    is how far the mat sits above the surface the unit stands on; the radar
+    and camera heights given at start-up are above that surface.
+    """
+    if iwr6843_runtime is None:
+        return {"available": False}
+    calibration = iwr6843_runtime.calibration
+    payload = {
+        "available": True,
+        "tee_m": calibration.tee_range_m,
+        "net_m": iwr6843_runtime.net_range_m,
+        "ball_height_m": calibration.tee_ball_height_m,
+        "radar_height_m": calibration.radar_height_m,
+        "mat_offset_m": _iwr6843_mat_offset_m(),
+    }
+    if "mount_height_m" in camera_capture_config:
+        payload["camera_height_m"] = float(camera_capture_config["mount_height_m"])
+    return payload
+
+
+def _validated_iwr6843_geometry(data) -> dict:
+    """Merge a partial geometry update into the current values and check it."""
+    if not isinstance(data, dict) or not data:
+        raise ValueError(
+            "Geometry must be an object with tee_m, net_m, ball_height_m or mat_offset_m"
+        )
+    unknown = sorted(set(data) - set(IWR6843_GEOMETRY_LIMITS_M))
+    if unknown:
+        raise ValueError(f"Unknown geometry field: {', '.join(unknown)}")
+    current = _iwr6843_geometry_payload()
+    values = {}
+    for field_name, (low, high) in IWR6843_GEOMETRY_LIMITS_M.items():
+        raw = data.get(field_name, current[field_name])
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"{field_name} must be a number") from None
+        if not math.isfinite(value) or not low <= value <= high:
+            raise ValueError(f"{field_name} must be between {low:g} and {high:g} m")
+        values[field_name] = value
+    if values["net_m"] <= values["tee_m"]:
+        raise ValueError("The net must be farther from the radar than the tee")
+
+    # Start-up heights are above the unit's own surface; move them to the mat.
+    shift = values["mat_offset_m"] - current["mat_offset_m"]
+    values["radar_height_m"] = current["radar_height_m"] - shift
+    if values["radar_height_m"] < _IWR6843_MIN_HEIGHT_ABOVE_MAT_M:
+        raise ValueError("With this mat offset the radar would be below the mat")
+    if "camera_height_m" in current:
+        values["camera_height_m"] = current["camera_height_m"] - shift
+        if values["camera_height_m"] < _IWR6843_MIN_HEIGHT_ABOVE_MAT_M:
+            raise ValueError("With this mat offset the camera would be below the mat")
+    return values
+
+
+@socketio.on("get_iwr6843_geometry")
+def handle_get_iwr6843_geometry():
+    """Send the current per-setup geometry to the requesting UI."""
+    socketio.emit("iwr6843_geometry", _iwr6843_geometry_payload())
+
+
+@socketio.on("set_iwr6843_geometry")
+def handle_set_iwr6843_geometry(data):
+    """Apply a new tee, net, ball height or mat offset for the next shots.
+
+    These change with every mat or bay, so the kiosk can set them without a
+    restart. The change lasts until OpenFlight restarts; the command-line
+    values apply again then.
+    """
+    global ball_speed_correction_distance_ft  # pylint: disable=global-statement
+    global ball_speed_correction_ball_above_radar_ft  # pylint: disable=global-statement
+    if iwr6843_runtime is None:
+        socketio.emit("iwr6843_geometry_error", {"error": "TI IWR6843 radar is not enabled"})
+        return
+
+    with _iwr6843_calibration_lock:
+        try:
+            values = _validated_iwr6843_geometry(data)
+        except ValueError as error:
+            socketio.emit("iwr6843_geometry_error", {"error": str(error)})
+            return
+        previous = iwr6843_runtime.calibration
+        calibration = replace(
+            previous,
+            tee_range_m=values["tee_m"],
+            tee_ball_height_m=values["ball_height_m"],
+            meta={**previous.meta, "radar_height_m": values["radar_height_m"]},
+        )
+        iwr6843_runtime.calibration = calibration
+        iwr6843_runtime.net_range_m = values["net_m"]
+        if previous.tee_range_m != calibration.tee_range_m:
+            # The impact-time prior was learned at the old tee distance.
+            iwr6843_runtime.recovery_observations.clear()
+        iwr6843_runtime_config.update(
+            {
+                "tee_slant_range_m": values["tee_m"],
+                "net_range_m": values["net_m"],
+                "ball_height_m": values["ball_height_m"],
+                "radar_height_m": values["radar_height_m"],
+                "mat_offset_m": values["mat_offset_m"],
+            }
+        )
+        if "camera_height_m" in values:
+            camera_capture_config["mount_height_m"] = values["camera_height_m"]
+        ball_speed_correction_distance_ft = values["tee_m"] * 3.28084
+        ball_speed_correction_ball_above_radar_ft = calibration.tee_anchor_h_m * 3.28084
+
+    session_log = get_session_logger()
+    if session_log:
+        session_log.log_config_change(
+            {
+                "iwr6843": dict(iwr6843_runtime_config),
+                "camera_capture": dict(camera_capture_config),
+            },
+            source="kiosk",
+        )
+    logger.info(
+        "[SERVER] IWR6843 geometry set: tee %.3f m, net %.3f m, ball %.3f m, "
+        "radar %.3f m above a mat %.3f m above the unit",
+        values["tee_m"],
+        values["net_m"],
+        values["ball_height_m"],
+        values["radar_height_m"],
+        values["mat_offset_m"],
+    )
+    socketio.emit("iwr6843_geometry", _iwr6843_geometry_payload())
+
+
 def apply_club_selection(payload):
     """Set the club used to tag and process future shots."""
     global active_club  # pylint: disable=global-statement
