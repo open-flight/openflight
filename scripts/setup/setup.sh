@@ -129,21 +129,15 @@ elif ! command -v ffmpeg &> /dev/null; then
     warn "FFmpeg not found. It is required only for on-demand camera shot replay."
 fi
 
-# Check for Python 3.9+
+# Check the system Python: OpenFlight is built for the latest Raspberry Pi OS
+# shellcheck source=../require-python.sh
+source "$SCRIPT_DIR/../require-python.sh"
 log "Checking Python version..."
-if command -v python3 &> /dev/null; then
-    PYTHON_VERSION=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
-    PYTHON_MAJOR=$(echo "$PYTHON_VERSION" | cut -d. -f1)
-    PYTHON_MINOR=$(echo "$PYTHON_VERSION" | cut -d. -f2)
-
-    if [ "$PYTHON_MAJOR" -ge 3 ] && [ "$PYTHON_MINOR" -ge 9 ]; then
-        log "Python $PYTHON_VERSION found ✓"
-    else
-        error "Python 3.9+ required, found $PYTHON_VERSION"
-        exit 1
-    fi
+if openflight_python_meets_min python3; then
+    log "Python $(openflight_python_version python3) found ✓"
 else
-    error "Python 3 not found. Please install Python 3.9+"
+    error "Python $OPENFLIGHT_MIN_PYTHON+ required, found $(openflight_python_version python3 2>/dev/null || echo none)"
+    openflight_python_install_hint
     exit 1
 fi
 
