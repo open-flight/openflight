@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Session log keeps the OPS I/Q of rejected triggers.** A sound or OPS
+  hardware trigger rejected as not a shot (no outbound speed) used to leave
+  only its `trigger_event`; its samples now go to a `rejected_capture` entry,
+  at most 200 per session (~10 MB), so false triggers and missed shots can be
+  replayed. Cloud sync uploads them only in raw mode.
 - **`scripts/setup/setup.sh` offers the low-battery shutdown.** Answering yes
   to the Geekworm X1202/X1206 question now also asks whether to install
   `openflight-battery-guard.service` (default yes). A failed Geekworm step,
@@ -95,6 +100,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Electron Kiosk Shell](electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 ### Fixed
+- **The UI gets the current state when it connects, with python-socketio
+  5.19.1 too.** The server broadcast that state from its connect handler, and
+  that release no longer delivers a broadcast to a client whose connect handler
+  is still running. On a fresh install the UI then got no simulator or battery
+  status until the next update of each, and was not told that the server runs
+  in mock or debug mode. The state is now addressed to the connecting client.
 - **GSPro no longer shows unmeasured club fields as zero.** Shots send club speed,
   plus club path only when it was measured, instead of the full club schema with
   zero defaults.
