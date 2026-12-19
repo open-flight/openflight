@@ -1,6 +1,7 @@
 """Runtime forwards per-shot geometry and club-path inputs."""
 
 import math
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -588,4 +589,25 @@ def test_shot_keeps_the_geometry_it_had_before_the_capture_wait():
         runtime.process_shot(impact_timestamp=1.0, ball_speed_mph=100.0, club=None)
 
     assert seen == [(old, 4.0)]
+    assert runtime.recovery_observations == []
+
+
+def test_shot_hit_before_a_geometry_change_does_not_feed_the_new_prior():
+    runtime = IWR6843Runtime(
+        capture_monitor=FakeMonitor(), calibration=SimpleNamespace(tee_range_m=1.5), net_range_m=4.0
+    )
+    hit_at = time.time()
+    # The operator moved the tee after the shot was hit but before its worker ran.
+    runtime.set_geometry(SimpleNamespace(tee_range_m=1.8), 7.0)
+    accepted = LCMFResult(
+        status="accepted",
+        angle_deg=20.0,
+        track_speed_mph=100.0,
+        impact_t_s=0.012,
+        track_span_s=0.02,
+    )
+
+    with patch("openflight.iwr6843.runtime.estimate_lcmf_v1", return_value=accepted):
+        runtime.process_shot(impact_timestamp=hit_at, ball_speed_mph=100.0, club=None)
+
     assert runtime.recovery_observations == []

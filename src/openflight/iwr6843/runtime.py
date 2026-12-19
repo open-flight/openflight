@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import threading
+import time
 from dataclasses import dataclass, field, replace
 
 from openflight.iwr6843.calibration import Calibration
@@ -132,6 +133,8 @@ class IWR6843Runtime:
     # Bumped by set_geometry(). A shot keeps the generation it started with,
     # so one that ends after a geometry change cannot feed the new prior.
     geometry_generation: int = 0
+    # Wall-clock time (as OPS impact timestamps) of the last set_geometry().
+    geometry_changed_at: float = 0.0
     # Guards the geometry, its generation and the recovery prior together.
     _geometry_lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False, compare=False
@@ -154,6 +157,7 @@ class IWR6843Runtime:
             self.calibration = calibration
             self.net_range_m = net_range_m
             self.geometry_generation += 1
+            self.geometry_changed_at = time.time()
             if tee_moved:
                 self.recovery_observations.clear()
 
@@ -296,6 +300,8 @@ class IWR6843Runtime:
         # One geometry for the whole shot, read before the capture wait, even
         # if set_geometry() runs meanwhile.
         generation, shot_calibration, shot_net_range_m = self.geometry_snapshot()
+        with self._geometry_lock:
+            changed_at = self.geometry_changed_at
         capture = self.capture_monitor.capture_for_shot(
             impact_timestamp,
             timeout_s=self.capture_timeout_s,
@@ -333,7 +339,13 @@ class IWR6843Runtime:
                 horizontal_deg=horizontal_deg + self.azimuth_offset_deg,
                 horizontal_raw_deg=horizontal_deg,
             )
-        self._remember_recovery_observation(measurement, ball_speed_mph, generation)
+        # A shot hit before the last geometry change (queued, or matched to a
+        # buffered capture) belongs to the old setup: keep it out of the prior.
+        hit_before_change = (
+            impact_timestamp is not None and impact_timestamp < changed_at
+        ) or getattr(capture, "trigger_timestamp", changed_at) < changed_at
+        if not hit_before_change:
+            self._remember_recovery_observation(measurement, ball_speed_mph, generation)
         club_path = None
         # No OPS club speed means no identity gate to distinguish the club
         # track from hands, body, or the ball itself, so an estimate here

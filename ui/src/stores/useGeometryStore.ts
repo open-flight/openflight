@@ -3,6 +3,8 @@ import { create } from 'zustand';
 /** Per-setup IWR6843 geometry, in metres, as the server is using it now. */
 export interface Iwr6843Geometry {
   available: boolean;
+  /** Increases with each applied update; an older broadcast is dropped. */
+  revision?: number;
   tee_m?: number;
   net_m?: number;
   ball_height_m?: number;
@@ -24,10 +26,19 @@ export type Iwr6843GeometryResult = { ok: true; geometry: Iwr6843Geometry } | { 
 interface GeometryState {
   /** The latest geometry any client applied; a snapshot, not a save result. */
   geometry: Iwr6843Geometry;
+  /** Keeps the newer of the stored and the incoming geometry. */
   setGeometry: (geometry: Iwr6843Geometry) => void;
+  /** Accept the next geometry whatever its revision (after a reconnect). */
+  resetRevision: () => void;
 }
 
 export const useGeometryStore = create<GeometryState>((set) => ({
   geometry: { available: false },
-  setGeometry: (geometry) => set({ geometry }),
+  setGeometry: (geometry) =>
+    set((state) => {
+      const current = state.geometry.revision;
+      if (current != null && geometry.revision != null && geometry.revision < current) return state;
+      return { geometry };
+    }),
+  resetRevision: () => set((state) => ({ geometry: { ...state.geometry, revision: undefined } })),
 }));

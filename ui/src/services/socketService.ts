@@ -58,6 +58,8 @@ class SocketService {
       this.socket?.emit('get_trigger_status');
       this.socket?.emit('get_radar_config');
       this.socket?.emit('get_camera_capture_settings');
+      // A restarted server counts revisions from 0 again.
+      useGeometryStore.getState().resetRevision();
       this.socket?.emit('get_iwr6843_geometry');
       this.socket?.emit('get_profiles');
     });

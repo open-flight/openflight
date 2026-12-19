@@ -1120,6 +1120,11 @@ IWR6843_GEOMETRY_LIMITS_M = {
 }
 # The antenna and the camera must stay above the mat.
 _IWR6843_MIN_HEIGHT_ABOVE_MAT_M = 0.005
+# Room for float error at that limit (0.014 - 0.009 is 0.004999...).
+_IWR6843_HEIGHT_TOLERANCE_M = 1e-9
+# Bumped under _iwr6843_calibration_lock with each applied update, so screens
+# can drop a geometry broadcast that arrives after a newer one.
+_iwr6843_geometry_revision = 0
 
 
 def _iwr6843_mat_offset_m() -> float:
@@ -1139,6 +1144,7 @@ def _iwr6843_geometry_payload() -> dict:
     calibration = iwr6843_runtime.calibration
     payload = {
         "available": True,
+        "revision": _iwr6843_geometry_revision,
         "tee_m": calibration.tee_range_m,
         "net_m": iwr6843_runtime.net_range_m,
         "ball_height_m": calibration.tee_ball_height_m,
@@ -1175,20 +1181,27 @@ def _validated_iwr6843_geometry(data) -> dict:
 
     # Start-up heights are above the unit's own surface; move them to the mat.
     shift = values["mat_offset_m"] - current["mat_offset_m"]
-    values["radar_height_m"] = current["radar_height_m"] - shift
-    if values["radar_height_m"] < _IWR6843_MIN_HEIGHT_ABOVE_MAT_M:
-        raise ValueError("With this mat offset the radar would be below the mat")
+    values["radar_height_m"] = _height_above_mat(current["radar_height_m"] - shift, "radar")
     if "camera_height_m" in current:
-        values["camera_height_m"] = current["camera_height_m"] - shift
-        if values["camera_height_m"] < _IWR6843_MIN_HEIGHT_ABOVE_MAT_M:
-            raise ValueError("With this mat offset the camera would be below the mat")
+        values["camera_height_m"] = _height_above_mat(
+            current["camera_height_m"] - shift, "camera"
+        )
     return values
+
+
+def _height_above_mat(height_m: float, part: str) -> float:
+    """Check a height above the mat, accepting float error at the limit."""
+    if height_m < _IWR6843_MIN_HEIGHT_ABOVE_MAT_M - _IWR6843_HEIGHT_TOLERANCE_M:
+        raise ValueError(f"With this mat offset the {part} would be below the mat")
+    return max(height_m, _IWR6843_MIN_HEIGHT_ABOVE_MAT_M)
 
 
 @socketio.on("get_iwr6843_geometry")
 def handle_get_iwr6843_geometry():
     """Send the current per-setup geometry to the requesting UI."""
-    socketio.emit("iwr6843_geometry", _iwr6843_geometry_payload())
+    with _iwr6843_calibration_lock:
+        geometry = _iwr6843_geometry_payload()
+    socketio.emit("iwr6843_geometry", geometry)
 
 
 def _reset_camera_reference_balls() -> None:
@@ -1222,6 +1235,7 @@ def handle_set_iwr6843_geometry(data):
     """
     global ball_speed_correction_distance_ft  # pylint: disable=global-statement
     global ball_speed_correction_ball_above_radar_ft  # pylint: disable=global-statement
+    global _iwr6843_geometry_revision  # pylint: disable=global-statement
     if iwr6843_runtime is None:
         return {"ok": False, "error": "TI IWR6843 radar is not enabled"}
 
@@ -1261,6 +1275,7 @@ def handle_set_iwr6843_geometry(data):
             "iwr6843": dict(iwr6843_runtime_config),
             "camera_capture": dict(camera_capture_config),
         }
+        _iwr6843_geometry_revision += 1
         geometry = _iwr6843_geometry_payload()
 
     logger.info(

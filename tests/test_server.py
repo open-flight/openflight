@@ -58,6 +58,7 @@ class TestIwr6843Geometry:
         calibration.meta["radar_height_m"] = 0.057
         runtime = IWR6843Runtime(capture_monitor=None, calibration=calibration, net_range_m=net_m)
         runtime.recovery_observations.extend([(1.0, 0.1, 0.02)] * 3)
+        monkeypatch.setattr(server_module, "_iwr6843_geometry_revision", 0)
         config = {"enabled": True, "tee_slant_range_m": tee_m, "net_range_m": net_m}
         camera = {"enabled": True, "mount_height_m": 0.093}
         emitted = []
@@ -106,6 +107,7 @@ class TestIwr6843Geometry:
                 "iwr6843_geometry",
                 {
                     "available": True,
+                    "revision": 0,
                     "tee_m": 1.575,
                     "net_m": 4.6,
                     "ball_height_m": 0.04,
@@ -115,6 +117,27 @@ class TestIwr6843Geometry:
                 },
             )
         ]
+
+    def test_each_update_gets_a_higher_revision(self, monkeypatch):
+        self._install_runtime(monkeypatch)
+
+        first = server_module.handle_set_iwr6843_geometry({"net_m": 5.0})
+        second = server_module.handle_set_iwr6843_geometry({"net_m": 6.0})
+
+        assert first["geometry"]["revision"] == 1
+        assert second["geometry"]["revision"] == 2
+
+    def test_mat_offset_may_leave_exactly_the_minimum_height(self, monkeypatch):
+        runtime, _config, _emitted, _changes = self._install_runtime(monkeypatch)
+        runtime.calibration.meta["radar_height_m"] = 0.006
+        monkeypatch.setitem(server_module.camera_capture_config, "mount_height_m", 0.5)
+        assert server_module.handle_set_iwr6843_geometry({"mat_offset_m": -0.008})["ok"]
+
+        # 0.014 - 0.009 is 0.004999... in floating point.
+        result = server_module.handle_set_iwr6843_geometry({"mat_offset_m": 0.001})
+
+        assert result["ok"], result
+        assert result["geometry"]["radar_height_m"] == pytest.approx(0.005)
 
     def test_set_applies_to_the_next_shots(self, monkeypatch):
         runtime, config, emitted, changes = self._install_runtime(monkeypatch)
