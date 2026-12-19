@@ -1165,7 +1165,7 @@ def _validated_iwr6843_geometry(data) -> dict:
         raw = data.get(field_name, current[field_name])
         try:
             value = float(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValueError(f"{field_name} must be a number") from None
         if not math.isfinite(value) or not low <= value <= high:
             raise ValueError(f"{field_name} must be between {low:g} and {high:g} m")

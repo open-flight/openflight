@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 from dataclasses import dataclass, field, replace
 
 from openflight.iwr6843.calibration import Calibration
@@ -131,6 +132,15 @@ class IWR6843Runtime:
     # Bumped by set_geometry(). A shot keeps the generation it started with,
     # so one that ends after a geometry change cannot feed the new prior.
     geometry_generation: int = 0
+    # Guards the geometry, its generation and the recovery prior together.
+    _geometry_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
+
+    def geometry_snapshot(self) -> tuple[int, Calibration, float | None]:
+        """Generation, calibration and net range, read together."""
+        with self._geometry_lock:
+            return self.geometry_generation, self.calibration, self.net_range_m
 
     def set_geometry(self, calibration: Calibration, net_range_m: float | None) -> None:
         """Use new per-setup geometry from the next shot on.
@@ -139,18 +149,17 @@ class IWR6843Runtime:
         it started with. The impact-time prior was learned at the old tee, so
         it starts again when the tee distance changes.
         """
-        tee_moved = calibration.tee_range_m != self.calibration.tee_range_m
-        self.calibration = calibration
-        self.net_range_m = net_range_m
-        self.geometry_generation += 1
-        if tee_moved:
-            self.recovery_observations.clear()
+        with self._geometry_lock:
+            tee_moved = calibration.tee_range_m != self.calibration.tee_range_m
+            self.calibration = calibration
+            self.net_range_m = net_range_m
+            self.geometry_generation += 1
+            if tee_moved:
+                self.recovery_observations.clear()
 
     def _remember_recovery_observation(
         self, measurement: LCMFResult, ball_speed_mph: float, generation: int | None = None
     ) -> None:
-        if generation is not None and generation != self.geometry_generation:
-            return
         if (
             not getattr(measurement, "accepted", False)
             or getattr(measurement, "impact_t_s", None) is None
@@ -158,14 +167,16 @@ class IWR6843Runtime:
             or getattr(measurement, "track_span_s", None) is None
         ):
             return
-        self.recovery_observations.append(
-            (
-                float(measurement.track_speed_mph) / ball_speed_mph,
-                float(measurement.impact_t_s),
-                float(measurement.track_span_s),
-            )
+        observation = (
+            float(measurement.track_speed_mph) / ball_speed_mph,
+            float(measurement.impact_t_s),
+            float(measurement.track_span_s),
         )
-        del self.recovery_observations[:-50]
+        with self._geometry_lock:
+            if generation is not None and generation != self.geometry_generation:
+                return
+            self.recovery_observations.append(observation)
+            del self.recovery_observations[:-50]
 
     def _recover_impact_time(
         self,
@@ -174,9 +185,11 @@ class IWR6843Runtime:
         ball_speed_mph: float,
         net_range_m: float | None = None,
     ) -> float | None:
-        if len(self.recovery_observations) < 3:
+        with self._geometry_lock:
+            observations = list(self.recovery_observations)
+        if len(observations) < 3:
             return None
-        ratios, impacts, spans = zip(*self.recovery_observations)
+        ratios, impacts, spans = zip(*observations)
         try:
             prior = RecoveryPrior.fit(list(ratios), list(impacts), list(spans))
             candidates = find_recovery_candidates(
@@ -280,16 +293,15 @@ class IWR6843Runtime:
         tilt_deg: float | None = None,
     ) -> IWR6843ShotResult:
         """Match one OPS shot to TI data and run LCMF-v1."""
+        # One geometry for the whole shot, read before the capture wait, even
+        # if set_geometry() runs meanwhile.
+        generation, shot_calibration, shot_net_range_m = self.geometry_snapshot()
         capture = self.capture_monitor.capture_for_shot(
             impact_timestamp,
             timeout_s=self.capture_timeout_s,
         )
         if capture is None or not capture.valid or capture.raw is None:
             return IWR6843ShotResult(capture=capture, measurement=None)
-        # One geometry for the whole shot, even if set_geometry() runs meanwhile.
-        generation = self.geometry_generation
-        shot_calibration = self.calibration
-        shot_net_range_m = self.net_range_m
         if tilt_deg is not None:
             shot_calibration = replace(shot_calibration, tilt_rad=math.radians(tilt_deg))
         prepared = prepare_lcmf_capture(capture.raw)

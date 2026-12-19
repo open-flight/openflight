@@ -558,3 +558,34 @@ def test_shot_keeps_its_geometry_when_the_setup_changes_mid_shot():
     assert seen == [(old, 4.0)]
     # Learned at the old tee, so it must not seed the new prior.
     assert runtime.recovery_observations == []
+
+
+def test_shot_keeps_the_geometry_it_had_before_the_capture_wait():
+    old = SimpleNamespace(tee_range_m=1.5)
+    monitor = FakeMonitor()
+    runtime = IWR6843Runtime(capture_monitor=monitor, calibration=old, net_range_m=4.0)
+    wait_for_capture = monitor.capture_for_shot
+
+    def capture_for_shot(*args, **kwargs):
+        # The operator applies new measures while the shot waits for TI data.
+        runtime.set_geometry(SimpleNamespace(tee_range_m=1.8), 7.0)
+        return wait_for_capture(*args, **kwargs)
+
+    monitor.capture_for_shot = capture_for_shot
+    seen = []
+
+    def estimate(_raw, calibration, **kwargs):
+        seen.append((calibration, kwargs["net_range_m"]))
+        return LCMFResult(
+            status="accepted",
+            angle_deg=20.0,
+            track_speed_mph=100.0,
+            impact_t_s=0.012,
+            track_span_s=0.02,
+        )
+
+    with patch("openflight.iwr6843.runtime.estimate_lcmf_v1", side_effect=estimate):
+        runtime.process_shot(impact_timestamp=1.0, ball_speed_mph=100.0, club=None)
+
+    assert seen == [(old, 4.0)]
+    assert runtime.recovery_observations == []

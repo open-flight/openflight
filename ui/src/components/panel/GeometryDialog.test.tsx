@@ -5,6 +5,7 @@ import {
   GEOMETRY_FIELDS,
   changedGeometry,
   geometryFromMeasures,
+  geometryUpdate,
   measuresFromGeometry,
   measuresProblem,
   stepGeometry,
@@ -81,6 +82,27 @@ describe('taped measures and server geometry', () => {
 
     expect(changedGeometry(baseline, baseline)).toEqual({});
     expect(changedGeometry(moved, baseline)).toEqual({ net_m: 6.035 });
+  });
+
+  it('does not block a net change over a rounded tee it does not send', () => {
+    // tee_m 0.5 reads back as a 44 cm gap, which converts to 0.497 m.
+    const nearTee = { ...ON_THE_MAT, tee_m: 0.5 };
+    const measures = { ...measuresFromGeometry(nearTee), netGap: 6 };
+
+    expect(geometryUpdate(measures, nearTee)).toEqual({ net_m: 6.035 });
+    expect(measuresProblem(measures, nearTee)).toBeNull();
+  });
+
+  it('builds a mat-only change on the latest ball distance', () => {
+    // Another screen moved the ball to 2.5 m; this one edits only the mat.
+    const moved = {
+      ...ON_THE_MAT,
+      ...geometryFromMeasures({ ...measuresFromGeometry(ON_THE_MAT), ballGap: 2.5 }, ON_THE_MAT),
+    };
+    const update = geometryUpdate({ ...measuresFromGeometry(moved), matOffset: -0.2 }, moved);
+
+    expect(update.mat_offset_m).toBe(-0.2);
+    expect(update.tee_m).toBeCloseTo(Math.hypot(2.556, 0.021 - 0.257), 3);
   });
 });
 

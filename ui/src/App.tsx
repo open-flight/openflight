@@ -186,6 +186,8 @@ function AppContent() {
 
   const closeGeometryDialog = useCallback(() => {
     setGeometryOpen(false);
+    // The menu that opened the dialog is gone; give focus back to its footer button.
+    document.querySelector<HTMLButtonElement>('.panel-footer__menu')?.focus();
   }, []);
 
   const closeProfileDialog = () => {

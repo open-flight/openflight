@@ -1,12 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PanelAction } from './PanelAction';
 import { useI18n } from '../../i18n/useI18n';
 import type { MessageKey } from '../../i18n/en';
 import type { Iwr6843Geometry, Iwr6843GeometryResult, Iwr6843GeometryUpdate } from '../../stores/useGeometryStore';
 import {
   GEOMETRY_FIELDS,
-  changedGeometry,
-  geometryFromMeasures,
+  geometryUpdate,
   measuresFromGeometry,
   measuresProblem,
   stepGeometry,
@@ -39,19 +38,27 @@ const CLIENT_ERRORS: Record<string, MessageKey> = {
  */
 export function GeometryDialog({ geometry, onClose, onApply }: GeometryDialogProps) {
   const { t } = useI18n();
-  // The geometry the dialog opened on: later snapshots from other screens do
-  // not reset the draft, and only the fields edited here are sent.
-  const [opened] = useState(geometry);
-  const [draft, setDraft] = useState<SetupMeasures>(() => measuresFromGeometry(opened));
+  // Only the measures edited here. The others follow the latest geometry, so
+  // a change from another screen is not overwritten with an old value.
+  const [edits, setEdits] = useState<Partial<SetupMeasures>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const baseline = useMemo(() => geometryFromMeasures(measuresFromGeometry(opened), opened), [opened]);
+  const mounted = useRef(true);
 
-  const problem = measuresProblem(draft, opened);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      // A late answer must not close a dialog opened after this one.
+      mounted.current = false;
+    };
+  }, []);
+
+  const measures: SetupMeasures = { ...measuresFromGeometry(geometry), ...edits };
+  const problem = measuresProblem(measures, geometry);
   const message = problem ? t(PROBLEM_MESSAGES[problem]) : error;
 
   const apply = async () => {
-    const update = changedGeometry(geometryFromMeasures(draft, opened), baseline);
+    const update = geometryUpdate(measures, geometry);
     if (Object.keys(update).length === 0) {
       onClose();
       return;
@@ -59,6 +66,7 @@ export function GeometryDialog({ geometry, onClose, onApply }: GeometryDialogPro
     setSaving(true);
     setError(null);
     const result = await onApply(update);
+    if (!mounted.current) return;
     setSaving(false);
     if (result.ok) {
       onClose();
@@ -86,7 +94,7 @@ export function GeometryDialog({ geometry, onClose, onApply }: GeometryDialogPro
           const [small, large] = spec.steps;
           const [smallLabel, largeLabel] = spec.stepLabels;
           const change = (step: number) =>
-            setDraft((current) => ({ ...current, [spec.field]: stepGeometry(current[spec.field], step, spec) }));
+            setEdits((current) => ({ ...current, [spec.field]: stepGeometry(measures[spec.field], step, spec) }));
           return (
             <div className="geometry-modal__row" key={spec.field}>
               <div className="geometry-modal__text">
@@ -94,17 +102,17 @@ export function GeometryDialog({ geometry, onClose, onApply }: GeometryDialogPro
                 <span className="geometry-modal__hint">{t(spec.hint)}</span>
               </div>
               <div className="geometry-modal__stepper" role="group" aria-label={t(spec.label)}>
-                <button type="button" className="geometry-modal__step" onClick={() => change(-large)}>
+                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(-large)}>
                   −{largeLabel}
                 </button>
-                <button type="button" className="geometry-modal__step" onClick={() => change(-small)}>
+                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(-small)}>
                   −{smallLabel}
                 </button>
-                <output className="geometry-modal__value">{spec.format(draft[spec.field])}</output>
-                <button type="button" className="geometry-modal__step" onClick={() => change(small)}>
+                <output className="geometry-modal__value">{spec.format(measures[spec.field])}</output>
+                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(small)}>
                   +{smallLabel}
                 </button>
-                <button type="button" className="geometry-modal__step" onClick={() => change(large)}>
+                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(large)}>
                   +{largeLabel}
                 </button>
               </div>

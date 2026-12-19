@@ -228,6 +228,7 @@ class TestIwr6843Geometry:
             ("1.8", "Geometry must be an object"),
             ({"tilt_deg": 12}, "Unknown geometry field: tilt_deg"),
             ({"tee_m": "far"}, "tee_m must be a number"),
+            ({"tee_m": 10**400}, "tee_m must be a number"),
             ({"tee_m": 0.1}, "tee_m must be between 0.5 and 5 m"),
             ({"ball_height_m": float("nan")}, "ball_height_m must be between 0 and 0.3 m"),
             ({"tee_m": 4.8}, "The net must be farther from the radar than the tee"),

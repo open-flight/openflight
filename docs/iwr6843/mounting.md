@@ -89,9 +89,9 @@ the CAD puts the antenna center:
 !!! tip "Changing bays without SSH"
 
     With the IWR6843 enabled, the kiosk menu has a **Radar setup** block.
-    **Edit setup** asks for four measures taped from the bottom edge of the
-    radar front: to the near side of the ball, the mat's height above the
-    surface the unit stands on, the tee height, and to the net. It works out
+    **Edit setup** asks for four measures: from the bottom edge of the radar
+    front to the near side of the ball and to the net, the mat's height above
+    the surface the unit stands on, and the tee height above the mat. It works out
     `tee-m`, `net-m` and `ball-height-m` from them, taking the antenna center
     as 35 mm behind that edge (the 27 mm above plus the front's 10° lean), and
     lowers the radar and camera heights by the mat height. Give

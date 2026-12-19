@@ -144,13 +144,35 @@ export function measuresProblem(measures: SetupMeasures, geometry: Iwr6843Geomet
   const heights = unitHeights(geometry);
   const lowest = heights.camera == null ? heights.radar : Math.min(heights.radar, heights.camera);
   if (lowest - measures.matOffset < MIN_HEIGHT_ABOVE_MAT_M) return 'radarBelowMat';
-  const converted = geometryFromMeasures(measures, geometry);
+  // Check what the server would end up with: the exact current values, with
+  // only the changed ones replaced, so rounding an untouched field never
+  // blocks Apply.
+  const effective = { ...exactGeometry(geometry), ...geometryUpdate(measures, geometry) };
   const outside = (Object.keys(SERVER_LIMITS_M) as (keyof typeof SERVER_LIMITS_M)[]).some((key) => {
     const [low, high] = SERVER_LIMITS_M[key];
-    return converted[key] < low || converted[key] > high;
+    return effective[key] < low || effective[key] > high;
   });
-  if (outside || converted.net_m <= converted.tee_m) return 'outOfRange';
+  if (outside || effective.net_m <= effective.tee_m) return 'outOfRange';
   return null;
+}
+
+/** The server's current values, unrounded. */
+function exactGeometry(geometry: Iwr6843Geometry): Required<Iwr6843GeometryUpdate> {
+  const fallback = geometryFromMeasures(measuresFromGeometry(geometry), geometry);
+  return {
+    tee_m: geometry.tee_m ?? fallback.tee_m,
+    net_m: geometry.net_m ?? fallback.net_m,
+    ball_height_m: geometry.ball_height_m ?? fallback.ball_height_m,
+    mat_offset_m: geometry.mat_offset_m ?? fallback.mat_offset_m,
+  };
+}
+
+/** The values to send for these measures: only those that differ from the server's. */
+export function geometryUpdate(measures: SetupMeasures, geometry: Iwr6843Geometry): Iwr6843GeometryUpdate {
+  return changedGeometry(
+    geometryFromMeasures(measures, geometry),
+    geometryFromMeasures(measuresFromGeometry(geometry), geometry)
+  );
 }
 
 /**
