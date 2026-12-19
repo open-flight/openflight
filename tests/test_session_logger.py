@@ -716,3 +716,80 @@ def test_power_status_writes_structured_session_entry(tmp_path):
     assert entry["state"] == "on_battery"
     assert entry["battery_percent"] == 42.5
     assert entry["external_power"] is False
+
+
+class TestLogRejectedCapture:
+    """I/Q of triggers rejected as not a shot, kept for offline analysis."""
+
+    @staticmethod
+    def _log(logger, **overrides):
+        fields = {
+            "trigger_type": "sound",
+            "reason": "no_outbound_speed",
+            "sample_time": 100.0,
+            "trigger_time": 100.068,
+            "i_samples": [2048, 2050],
+            "q_samples": [2047, 2049],
+            "peak_outbound_mph": 12.5,
+            "response_bytes": 32768,
+        }
+        fields.update(overrides)
+        logger.log_rejected_capture(**fields)
+
+    @staticmethod
+    def _entries(logger, entry_type):
+        lines = logger.session_path.read_text().strip().split("\n")
+        return [e for e in map(json.loads, lines) if e["type"] == entry_type]
+
+    def test_writes_its_own_entry_type_with_the_samples(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=True)
+        logger.start_session(mode="rolling-buffer", trigger_type="sound")
+
+        self._log(logger)
+
+        (entry,) = self._entries(logger, "rejected_capture")
+        assert entry["trigger_type"] == "sound"
+        assert entry["reason"] == "no_outbound_speed"
+        assert entry["i_samples"] == [2048, 2050]
+        assert entry["q_samples"] == [2047, 2049]
+        assert entry["sample_count"] == 2
+        assert entry["trigger_offset_ms"] == pytest.approx(68.0)
+        assert entry["peak_outbound_mph"] == 12.5
+        assert entry["response_bytes"] == 32768
+        assert entry["rejected_index"] == 1
+        assert self._entries(logger, "rolling_buffer_capture") == []
+
+    def test_caps_the_entries_per_session_and_counts_the_rest(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(SessionLogger, "MAX_REJECTED_CAPTURES", 2)
+        logger = SessionLogger(log_dir=tmp_path, enabled=True)
+        logger.start_session(mode="rolling-buffer", trigger_type="sound")
+
+        for _ in range(5):
+            self._log(logger)
+        logger.end_session()
+
+        assert [e["rejected_index"] for e in self._entries(logger, "rejected_capture")] == [1, 2]
+        (end,) = self._entries(logger, "session_end")
+        assert end["stats"]["rejected_captures_logged"] == 2
+        assert end["stats"]["rejected_captures_skipped"] == 3
+
+    def test_the_cap_restarts_with_each_session(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(SessionLogger, "MAX_REJECTED_CAPTURES", 1)
+        logger = SessionLogger(log_dir=tmp_path, enabled=True)
+        logger.start_session(mode="rolling-buffer", trigger_type="sound")
+        self._log(logger)
+        self._log(logger)
+        logger.end_session()
+        logger.start_session(mode="rolling-buffer", trigger_type="sound")
+
+        self._log(logger)
+
+        assert len(self._entries(logger, "rejected_capture")) == 1
+
+    def test_disabled_logger_writes_nothing(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=False)
+        logger.start_session(mode="rolling-buffer", trigger_type="sound")
+
+        self._log(logger)
+
+        assert list(tmp_path.iterdir()) == []
