@@ -1223,18 +1223,32 @@ def static_files(path):
     return send_from_directory(app.static_folder, path)
 
 
+BACKLIGHT_ROOT = Path("/sys/class/backlight")
+
+
+def find_backlight(root: Optional[Path] = None) -> Optional[Path]:
+    """The display's brightness file: OPENFLIGHT_BACKLIGHT_PATH, else a detected one.
+
+    The DSI panel backlight's name depends on the display and connector
+    (panel_backlight@0 on a Raspberry Pi Touch Display 2), so prefer any
+    panel_backlight* before other backlights. Keep in step with
+    scripts/touchscreen/screen_wake.py, which cannot import this package.
+    """
+    configured = os.environ.get("OPENFLIGHT_BACKLIGHT_PATH")
+    if configured:
+        return Path(configured)
+    candidates = sorted((root or BACKLIGHT_ROOT).glob("*/brightness"))
+    panels = [path for path in candidates if path.parent.name.startswith("panel_backlight")]
+    return (panels or candidates or [None])[0]
+
+
 @app.route("/api/screen/sleep", methods=["POST"])
 def api_screen_sleep():
     """Switch off the display without stopping OpenFlight."""
-    backlight = Path(
-        os.environ.get(
-            "OPENFLIGHT_BACKLIGHT_PATH",
-            "/sys/class/backlight/panel_backlight@1/brightness",
-        )
-    )
+    backlight = find_backlight()
 
     try:
-        if not backlight.exists():
+        if backlight is None or not backlight.exists():
             return jsonify({"error": "Display backlight not found"}), 404
 
         backlight.write_text("0\n")
@@ -1957,7 +1971,6 @@ def log_debug_reading(reading: SpeedReading):
 
 def on_live_reading(reading: SpeedReading):
     """Callback for live radar readings - used in debug mode."""
-    # Log ALL readings first (before filtering) so we can debug direction issues
     if debug_mode:
         log_debug_reading(reading)
 
@@ -1972,12 +1985,6 @@ def on_live_reading(reading: SpeedReading):
                 "filtered": reading.direction != Direction.OUTBOUND,
             },
         )
-
-    # Filter out inbound readings for shot detection
-    # Note: shot filtering happens in launch_monitor.py but we also filter here
-    # for any UI purposes that need only outbound readings
-    if reading.direction != Direction.OUTBOUND:
-        return
 
 
 def _get_trigger_status() -> dict:
@@ -2094,7 +2101,7 @@ def _delete_session_row(timestamp: str) -> bool:
     return False
 
 
-def _emit_sim_snapshot() -> None:
+def _emit_sim_snapshot(to: str | None = None) -> None:
     """Emit the current status of every configured simulator connector.
 
     The UI builds its connector buttons from ``sim_status`` events, which
@@ -2104,6 +2111,9 @@ def _emit_sim_snapshot() -> None:
     "sometimes the sim status shows, sometimes it doesn't". Replaying a snapshot
     on connect guarantees a button for every enabled connector (sim_connectors
     holds only the enabled ones) carrying its live state.
+
+    ``to`` is one client's Socket.IO session id; without it every client gets
+    the snapshot.
     """
     for connector in sim_connectors:
         socketio.emit(
@@ -2114,6 +2124,7 @@ def _emit_sim_snapshot() -> None:
                 "host": connector.host,
                 "port": connector.port,
             },
+            to=to,
         )
 
 
@@ -2155,16 +2166,22 @@ def start_power_monitor(provider: str) -> None:
 
 @socketio.on("connect")
 def handle_connect():
-    """Handle client connection."""
+    """Send the connecting client the current state.
+
+    Every event is addressed to that client. A broadcast does not reach a
+    client whose connect handler is still running (python-socketio 5.19.1),
+    and the clients already connected have this state.
+    """
     print("Client connected")
-    _emit_sim_snapshot()
-    _emit_profiles()
+    sid = request.sid
+    _emit_sim_snapshot(to=sid)
+    _emit_profiles(to=sid)
     if power_monitor and power_monitor.status:
-        socketio.emit("power_status", power_monitor.status.to_dict())
-    socketio.emit("club_changed", {"club": active_club.value})
+        socketio.emit("power_status", power_monitor.status.to_dict(), to=sid)
+    socketio.emit("club_changed", {"club": active_club.value}, to=sid)
     if monitor:
-        socketio.emit("session_state", _session_state_payload(include_runtime_meta=True))
-        socketio.emit("trigger_status", _get_trigger_status())
+        socketio.emit("session_state", _session_state_payload(include_runtime_meta=True), to=sid)
+        socketio.emit("trigger_status", _get_trigger_status(), to=sid)
 
 
 @socketio.on("disconnect")
@@ -2190,14 +2207,17 @@ def _payload_dict(data) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _emit_profiles() -> None:
+def _emit_profiles(to: str | None = None) -> None:
     """Broadcast the authoritative roster + selection.
 
     Sent after every mutation, including rejected ones, so a stale client
     self-heals on the next round trip instead of needing an error event.
+
+    ``to`` is one client's Socket.IO session id; without it every client gets
+    the roster. The phones get it either way.
     """
     snapshot = get_profile_store().snapshot()
-    socketio.emit("profiles", snapshot)
+    socketio.emit("profiles", snapshot, to=to)
     _publish_phone_event(build_profiles_event(snapshot))
 
 

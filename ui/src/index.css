@@ -71,6 +71,12 @@
   --color-danger-border: rgba(176, 58, 26, 0.5);
 }
 
+/* Drag-to-scroll regions own the gesture so the pointer handlers see it and taps still click. */
+[data-drag-scroll],
+[data-drag-scroll] * {
+  touch-action: none;
+}
+
 html {
   /* 1rem tracks the kiosk: ~117% at 800-wide, 150% at 1024-wide (24px if the
    * browser default is 16px). Rem type and spacing then follow the screen. */
