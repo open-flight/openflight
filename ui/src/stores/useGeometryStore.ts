@@ -1,0 +1,44 @@
+import { create } from 'zustand';
+
+/** Per-setup IWR6843 geometry, in metres, as the server is using it now. */
+export interface Iwr6843Geometry {
+  available: boolean;
+  /** Increases with each applied update; an older broadcast is dropped. */
+  revision?: number;
+  tee_m?: number;
+  net_m?: number;
+  ball_height_m?: number;
+  /** Antenna center above the mat. */
+  radar_height_m?: number;
+  /** Mat surface above the surface the unit stands on. */
+  mat_offset_m?: number;
+  /** Camera lens above the mat, when high-speed capture is running. */
+  camera_height_m?: number;
+}
+
+export type Iwr6843GeometryUpdate = Partial<
+  Pick<Iwr6843Geometry, 'tee_m' | 'net_m' | 'ball_height_m' | 'mat_offset_m'>
+>;
+
+/** The server's answer to this client's own Apply. */
+export type Iwr6843GeometryResult = { ok: true; geometry: Iwr6843Geometry } | { ok: false; error: string };
+
+interface GeometryState {
+  /** The latest geometry any client applied; a snapshot, not a save result. */
+  geometry: Iwr6843Geometry;
+  /** Keeps the newer of the stored and the incoming geometry. */
+  setGeometry: (geometry: Iwr6843Geometry) => void;
+  /** Accept the next geometry whatever its revision (after a reconnect). */
+  resetRevision: () => void;
+}
+
+export const useGeometryStore = create<GeometryState>((set) => ({
+  geometry: { available: false },
+  setGeometry: (geometry) =>
+    set((state) => {
+      const current = state.geometry.revision;
+      if (current != null && geometry.revision != null && geometry.revision < current) return state;
+      return { geometry };
+    }),
+  resetRevision: () => set((state) => ({ geometry: { ...state.geometry, revision: undefined } })),
+}));

@@ -1,0 +1,144 @@
+import { useEffect, useRef, useState } from 'react';
+import { PanelAction } from './PanelAction';
+import { useI18n } from '../../i18n/useI18n';
+import type { MessageKey } from '../../i18n/en';
+import type { Iwr6843Geometry, Iwr6843GeometryResult, Iwr6843GeometryUpdate } from '../../stores/useGeometryStore';
+import {
+  GEOMETRY_FIELDS,
+  geometryUpdate,
+  measuresFromGeometry,
+  measuresProblem,
+  stepGeometry,
+  type SetupMeasures,
+} from './geometryFields';
+
+interface GeometryDialogProps {
+  /** The geometry the server is using now; the dialog starts from it. */
+  geometry: Iwr6843Geometry;
+  onClose: () => void;
+  /** Sends the changed values; resolves with the server's answer to this request. */
+  onApply: (update: Iwr6843GeometryUpdate) => Promise<Iwr6843GeometryResult>;
+}
+
+const PROBLEM_MESSAGES: Record<'netTooClose' | 'radarBelowMat' | 'outOfRange', MessageKey> = {
+  netTooClose: 'geometry.netTooClose',
+  radarBelowMat: 'geometry.radarBelowMat',
+  outOfRange: 'geometry.outOfRange',
+};
+
+const CLIENT_ERRORS: Record<string, MessageKey> = {
+  notConnected: 'geometry.notConnected',
+  noAnswer: 'geometry.noAnswer',
+};
+
+/**
+ * The per-bay measures for the IWR6843, taped from the radar front and the
+ * mat. They change with every mat or bay, so the kiosk sets them without a
+ * restart; the start-up values return when OpenFlight restarts.
+ */
+export function GeometryDialog({ geometry, onClose, onApply }: GeometryDialogProps) {
+  const { t } = useI18n();
+  // Only the measures edited here. The others follow the latest geometry, so
+  // a change from another screen is not overwritten with an old value.
+  const [edits, setEdits] = useState<Partial<SetupMeasures>>({});
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      // A late answer must not close a dialog opened after this one.
+      mounted.current = false;
+    };
+  }, []);
+
+  const measures: SetupMeasures = { ...measuresFromGeometry(geometry), ...edits };
+  const problem = measuresProblem(measures, geometry);
+  const message = problem ? t(PROBLEM_MESSAGES[problem]) : error;
+
+  const apply = async () => {
+    const update = geometryUpdate(measures, geometry);
+    if (Object.keys(update).length === 0) {
+      onClose();
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const result = await onApply(update);
+    if (!mounted.current) return;
+    setSaving(false);
+    if (result.ok) {
+      onClose();
+    } else {
+      setError(CLIENT_ERRORS[result.error] ? t(CLIENT_ERRORS[result.error]) : result.error);
+    }
+  };
+
+  return (
+    <div className="profile-name-modal geometry-modal" role="dialog" aria-modal="true" aria-label={t('geometry.title')}>
+      <div className="profile-name-modal__header">
+        <span className="profile-name-modal__title">{t('geometry.title')}</span>
+        <button
+          type="button"
+          className="profile-name-modal__close"
+          aria-label={t('geometry.close')}
+          onClick={onClose}
+          autoFocus
+        >
+          ✕
+        </button>
+      </div>
+      <div className="geometry-modal__fields">
+        {GEOMETRY_FIELDS.map((spec) => {
+          const [small, large] = spec.steps;
+          const [smallLabel, largeLabel] = spec.stepLabels;
+          const change = (step: number) =>
+            setEdits((current) => ({ ...current, [spec.field]: stepGeometry(measures[spec.field], step, spec) }));
+          return (
+            <div className="geometry-modal__row" key={spec.field}>
+              <div className="geometry-modal__text">
+                <span className="geometry-modal__label">{t(spec.label)}</span>
+                <span className="geometry-modal__hint">{t(spec.hint)}</span>
+              </div>
+              <div className="geometry-modal__stepper" role="group" aria-label={t(spec.label)}>
+                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(-large)}>
+                  −{largeLabel}
+                </button>
+                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(-small)}>
+                  −{smallLabel}
+                </button>
+                <output className="geometry-modal__value">{spec.format(measures[spec.field])}</output>
+                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(small)}>
+                  +{smallLabel}
+                </button>
+                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(large)}>
+                  +{largeLabel}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p
+        className={`geometry-modal__note${message ? ' geometry-modal__note--error' : ''}`}
+        role={message ? 'alert' : undefined}
+      >
+        {message ?? t('geometry.note')}
+      </p>
+      <div className="profile-name-modal__actions">
+        <PanelAction variant="secondary" onClick={onClose}>
+          {t('geometry.cancel')}
+        </PanelAction>
+        <PanelAction
+          disabled={problem !== null || saving}
+          onClick={() => {
+            void apply();
+          }}
+        >
+          {t('geometry.apply')}
+        </PanelAction>
+      </div>
+    </div>
+  );
+}
