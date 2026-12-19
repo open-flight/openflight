@@ -96,7 +96,9 @@ the CAD puts the antenna center:
     as 35 mm behind that edge (the 27 mm above plus the front's 10° lean), and
     lowers the radar and camera heights by the mat height. Give
     `--iwr6843-radar-height-m` and `--camera-capture-mount-height-m` above the
-    surface the unit stands on. The values last until OpenFlight restarts.
+    surface the unit stands on. The values last until OpenFlight restarts:
+    each start goes back to the command-line values with a mat height of 0,
+    so enter the bay's measures again before the first shot.
 
 The tilt can also come from the phone app; see
 [Calibrate TI radar tilt with the phone](../ios-ble.md#calibrate-ti-radar-tilt-with-the-phone).

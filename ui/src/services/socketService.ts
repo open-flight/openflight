@@ -3,7 +3,12 @@ import { useSystemStore } from '../stores/useSystemStore';
 import { useShotStore } from '../stores/useShotStore';
 import { useCameraStore, type CameraCaptureSettings } from '../stores/useCameraStore';
 import { useDebugStore } from '../stores/useDebugStore';
-import { useGeometryStore, type Iwr6843Geometry, type Iwr6843GeometryUpdate } from '../stores/useGeometryStore';
+import {
+  useGeometryStore,
+  type Iwr6843Geometry,
+  type Iwr6843GeometryResult,
+  type Iwr6843GeometryUpdate,
+} from '../stores/useGeometryStore';
 import {
   type Shot,
   type SessionState,
@@ -160,10 +165,6 @@ class SocketService {
       useGeometryStore.getState().setGeometry(data);
     });
 
-    this.socket.on('iwr6843_geometry_error', (data: { error: string }) => {
-      useGeometryStore.getState().setError(data.error);
-    });
-
     this.socket.on('session_cleared', (data?: { profile_id?: string; shots?: Shot[] }) => {
       const remaining = remainingShotsAfterClear(useShotStore.getState().shots, data);
       if (remaining.length === 0) {
@@ -275,9 +276,28 @@ class SocketService {
     this.socket?.emit('set_camera_capture_settings', settings);
   }
 
-  setIwr6843Geometry(geometry: Iwr6843GeometryUpdate) {
-    useGeometryStore.getState().setSaving(true);
-    this.socket?.emit('set_iwr6843_geometry', geometry);
+  /**
+   * Ask the server to apply new bay geometry. Resolves with the server's
+   * answer to this request alone, or a failure when there is no connection
+   * or no answer in time, so the caller never waits forever.
+   */
+  setIwr6843Geometry(geometry: Iwr6843GeometryUpdate, timeoutMs = 5000): Promise<Iwr6843GeometryResult> {
+    const socket = this.socket;
+    if (!socket?.connected) {
+      return Promise.resolve({ ok: false, error: 'notConnected' });
+    }
+    return new Promise((resolve) => {
+      socket
+        .timeout(timeoutMs)
+        .emit('set_iwr6843_geometry', geometry, (error: Error | null, result?: Iwr6843GeometryResult) => {
+          if (error || !result) {
+            resolve({ ok: false, error: 'noAnswer' });
+            return;
+          }
+          if (result.ok) useGeometryStore.getState().setGeometry(result.geometry);
+          resolve(result);
+        });
+    });
   }
 }
 

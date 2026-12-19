@@ -128,10 +128,29 @@ class IWR6843Runtime:
     # vertical solution may use that prior to recover impact timing for the
     # independent experimental club search, never to publish vertical launch.
     recovery_observations: list[tuple[float, float, float]] = field(default_factory=list)
+    # Bumped by set_geometry(). A shot keeps the generation it started with,
+    # so one that ends after a geometry change cannot feed the new prior.
+    geometry_generation: int = 0
+
+    def set_geometry(self, calibration: Calibration, net_range_m: float | None) -> None:
+        """Use new per-setup geometry from the next shot on.
+
+        A shot already in ``process_shot`` keeps the calibration and net range
+        it started with. The impact-time prior was learned at the old tee, so
+        it starts again when the tee distance changes.
+        """
+        tee_moved = calibration.tee_range_m != self.calibration.tee_range_m
+        self.calibration = calibration
+        self.net_range_m = net_range_m
+        self.geometry_generation += 1
+        if tee_moved:
+            self.recovery_observations.clear()
 
     def _remember_recovery_observation(
-        self, measurement: LCMFResult, ball_speed_mph: float
+        self, measurement: LCMFResult, ball_speed_mph: float, generation: int | None = None
     ) -> None:
+        if generation is not None and generation != self.geometry_generation:
+            return
         if (
             not getattr(measurement, "accepted", False)
             or getattr(measurement, "impact_t_s", None) is None
@@ -149,7 +168,11 @@ class IWR6843Runtime:
         del self.recovery_observations[:-50]
 
     def _recover_impact_time(
-        self, raw: bytes, calibration: Calibration, ball_speed_mph: float
+        self,
+        raw: bytes,
+        calibration: Calibration,
+        ball_speed_mph: float,
+        net_range_m: float | None = None,
     ) -> float | None:
         if len(self.recovery_observations) < 3:
             return None
@@ -160,7 +183,7 @@ class IWR6843Runtime:
                 raw,
                 calibration,
                 ball_speed_mph=ball_speed_mph,
-                net_range_m=self.net_range_m,
+                net_range_m=self.net_range_m if net_range_m is None else net_range_m,
             )
         except ValueError:
             # Older/raw-ADC firmware formats cannot run the snapshot recovery.
@@ -178,8 +201,11 @@ class IWR6843Runtime:
         club: str | None,
         baseline: LCMFResult,
         prepared: PreparedLCMFCapture,
+        net_range_m: float | None = None,
     ) -> LCMFResult:
         """Replace a suspicious TI range walk with an OPS-compatible one."""
+        if net_range_m is None:
+            net_range_m = self.net_range_m
         speed = baseline.track_speed_mph
         if baseline.accepted and speed is None:
             return replace(baseline, status="accepted_track_speed_warning")
@@ -197,7 +223,7 @@ class IWR6843Runtime:
                     raw,
                     calibration,
                     ball_speed_mph=ball_speed_mph,
-                    net_range_m=self.net_range_m,
+                    net_range_m=net_range_m,
                     prepared=prepared.vertical,
                 )
             )
@@ -213,7 +239,7 @@ class IWR6843Runtime:
                 calibration,
                 ball_speed_mph=ball_speed_mph,
                 club=club,
-                net_range_m=self.net_range_m,
+                net_range_m=net_range_m,
                 tx_order=self.tx_order,
                 tdm_sign_policy=self.tdm_sign_policy,
                 horizontal_phase_reference_rad=self.horizontal_phase_reference_rad,
@@ -260,16 +286,19 @@ class IWR6843Runtime:
         )
         if capture is None or not capture.valid or capture.raw is None:
             return IWR6843ShotResult(capture=capture, measurement=None)
+        # One geometry for the whole shot, even if set_geometry() runs meanwhile.
+        generation = self.geometry_generation
         shot_calibration = self.calibration
+        shot_net_range_m = self.net_range_m
         if tilt_deg is not None:
-            shot_calibration = replace(self.calibration, tilt_rad=math.radians(tilt_deg))
+            shot_calibration = replace(shot_calibration, tilt_rad=math.radians(tilt_deg))
         prepared = prepare_lcmf_capture(capture.raw)
         measurement = estimate_lcmf_v1(
             capture.raw,
             shot_calibration,
             ball_speed_mph=ball_speed_mph,
             club=club,
-            net_range_m=self.net_range_m,
+            net_range_m=shot_net_range_m,
             tx_order=self.tx_order,
             tdm_sign_policy=self.tdm_sign_policy,
             horizontal_phase_reference_rad=self.horizontal_phase_reference_rad,
@@ -283,6 +312,7 @@ class IWR6843Runtime:
                 club=club,
                 baseline=measurement,
                 prepared=prepared,
+                net_range_m=shot_net_range_m,
             )
         horizontal_deg = getattr(measurement, "horizontal_deg", None)
         if horizontal_deg is not None:
@@ -291,7 +321,7 @@ class IWR6843Runtime:
                 horizontal_deg=horizontal_deg + self.azimuth_offset_deg,
                 horizontal_raw_deg=horizontal_deg,
             )
-        self._remember_recovery_observation(measurement, ball_speed_mph)
+        self._remember_recovery_observation(measurement, ball_speed_mph, generation)
         club_path = None
         # No OPS club speed means no identity gate to distinguish the club
         # track from hands, body, or the ball itself, so an estimate here
@@ -307,6 +337,7 @@ class IWR6843Runtime:
                     capture.raw,
                     shot_calibration,
                     ball_speed_mph,
+                    shot_net_range_m,
                 )
                 recovered_impact = impact_t_s is not None
             if impact_t_s is not None:

@@ -1,14 +1,15 @@
 import { renderToString } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { GeometryDialog } from './GeometryDialog';
 import {
   GEOMETRY_FIELDS,
+  changedGeometry,
   geometryFromMeasures,
   measuresFromGeometry,
   measuresProblem,
   stepGeometry,
 } from './geometryFields';
-import { useGeometryStore, type Iwr6843Geometry } from '../../stores/useGeometryStore';
+import type { Iwr6843Geometry, Iwr6843GeometryResult } from '../../stores/useGeometryStore';
 
 const noop = () => {};
 
@@ -23,15 +24,11 @@ const ON_THE_MAT: Iwr6843Geometry = {
   camera_height_m: 0.093,
 };
 
-function renderDialog(geometry: Iwr6843Geometry, error: string | null = null, saving = false) {
-  return renderToString(
-    <GeometryDialog geometry={geometry} error={error} saving={saving} onClose={noop} onApply={noop} />
-  );
-}
+const answer = (): Promise<Iwr6843GeometryResult> => Promise.resolve({ ok: true, geometry: ON_THE_MAT });
 
-afterEach(() => {
-  useGeometryStore.setState({ geometry: { available: false }, error: null, saving: false });
-});
+function renderDialog(geometry: Iwr6843Geometry) {
+  return renderToString(<GeometryDialog geometry={geometry} onClose={noop} onApply={answer} />);
+}
 
 describe('stepGeometry', () => {
   const ball = GEOMETRY_FIELDS.find((spec) => spec.field === 'ballGap')!;
@@ -72,6 +69,19 @@ describe('taped measures and server geometry', () => {
     expect(measuresProblem({ ...fine, netGap: 1.5 }, ON_THE_MAT)).toBe('netTooClose');
     expect(measuresProblem({ ...fine, matOffset: 0.055 }, ON_THE_MAT)).toBe('radarBelowMat');
   });
+
+  it('flags measures the server would reject', () => {
+    // A ball 10 cm from the front is 0.156 m from the antenna, under the 0.5 m minimum.
+    expect(measuresProblem({ ballGap: 0.1, matOffset: 0, teeHeight: 0, netGap: 10 }, ON_THE_MAT)).toBe('outOfRange');
+  });
+
+  it('sends only the values that changed', () => {
+    const baseline = geometryFromMeasures(measuresFromGeometry(ON_THE_MAT), ON_THE_MAT);
+    const moved = geometryFromMeasures({ ...measuresFromGeometry(ON_THE_MAT), netGap: 6 }, ON_THE_MAT);
+
+    expect(changedGeometry(baseline, baseline)).toEqual({});
+    expect(changedGeometry(moved, baseline)).toEqual({ net_m: 6.035 });
+  });
 });
 
 describe('GeometryDialog', () => {
@@ -96,39 +106,5 @@ describe('GeometryDialog', () => {
     expect(html).toContain('role="alert"');
     expect(html).toContain('The net must be farther away than the ball.');
     expect(html).toMatch(/panel-action--primary" disabled="">Apply</);
-  });
-
-  it('shows the server error and lets the user try again', () => {
-    const html = renderDialog(ON_THE_MAT, 'TI IWR6843 radar is not enabled');
-
-    expect(html).toContain('TI IWR6843 radar is not enabled');
-    expect(html).toMatch(/panel-action--primary">Apply</);
-  });
-
-  it('holds Apply while the server answers', () => {
-    const html = renderDialog(ON_THE_MAT, null, true);
-
-    expect(html).toMatch(/panel-action--primary" disabled="">Apply</);
-  });
-});
-
-describe('useGeometryStore', () => {
-  it('clears saving and errors when the server confirms the geometry', () => {
-    const store = useGeometryStore.getState();
-    store.setError('old');
-    store.setSaving(true);
-    expect(useGeometryStore.getState()).toMatchObject({ saving: true, error: null });
-
-    store.setGeometry(ON_THE_MAT);
-
-    expect(useGeometryStore.getState()).toMatchObject({ saving: false, error: null });
-    expect(useGeometryStore.getState().geometry.tee_m).toBe(1.556);
-  });
-
-  it('stops saving when the server rejects the geometry', () => {
-    useGeometryStore.getState().setSaving(true);
-    useGeometryStore.getState().setError('bad');
-
-    expect(useGeometryStore.getState()).toMatchObject({ saving: false, error: 'bad' });
   });
 });

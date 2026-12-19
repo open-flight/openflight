@@ -110,8 +110,6 @@ function AppContent() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [geometryOpen, setGeometryOpen] = useState(false);
   const geometry = useGeometryStore((state) => state.geometry);
-  const geometryError = useGeometryStore((state) => state.error);
-  const geometrySaving = useGeometryStore((state) => state.saving);
   const [showShutdown, setShowShutdown] = useState(false);
   const [shutdownState, setShutdownState] = useState<ShutdownState>('confirm');
   // Open on every app load so the user confirms their club before the first
@@ -188,7 +186,6 @@ function AppContent() {
 
   const closeGeometryDialog = useCallback(() => {
     setGeometryOpen(false);
-    useGeometryStore.getState().setError(null);
   }, []);
 
   const closeProfileDialog = () => {
@@ -436,10 +433,8 @@ function AppContent() {
       {geometryOpen ? (
         <GeometryDialog
           geometry={geometry}
-          error={geometryError}
-          saving={geometrySaving}
           onClose={closeGeometryDialog}
-          onApply={(geometry) => socketService.setIwr6843Geometry(geometry)}
+          onApply={(update) => socketService.setIwr6843Geometry(update)}
         />
       ) : null}
 

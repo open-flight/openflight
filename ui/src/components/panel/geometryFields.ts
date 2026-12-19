@@ -129,12 +129,41 @@ export function geometryFromMeasures(
   };
 }
 
-export type MeasuresProblem = 'netTooClose' | 'radarBelowMat' | null;
+/** The server's accepted range for each value (IWR6843_GEOMETRY_LIMITS_M in server.py). */
+export const SERVER_LIMITS_M: Record<keyof Required<Iwr6843GeometryUpdate>, readonly [number, number]> = {
+  tee_m: [0.5, 5],
+  net_m: [1, 50],
+  ball_height_m: [0, 0.3],
+  mat_offset_m: [-0.2, 0.2],
+};
+
+export type MeasuresProblem = 'netTooClose' | 'radarBelowMat' | 'outOfRange' | null;
 
 export function measuresProblem(measures: SetupMeasures, geometry: Iwr6843Geometry): MeasuresProblem {
   if (measures.netGap <= measures.ballGap + 2 * BALL_RADIUS_M) return 'netTooClose';
   const heights = unitHeights(geometry);
   const lowest = heights.camera == null ? heights.radar : Math.min(heights.radar, heights.camera);
   if (lowest - measures.matOffset < MIN_HEIGHT_ABOVE_MAT_M) return 'radarBelowMat';
+  const converted = geometryFromMeasures(measures, geometry);
+  const outside = (Object.keys(SERVER_LIMITS_M) as (keyof typeof SERVER_LIMITS_M)[]).some((key) => {
+    const [low, high] = SERVER_LIMITS_M[key];
+    return converted[key] < low || converted[key] > high;
+  });
+  if (outside || converted.net_m <= converted.tee_m) return 'outOfRange';
   return null;
+}
+
+/**
+ * Only the values the user changed, so a stale dialog does not overwrite what
+ * another screen applied meanwhile.
+ */
+export function changedGeometry(
+  next: Required<Iwr6843GeometryUpdate>,
+  baseline: Required<Iwr6843GeometryUpdate>
+): Iwr6843GeometryUpdate {
+  const update: Iwr6843GeometryUpdate = {};
+  for (const key of Object.keys(next) as (keyof typeof next)[]) {
+    if (Math.abs(next[key] - baseline[key]) > 0.0005) update[key] = next[key];
+  }
+  return update;
 }

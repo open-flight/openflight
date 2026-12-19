@@ -14,22 +14,20 @@ export interface Iwr6843Geometry {
   camera_height_m?: number;
 }
 
-export type Iwr6843GeometryUpdate = Pick<Iwr6843Geometry, 'tee_m' | 'net_m' | 'ball_height_m' | 'mat_offset_m'>;
+export type Iwr6843GeometryUpdate = Partial<
+  Pick<Iwr6843Geometry, 'tee_m' | 'net_m' | 'ball_height_m' | 'mat_offset_m'>
+>;
+
+/** The server's answer to this client's own Apply. */
+export type Iwr6843GeometryResult = { ok: true; geometry: Iwr6843Geometry } | { ok: false; error: string };
 
 interface GeometryState {
+  /** The latest geometry any client applied; a snapshot, not a save result. */
   geometry: Iwr6843Geometry;
-  error: string | null;
-  saving: boolean;
   setGeometry: (geometry: Iwr6843Geometry) => void;
-  setError: (error: string | null) => void;
-  setSaving: (saving: boolean) => void;
 }
 
 export const useGeometryStore = create<GeometryState>((set) => ({
   geometry: { available: false },
-  error: null,
-  saving: false,
-  setGeometry: (geometry) => set({ geometry, error: null, saving: false }),
-  setError: (error) => set({ error, saving: false }),
-  setSaving: (saving) => set(saving ? { saving, error: null } : { saving }),
+  setGeometry: (geometry) => set({ geometry }),
 }));

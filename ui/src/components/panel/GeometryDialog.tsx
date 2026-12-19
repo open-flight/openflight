@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { PanelAction } from './PanelAction';
 import { useI18n } from '../../i18n/useI18n';
-import type { Iwr6843Geometry, Iwr6843GeometryUpdate } from '../../stores/useGeometryStore';
+import type { MessageKey } from '../../i18n/en';
+import type { Iwr6843Geometry, Iwr6843GeometryResult, Iwr6843GeometryUpdate } from '../../stores/useGeometryStore';
 import {
   GEOMETRY_FIELDS,
+  changedGeometry,
   geometryFromMeasures,
   measuresFromGeometry,
   measuresProblem,
@@ -14,36 +16,68 @@ import {
 interface GeometryDialogProps {
   /** The geometry the server is using now; the dialog starts from it. */
   geometry: Iwr6843Geometry;
-  /** The server's last rejection, shown until the next Apply. */
-  error: string | null;
-  /** True between Apply and the server's answer. */
-  saving: boolean;
   onClose: () => void;
-  onApply: (geometry: Required<Iwr6843GeometryUpdate>) => void;
+  /** Sends the changed values; resolves with the server's answer to this request. */
+  onApply: (update: Iwr6843GeometryUpdate) => Promise<Iwr6843GeometryResult>;
 }
+
+const PROBLEM_MESSAGES: Record<'netTooClose' | 'radarBelowMat' | 'outOfRange', MessageKey> = {
+  netTooClose: 'geometry.netTooClose',
+  radarBelowMat: 'geometry.radarBelowMat',
+  outOfRange: 'geometry.outOfRange',
+};
+
+const CLIENT_ERRORS: Record<string, MessageKey> = {
+  notConnected: 'geometry.notConnected',
+  noAnswer: 'geometry.noAnswer',
+};
 
 /**
  * The per-bay measures for the IWR6843, taped from the radar front and the
  * mat. They change with every mat or bay, so the kiosk sets them without a
  * restart; the start-up values return when OpenFlight restarts.
  */
-export function GeometryDialog({ geometry, error, saving, onClose, onApply }: GeometryDialogProps) {
+export function GeometryDialog({ geometry, onClose, onApply }: GeometryDialogProps) {
   const { t } = useI18n();
-  const [submitted, setSubmitted] = useState(false);
-  const [draft, setDraft] = useState<SetupMeasures>(() => measuresFromGeometry(geometry));
+  // The geometry the dialog opened on: later snapshots from other screens do
+  // not reset the draft, and only the fields edited here are sent.
+  const [opened] = useState(geometry);
+  const [draft, setDraft] = useState<SetupMeasures>(() => measuresFromGeometry(opened));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const baseline = useMemo(() => geometryFromMeasures(measuresFromGeometry(opened), opened), [opened]);
 
-  useEffect(() => {
-    if (submitted && !saving && !error) onClose();
-  }, [submitted, saving, error, onClose]);
+  const problem = measuresProblem(draft, opened);
+  const message = problem ? t(PROBLEM_MESSAGES[problem]) : error;
 
-  const problem = measuresProblem(draft, geometry);
-  const message = problem ? t(problem === 'netTooClose' ? 'geometry.netTooClose' : 'geometry.radarBelowMat') : error;
+  const apply = async () => {
+    const update = changedGeometry(geometryFromMeasures(draft, opened), baseline);
+    if (Object.keys(update).length === 0) {
+      onClose();
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const result = await onApply(update);
+    setSaving(false);
+    if (result.ok) {
+      onClose();
+    } else {
+      setError(CLIENT_ERRORS[result.error] ? t(CLIENT_ERRORS[result.error]) : result.error);
+    }
+  };
 
   return (
     <div className="profile-name-modal geometry-modal" role="dialog" aria-modal="true" aria-label={t('geometry.title')}>
       <div className="profile-name-modal__header">
         <span className="profile-name-modal__title">{t('geometry.title')}</span>
-        <button type="button" className="profile-name-modal__close" aria-label={t('geometry.close')} onClick={onClose}>
+        <button
+          type="button"
+          className="profile-name-modal__close"
+          aria-label={t('geometry.close')}
+          onClick={onClose}
+          autoFocus
+        >
           ✕
         </button>
       </div>
@@ -91,8 +125,7 @@ export function GeometryDialog({ geometry, error, saving, onClose, onApply }: Ge
         <PanelAction
           disabled={problem !== null || saving}
           onClick={() => {
-            setSubmitted(true);
-            onApply(geometryFromMeasures(draft, geometry));
+            void apply();
           }}
         >
           {t('geometry.apply')}

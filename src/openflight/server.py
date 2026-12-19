@@ -1191,26 +1191,45 @@ def handle_get_iwr6843_geometry():
     socketio.emit("iwr6843_geometry", _iwr6843_geometry_payload())
 
 
+def _reset_camera_reference_balls() -> None:
+    """Forget the camera's tee anchors; they were learned at the old setup."""
+    global camera_reference_ball_tracker  # pylint: disable=global-statement
+    global camera_ball_flight_reference_tracker  # pylint: disable=global-statement
+    if camera_reference_ball_tracker is None and camera_ball_flight_reference_tracker is None:
+        return
+    from .camera.club_delivery import (  # pylint: disable=import-outside-toplevel
+        ReferenceBallTracker,
+    )
+
+    if camera_reference_ball_tracker is not None:
+        camera_reference_ball_tracker = ReferenceBallTracker()
+    if camera_ball_flight_reference_tracker is not None:
+        camera_ball_flight_reference_tracker = ReferenceBallTracker()
+
+
 @socketio.on("set_iwr6843_geometry")
 def handle_set_iwr6843_geometry(data):
     """Apply a new tee, net, ball height or mat offset for the next shots.
 
     These change with every mat or bay, so the kiosk can set them without a
     restart. The change lasts until OpenFlight restarts; the command-line
-    values apply again then.
+    values apply again then. A shot already being processed keeps the
+    geometry it started with in the TI runtime.
+
+    Returns the result to the client that asked (Socket.IO acknowledgement):
+    ``{"ok": True, "geometry": ...}`` or ``{"ok": False, "error": ...}``. On
+    success every client also receives ``iwr6843_geometry``.
     """
     global ball_speed_correction_distance_ft  # pylint: disable=global-statement
     global ball_speed_correction_ball_above_radar_ft  # pylint: disable=global-statement
     if iwr6843_runtime is None:
-        socketio.emit("iwr6843_geometry_error", {"error": "TI IWR6843 radar is not enabled"})
-        return
+        return {"ok": False, "error": "TI IWR6843 radar is not enabled"}
 
     with _iwr6843_calibration_lock:
         try:
             values = _validated_iwr6843_geometry(data)
         except ValueError as error:
-            socketio.emit("iwr6843_geometry_error", {"error": str(error)})
-            return
+            return {"ok": False, "error": str(error)}
         previous = iwr6843_runtime.calibration
         calibration = replace(
             previous,
@@ -1218,11 +1237,7 @@ def handle_set_iwr6843_geometry(data):
             tee_ball_height_m=values["ball_height_m"],
             meta={**previous.meta, "radar_height_m": values["radar_height_m"]},
         )
-        iwr6843_runtime.calibration = calibration
-        iwr6843_runtime.net_range_m = values["net_m"]
-        if previous.tee_range_m != calibration.tee_range_m:
-            # The impact-time prior was learned at the old tee distance.
-            iwr6843_runtime.recovery_observations.clear()
+        iwr6843_runtime.set_geometry(calibration, values["net_m"])
         iwr6843_runtime_config.update(
             {
                 "tee_slant_range_m": values["tee_m"],
@@ -1234,18 +1249,20 @@ def handle_set_iwr6843_geometry(data):
         )
         if "camera_height_m" in values:
             camera_capture_config["mount_height_m"] = values["camera_height_m"]
+        if (
+            previous.tee_range_m != calibration.tee_range_m
+            or previous.tee_ball_height_m != calibration.tee_ball_height_m
+            or previous.radar_height_m != calibration.radar_height_m
+        ):
+            _reset_camera_reference_balls()
         ball_speed_correction_distance_ft = values["tee_m"] * 3.28084
         ball_speed_correction_ball_above_radar_ft = calibration.tee_anchor_h_m * 3.28084
+        committed = {
+            "iwr6843": dict(iwr6843_runtime_config),
+            "camera_capture": dict(camera_capture_config),
+        }
+        geometry = _iwr6843_geometry_payload()
 
-    session_log = get_session_logger()
-    if session_log:
-        session_log.log_config_change(
-            {
-                "iwr6843": dict(iwr6843_runtime_config),
-                "camera_capture": dict(camera_capture_config),
-            },
-            source="kiosk",
-        )
     logger.info(
         "[SERVER] IWR6843 geometry set: tee %.3f m, net %.3f m, ball %.3f m, "
         "radar %.3f m above a mat %.3f m above the unit",
@@ -1255,7 +1272,15 @@ def handle_set_iwr6843_geometry(data):
         values["radar_height_m"],
         values["mat_offset_m"],
     )
-    socketio.emit("iwr6843_geometry", _iwr6843_geometry_payload())
+    try:
+        session_log = get_session_logger()
+        if session_log:
+            session_log.log_config_change(committed, source="kiosk")
+    except Exception:  # pylint: disable=broad-exception-caught
+        # The geometry is already live; a log failure must not hide that.
+        logger.warning("[SERVER] Could not log the geometry change", exc_info=True)
+    socketio.emit("iwr6843_geometry", geometry)
+    return {"ok": True, "geometry": geometry}
 
 
 def apply_club_selection(payload):
