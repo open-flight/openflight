@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [OPS243 internal trigger and firmware updates](reference/ops243-firmware-history.md).
 
 ### Changed
+- **Camera capture runs in its own process.** At high frame rates its per-frame
+  callbacks no longer compete with the radar math for the Python GIL. The process
+  is pinned with `--camera-cpu-core` (default `2,3`), restarts automatically after
+  a crash, hang or failed start, and `--camera-in-process` keeps the old behavior.
 - **Geekworm X120x setup uses Raspberry Pi's own overlay and taskbar.** On
   kernel 6.18.65 or later, `scripts/battery/geekworm/setup.sh` writes
   `dtoverlay=geekworm-x120x`, which also reports Charging/Discharging, and
