@@ -11,19 +11,27 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install lgpio build dependencies
+        # lgpio publishes wheels only up to CPython 3.12; newer Pythons build
+        # it from source, which links against the system liblgpio.
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends liblgpio-dev swig
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pyserial flask flask-socketio flask-cors numpy opencv-python supervision
+          pip install pytest pytest-xdist pyserial flask flask-socketio flask-cors numpy opencv-python supervision
           pip install trackers@git+https://github.com/roboflow/trackers.git
           pip install -e .
       - name: Run tests
+        # -n auto: one xdist worker per vCPU (4 on ubuntu-latest). Splitting into
+        # more matrix jobs instead would repeat the ~45 s setup per shard.
         run: |
-          pytest tests/ -v --tb=short
+          pytest tests/ -n auto -v --tb=short
