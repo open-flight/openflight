@@ -14,7 +14,12 @@ uploads after the session itself, so a pushed session may still have dumps
 waiting. Keeping that queue in the marker means the (large) session file is
 never re-read just to find its dumps.
 
-Originals are never moved or modified.
+Originals are never moved or modified. One exception: retention. Once a
+session is fully uploaded (server accepted it, ``.pushed`` marker present, and
+its raw capture queue drained), ``prune_pushed`` deletes the local copy after
+``PUSHED_RETENTION_DAYS`` (30) so the spool stays bounded. Default filtered
+uploads do not store the excluded raw entries in the cloud — back those up
+before the retention window expires if you still need them.
 """
 
 import contextlib
