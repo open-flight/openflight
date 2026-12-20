@@ -1869,7 +1869,11 @@ class RollingBufferProcessor:
             ball_reading = None
             logger.warning("[PROCESSOR] No outbound readings in overlapping timeline")
 
-        ball_timestamp_ms = ball_reading.timestamp_ms if ball_reading else 68.0
+        ball_timestamp_ms = (
+            ball_reading.timestamp_ms
+            if ball_reading
+            else (len(capture.i_samples) / self.SAMPLE_RATE) * 500.0
+        )
 
         # Find club speed
         club_speed_mph, club_timestamp_ms = self.find_club_speed(
@@ -1918,36 +1922,52 @@ class RollingBufferProcessor:
                 from .club_speed_diagnostics import diagnose_club_speed
 
                 diagnostic = diagnose_club_speed(
-                    self, timeline, ball_speed_mph, ball_timestamp_ms,
-                    capture, club_type, current_mph=club_speed_mph, impact=impact,
+                    self,
+                    timeline,
+                    ball_speed_mph,
+                    ball_timestamp_ms,
+                    capture,
+                    club_type,
+                    current_mph=club_speed_mph,
+                    impact=impact,
                 )
                 logger.info(
                     "[CLUB-SHADOW] status=%s agreement=%s three_way=%s "
                     "spread=%s current=%s legacy=%s tracker=%s transition=%s "
                     "review=%s ball_trigger_delay_ms=%s points=%d",
-                    diagnostic.status, diagnostic.agreement,
-                    diagnostic.three_way_agreement, diagnostic.three_way_spread_mph,
-                    diagnostic.current_mph, diagnostic.legacy_mph,
-                    diagnostic.tracker_mph, diagnostic.impact_transition_mph,
+                    diagnostic.status,
+                    diagnostic.agreement,
+                    diagnostic.three_way_agreement,
+                    diagnostic.three_way_spread_mph,
+                    diagnostic.current_mph,
+                    diagnostic.legacy_mph,
+                    diagnostic.tracker_mph,
+                    diagnostic.impact_transition_mph,
                     diagnostic.review_candidate_mph,
-                    diagnostic.ball_trigger_delay_ms, diagnostic.tracker_points,
+                    diagnostic.ball_trigger_delay_ms,
+                    diagnostic.tracker_points,
                 )
                 from .club_speed_stage4 import classify as classify_recovery
 
-                decision = classify_recovery({
-                    "current_mph": diagnostic.current_mph,
-                    "measured_ball_mph": ball_speed_mph,
-                    "legacy_mph": diagnostic.legacy_mph,
-                    "tracker_mph": diagnostic.tracker_mph,
-                    "transition_mph": diagnostic.impact_transition_mph,
-                    "ball_trigger_delay_ms": diagnostic.ball_trigger_delay_ms,
-                })
+                decision = classify_recovery(
+                    {
+                        "current_mph": diagnostic.current_mph,
+                        "measured_ball_mph": ball_speed_mph,
+                        "legacy_mph": diagnostic.legacy_mph,
+                        "tracker_mph": diagnostic.tracker_mph,
+                        "transition_mph": diagnostic.impact_transition_mph,
+                        "ball_trigger_delay_ms": diagnostic.ball_trigger_delay_ms,
+                    }
+                )
                 logger.info(
                     "[CLUB-STAGE4] classification=%s evidence=%s candidate=%s "
                     "terminal=%s delta=%s three_way=%s (advisory only)",
-                    decision.classification, decision.evidence,
-                    decision.candidate_mph, decision.terminal_agreement,
-                    decision.terminal_difference_mph, decision.three_way_agreement,
+                    decision.classification,
+                    decision.evidence,
+                    decision.candidate_mph,
+                    decision.terminal_agreement,
+                    decision.terminal_difference_mph,
+                    decision.three_way_agreement,
                 )
             except Exception:
                 logger.exception("[CLUB-SHADOW] diagnostic failed; original speed unchanged")

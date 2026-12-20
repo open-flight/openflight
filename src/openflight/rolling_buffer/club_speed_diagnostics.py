@@ -2,10 +2,12 @@
 
 Radar-trigger timing is provisional: wind can make microphone triggers unreliable.
 """
+
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from typing import Optional
+
 import numpy as np
 
 DELAY_FLAG_MS = 10.0
@@ -39,9 +41,11 @@ class ClubSpeedDiagnostic:
 def _continuous_candidate(timeline, ball_speed_mph: float, trigger_ms: float):
     per_timestamp = {}
     for reading in timeline.readings:
-        if not (reading.is_outbound
-                and 0.67 * ball_speed_mph <= reading.speed_mph <= 0.85 * ball_speed_mph
-                and trigger_ms - 22 <= reading.timestamp_ms <= trigger_ms + 2):
+        if not (
+            reading.is_outbound
+            and 0.67 * ball_speed_mph <= reading.speed_mph <= 0.85 * ball_speed_mph
+            and trigger_ms - 22 <= reading.timestamp_ms <= trigger_ms + 2
+        ):
             continue
         previous = per_timestamp.get(reading.timestamp_ms)
         if previous is None or reading.speed_mph > previous.speed_mph:
@@ -71,9 +75,16 @@ def _continuous_candidate(timeline, ball_speed_mph: float, trigger_ms: float):
     return candidate, len(trace), span
 
 
-def diagnose_club_speed(processor, timeline, ball_speed_mph: float,
-                        ball_timestamp_ms: float, capture, club_type=None,
-                        current_mph=None, impact=None):
+def diagnose_club_speed(
+    processor,
+    timeline,
+    ball_speed_mph: float,
+    ball_timestamp_ms: float,
+    capture,
+    club_type=None,
+    current_mph=None,
+    impact=None,
+):
     """Compare candidates without mutating processor, timeline, or capture.
 
     current_mph lets the production path reuse its already-selected club speed;
@@ -98,48 +109,67 @@ def diagnose_club_speed(processor, timeline, ball_speed_mph: float,
     late = delay is not None and delay > DELAY_FLAG_MS
     suspect = smash is not None and smash > SMASH_REVIEW_THRESHOLD
     if legacy is None or tracker is None:
-        agreement = 'unavailable'
+        agreement = "unavailable"
     else:
         diff = abs(legacy - tracker)
-        agreement = ('strong' if diff <= STRONG_AGREEMENT_MPH else
-                     'moderate' if diff <= MODERATE_AGREEMENT_MPH else 'disagreement')
+        agreement = (
+            "strong"
+            if diff <= STRONG_AGREEMENT_MPH
+            else "moderate"
+            if diff <= MODERATE_AGREEMENT_MPH
+            else "disagreement"
+        )
 
     # Uses the EXISTING impact estimate, never recalculates or mutates it.
     impact_speed = (
-        getattr(impact, 'last_club_speed_mph', None)
-        if getattr(impact, 'source', None) == 'ops_transition' else None
+        getattr(impact, "last_club_speed_mph", None)
+        if getattr(impact, "source", None) == "ops_transition"
+        else None
     )
     values = (legacy, tracker, impact_speed)
     if all(v is not None and np.isfinite(v) and v > 0 for v in values):
         spread = float(max(values) - min(values))
-        three_way = ('strong' if spread <= STRONG_AGREEMENT_MPH else
-                     'moderate' if spread <= MODERATE_AGREEMENT_MPH else 'disagreement')
+        three_way = (
+            "strong"
+            if spread <= STRONG_AGREEMENT_MPH
+            else "moderate"
+            if spread <= MODERATE_AGREEMENT_MPH
+            else "disagreement"
+        )
     else:
         spread = None
-        three_way = 'unavailable'
+        three_way = "unavailable"
 
-    if late and suspect and three_way in ('strong', 'moderate'):
-        status = 'review_timing_and_smash'
+    if late and suspect and three_way in ("strong", "moderate"):
+        status = "review_timing_and_smash"
         review = legacy
     elif late and suspect:
-        status = 'review_timing_and_smash_no_agreement'
+        status = "review_timing_and_smash_no_agreement"
         review = None
     elif late:
-        status = 'review_late_timestamp'
+        status = "review_late_timestamp"
         review = None
     elif suspect:
-        status = 'review_implausible_smash'
+        status = "review_implausible_smash"
         review = None
     else:
-        status = 'no_flag'
+        status = "no_flag"
         review = None
 
     return ClubSpeedDiagnostic(
-        current_mph=current_mph, legacy_mph=legacy, tracker_mph=tracker,
-        tracker_points=points, tracker_span_ms=span,
-        ball_trigger_delay_ms=delay, current_smash=smash,
-        delayed_ball_timestamp=late, suspect_current_speed=suspect,
-        agreement=agreement, impact_transition_mph=impact_speed,
-        three_way_agreement=three_way, three_way_spread_mph=spread,
-        review_candidate_mph=review, status=status,
+        current_mph=current_mph,
+        legacy_mph=legacy,
+        tracker_mph=tracker,
+        tracker_points=points,
+        tracker_span_ms=span,
+        ball_trigger_delay_ms=delay,
+        current_smash=smash,
+        delayed_ball_timestamp=late,
+        suspect_current_speed=suspect,
+        agreement=agreement,
+        impact_transition_mph=impact_speed,
+        three_way_agreement=three_way,
+        three_way_spread_mph=spread,
+        review_candidate_mph=review,
+        status=status,
     )
