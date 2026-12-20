@@ -5264,54 +5264,61 @@ class TestDebugLoggingHandlerLifecycle:
         baseline = self._baseline()
 
         for _ in range(3):
-            server_module.handle_toggle_debug()  # on
-            assert len(server_module.debug_radar_handlers) == 1
-            for name in self.RADAR_LOGGERS:
-                radar_logger = logging.getLogger(name)
-                assert radar_logger.level == logging.DEBUG
-                assert len(radar_logger.handlers) == baseline[name][1] + 1
-            raw_logs = list(tmp_path.glob("openflight_logs/radar_raw_*.log"))
-            assert len(raw_logs) == 1
-            logging.getLogger("ops243").debug("during-debug-marker")
-            _content = raw_logs[0].read_text(encoding="utf-8")
-            if "during-debug-marker" not in _content:
-                _lg = logging.getLogger("ops243")
-                pytest.fail(
-                    "marker missing: "
-                    + repr(
-                        {
-                            "manager_disable": logging.Logger.manager.disable,
-                            "logger_disabled": _lg.disabled,
-                            "level": _lg.level,
-                            "handlers": [
-                                (
-                                    type(_h).__name__,
-                                    _h.level,
-                                    getattr(_h, "baseFilename", None),
-                                    _h.filters,
-                                )
-                                for _h in _lg.handlers
-                            ],
-                            "logger_filters": _lg.filters,
-                            "root_handlers": logging.getLogger().handlers,
-                            "path": str(raw_logs[0]),
-                        }
+            try:
+                server_module.handle_toggle_debug()  # on
+                assert len(server_module.debug_radar_handlers) == 1
+                for name in self.RADAR_LOGGERS:
+                    radar_logger = logging.getLogger(name)
+                    assert radar_logger.level == logging.DEBUG
+                    assert len(radar_logger.handlers) == baseline[name][1] + 1
+                # Read the CURRENT raw log from the tracked handler: cycles
+                # that cross a second boundary legitimately leave earlier
+                # closed logs behind, so the directory can hold several.
+                raw_log = Path(server_module.debug_radar_handlers[0].baseFilename)
+                logging.getLogger("ops243").debug("during-debug-marker")
+                _content = raw_log.read_text(encoding="utf-8")
+                if "during-debug-marker" not in _content:
+                    _lg = logging.getLogger("ops243")
+                    pytest.fail(
+                        "marker missing: "
+                        + repr(
+                            {
+                                "manager_disable": logging.Logger.manager.disable,
+                                "logger_disabled": _lg.disabled,
+                                "level": _lg.level,
+                                "handlers": [
+                                    (
+                                        type(_h).__name__,
+                                        _h.level,
+                                        getattr(_h, "baseFilename", None),
+                                        _h.filters,
+                                    )
+                                    for _h in _lg.handlers
+                                ],
+                                "logger_filters": _lg.filters,
+                                "root_handlers": logging.getLogger().handlers,
+                                "path": str(raw_log),
+                            }
+                        )
                     )
-                )
-            assert "during-debug-marker" in _content
-            size_during = raw_logs[0].stat().st_size
+                assert "during-debug-marker" in _content
+                size_during = raw_log.stat().st_size
 
-            server_module.handle_toggle_debug()  # off
-            assert server_module.debug_radar_handlers == []
-            assert server_module.debug_log_file is None
-            for name in self.RADAR_LOGGERS:
-                radar_logger = logging.getLogger(name)
-                assert (radar_logger.level, len(radar_logger.handlers)) == baseline[name]
+                server_module.handle_toggle_debug()  # off
+                assert server_module.debug_radar_handlers == []
+                assert server_module.debug_log_file is None
+                for name in self.RADAR_LOGGERS:
+                    radar_logger = logging.getLogger(name)
+                    assert (radar_logger.level, len(radar_logger.handlers)) == baseline[name]
 
-            # The radar loggers must no longer feed the (now closed) file.
-            logging.getLogger("ops243").debug("after-stop-marker")
-            assert "after-stop-marker" not in raw_logs[0].read_text(encoding="utf-8")
-            assert raw_logs[0].stat().st_size == size_during
+                # The radar loggers must no longer feed the (now closed) file.
+                logging.getLogger("ops243").debug("after-stop-marker")
+                assert "after-stop-marker" not in raw_log.read_text(encoding="utf-8")
+                assert raw_log.stat().st_size == size_during
+            finally:
+                # A failing assertion must not leave debug logging active for
+                # later tests (stop is a no-op when nothing was started).
+                server_module.stop_debug_logging()
 
         assert server_module.debug_mode is False
 
