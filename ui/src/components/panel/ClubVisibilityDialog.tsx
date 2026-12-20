@@ -63,11 +63,7 @@ export function ClubVisibilityDialog({ profileName, enabledClubIds, onSave, onCa
         role="group"
         aria-labelledby="club-visibility-title"
         ref={bodyRef}
-        onPointerDown={dragScroll.onPointerDown}
-        onPointerMove={dragScroll.onPointerMove}
-        onPointerUp={dragScroll.onPointerUp}
-        onPointerCancel={dragScroll.onPointerCancel}
-        onClickCapture={dragScroll.onClickCapture}
+        {...dragScroll}
       >
         <div className="club-visibility-modal__select-all">
           <button type="button" className="club-visibility-modal__select-all-btn" onClick={selectAll}>
