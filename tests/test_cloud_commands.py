@@ -235,6 +235,76 @@ class TestPush:
         # The failed capture stays queued for the next pass.
         assert spool.pending_captures(live)
 
+    def _spy_raw_mode(self, monkeypatch):
+        """Record the raw_mode every filtering call sees."""
+        from openflight.cloud import filtering
+
+        seen = []
+        real_filter = filtering.filter_session_file
+
+        def spy(path, device_id, raw_mode=None, **kwargs):
+            seen.append(raw_mode)
+            return real_filter(path, device_id, raw_mode=raw_mode, **kwargs)
+
+        monkeypatch.setattr(filtering, "filter_session_file", spy)
+        return seen
+
+    def test_push_rereads_raw_policy_under_the_lock(self, tmp_path, monkeypatch):
+        """A push loads its config before it queues on the spool lock, while
+        `raw off` saves without that lock: a push that waited must re-check
+        the effective policy under the lock instead of filtering with the
+        stale raw-on setting."""
+        from openflight.cloud.config import save_config
+
+        seen = self._spy_raw_mode(monkeypatch)
+        config_path = tmp_path / "cloud.json"
+        disk = _linked_config()
+        disk.upload_raw = True
+        save_config(disk, config_path)
+        # The push process loaded its config (raw ON); the operator then ran
+        # `raw off` while the push waited for the lock.
+        queued = _linked_config()
+        queued.upload_raw = True
+        disk.upload_raw = False
+        save_config(disk, config_path)
+
+        path = _write_session(
+            tmp_path,
+            "session_a.jsonl",
+            {"type": "session_start", "session_uuid": "a"},
+            {"type": "shot_detected", "ball_speed_mph": 90},
+        )
+        client = FakeClient(uploads=[UploadResult(201, action="success", shot_count=1)])
+        commands.cmd_push(queued, tmp_path, client, config_path=config_path, out=lambda _m: None)
+
+        assert seen == [False]  # the on-disk raw-off won at admission
+        assert client.uploaded == ["a"]
+        assert spool.is_pushed(path)
+
+    def test_push_without_config_file_keeps_the_loaded_policy(self, tmp_path, monkeypatch):
+        """No config on disk (fresh install, tests): the caller's config
+        stands — the refresh never invents a policy."""
+        seen = self._spy_raw_mode(monkeypatch)
+        queued = _linked_config()
+        queued.upload_raw = True
+        _write_session(
+            tmp_path,
+            "session_a.jsonl",
+            {"type": "session_start", "session_uuid": "a"},
+            {"type": "shot_detected", "ball_speed_mph": 90},
+        )
+        client = FakeClient(uploads=[UploadResult(201, action="success", shot_count=1)])
+        commands.cmd_push(
+            queued,
+            tmp_path,
+            client,
+            config_path=tmp_path / "absent.json",
+            out=lambda _m: None,
+        )
+
+        assert seen == [True]
+        assert client.uploaded == ["a"]
+
 
 class TestPushRetry:
     def test_retry_all_reuploads_parked_session(self, tmp_path):
@@ -318,6 +388,61 @@ class TestPushRetry:
         assert spool.is_pushed(path)
         assert spool.pending_captures(path) == [{"path": "cap.l3", "shot_number": 1, "attempts": 0}]
         assert "would reset" in "\n".join(out)
+
+    def test_dry_run_retry_previews_parked_session(self, tmp_path):
+        """The preserved markers keep a parked session out of
+        pending_sessions, but the real run (after clearing them) would
+        upload it: the dry-run preview must carry the retry match into its
+        in-memory selection instead of reporting "Nothing to upload."."""
+        path = _write_session(
+            tmp_path,
+            "session_a.jsonl",
+            {"type": "session_start", "session_uuid": "a"},
+            {"type": "shot_detected", "ball_speed_mph": 90},
+        )
+        spool.mark_parked(path, reason="max_attempts", attempts=20, last_error="503")
+        client = FakeClient()
+        out = []
+        commands.cmd_push(
+            _linked_config(), tmp_path, client, dry_run=True, retry=True, out=out.append
+        )
+
+        printed = "\n".join(out)
+        assert "would reset parked" in printed
+        # The preview's describe line (filename -> session id), not just the
+        # would-reset report.
+        assert "session_a.jsonl  ->  session a" in printed
+        assert "Nothing to upload." not in printed
+        assert client.uploaded == []
+        assert spool.is_parked(path)  # markers preserved
+
+    def test_dry_run_retry_previews_pushed_session(self, tmp_path):
+        """A targeted retry of an already-pushed session has the same blind
+        spot: the preview shows what the real run would upload."""
+        path = _write_session(
+            tmp_path,
+            "session_20260527_x.jsonl",
+            {"type": "session_start", "session_uuid": "a"},
+            {"type": "shot_detected", "ball_speed_mph": 90},
+        )
+        spool.mark_pushed(path, "a", 0)
+        client = FakeClient()
+        out = []
+        commands.cmd_push(
+            _linked_config(),
+            tmp_path,
+            client,
+            dry_run=True,
+            retry=True,
+            session="20260527",
+            out=out.append,
+        )
+
+        printed = "\n".join(out)
+        assert "would reset pushed" in printed
+        assert "session_20260527_x.jsonl  ->  session a" in printed
+        assert "Nothing to upload." not in printed
+        assert spool.is_pushed(path)  # markers preserved
 
 
 class TestLink:

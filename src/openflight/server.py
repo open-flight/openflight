@@ -4591,7 +4591,7 @@ def _run_cloud_push_for_ui():
     try:
         from .cloud import commands
         from .cloud.client import CloudClient
-        from .cloud.config import CloudConfig, load_config
+        from .cloud.config import CONFIG_PATH, CloudConfig, load_config
 
         config = load_config() or CloudConfig()
         session_logger = get_session_logger()
@@ -4606,6 +4606,7 @@ def _run_cloud_push_for_ui():
             config,
             Path(log_dir),
             CloudClient(config.endpoint, token=config.device_token or None),
+            config_path=CONFIG_PATH,
             out=messages.append,
         )
 

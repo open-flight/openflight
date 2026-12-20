@@ -109,6 +109,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             dry_run=args.dry_run,
             retry=retry,
             session=session,
+            config_path=args.config,
         )
         return 1 if summary.get("needs_relink") else 0
 

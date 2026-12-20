@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import filtering, spool
 from .client import CloudNetworkError, RateLimited
-from .config import CloudConfig, save_config
+from .config import CloudConfig, load_config, save_config
 
 OutFn = Callable[[str], None]
 
@@ -165,27 +165,30 @@ def _push_captures(log_dir: Path, client, summary: Dict[str, Any], out: OutFn):
             return
 
 
-def _apply_retry(log_dir: Path, session: Optional[str], dry_run: bool, out: OutFn) -> int:
+def _apply_retry(log_dir: Path, session: Optional[str], dry_run: bool, out: OutFn) -> List[Path]:
     """Clear markers so failed/parked (or named) sessions upload again.
 
     Bulk retry (no ``session``) un-parks and clears cooldowns but leaves
     already-pushed sessions alone. A named ``session`` (filename substring)
     force-clears even ``.pushed`` so a session the server already stored — e.g.
-    one that landed with 0 shots — can be re-sent. Returns how many matched.
+    one that landed with 0 shots — can be re-sent. Returns the matched
+    session paths.
 
     Dry runs only report what would be reset: they skip ``spool_lock``, so
     mutating markers could race a concurrent real push, and a dry run must
-    not change anything.
+    not change anything. The matched paths still go back to the caller so a
+    dry run can preview them as upload candidates even though the preserved
+    markers keep them out of ``pending_sessions``.
     """
     targeted = bool(session)
-    matched = 0
+    matched: List[Path] = []
     for path in spool.session_files(log_dir):
         if targeted:
             if session not in path.name:
                 continue
         elif not (spool.is_parked(path) or spool.in_cooldown(path)):
             continue
-        matched += 1
+        matched.append(path)
         if dry_run:
             markers = [
                 name
@@ -202,7 +205,7 @@ def _apply_retry(log_dir: Path, session: Optional[str], dry_run: bool, out: OutF
         cleared = spool.clear_markers(path, include_pushed=targeted)
         if cleared:
             out(f"{path.name}: reset {', '.join(cleared)} for retry.")
-    if matched == 0:
+    if not matched:
         if targeted:
             out(f"No session matching '{session}'. Run `openflight-cloud status` to list them.")
         else:
@@ -221,6 +224,31 @@ def _prune_old_pushed(log_dir: Path, summary: Dict[str, Any], out: OutFn) -> Non
         )
 
 
+def _refresh_raw_policy(config: CloudConfig, config_path: Optional[Path], out: OutFn) -> None:
+    """Re-read the on-disk raw-upload policy before admitting queued work.
+
+    A push loads its configuration before it queues on the spool lock, while
+    ``openflight-cloud raw off`` saves the setting without that lock. A push
+    that waited can therefore hold a stale raw-on policy and start sending
+    raw work the operator has just disabled. Re-checking the effective
+    policy under the lock bounds *new* work selection; an upload already on
+    the wire cannot be recalled.
+
+    With no ``config_path`` there is nothing to re-read: the caller's config
+    stands. A corrupt or unreadable file keeps the caller's policy too (the
+    push proceeds on the config it was given).
+    """
+    if config_path is None:
+        return
+    try:
+        fresh = load_config(config_path)
+    except (OSError, ValueError):
+        out(f"Warning: could not re-read {config_path}; keeping the loaded raw policy.")
+        return
+    if fresh is not None:
+        config.upload_raw = fresh.upload_raw
+
+
 def cmd_push(
     config: CloudConfig,
     log_dir: Path,
@@ -228,6 +256,7 @@ def cmd_push(
     dry_run: bool = False,
     retry: bool = False,
     session: Optional[str] = None,
+    config_path: Optional[Path] = None,
     out: OutFn = print,
 ) -> Dict[str, Any]:
     """Filter and upload anything unpushed. Returns a summary dict.
@@ -239,6 +268,10 @@ def cmd_push(
     whole duration: the retry reset, marker writes, capture-queue updates and
     the prune pass must not interleave across push processes, or a prune can
     delete a session that a concurrent retry just re-queued.
+
+    Pass ``config_path`` when the config was loaded from disk: the push then
+    re-reads the raw-upload policy under the lock, so work selected after a
+    queue wait reflects an ``raw on/off`` the operator ran meanwhile.
     """
     summary: Dict[str, Any] = {
         "uploaded": 0,
@@ -261,6 +294,7 @@ def cmd_push(
     if dry_run:
         return _upload_pass(config, log_dir, client, dry_run, retry, session, out, summary)
     with spool.spool_lock(log_dir):
+        _refresh_raw_policy(config, config_path, out)
         return _upload_pass(config, log_dir, client, dry_run, retry, session, out, summary)
 
 
@@ -279,8 +313,9 @@ def _upload_pass(
     Runs under ``spool.spool_lock`` for real pushes; dry runs change nothing
     and skip the lock.
     """
+    retry_matched: List[Path] = []
     if retry:
-        _apply_retry(log_dir, session, dry_run, out)
+        retry_matched = _apply_retry(log_dir, session, dry_run, out)
 
     # Cheap connectivity probe so we don't churn while offline.
     if not dry_run and not client.health():
@@ -289,6 +324,12 @@ def _upload_pass(
         return summary
 
     pending = spool.pending_sessions(log_dir)
+    if dry_run and retry_matched:
+        # A targeted retry of a pushed/parked session: the preserved markers
+        # keep it out of pending_sessions, but the real run (after clearing
+        # them) would upload it. Carry the matches into the in-memory
+        # preview so the dry run shows what would upload. No marker writes.
+        pending = list(dict.fromkeys([*retry_matched, *pending]))
     has_captures = config.upload_raw and any(
         spool.pending_captures(p) for p in spool.session_files(log_dir) if spool.is_pushed(p)
     )
