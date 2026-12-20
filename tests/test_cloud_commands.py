@@ -1,9 +1,8 @@
 """Tests for openflight-cloud command orchestration (link/push/status)."""
 
+import contextlib
 import json
 from datetime import datetime, timedelta
-
-import pytest
 
 from openflight.cloud import commands, spool
 from openflight.cloud.client import LinkPoll, LinkStart, UploadResult
@@ -174,9 +173,7 @@ class TestPush:
         spool.mark_pushed(old_session, "old", 1)
         marker = self._age_pushed_marker(old_session)
 
-        result = commands.cmd_push(
-            _linked_config(), tmp_path, FakeClient(), out=lambda _m: None
-        )
+        result = commands.cmd_push(_linked_config(), tmp_path, FakeClient(), out=lambda _m: None)
 
         assert result["pruned"] == 1
         assert not old_session.exists()
@@ -337,3 +334,49 @@ class TestStatus:
         text = "\n".join(out)
         assert "dev-1" in text
         assert "invalid_gzip" in text
+
+
+class TestPushLock:
+    """A real push holds the spool lock for its whole pass.
+
+    Without it, a concurrent retry's marker clear + re-queue can interleave
+    with the prune pass, and the prune deletes the session the retry just
+    re-queued from its stale eligibility read.
+    """
+
+    def test_real_push_holds_the_lock_for_the_whole_pass(self, tmp_path, monkeypatch):
+        events = []
+        real_lock = spool.spool_lock
+
+        @contextlib.contextmanager
+        def tracked_lock(log_dir):
+            events.append("enter")
+            with real_lock(log_dir):
+                events.append("hold")
+                yield
+                events.append("release")
+
+        monkeypatch.setattr(spool, "spool_lock", tracked_lock)
+        _write_session(tmp_path, "session_a.jsonl", {"type": "session_start"})
+        client = FakeClient(
+            uploads=[UploadResult(201, action="success", session_id="x", shot_count=1)]
+        )
+        result = commands.cmd_push(_linked_config(), tmp_path, client, out=lambda _msg: None)
+
+        assert result["uploaded"] == 1
+        assert events == ["enter", "hold", "release"]
+
+    def test_dry_run_does_not_take_the_lock(self, tmp_path, monkeypatch):
+        def never_taken(log_dir):
+            raise AssertionError("dry run must not take the spool lock")
+            yield  # pragma: no cover
+
+        monkeypatch.setattr(spool, "spool_lock", never_taken)
+        _write_session(tmp_path, "session_a.jsonl", {"type": "session_start"})
+        client = FakeClient()
+        result = commands.cmd_push(
+            _linked_config(), tmp_path, client, dry_run=True, out=lambda _msg: None
+        )
+
+        assert result["dry_run"] is True
+        assert client.uploaded == []

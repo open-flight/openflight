@@ -217,6 +217,11 @@ def cmd_push(
 
     With ``retry``, first reset markers so previously parked/failed sessions
     (or a specific ``session`` by filename substring) are eligible again.
+
+    A real (non-dry-run) push holds the spool's cross-process lock for its
+    whole duration: the retry reset, marker writes, capture-queue updates and
+    the prune pass must not interleave across push processes, or a prune can
+    delete a session that a concurrent retry just re-queued.
     """
     summary: Dict[str, Any] = {
         "uploaded": 0,
@@ -236,6 +241,27 @@ def cmd_push(
         summary["skipped"] = "inactive"
         return summary
 
+    if dry_run:
+        return _upload_pass(config, log_dir, client, dry_run, retry, session, out, summary)
+    with spool.spool_lock(log_dir):
+        return _upload_pass(config, log_dir, client, dry_run, retry, session, out, summary)
+
+
+def _upload_pass(
+    config: CloudConfig,
+    log_dir: Path,
+    client,
+    dry_run: bool,
+    retry: bool,
+    session: Optional[str],
+    out: OutFn,
+    summary: Dict[str, Any],
+) -> Dict[str, Any]:
+    """One push body: retry reset, session uploads, capture queue, prune.
+
+    Runs under ``spool.spool_lock`` for real pushes; dry runs change nothing
+    and skip the lock.
+    """
     if retry:
         _apply_retry(log_dir, session, out)
 

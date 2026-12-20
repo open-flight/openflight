@@ -17,7 +17,9 @@ never re-read just to find its dumps.
 Originals are never moved or modified.
 """
 
+import contextlib
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +46,54 @@ QUOTA_COOLDOWN_S = 24 * 60 * 60
 # not drained is kept until those uploads finish.
 PUSHED_RETENTION_DAYS = 30
 PUSHED_RETENTION_S = PUSHED_RETENTION_DAYS * 24 * 60 * 60
+
+# Cross-process lock guarding every spool mutation (see ``spool_lock``).
+SPOOL_LOCK_NAME = ".spool.lock"
+
+
+@contextlib.contextmanager
+def spool_lock(log_dir: Path):
+    """Cross-process exclusion for the spool's read-modify-write sequences.
+
+    Pushes run as separate processes (CLI, server push thread, systemd timer)
+    and can overlap. A retry clears markers and re-queues a session's capture
+    queue while a concurrent prune pass deletes old sessions; without one
+    shared exclusion a prune can delete a marker the retry just wrote — and
+    the session file it points at — stranding the queued captures.
+
+    Callers must hold the lock across their whole sequence (``cmd_push``
+    does); the inner helpers (``mark_pushed``, ``save_capture_queue``,
+    ``prune_pushed``) assume it is already held and never take it themselves.
+    A crashed or killed process releases the lock when its handle closes, so
+    no stale lock state can block later pushes.
+    """
+    log_dir = Path(log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with open(log_dir / SPOOL_LOCK_NAME, "a+b") as handle:
+        if os.name == "nt":  # pragma: no cover - Windows-only branch
+            import msvcrt  # pylint: disable=import-outside-toplevel,import-error
+
+            # LK_LOCK gives up after ~10 s; keep retrying so overlapping
+            # pushes serialize instead of one of them failing.
+            while True:
+                try:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+        else:
+            import fcntl  # pylint: disable=import-outside-toplevel
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":  # pragma: no cover - Windows-only branch
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _sidecar(path: Path, suffix: str) -> Path:
@@ -256,7 +306,10 @@ def prune_pushed(
         if not is_pushed(path):
             continue
         marker = read_pushed(path)
-        if marker.get("captures_pending"):
+        # Parked captures are only reconstructable from this marker plus the
+        # session JSONL; pruning the session would strand a targeted retry
+        # that just un-parked them.
+        if marker.get("captures_pending") or marker.get("captures_parked"):
             continue
         age_s = _marker_age_s(marker, now)
         if age_s is None or age_s < retention_s:
