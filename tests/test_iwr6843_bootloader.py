@@ -246,8 +246,13 @@ def test_flash_chunk_failing_every_attempt_raises():
     assert len(write_packets) == 3  # one attempt per WRITE_CHUNK_ATTEMPTS, then give up
 
 
-def test_flash_retries_a_chunk_after_a_transport_error():
-    """A pyserial failure (OSError) on a chunk write must not abort the image."""
+def test_flash_stops_on_a_transport_error():
+    """An ambiguous failure must stop the transfer, not retry.
+
+    The device may have accepted the chunk before the transport died, and
+    the offset is not sent with the chunk — a retry could duplicate data
+    it already holds.
+    """
     image = b"MSTR" + (bytes(range(256)) * 2)[:475]  # 479 bytes -> two chunks
     replies = [
         _response(ACK),  # handshake
@@ -255,10 +260,6 @@ def test_flash_retries_a_chunk_after_a_transport_error():
         _response(ACK),  # erase
         _response(bytes([STATUS_SUCCESS])),  # erase wait
         _response(ACK),  # open
-        _response(ACK),  # chunk 0, attempt 2 (attempt 1 never reached the device)
-        _response(ACK),  # chunk 1
-        _response(ACK),  # close
-        _response(bytes([STATUS_SUCCESS])),  # final status
     ]
 
     class FlakyWriteSerial(FakeSerial):
@@ -277,11 +278,36 @@ def test_flash_retries_a_chunk_after_a_transport_error():
 
     serial = FlakyWriteSerial(replies)
 
-    IWR6843Bootloader(serial).flash(image)
+    with pytest.raises(BootloaderError, match="offset 0"):
+        IWR6843Bootloader(serial).flash(image)
 
     write_packets = [packet for packet in serial.writes if packet[4] == OP_WRITE_FLASH]
-    assert len(write_packets) == 3  # failed attempt, retry, chunk 1
-    assert write_packets[0] == write_packets[1]  # the retry re-sends the same chunk
+    assert len(write_packets) == 1  # no retry of an ambiguous failure
+
+
+def test_flash_stops_on_a_corrupted_chunk_ack():
+    """The device accepted the chunk but its ACK failed checksum validation.
+
+    Retrying would resend a chunk the device already holds (the offset is
+    not part of the packet), so the transfer must stop immediately.
+    """
+    image = b"MSTR" + (bytes(range(256)) * 2)[:475]
+    corrupted_ack = struct.pack(">HB", 4, 0x00) + ACK  # valid frame, bad checksum
+    replies = [
+        _response(ACK),  # handshake
+        _response(ACK),  # ping
+        _response(ACK),  # erase
+        _response(bytes([STATUS_SUCCESS])),  # erase wait
+        _response(ACK),  # open
+        corrupted_ack,  # chunk 0: written by the device, ACK corrupted in flight
+    ]
+    serial = FakeSerial(replies)
+
+    with pytest.raises(BootloaderError, match="offset 0"):
+        IWR6843Bootloader(serial).flash(image)
+
+    write_packets = [packet for packet in serial.writes if packet[4] == OP_WRITE_FLASH]
+    assert len(write_packets) == 1  # the accepted chunk is not resent
 
 
 def _corrupt_status_response() -> bytes:

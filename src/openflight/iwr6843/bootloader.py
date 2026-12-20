@@ -15,11 +15,14 @@ from typing import Protocol
 SYNC = 0xAA
 MAX_CHUNK_SIZE = 240
 
-# Per-chunk retry budget for OP_WRITE_FLASH: a transient serial failure (NACK,
-# lost ACK, checksum glitch) no longer aborts the whole image. Trade-off:
-# retrying a chunk whose ACK was lost *after* the device wrote it duplicates
-# data, but CLOSE's CRC check turns that — or any other corrupted image —
-# into a clean failure instead of a silently bad flash.
+# Per-chunk retry budget for OP_WRITE_FLASH. Only an explicit NACK — a
+# checksum-valid rejection proving the chunk was not written — is retried.
+# Ambiguous failures are NOT retried: an ACK lost *after* the device wrote
+# the chunk, a corrupted response, or a transport error all leave it unknown
+# whether the device holds the data, and the offset is not sent with the
+# chunk, so a retry could duplicate it. Ambiguous failures stop the transfer
+# immediately instead (CLOSE's CRC would turn a duplicated image into a clean
+# failure, but stopping avoids side effects entirely).
 WRITE_CHUNK_ATTEMPTS = 3
 
 # Device response packets carry no sync marker, so a corrupted packet cannot
@@ -73,6 +76,17 @@ class BootloaderError(RuntimeError):
     """The radar rejected or did not complete a bootloader operation."""
 
 
+class BootloaderNackError(BootloaderError):
+    """The device parsed the command and explicitly rejected it (NACK).
+
+    Unlike the other response failures, a checksum-valid NACK proves the
+    command was not accepted AND the stream is still in sync — resending
+    the command cannot duplicate data. Everything else (lost/corrupted
+    ACK, timeout, transport error) is ambiguous: the device may have
+    accepted the command before its ACK was lost.
+    """
+
+
 def encode_command(opcode: int, data: bytes = b"") -> bytes:
     """Encode one SWRA627 host command."""
     payload = bytes([opcode]) + data
@@ -118,7 +132,7 @@ def read_response(
             f"expected 0x{expected:02x}"
         )
     if require_ack and payload == NACK:
-        raise BootloaderError("IWR6843 bootloader returned NACK")
+        raise BootloaderNackError("IWR6843 bootloader returned NACK")
     if require_ack and payload != ACK:
         raise BootloaderError(f"expected bootloader ACK, got {payload.hex()}")
     return payload
@@ -228,18 +242,28 @@ class IWR6843Bootloader:
             time.sleep(0.1)
 
     def _send_write_chunk(self, offset: int, chunk: bytes) -> None:
-        """Write one flash chunk, retrying transient bootloader failures."""
-        last_error: Exception | None = None
+        """Write one flash chunk, retrying only explicit NACKs.
+
+        A NACK proves the device parsed the chunk and rejected it, so
+        resending cannot duplicate data. Every other failure is ambiguous
+        (the chunk may already be on the device, or the stream desynced)
+        and the offset is not part of the packet — those stop the transfer.
+        """
+        last_error: BootloaderNackError | None = None
         for _attempt in range(WRITE_CHUNK_ATTEMPTS):
             try:
                 self._send(OP_WRITE_FLASH, chunk)
                 return
-            except (BootloaderError, OSError) as exc:
-                # BootloaderError covers NACKs and corrupted responses;
-                # OSError covers pyserial transport failures.
+            except BootloaderNackError as exc:
+                # Explicit rejection: nothing was written, safe to resend.
                 last_error = exc
+            except (BootloaderError, OSError) as exc:
+                # Ambiguous: stop instead of risking a duplicated chunk.
+                raise BootloaderError(
+                    f"IWR6843 bootloader write failed at offset {offset}: {exc}"
+                ) from exc
         raise BootloaderError(
-            f"IWR6843 bootloader write failed at offset {offset} "
+            f"IWR6843 bootloader write rejected at offset {offset} "
             f"after {WRITE_CHUNK_ATTEMPTS} attempts: {last_error}"
         ) from last_error
 
