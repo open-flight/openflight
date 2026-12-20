@@ -1616,6 +1616,22 @@ class OPS243Radar:
         if dump_grace is None:
             dump_grace = self.transfer_budget_s(floor=8.0)
 
+        # A swing during the re-arm-to-wait handoff can leave a fresh
+        # capture head in the buffer; a blind reset would destroy it and
+        # leave a markerless tail the read loop below rejects. When bytes
+        # are pending, scan them first (bounded, split-marker safe): a
+        # fresh capture is stashed as carryover and delivered below.
+        if discard_pending_input and not getattr(self, "_rearm_carryover", None):
+            if self.serial.in_waiting:
+                pending = self._scan_rearm_window(quiet_s=0.05, budget_s=0.25)
+                if pending:
+                    self._stash_rearm_carryover(pending, time.time())
+                    logger.info(
+                        "[OPS] Wait start: pending bytes hold a fresh capture "
+                        "(%d bytes); stashing as carryover for delivery",
+                        len(pending),
+                    )
+
         # A swing that landed during the last re-arm is preserved as
         # ``rearm_carryover``: its head is prepended here and the dump tail
         # is read from the live buffer. Resetting the input buffer now would
@@ -1648,7 +1664,13 @@ class OPS243Radar:
             response_lines.append(carryover.decode("ascii", errors="ignore"))
             bytes_received += len(carryover)
             capture_started = True
-            last_data_time = carryover_first_byte
+            # The idle timer starts at the handoff, NOT at the carryover's
+            # first byte: the drain/window scan may have been receiving for
+            # seconds before the handoff, and counting that span as idle
+            # would let the quiet-branch break below fire before the dump
+            # tail arrives (returning an incomplete capture). The first-byte
+            # timestamp stays separate for impact timing.
+            last_data_time = time.time()
             self.last_hardware_trigger_first_byte_timestamp = carryover_first_byte
             if on_first_byte is not None:
                 try:
@@ -1796,6 +1818,46 @@ class OPS243Radar:
         waiting = self.serial.in_waiting
         return self.serial.read(waiting) if waiting else b""
 
+    def _scan_rearm_window(self, quiet_s: float = 0.05, budget_s: float = 0.5) -> bytes:
+        """Bounded multi-read scan of serial bytes for a capture marker.
+
+        A single non-blocking read catches only what is buffered at that
+        instant: a dump that just started may contribute a bare marker
+        prefix, and a marker split across two reads is invisible to it.
+        Keep reading until ``quiet_s`` pass with no new bytes (hard cap
+        ``budget_s``), retaining the last ``_CARRYOVER_SCAN_SLACK`` bytes
+        when discarding so a split marker is still recognized. One final
+        read at the exit catches bytes landing in the gap just before the
+        caller acts on the result.
+
+        Returns the bytes from the earliest capture marker onward, or
+        ``b""`` when no marker appeared.
+        """
+        scan = bytearray()
+        started = time.monotonic()
+        last_data = started
+        while time.monotonic() - started <= budget_s:
+            chunk = self._read_available()
+            if chunk:
+                scan.extend(chunk)
+                last_data = time.monotonic()
+                marker_at = self._earliest_capture_marker(bytes(scan))
+                if marker_at >= 0:
+                    return bytes(scan[marker_at:])
+                if len(scan) > _CARRYOVER_SCAN_SLACK:
+                    del scan[:-_CARRYOVER_SCAN_SLACK]
+            elif time.monotonic() - last_data >= quiet_s:
+                break
+            else:
+                time.sleep(0.01)
+        final = self._read_available()
+        if final:
+            scan.extend(final)
+            marker_at = self._earliest_capture_marker(bytes(scan))
+            if marker_at >= 0:
+                return bytes(scan[marker_at:])
+        return b""
+
     def _stash_rearm_carryover(self, head: bytes, first_byte_time: float) -> None:
         """Preserve a fresh capture's head for the next wait to deliver."""
         previous = getattr(self, "_rearm_carryover", None)
@@ -1942,20 +2004,22 @@ class OPS243Radar:
         # The first PA above re-armed the board: a swing during the write
         # window starts a fresh dump whose head reset_input_buffer would
         # destroy — the next wait would see a markerless tail and reject it.
-        window_tail = self._read_available()
+        # A single read would miss a dump that just started (a bare marker
+        # prefix) or a marker split across reads, so scan in a bounded loop.
+        window_tail = self._scan_rearm_window()
         if window_tail:
-            marker_at = self._earliest_capture_marker(window_tail)
-            if marker_at >= 0:
-                self._stash_rearm_carryover(window_tail[marker_at:], time.time())
-                self._rolling_buffer_rearm_pending = True
-                logger.warning(
-                    "[OPS] Re-arm deferred: a fresh capture started during the "
-                    "re-arm window; its head (%d bytes) is carried over to the "
-                    "next wait",
-                    len(window_tail) - marker_at,
-                )
-                return False
+            self._stash_rearm_carryover(window_tail, time.time())
+            self._rolling_buffer_rearm_pending = True
+            logger.warning(
+                "[OPS] Re-arm deferred: a fresh capture started during the "
+                "re-arm window; its head (%d bytes) is carried over to the "
+                "next wait",
+                len(window_tail),
+            )
+            return False
 
+        # A swing arriving after this reset survives (the reset already ran)
+        # and the next wait's pending-bytes scan stashes it as carryover.
         self.serial.reset_input_buffer()
         self._rolling_buffer_rearm_pending = False
         logger.info("[OPS] Rolling buffer re-armed (S#%d)", pre_trigger_segments)

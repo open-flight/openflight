@@ -346,3 +346,146 @@ def test_window_noise_without_a_marker_is_reset_as_before():
     assert radar.rearm_rolling_buffer(16) is True
     assert radar.rearm_carryover is None
     assert radar.serial.resets == 1
+
+
+class SplitMarkerWindowSerial:
+    """Quiet during the drain; the window opens with a dump whose capture
+    marker is split across two reads — a single read sees only a prefix."""
+
+    def __init__(self, chunks):
+        self.is_open = True
+        self.writes = []
+        self.resets = 0
+        self._chunks = list(chunks)
+        self._window_open = False
+
+    @property
+    def in_waiting(self):
+        return len(self._chunks[0]) if (self._window_open and self._chunks) else 0
+
+    def read(self, n):
+        if not self._window_open or not self._chunks:
+            return b""
+        return self._chunks.pop(0)[:n]
+
+    def reset_input_buffer(self):
+        self.resets += 1
+
+    def write(self, data):
+        self.writes.append(data)
+        if len(self.writes) >= 3:
+            self._window_open = True
+
+    def flush(self):
+        pass
+
+
+def test_window_marker_split_across_reads_is_detected():
+    """A marker straddling two window reads must be recognized, not reset
+    away: one read would see a bare prefix and discard it with the reset."""
+    serial = SplitMarkerWindowSerial([b'{"sample_', b'time":946.0}\r\n{"I":[1]}'])
+    radar = _carryover_radar(serial)
+
+    assert radar.rearm_rolling_buffer(16) is False
+    assert radar.rearm_carryover == b'{"sample_time":946.0}\r\n{"I":[1]}'
+    assert radar.rolling_buffer_rearm_pending is True
+    assert serial.resets == 0
+
+
+class HandoffCaptureSerial:
+    """Quiet through the whole re-arm; a fresh dump lands during the
+    handoff (after the re-arm returned, before the next wait starts)."""
+
+    def __init__(self, dump: bytes):
+        self.is_open = True
+        self.writes = []
+        self.resets = 0
+        self._dump = dump
+        self._released = False
+
+    @property
+    def in_waiting(self):
+        return len(self._dump) if self._released else 0
+
+    def read(self, _n):
+        out = self._dump
+        self._dump = b""
+        return out
+
+    def reset_input_buffer(self):
+        self.resets += 1
+        if self._released:
+            self._dump = b""
+
+    def write(self, data):
+        self.writes.append(data)
+
+    def flush(self):
+        pass
+
+
+def test_swing_during_rearm_to_wait_handoff_is_delivered():
+    """A swing between the re-arm and the next wait must not be reset away:
+    the wait's pending-bytes scan stashes it as carryover and delivers it."""
+    dump = _DUMP_HEAD + b'{"Q":[1,2,3]}\r\n'
+    serial = HandoffCaptureSerial(dump)
+    radar = _carryover_radar(serial)
+
+    # Phase 1: clean re-arm — the dump has not been released yet.
+    assert radar.rearm_rolling_buffer(16) is True
+    assert radar.rearm_carryover is None
+    assert serial.resets == 1  # the re-arm's own (empty) reset
+
+    # Phase 2: the swing lands during the handoff — bytes are in the buffer
+    # before the next wait starts.
+    serial._released = True
+    response = radar.wait_for_hardware_trigger(timeout=1.0, discard_pending_input=True)
+
+    assert response == dump.decode("ascii")  # the complete capture, not a markerless tail
+    assert serial.resets == 1  # the wait did NOT reset the pending capture
+
+
+class LateTailSerial:
+    """Quiet at the handoff; the dump tail lands a short while later."""
+
+    def __init__(self, tail: bytes, delay_s: float = 0.1):
+        self.is_open = True
+        self._tail = tail
+        self._ready_at = time.monotonic() + delay_s
+        self.resets = 0
+
+    @property
+    def in_waiting(self):
+        return len(self._tail) if time.monotonic() >= self._ready_at else 0
+
+    def read(self, _n):
+        out = self._tail
+        self._tail = b""
+        return out
+
+    def reset_input_buffer(self):
+        self.resets += 1
+
+    def write(self, data):
+        pass
+
+    def flush(self):
+        pass
+
+
+def test_partial_carryover_waits_for_the_tail():
+    """The carryover idle timer starts at the handoff, not at the stash:
+    a partial carryover (Q array still open) must not be returned early
+    just because the stash happened seconds ago."""
+    partial = _DUMP_HEAD + b'{"Q":[1,2'
+    tail = b",3]}\r\n"
+    radar = _carryover_radar(LateTailSerial(tail))
+    # Stashed seconds ago — the old code counted that whole span as idle
+    # and broke out of the wait on the first quiet iteration.
+    radar._rearm_carryover = partial
+    radar._rearm_carryover_first_byte = time.time() - 5.0
+
+    response = radar.wait_for_hardware_trigger(timeout=2.0, discard_pending_input=True)
+
+    assert response == (partial + tail).decode("ascii")
+    assert radar.serial.resets == 0
