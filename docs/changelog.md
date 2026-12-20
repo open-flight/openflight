@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [OPS243 internal trigger and firmware updates](reference/ops243-firmware-history.md).
 
 ### Changed
+- **OpenFlight requires Python 3.13 and the latest Raspberry Pi OS (Trixie).**
+  Keep your OS updated. Setup and the kiosk's camera start stop on an older one.
 - **Camera capture runs in its own process.** At high frame rates its per-frame
   callbacks no longer compete with the radar math for the Python GIL. The process
   is pinned with `--camera-cpu-core` (default `2,3`), restarts automatically after
