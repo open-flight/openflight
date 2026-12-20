@@ -63,8 +63,13 @@ class TriggerStrategy(ABC):
         peak_outbound_magnitude: float = 0.0,
         peak_inbound_magnitude: float = 0.0,
         trigger_latency_ms: Optional[float] = None,
+        capture: Optional[IQCapture] = None,
     ):
-        """Append a diagnostic entry for the current trigger event."""
+        """Append a diagnostic entry for the current trigger event.
+
+        ``capture`` is the parsed dump of a trigger rejected as not a shot: the
+        monitor logs its I/Q (``rejected_capture``) and drops it from the event.
+        """
         entry = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "accepted": accepted,
@@ -82,6 +87,8 @@ class TriggerStrategy(ABC):
         }
         if trigger_latency_ms is not None:
             entry["trigger_latency_ms"] = trigger_latency_ms
+        if capture is not None:
+            entry["capture"] = capture
         self._diagnostics.append(entry)
 
     def _summarize_capture_activity(
@@ -123,6 +130,7 @@ class TriggerStrategy(ABC):
         reason: str,
         response_bytes: int,
         trigger_latency_ms: Optional[float] = None,
+        capture: Optional[IQCapture] = None,
     ):
         """Append a diagnostic entry using capture-activity summary fields."""
         self._append_diagnostic(
@@ -139,6 +147,7 @@ class TriggerStrategy(ABC):
             peak_outbound_magnitude=summary["peak_outbound_magnitude"],
             peak_inbound_magnitude=summary["peak_inbound_magnitude"],
             trigger_latency_ms=trigger_latency_ms,
+            capture=capture,
         )
 
     def finish_housekeeping(
@@ -666,6 +675,7 @@ class SoundTrigger(TriggerStrategy):
                 accepted=False,
                 reason="no_outbound_speed",
                 response_bytes=response_len,
+                capture=capture,
             )
             return None
 
@@ -881,6 +891,7 @@ class HardwareTriggeredCapture(TriggerStrategy):
                 reason="no_ball_speed",
                 response_bytes=response_bytes,
                 trigger_latency_ms=trigger_latency_ms,
+                capture=capture,
             )
             logger.info(
                 "[TRIGGER] OPS hardware capture rejected — no outbound speed >= %.1f mph",

@@ -134,6 +134,7 @@ OpenFlight writes JSONL files to `~/openflight_sessions/session_<timestamp>_<mod
 | `connection` | Device connected | `device`, `port`, `baud`, `firmware`, `radc_available`, `base_freq` |
 | `trigger_event` | Trigger accepted/rejected | `accepted`, `latency_ms`, `trigger_type` |
 | `rolling_buffer_capture` | Raw I/Q capture | `num_samples`, `sample_rate` |
+| `rejected_capture` | Raw I/Q of a rejected trigger | `reason`, `trigger_type`, `sample_count`, `peak_outbound_mph` |
 | `error` | Processing or hardware failure | `error` (message), `context` (`component`, `stage`, `exception_type`, `exception_message`, …) |
 
 ### Alloy Pipeline
