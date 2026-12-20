@@ -52,10 +52,10 @@ function makeShot(): Shot {
   };
 }
 
-const render = () =>
+const render = (shots: Shot[] = [makeShot()]) =>
   renderToString(
     <ShotsPanel
-      shots={[makeShot()]}
+      shots={shots}
       profileId="james"
       profileName="James"
       onDeleteShot={() => {}}
@@ -68,6 +68,19 @@ describe('ShotsPanel persistence banner', () => {
     mockStore.persistenceError = 'quota exceeded';
     const html = render();
 
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('quota exceeded');
+    expect(html).toContain('shots-panel__persistence-retry');
+    expect(html).toContain('Retry save');
+  });
+
+  it('keeps the warning and retry visible in the empty state', () => {
+    // The last shot was deleted but its validation entry could not be
+    // removed: the empty state must still show the failure and the retry.
+    mockStore.persistenceError = 'quota exceeded';
+    const html = render([]);
+
+    expect(html).toContain('panel__body--empty');
     expect(html).toContain('role="alert"');
     expect(html).toContain('quota exceeded');
     expect(html).toContain('shots-panel__persistence-retry');
