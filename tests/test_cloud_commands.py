@@ -305,6 +305,122 @@ class TestPush:
         assert seen == [True]
         assert client.uploaded == ["a"]
 
+    def test_push_aborts_when_destination_changed_under_the_lock(self, tmp_path):
+        """A queued push must not apply a replacement config's raw opt-in to the
+        old destination: when the endpoint/credential changed while it waited, it
+        aborts and lets a fresh pass (with the new config) take over."""
+        from openflight.cloud.config import save_config
+
+        config_path = tmp_path / "cloud.json"
+        disk = _linked_config()
+        save_config(disk, config_path)
+        queued = _linked_config()  # loaded before the wait (old destination)
+        # The operator migrates to a new endpoint and enables raw while queued.
+        disk.endpoint = "https://new.test"
+        disk.device_token = "of_new_tok"
+        disk.upload_raw = True
+        save_config(disk, config_path)
+
+        path = _write_session(
+            tmp_path, "session_a.jsonl", {"type": "session_start", "session_uuid": "a"}
+        )
+        client = FakeClient(uploads=[UploadResult(201, action="success", shot_count=1)])
+        result = commands.cmd_push(
+            queued, tmp_path, client, config_path=config_path, out=lambda _m: None
+        )
+
+        assert client.uploaded == []  # nothing reached the old destination
+        assert result["uploaded"] == 0
+        assert result.get("skipped") == "config_changed"
+        assert not spool.is_pushed(path)
+
+    def test_push_aborts_when_disabled_under_the_lock_prevents_prune(self, tmp_path):
+        """Disabling cloud sync while a push waits must stop it before any upload
+        or local pruning: the guide promises enabled=false is a no-op, and the
+        merge base had no prune effect."""
+        from openflight.cloud.config import save_config
+
+        config_path = tmp_path / "cloud.json"
+        disk = _linked_config()
+        save_config(disk, config_path)
+        queued = _linked_config()  # active when loaded
+        disk.enabled = False  # the operator disables it while queued
+        save_config(disk, config_path)
+
+        # Old pushed session: a prune candidate if the pass proceeded.
+        old = _write_session(
+            tmp_path, "session_old.jsonl", {"type": "session_start", "session_uuid": "old"}
+        )
+        spool.mark_pushed(old, "old", 1)
+        self._age_pushed_marker(old)
+
+        client = FakeClient()
+        result = commands.cmd_push(
+            queued, tmp_path, client, config_path=config_path, out=lambda _m: None
+        )
+
+        assert client.uploaded == []
+        assert result.get("pruned", 0) == 0
+        assert old.exists()  # not pruned — the disabled pass never reaches cleanup
+
+    def test_dry_run_skips_candidate_pruned_concurrently(self, tmp_path, monkeypatch):
+        """A dry run holds no spool lock: a concurrent real push may prune a
+        retry candidate after the merge recorded it. The preview must skip it
+        instead of crashing on FileNotFoundError."""
+        from openflight.cloud import filtering
+
+        old = _write_session(
+            tmp_path, "session_old.jsonl", {"type": "session_start", "session_uuid": "old"}
+        )
+        spool.mark_pushed(old, "old", 1)
+        self._age_pushed_marker(old)
+        _write_session(
+            tmp_path, "session_norm.jsonl", {"type": "session_start", "session_uuid": "norm"}
+        )
+
+        real_filter = filtering.filter_session_file
+
+        def concurrent_prune(path, *args, **kwargs):
+            # The concurrent real push pruned this candidate after the retry merge.
+            if path.name == "session_old.jsonl":
+                raise FileNotFoundError(str(path))
+            return real_filter(path, *args, **kwargs)
+
+        monkeypatch.setattr(filtering, "filter_session_file", concurrent_prune)
+
+        messages = []
+        # Must not raise: the vanished candidate is skipped, the survivor previewed.
+        commands.cmd_push(
+            _linked_config(),
+            tmp_path,
+            FakeClient(),
+            dry_run=True,
+            retry=True,
+            session="old",
+            out=messages.append,
+        )
+
+        joined = "\n".join(messages)
+        assert "vanished before preview" in joined  # the pruned candidate is skipped
+        assert "session norm" in joined  # the surviving candidate is still previewed
+
+    def test_push_records_uploaded_file_version(self, tmp_path):
+        """The production push path records the uploaded file version so a later
+        prune can tell whether the file changed after upload."""
+        path = _write_session(
+            tmp_path,
+            "session_a.jsonl",
+            {"type": "session_start", "session_uuid": "a"},
+            {"type": "shot_detected", "ball_speed_mph": 90},
+        )
+        client = FakeClient(uploads=[UploadResult(201, action="success", shot_count=1)])
+        commands.cmd_push(_linked_config(), tmp_path, client, out=lambda _m: None)
+
+        marker = spool.read_pushed(path)
+        stat = path.stat()
+        assert marker["file_size"] == stat.st_size
+        assert marker["file_mtime"] == stat.st_mtime
+
 
 class TestPushRetry:
     def test_retry_all_reuploads_parked_session(self, tmp_path):

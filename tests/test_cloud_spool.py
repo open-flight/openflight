@@ -253,6 +253,47 @@ class TestRetention:
         assert new_session.exists()
         assert spool.is_pushed(new_session)
 
+    def test_prune_keeps_pushed_session_that_grew_after_upload(self, tmp_path):
+        """A mid-session push uploads the current shots and marks the file; the
+        logger then appends more shots. Pruning must retain the file — the
+        accepted upload never covered the appended results."""
+        path = _session(tmp_path)
+        spool.mark_pushed(path, "sid-1", 2)  # records the version at upload
+        future = time.time() + 31 * 86400
+        # Simulate the logger appending a shot after the upload.
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "shot_detected", "ball_speed_mph": 95}) + "\n")
+
+        assert spool.prune_pushed(tmp_path, now=future) == []
+        assert path.exists()
+
+    def test_prune_keeps_session_whose_marker_has_no_version(self, tmp_path):
+        """A marker that predates version recording cannot establish that the
+        accepted upload covered the file as it stands; pruning retains it."""
+        path = _session(tmp_path)
+        marker = tmp_path / (path.name + spool.PUSHED_SUFFIX)
+        old = (datetime.now() - timedelta(days=31)).isoformat()
+        marker.write_text(json.dumps({"session_id": "sid-1", "shot_count": 2, "pushed_at": old}))
+
+        assert spool.prune_pushed(tmp_path) == []
+        assert path.exists()
+
+    def test_mark_pushed_records_file_version(self, tmp_path):
+        """mark_pushed records the file version (stat'ed when omitted, or the
+        caller's) so prune can verify the upload covered the file."""
+        path = _session(tmp_path)
+        stat = path.stat()
+        spool.mark_pushed(path, "sid-1", 2)
+        marker = spool.read_pushed(path)
+        assert marker["file_size"] == stat.st_size
+        assert marker["file_mtime"] == stat.st_mtime
+
+        # An explicit version from the upload path wins when provided.
+        spool.mark_pushed(path, "sid-2", 3, file_size=123, file_mtime=456.0)
+        marker = spool.read_pushed(path)
+        assert marker["file_size"] == 123
+        assert marker["file_mtime"] == 456.0
+
 
 class TestSpoolLock:
     """The spool lock is the shared exclusion every mutation path relies on."""

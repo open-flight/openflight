@@ -224,29 +224,54 @@ def _prune_old_pushed(log_dir: Path, summary: Dict[str, Any], out: OutFn) -> Non
         )
 
 
-def _refresh_raw_policy(config: CloudConfig, config_path: Optional[Path], out: OutFn) -> None:
-    """Re-read the on-disk raw-upload policy before admitting queued work.
+def _refresh_config_under_lock(
+    config: CloudConfig, config_path: Optional[Path], out: OutFn
+) -> bool:
+    """Re-read the on-disk config under the spool lock; decide if a queued
+    push may proceed.
 
     A push loads its configuration before it queues on the spool lock, while
-    ``openflight-cloud raw off`` saves the setting without that lock. A push
-    that waited can therefore hold a stale raw-on policy and start sending
-    raw work the operator has just disabled. Re-checking the effective
-    policy under the lock bounds *new* work selection; an upload already on
-    the wire cannot be recalled.
+    ``raw on/off`` and config edits save without that lock. A push that waited
+    can therefore observe a changed world. Re-checking under the lock:
 
-    With no ``config_path`` there is nothing to re-read: the caller's config
-    stands. A corrupt or unreadable file keeps the caller's policy too (the
-    push proceeds on the config it was given).
+    - refuses a pass whose destination/credential identity changed, so a
+      replacement config's raw opt-in is never applied to the old endpoint
+      (a fresh pass with the new config takes over);
+    - refuses a pass once the uploader is disabled (``enabled: false``), so a
+      queued timer/CLI/UI push cannot start local pruning after the operator
+      turned cloud sync off;
+    - otherwise refreshes the raw-upload policy from disk.
+
+    Returns True to proceed, False to abort the pass. With no ``config_path``
+    there is nothing to re-read and the caller's config stands. A corrupt or
+    absent file also keeps the caller's config: the refresh never invents a
+    policy, and an absent file is indistinguishable from a fresh install whose
+    config was built programmatically.
     """
     if config_path is None:
-        return
+        return True
     try:
         fresh = load_config(config_path)
     except (OSError, ValueError):
-        out(f"Warning: could not re-read {config_path}; keeping the loaded raw policy.")
-        return
-    if fresh is not None:
-        config.upload_raw = fresh.upload_raw
+        out(f"Warning: could not re-read {config_path}; keeping the loaded config.")
+        return True
+    if fresh is None:
+        return True
+    if (
+        fresh.endpoint != config.endpoint
+        or fresh.device_token != config.device_token
+        or fresh.device_id != config.device_id
+    ):
+        out(
+            "Cloud config changed while this push was queued (new destination or "
+            "credential); aborting this pass — the next pass will use the new config."
+        )
+        return False
+    if not fresh.is_active():
+        out("Uploader disabled while this push was queued; skipping upload and cleanup.")
+        return False
+    config.upload_raw = fresh.upload_raw
+    return True
 
 
 def cmd_push(
@@ -270,8 +295,11 @@ def cmd_push(
     delete a session that a concurrent retry just re-queued.
 
     Pass ``config_path`` when the config was loaded from disk: the push then
-    re-reads the raw-upload policy under the lock, so work selected after a
-    queue wait reflects an ``raw on/off`` the operator ran meanwhile.
+    re-reads the config under the lock, so work selected after a queue wait
+    reflects an ``raw on/off`` the operator ran meanwhile. It also refuses the
+    pass when the destination/credential changed or the uploader was disabled
+    while queued, so a queued push never sends raw data to the old endpoint
+    and never starts local cleanup after cloud sync was turned off.
     """
     summary: Dict[str, Any] = {
         "uploaded": 0,
@@ -294,7 +322,9 @@ def cmd_push(
     if dry_run:
         return _upload_pass(config, log_dir, client, dry_run, retry, session, out, summary)
     with spool.spool_lock(log_dir):
-        _refresh_raw_policy(config, config_path, out)
+        if not _refresh_config_under_lock(config, config_path, out):
+            summary["skipped"] = "config_changed"
+            return summary
         return _upload_pass(config, log_dir, client, dry_run, retry, session, out, summary)
 
 
@@ -346,9 +376,27 @@ def _upload_pass(
             summary["deferred"] += 1
             continue
 
-        # Stream the file: a raw-ADC session can be hundreds of MB, but we only
-        # keep the (tiny) shot lines. Loading it whole would risk OOM on a Pi.
-        result = filtering.filter_session_file(path, config.device_id, raw_mode=config.upload_raw)
+        try:
+            # Capture the file version BEFORE reading it: this is the content the
+            # upload will cover, and prune_pushed retains a session that grew
+            # after this point (mid-session push, then more shots appended)
+            # instead of deleting the un-uploaded results.
+            file_stat = path.stat()
+            # Stream the file: a raw-ADC session can be hundreds of MB, but we
+            # only keep the (tiny) shot lines. Loading it whole would risk OOM
+            # on a Pi.
+            result = filtering.filter_session_file(
+                path, config.device_id, raw_mode=config.upload_raw
+            )
+        except FileNotFoundError:
+            # A dry run holds no spool lock: a concurrent real push may have
+            # pruned this candidate after the retry merge recorded it. Skip it —
+            # the preview simply won't show it. A real push holds the lock, so
+            # the file cannot vanish underneath it.
+            if not dry_run:
+                raise
+            out(f"{path.name}: vanished before preview (pruned concurrently); skipping.")
+            continue
         session_id = result.session_id
 
         if dry_run:
@@ -382,6 +430,8 @@ def _upload_pass(
                 session_id,
                 upload.shot_count,
                 captures=[c.to_dict() for c in result.captures],
+                file_size=file_stat.st_size,
+                file_mtime=file_stat.st_mtime,
             )
             summary["uploaded"] += 1
             out(f"{path.name}: uploaded ({upload.status_code}).")

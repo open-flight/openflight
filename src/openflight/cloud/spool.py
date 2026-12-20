@@ -200,16 +200,34 @@ def mark_pushed(
     session_id: str,
     shot_count: Optional[int],
     captures: Optional[List[Dict[str, Any]]] = None,
+    file_size: Optional[int] = None,
+    file_mtime: Optional[float] = None,
 ) -> None:
     """Mark a session as successfully uploaded and clear retry state.
 
     ``captures`` (raw mode) queues the session's capture files for upload.
+
+    ``file_size``/``file_mtime`` record the version of the session file the
+    accepted upload covered, so ``prune_pushed`` retains a session whose
+    contents grew after upload (a mid-session push, then more shots appended)
+    instead of deleting the un-uploaded results. Callers that upload through
+    ``cmd_push`` pass the version captured before the read; when omitted the
+    file is stat'ed now (best effort for any other caller).
     """
+    if file_size is None or file_mtime is None:
+        try:
+            stat = path.stat()
+            file_size, file_mtime = stat.st_size, stat.st_mtime
+        except OSError:
+            file_size = file_mtime = None
     marker: Dict[str, Any] = {
         "session_id": session_id,
         "shot_count": shot_count,
         "pushed_at": _now(),
     }
+    if file_size is not None and file_mtime is not None:
+        marker["file_size"] = file_size
+        marker["file_mtime"] = file_mtime
     if captures:
         marker["captures_pending"] = [dict(c, attempts=0) for c in captures]
         marker["captures_parked"] = []
@@ -292,6 +310,25 @@ def _marker_age_s(marker: Dict[str, Any], now: float) -> Optional[float]:
         return None
 
 
+def _upload_covers_file(path: Path, marker: Dict[str, Any]) -> bool:
+    """True when the marker's recorded file version matches the file on disk.
+
+    False when the marker records no version (coverage cannot be established)
+    or the file changed since the accepted upload (size or mtime differs);
+    ``prune_pushed`` retains both, so a session that grew after upload is never
+    deleted with un-uploaded results still in it.
+    """
+    size = marker.get("file_size")
+    mtime = marker.get("file_mtime")
+    if size is None or mtime is None:
+        return False
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    return stat.st_size == size and stat.st_mtime == mtime
+
+
 def prune_pushed(
     log_dir: Path,
     retention_s: float = PUSHED_RETENTION_S,
@@ -300,10 +337,11 @@ def prune_pushed(
     """Delete local copies of old, fully uploaded sessions. Returns removed names.
 
     A session is pruned only when the server accepted it (``.pushed``), its raw
-    capture queue is drained, and ``pushed_at`` is older than ``retention_s``.
-    Pending, parked, and timestamp-unreadable sessions are never touched, so
-    the server-side record stays the source of truth for anything not yet
-    safely uploaded.
+    capture queue is drained, ``pushed_at`` is older than ``retention_s``, and
+    the accepted upload provably covered the file as it stands now. Pending,
+    parked, timestamp-unreadable, version-missing, and changed-since-upload
+    sessions are never touched, so the server-side record stays the source of
+    truth for anything not yet safely uploaded.
     """
     now = time.time() if now is None else now
     deleted: List[str] = []
@@ -318,6 +356,11 @@ def prune_pushed(
             continue
         age_s = _marker_age_s(marker, now)
         if age_s is None or age_s < retention_s:
+            continue
+        # Only prune when the upload covered the file exactly as it is now: a
+        # session that grew after upload (mid-session push, then more shots
+        # appended), or a marker that predates version recording, is retained.
+        if not _upload_covers_file(path, marker):
             continue
         for suffix in (PUSHED_SUFFIX, PARKED_SUFFIX, STATE_SUFFIX):
             sidecar = _sidecar(path, suffix)
