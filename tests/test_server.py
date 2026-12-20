@@ -59,6 +59,8 @@ class TestIwr6843Geometry:
         runtime = IWR6843Runtime(capture_monitor=None, calibration=calibration, net_range_m=net_m)
         runtime.recovery_observations.extend([(1.0, 0.1, 0.02)] * 3)
         monkeypatch.setattr(server_module, "_iwr6843_geometry_revision", 0)
+        monkeypatch.setattr(server_module, "_iwr6843_setup_confirmed", False)
+        monkeypatch.setattr(server_module, "_iwr6843_shots_since_setup", 0)
         config = {"enabled": True, "tee_slant_range_m": tee_m, "net_range_m": net_m}
         camera = {"enabled": True, "mount_height_m": 0.093}
         emitted = []
@@ -108,6 +110,8 @@ class TestIwr6843Geometry:
                 {
                     "available": True,
                     "revision": 0,
+                    "confirmed": False,
+                    "locked": False,
                     "tee_m": 1.575,
                     "net_m": 4.6,
                     "ball_height_m": 0.04,
@@ -117,6 +121,51 @@ class TestIwr6843Geometry:
                 },
             )
         ]
+
+    def test_empty_update_confirms_the_start_up_values(self, monkeypatch):
+        runtime, _config, _emitted, _changes = self._install_runtime(monkeypatch)
+
+        result = server_module.handle_set_iwr6843_geometry({})
+
+        assert result["ok"]
+        assert result["geometry"]["confirmed"] is True
+        assert result["geometry"]["tee_m"] == 1.575
+        assert runtime.net_range_m == 4.6
+
+    def test_first_shot_locks_the_geometry_until_the_session_is_cleared(self, monkeypatch):
+        _runtime, _config, emitted, _changes = self._install_runtime(monkeypatch)
+        server_module.handle_set_iwr6843_geometry({"net_m": 6.0})
+        shot = SimpleNamespace(iwr6843_geometry=None)
+
+        server_module._snapshot_iwr6843_geometry_for_shot(shot)
+
+        assert shot.iwr6843_geometry == {
+            "tee_m": 1.575,
+            "net_m": 6.0,
+            "ball_height_m": 0.04,
+            "radar_height_m": 0.057,
+            "mat_offset_m": 0.0,
+            "camera_height_m": 0.093,
+            "revision": 1,
+        }
+        assert emitted[-1][1]["locked"] is True
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0}) == {
+            "ok": False,
+            "error": "locked",
+        }
+
+        server_module._unlock_iwr6843_geometry()
+
+        assert emitted[-1][1]["locked"] is False
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["ok"]
+
+    def test_untouched_start_up_value_may_be_outside_the_live_limits(self, monkeypatch):
+        self._install_runtime(monkeypatch, net_m=60.0)
+
+        result = server_module.handle_set_iwr6843_geometry({"ball_height_m": 0.03})
+
+        assert result["ok"], result
+        assert result["geometry"]["net_m"] == 60.0
 
     def test_each_update_gets_a_higher_revision(self, monkeypatch):
         self._install_runtime(monkeypatch)
@@ -247,7 +296,6 @@ class TestIwr6843Geometry:
     @pytest.mark.parametrize(
         ("payload", "message"),
         [
-            ({}, "Geometry must be an object"),
             ("1.8", "Geometry must be an object"),
             ({"tilt_deg": 12}, "Unknown geometry field: tilt_deg"),
             ({"tee_m": "far"}, "tee_m must be a number"),

@@ -124,6 +124,8 @@ function AppContent() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [geometryOpen, setGeometryOpen] = useState(false);
   const geometry = useGeometryStore((state) => state.geometry);
+  // At start, the bay measures are asked for before the first shot.
+  const askGeometryAtStart = geometry.available && geometry.confirmed === false && !geometry.locked;
   const [showShutdown, setShowShutdown] = useState(false);
   const [shutdownState, setShutdownState] = useState<ShutdownState>('confirm');
   // Open on every app load so the user confirms their club before the first
@@ -457,9 +459,10 @@ function AppContent() {
         />
       ) : null}
 
-      {geometryOpen ? (
+      {geometryOpen || askGeometryAtStart ? (
         <GeometryDialog
           geometry={geometry}
+          startup={!geometryOpen}
           onClose={closeGeometryDialog}
           onApply={(update) => socketService.setIwr6843Geometry(update)}
         />

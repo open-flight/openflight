@@ -1766,6 +1766,13 @@
 
 /* ------------------------------------------------------- radar setup -- */
 
+.menu-sheet__hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
 .menu-sheet__edit {
   min-height: 44px;
   border: 1px solid var(--color-border);

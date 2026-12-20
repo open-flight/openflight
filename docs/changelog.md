@@ -27,19 +27,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only its `trigger_event`; its samples now go to a `rejected_capture` entry,
   at most 200 per session (~10 MB), so false triggers and missed shots can be
   replayed. Cloud sync uploads them only in raw mode.
-- **Radar setup in the kiosk menu.** With the IWR6843 enabled, the menu shows
-  the bay's measures and **Edit setup** opens a full-screen dialog to change
-  them by touch, without a restart or SSH. Ball and net are taped from the
-  bottom edge of the radar front, the mat height from the surface the unit
-  stands on, and the tee height from the mat. The kiosk turns them into
-  `tee-m`, `net-m` and `ball-height-m`, and the mat height moves the antenna
-  and camera heights to the mat. The server takes only the changed values
-  with the Socket.IO event `set_iwr6843_geometry`, answers that request with
-  the applied geometry or an error, and sends the new geometry to every
+- **Bay measures at kiosk start.** With the IWR6843 enabled, the kiosk asks
+  for the bay's measures before the first shot, by touch, without a restart
+  or SSH. Ball and net are taped from the bottom edge of the radar front, the
+  mat height from the surface the unit stands on, and the tee height from the
+  mat; **Use these measures** confirms them, changed or not. The kiosk turns
+  them into `tee-m`, `net-m` and `ball-height-m`, and the mat height moves the
+  antenna and camera heights to the mat. The first shot locks them for the
+  session, so every shot of a session shares one geometry; **Clear session**
+  unlocks them, and the menu's **Radar setup** block shows them and offers
+  **Edit setup** while they are unlocked. Each shot records the measures it
+  used (`iwr6843_geometry` in the shot record and session log). The server
+  takes only the changed values with the Socket.IO event
+  `set_iwr6843_geometry` (an empty update confirms), answers that request
+  with the applied geometry or an error, and sends the new geometry to every
   screen (`get_iwr6843_geometry` reads it). A new tee or mat height also
-  resets the camera's reference ball. The change applies from the next shot
-  and lasts until OpenFlight restarts; the command-line values, with a mat
-  height of 0, apply again then.
+  resets the camera's reference ball. The measures last until OpenFlight
+  restarts; the command-line values, with a mat height of 0, apply again
+  then.
 - **`scripts/setup/setup.sh` offers the low-battery shutdown.** Answering yes
   to the Geekworm X1202/X1206 question now also asks whether to install
   `openflight-battery-guard.service` (default yes). A failed Geekworm step,

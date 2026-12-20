@@ -15,6 +15,8 @@ import {
 interface GeometryDialogProps {
   /** The geometry the server is using now; the dialog starts from it. */
   geometry: Iwr6843Geometry;
+  /** Asked at start: the user confirms the measures, even unchanged, before shooting. */
+  startup?: boolean;
   onClose: () => void;
   /** Sends the changed values; resolves with the server's answer to this request. */
   onApply: (update: Iwr6843GeometryUpdate) => Promise<Iwr6843GeometryResult>;
@@ -29,6 +31,7 @@ const PROBLEM_MESSAGES: Record<'netTooClose' | 'radarBelowMat' | 'outOfRange', M
 const CLIENT_ERRORS: Record<string, MessageKey> = {
   notConnected: 'geometry.notConnected',
   noAnswer: 'geometry.noAnswer',
+  locked: 'geometry.locked',
 };
 
 /**
@@ -36,7 +39,7 @@ const CLIENT_ERRORS: Record<string, MessageKey> = {
  * mat. They change with every mat or bay, so the kiosk sets them without a
  * restart; the start-up values return when OpenFlight restarts.
  */
-export function GeometryDialog({ geometry, onClose, onApply }: GeometryDialogProps) {
+export function GeometryDialog({ geometry, startup = false, onClose, onApply }: GeometryDialogProps) {
   const { t } = useI18n();
   // Only the measures edited here. The others follow the latest geometry, so
   // a change from another screen is not overwritten with an old value.
@@ -59,7 +62,7 @@ export function GeometryDialog({ geometry, onClose, onApply }: GeometryDialogPro
 
   const apply = async () => {
     const update = geometryUpdate(measures, geometry);
-    if (Object.keys(update).length === 0) {
+    if (Object.keys(update).length === 0 && !startup) {
       onClose();
       return;
     }
@@ -75,19 +78,23 @@ export function GeometryDialog({ geometry, onClose, onApply }: GeometryDialogPro
     }
   };
 
+  const title = t(startup ? 'geometry.startTitle' : 'geometry.title');
+
   return (
-    <div className="profile-name-modal geometry-modal" role="dialog" aria-modal="true" aria-label={t('geometry.title')}>
+    <div className="profile-name-modal geometry-modal" role="dialog" aria-modal="true" aria-label={title}>
       <div className="profile-name-modal__header">
-        <span className="profile-name-modal__title">{t('geometry.title')}</span>
-        <button
-          type="button"
-          className="profile-name-modal__close"
-          aria-label={t('geometry.close')}
-          onClick={onClose}
-          autoFocus
-        >
-          ✕
-        </button>
+        <span className="profile-name-modal__title">{title}</span>
+        {startup ? null : (
+          <button
+            type="button"
+            className="profile-name-modal__close"
+            aria-label={t('geometry.close')}
+            onClick={onClose}
+            autoFocus
+          >
+            ✕
+          </button>
+        )}
       </div>
       <div className="geometry-modal__fields">
         {GEOMETRY_FIELDS.map((spec) => {
@@ -127,16 +134,19 @@ export function GeometryDialog({ geometry, onClose, onApply }: GeometryDialogPro
         {message ?? t('geometry.note')}
       </p>
       <div className="profile-name-modal__actions">
-        <PanelAction variant="secondary" onClick={onClose}>
-          {t('geometry.cancel')}
-        </PanelAction>
+        {startup ? null : (
+          <PanelAction variant="secondary" onClick={onClose}>
+            {t('geometry.cancel')}
+          </PanelAction>
+        )}
         <PanelAction
           disabled={problem !== null || saving}
+          autoFocus={startup}
           onClick={() => {
             void apply();
           }}
         >
-          {t('geometry.apply')}
+          {t(startup ? 'geometry.start' : 'geometry.apply')}
         </PanelAction>
       </div>
     </div>

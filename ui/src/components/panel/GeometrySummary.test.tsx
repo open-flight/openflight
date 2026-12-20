@@ -32,4 +32,13 @@ describe('GeometrySummary', () => {
     expect(html).toMatch(/Radar front → net<\/span><span class="menu-sheet__status-value">6\.5 m/);
     expect(html).toContain('>Edit setup</button>');
   });
+
+  it('explains how to change the measures once the session is locked', () => {
+    const html = renderToString(
+      <GeometrySummary geometry={{ available: true, tee_m: 1.556, net_m: 6.535, locked: true }} onEdit={noop} />
+    );
+
+    expect(html).toContain('Clear the session to change the measures.');
+    expect(html).not.toContain('Edit setup');
+  });
 });

@@ -5,6 +5,10 @@ export interface Iwr6843Geometry {
   available: boolean;
   /** Increases with each applied update; an older broadcast is dropped. */
   revision?: number;
+  /** True once the bay measures were confirmed since OpenFlight started. */
+  confirmed?: boolean;
+  /** True once the session has a shot; clearing the session unlocks it. */
+  locked?: boolean;
   tee_m?: number;
   net_m?: number;
   ball_height_m?: number;

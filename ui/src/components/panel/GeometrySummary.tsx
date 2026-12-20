@@ -22,9 +22,13 @@ export function GeometrySummary({ geometry, onEdit }: GeometrySummaryProps) {
           <span className="menu-sheet__status-value">{spec.format(measures[spec.field])}</span>
         </div>
       ))}
-      <button type="button" className="menu-sheet__edit" onClick={onEdit}>
-        {t('geometry.edit')}
-      </button>
+      {geometry.locked ? (
+        <p className="menu-sheet__hint">{t('geometry.locked')}</p>
+      ) : (
+        <button type="button" className="menu-sheet__edit" onClick={onEdit}>
+          {t('geometry.edit')}
+        </button>
+      )}
     </section>
   );
 }

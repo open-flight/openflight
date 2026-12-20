@@ -27,8 +27,8 @@ const ON_THE_MAT: Iwr6843Geometry = {
 
 const answer = (): Promise<Iwr6843GeometryResult> => Promise.resolve({ ok: true, geometry: ON_THE_MAT });
 
-function renderDialog(geometry: Iwr6843Geometry) {
-  return renderToString(<GeometryDialog geometry={geometry} onClose={noop} onApply={answer} />);
+function renderDialog(geometry: Iwr6843Geometry, startup = false) {
+  return renderToString(<GeometryDialog geometry={geometry} startup={startup} onClose={noop} onApply={answer} />);
 }
 
 describe('stepGeometry', () => {
@@ -118,7 +118,7 @@ describe('GeometryDialog', () => {
     expect(html).toContain('>+<!-- -->1 cm</button>');
     expect(html).toContain('>−<!-- -->10 mm</button>');
     expect(html).toContain('Bottom edge of the radar front to the near side of the ball');
-    expect(html).toContain('Applies from the next shot.');
+    expect(html).toContain('Used for every shot of this session.');
     expect(html).toMatch(/<button type="button" class="panel-action panel-action--primary">Apply</);
   });
 
@@ -128,5 +128,14 @@ describe('GeometryDialog', () => {
     expect(html).toContain('role="alert"');
     expect(html).toContain('The net must be farther away than the ball.');
     expect(html).toMatch(/panel-action--primary" disabled="">Apply</);
+  });
+
+  it('asks for the measures at start without a way to skip them', () => {
+    const html = renderDialog(ON_THE_MAT, true);
+
+    expect(html).toContain('aria-label="Measure the bay"');
+    expect(html).toContain('Use these measures');
+    expect(html).not.toContain('Cancel');
+    expect(html).not.toContain('Close radar setup');
   });
 });
