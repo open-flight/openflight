@@ -185,7 +185,10 @@ runtime (h) ≈ cells × mAh × 3.6 V ÷ 1000 × 0.88 × 0.9 ÷ load (W)
 - **3.6 V** is the nominal Li-ion cell voltage. Four cells in parallel give one
   large 3.6 V pack.
 - **0.88** is an assumed efficiency for the UPS boosting 3.6 V up to 5.1 V.
-- **0.9** allows for the low-battery shutdown, which powers off at 10 %.
+- **0.9** allows for the low-battery shutdown, which powers off at 10 %. That
+  shutdown is an optional service, so the estimate assumes you have installed it
+  with its default thresholds; see
+  [Low-Battery Shutdown](../build/battery.md#low-battery-shutdown).
 - **Load** is about 9 W for the base build (Pi 5, display, OPS243, sound
   trigger) and about 11.5 W with the IWR6843LEVM, during play. Turning the
   screen off saves about 2 W.
@@ -199,11 +202,11 @@ runtime (h) ≈ cells × mAh × 3.6 V ÷ 1000 × 0.88 × 0.9 ÷ load (W)
 
 These are estimates, not measurements. If you have run a unit flat on an
 X1202 or X1206, please report the cells, the build, and the hours so the
-numbers can be replaced with measured values. An inline USB-C meter on the
-UPS input helps.
+numbers can be replaced with measured values. A USB-C meter on the UPS input
+reads input power during play, which includes charging current and conversion
+losses. Use it only as a rough check, and not for the flat-run test.
 
-- The mAh rating is the only thing that changes runtime. The gauge's
-  percentage does not depend on it: the MAX17040 estimates state of charge
+- The mAh rating changes runtime, but not the gauge's percentage: the MAX17040 estimates state of charge
   from cell voltage and is never told the pack size.
 - Treat any 18650 rated above about 3600 mAh, or any 21700 above about
   5000 mAh, as a fake. Real cells do not reach those figures. Buy named cells
