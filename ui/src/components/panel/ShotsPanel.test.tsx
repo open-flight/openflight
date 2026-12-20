@@ -189,4 +189,10 @@ describe('ShotsPanel', () => {
     expect(render([makeShot()])).toContain('panel shots-panel');
     expect(css).toMatch(/\.panel\.shots-panel \{[^}]*background: var\(--color-surface\)/);
   });
+
+  it('styles the persistence warning as a danger banner', () => {
+    expect(css).toMatch(
+      /\.shots-panel__persistence \{[^}]*border-bottom: 1px solid var\(--color-danger\)/
+    );
+  });
 });

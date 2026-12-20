@@ -105,6 +105,8 @@ export const es: Messages = {
   'shots.diff': 'Dif.',
   'shots.notes': 'Notas',
   'shots.notesPlaceholder': 'notas…',
+  'shots.persistenceWarning': 'No se pudieron guardar los cambios de validación en este dispositivo: {error}. Solo se aplican durante esta sesión; libera espacio y vuelve a intentarlo.',
+  'shots.persistenceRetry': 'Reintentar guardar',
 
   'profiles.rosterAria': 'Perfiles',
   'profiles.shots': '{count} golpes',
