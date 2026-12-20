@@ -212,11 +212,7 @@ export function ShotsPanel({ shots, profileId, profileName, clubLabel, onDeleteS
         role="region"
         aria-label={t('shots.recordedAria')}
         ref={listRef}
-        onPointerDown={dragScroll.onPointerDown}
-        onPointerMove={dragScroll.onPointerMove}
-        onPointerUp={dragScroll.onPointerUp}
-        onPointerCancel={dragScroll.onPointerCancel}
-        onClickCapture={dragScroll.onClickCapture}
+        {...dragScroll}
       >
         {visibleShots.map((shot, index) => {
           const shotNumber = profileShots.length - index;
