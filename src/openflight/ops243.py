@@ -1605,10 +1605,12 @@ class OPS243Radar:
             cancel_event: Stops an idle wait promptly during shutdown. Once a
                 dump has started, it is allowed to finish normally.
             on_first_byte: Called once when a hardware-triggered dump begins.
-            discard_pending_input: Clear the input buffer before waiting. The
-                internal trigger passes False: the board may already be
-                dumping when the wait starts, and pre-marker output is skipped
-                below anyway.
+            discard_pending_input: Scan and drain pending input before
+                waiting (bounded, capture-aware: a fresh head is stashed as
+                carryover, a marker prefix as a fragment). No blind flush —
+                reset_input_buffer races incoming data. The internal trigger
+                passes False: the board may already be dumping when the wait
+                starts, and pre-marker output is skipped below anyway.
             detect_orphaned_dump: Return early, with
                 ``last_hardware_trigger_orphaned_dump`` set, when a ``Q`` array
                 arrives before any capture marker. That is the tail of a dump
@@ -1677,14 +1679,13 @@ class OPS243Radar:
             )
 
         self.last_hardware_trigger_orphaned_dump = False
-        if discard_pending_input and not carryover and not scan_fragment:
-            if self.serial.in_waiting == 0:
-                self.serial.reset_input_buffer()
-            # else: bytes landed after the pending scan — a capture that
-            # started in the scan-to-reset gap. Keep them: the read loop
-            # below treats them like any mid-wait arrival (a capture head
-            # starts a capture, split-marker safe; noise is trimmed).
-            # Resetting here would destroy the capture.
+        # No reset here: the pending scan above already drained the buffer
+        # (carrying a fresh head as carryover or a marker prefix as a
+        # fragment), and reset_input_buffer races incoming data — a capture
+        # starting between an in_waiting check and the flush would lose its
+        # head, and no later scan recovers discarded bytes. Anything landing
+        # now is read by the loop below like any mid-wait arrival: a capture
+        # head starts a capture (split-marker safe), noise is trimmed.
 
         response_lines = []
         idle_bytes = bytearray()
@@ -2089,25 +2090,19 @@ class OPS243Radar:
         if window_tail:
             # Marker prefix only — a capture that began during the write
             # window and split across the scan boundary. Carry the fragment
-            # to the next wait (it seeds its read stream with it) and do NOT
-            # reset: the capture's tail is still streaming and the next wait
-            # must see it. The board stays armed — the re-arm itself worked.
+            # to the next wait (it seeds its read stream with it). The board
+            # stays armed — the re-arm itself worked.
             self._rearm_scan_fragment = window_tail
             logger.info(
-                "[OPS] Re-arm window ended on a marker prefix (%r); "
-                "carried to the next wait, reset skipped",
+                "[OPS] Re-arm window ended on a marker prefix (%r); carried to the next wait",
                 window_tail,
             )
-        elif self.serial.in_waiting == 0:
-            # A swing arriving after this reset survives (the reset already
-            # ran) and the next wait's pending-bytes scan stashes it as
-            # carryover.
-            self.serial.reset_input_buffer()
-        else:
-            # Bytes landed between the scan's final read and this decision:
-            # keep them for the next wait instead of flushing a capture that
-            # may have started in the gap.
-            logger.debug("[OPS] Re-arm window: bytes landed after the scan; reset skipped")
+        # No reset: the window scan above drained the buffer, and
+        # reset_input_buffer races incoming data — a capture head arriving
+        # between an in_waiting check and the flush would be lost, and no
+        # later scan recovers discarded bytes. Bytes landing now survive
+        # for the next wait's pending scan to stash (or its read loop to
+        # deliver).
 
         self._rolling_buffer_rearm_pending = False
         logger.info("[OPS] Rolling buffer re-armed (S#%d)", pre_trigger_segments)

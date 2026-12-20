@@ -324,8 +324,11 @@ def test_idle_board_rearm_leaves_no_carryover():
     assert any(b"PA" in w for w in serial.writes)
 
 
-def test_window_noise_without_a_marker_is_reset_as_before():
-    """Unsolicited bytes in the write window are not a capture: normal flow."""
+def test_window_noise_without_a_marker_leaves_the_normal_flow():
+    """Unsolicited bytes in the write window are not a capture: the re-arm
+    completes normally. No reset runs — the live path never calls
+    reset_input_buffer (it races incoming data); the window scan drained
+    the noise and the next wait's pending scan would handle any leftovers."""
 
     class WindowNoiseSerial(CaptureInWindowSerial):
         def __init__(self):
@@ -345,7 +348,7 @@ def test_window_noise_without_a_marker_is_reset_as_before():
 
     assert radar.rearm_rolling_buffer(16) is True
     assert radar.rearm_carryover is None
-    assert radar.serial.resets == 1
+    assert radar.serial.resets == 0
 
 
 class SplitMarkerWindowSerial:
@@ -434,7 +437,7 @@ def test_swing_during_rearm_to_wait_handoff_is_delivered():
     # Phase 1: clean re-arm — the dump has not been released yet.
     assert radar.rearm_rolling_buffer(16) is True
     assert radar.rearm_carryover is None
-    assert serial.resets == 1  # the re-arm's own (empty) reset
+    assert serial.resets == 0  # the live path runs no reset at all
 
     # Phase 2: the swing lands during the handoff — bytes are in the buffer
     # before the next wait starts.
@@ -442,7 +445,7 @@ def test_swing_during_rearm_to_wait_handoff_is_delivered():
     response = radar.wait_for_hardware_trigger(timeout=1.0, discard_pending_input=True)
 
     assert response == dump.decode("ascii")  # the complete capture, not a markerless tail
-    assert serial.resets == 1  # the wait did NOT reset the pending capture
+    assert serial.resets == 0  # the wait did NOT reset the pending capture
 
 
 class LateTailSerial:
@@ -656,23 +659,83 @@ class ConstantTrickleSerial:
 
 
 def test_rearm_reset_is_skipped_when_bytes_land_after_the_scan():
-    """Bytes that land between the window scan's final read and the reset
-    decision are kept for the next wait instead of being flushed: a capture
-    starting in that gap would otherwise be destroyed."""
+    """The live path runs no reset at all (reset_input_buffer races incoming
+    data); this pins that the re-arm never flushes bytes that landed after
+    the window scan — a capture starting in the gap would be lost."""
     radar = _carryover_radar(ConstantTrickleSerial())
     radar.REARM_DRAIN_TIMEOUT_S = 0.6  # instance shadow keeps the test fast
 
     assert radar.rearm_rolling_buffer(16) is True
-    assert radar.serial.resets == 0  # buffer non-empty at the decision
+    assert radar.serial.resets == 0  # no flush, buffer or not
     assert radar.rearm_carryover is None
 
 
 def test_wait_reset_is_skipped_when_bytes_land_after_the_pending_scan():
-    """The same guard on the wait side: pending bytes at the reset decision
-    are kept for the read loop instead of being flushed."""
+    """The same guarantee on the wait side: pending bytes are kept for the
+    read loop instead of being flushed by a reset that races them."""
     radar = _carryover_radar(ConstantTrickleSerial())
 
     response = radar.wait_for_hardware_trigger(timeout=0.4, discard_pending_input=True)
 
     assert response == ""  # noise only: no capture, no crash
     assert radar.serial.resets == 0
+
+
+class PostScanCaptureSerial:
+    """Noise is pending when the wait starts; the capture head lands after
+    the pending scan finished — in the gap where the old code would have
+    run its reset."""
+
+    def __init__(self, noise: bytes, capture: bytes, delay_s: float = 0.15):
+        self.is_open = True
+        self.writes = []
+        self.resets = 0
+        self._noise = noise
+        self._capture = capture
+        self._capture_ready_at = time.monotonic() + delay_s
+
+    @property
+    def in_waiting(self):
+        if self._noise:
+            return len(self._noise)
+        if time.monotonic() >= self._capture_ready_at:
+            return len(self._capture)
+        return 0
+
+    def read(self, _n):
+        if self._noise:
+            out = self._noise
+            self._noise = b""
+            return out
+        if time.monotonic() >= self._capture_ready_at:
+            out = self._capture
+            self._capture = b""
+            return out
+        return b""
+
+    def reset_input_buffer(self):
+        self.resets += 1
+        self._noise = b""
+        self._capture = b""
+
+    def write(self, data):
+        self.writes.append(data)
+
+    def flush(self):
+        pass
+
+
+def test_capture_arriving_after_the_pending_scan_is_delivered_not_flushed():
+    """A capture that lands after the wait's pending scan must survive: the
+    live path runs no reset (reset_input_buffer races incoming data — a head
+    arriving between an in_waiting check and the flush would be lost, and no
+    later scan recovers discarded bytes), so the read loop picks the capture
+    up like any mid-wait arrival."""
+    capture = _DUMP_HEAD + b'{"Q":[1,2,3]}\r\n'
+    serial = PostScanCaptureSerial(b"\nnoise\r\n", capture)
+    radar = _carryover_radar(serial)
+
+    response = radar.wait_for_hardware_trigger(timeout=2.0, discard_pending_input=True)
+
+    assert response == capture.decode("ascii")
+    assert serial.resets == 0
