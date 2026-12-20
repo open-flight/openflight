@@ -165,13 +165,17 @@ def _push_captures(log_dir: Path, client, summary: Dict[str, Any], out: OutFn):
             return
 
 
-def _apply_retry(log_dir: Path, session: Optional[str], out: OutFn) -> int:
+def _apply_retry(log_dir: Path, session: Optional[str], dry_run: bool, out: OutFn) -> int:
     """Clear markers so failed/parked (or named) sessions upload again.
 
     Bulk retry (no ``session``) un-parks and clears cooldowns but leaves
     already-pushed sessions alone. A named ``session`` (filename substring)
     force-clears even ``.pushed`` so a session the server already stored — e.g.
     one that landed with 0 shots — can be re-sent. Returns how many matched.
+
+    Dry runs only report what would be reset: they skip ``spool_lock``, so
+    mutating markers could race a concurrent real push, and a dry run must
+    not change anything.
     """
     targeted = bool(session)
     matched = 0
@@ -181,8 +185,21 @@ def _apply_retry(log_dir: Path, session: Optional[str], out: OutFn) -> int:
                 continue
         elif not (spool.is_parked(path) or spool.in_cooldown(path)):
             continue
-        cleared = spool.clear_markers(path, include_pushed=targeted)
         matched += 1
+        if dry_run:
+            markers = [
+                name
+                for name, present in (
+                    ("pushed", spool.is_pushed(path)),
+                    ("parked", spool.is_parked(path)),
+                    ("cooldown", spool.in_cooldown(path)),
+                )
+                if present
+            ]
+            if markers:
+                out(f"{path.name}: would reset {', '.join(markers)} for retry.")
+            continue
+        cleared = spool.clear_markers(path, include_pushed=targeted)
         if cleared:
             out(f"{path.name}: reset {', '.join(cleared)} for retry.")
     if matched == 0:
@@ -263,7 +280,7 @@ def _upload_pass(
     and skip the lock.
     """
     if retry:
-        _apply_retry(log_dir, session, out)
+        _apply_retry(log_dir, session, dry_run, out)
 
     # Cheap connectivity probe so we don't churn while offline.
     if not dry_run and not client.health():
@@ -364,6 +381,9 @@ def _upload_pass(
         _push_captures(log_dir, client, summary, out)
         if summary["captures_uploaded"]:
             out(f"Uploaded {summary['captures_uploaded']} raw capture file(s).")
+        # The capture pass can itself stop on relink / rate limit / offline;
+        # recompute before the prune guard so a stopped pass never prunes.
+        stopped = summary["needs_relink"] or summary["offline"] or "rate_limited" in summary
 
     if not dry_run and not stopped:
         _prune_old_pushed(log_dir, summary, out)

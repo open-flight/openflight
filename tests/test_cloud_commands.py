@@ -195,6 +195,46 @@ class TestPush:
         assert old_session.exists()
         assert spool.is_pushed(old_session)
 
+    def test_capture_pass_stop_prevents_prune(self, tmp_path):
+        """A capture upload stopping on relink must not let the prune run:
+        the stop condition is refreshed after the capture pass."""
+        config = CloudConfig(
+            endpoint="https://e.test",
+            device_token="of_device_tok",
+            device_id="dev-1",
+            enabled=True,
+            upload_raw=True,
+        )
+        capture_file = tmp_path / "cap.l3"
+        capture_file.write_bytes(b"dump")
+        # Pushed session with a capture queued behind it.
+        live = _write_session(
+            tmp_path,
+            "session_a.jsonl",
+            {"type": "session_start", "session_uuid": "a"},
+        )
+        spool.mark_pushed(live, "a", 1, captures=[{"path": str(capture_file), "shot_number": 1}])
+        # Old pushed session: a prune candidate.
+        old = _write_session(
+            tmp_path,
+            "session_old.jsonl",
+            {"type": "session_start", "session_uuid": "old"},
+        )
+        spool.mark_pushed(old, "old", 1)
+        self._age_pushed_marker(old)
+
+        class CaptureStopsClient(FakeClient):
+            def upload_capture(self, session_id, kind, shot_number, data, filename=None):
+                return UploadResult(401, action="relink", reason="invalid_or_revoked_token")
+
+        result = commands.cmd_push(config, tmp_path, CaptureStopsClient(), out=lambda _m: None)
+
+        assert result["needs_relink"] is True
+        assert result["pruned"] == 0
+        assert old.exists()
+        # The failed capture stays queued for the next pass.
+        assert spool.pending_captures(live)
+
 
 class TestPushRetry:
     def test_retry_all_reuploads_parked_session(self, tmp_path):
@@ -253,6 +293,31 @@ class TestPushRetry:
         )
         assert client.uploaded == []
         assert "no" in "\n".join(out).lower()
+
+    def test_dry_run_retry_does_not_mutate_markers(self, tmp_path):
+        """A targeted dry-run retry must only report: it skips the spool
+        lock, so clearing markers — and the capture queue stored inside the
+        .pushed marker — could race a concurrent real push."""
+        path = _write_session(
+            tmp_path,
+            "session_20260527_x.jsonl",
+            {"type": "session_start", "session_uuid": "a"},
+        )
+        spool.mark_pushed(path, "a", 1, captures=[{"path": "cap.l3", "shot_number": 1}])
+        out = []
+        commands.cmd_push(
+            _linked_config(),
+            tmp_path,
+            FakeClient(),
+            dry_run=True,
+            retry=True,
+            session="20260527",
+            out=out.append,
+        )
+        # The .pushed marker and its capture queue survive untouched.
+        assert spool.is_pushed(path)
+        assert spool.pending_captures(path) == [{"path": "cap.l3", "shot_number": 1, "attempts": 0}]
+        assert "would reset" in "\n".join(out)
 
 
 class TestLink:
