@@ -489,3 +489,190 @@ def test_partial_carryover_waits_for_the_tail():
 
     assert response == (partial + tail).decode("ascii")
     assert radar.serial.resets == 0
+
+
+# --- Scan-boundary fragments ------------------------------------------------
+#
+# A capture that begins while a bounded scan runs can split across the scan
+# boundary: the marker prefix is scanned and discarded, the tail lands after
+# the scan went quiet. The wait then recognizes the tail (trigger_time) but
+# the parser rejects it without the sample_time head. The scan must carry
+# its unmatched marker-prefix suffix into the read stream instead.
+
+
+_SPLIT_PREFIX = b'{"sample_'
+_SPLIT_TAIL = b'time":946.0}\r\n{"I":[1]}\r\n{"Q":[1,2,3]}\r\n'
+
+
+class SplitCaptureScanSerial:
+    """A marker prefix is pending when the wait starts; the rest of the
+    capture lands after the wait's pending scan went quiet."""
+
+    def __init__(self, prefix: bytes, tail: bytes, tail_delay_s: float = 0.2):
+        self.is_open = True
+        self.writes = []
+        self.resets = 0
+        self._prefix = prefix
+        self._tail = tail
+        self._tail_ready_at = time.monotonic() + tail_delay_s
+
+    @property
+    def in_waiting(self):
+        if self._prefix:
+            return len(self._prefix)
+        if time.monotonic() >= self._tail_ready_at:
+            return len(self._tail)
+        return 0
+
+    def read(self, _n):
+        if self._prefix:
+            out = self._prefix
+            self._prefix = b""
+            return out
+        if time.monotonic() >= self._tail_ready_at:
+            out = self._tail
+            self._tail = b""
+            return out
+        return b""
+
+    def reset_input_buffer(self):
+        self.resets += 1
+        self._prefix = b""
+        self._tail = b""
+
+    def write(self, data):
+        self.writes.append(data)
+
+    def flush(self):
+        pass
+
+
+def test_capture_split_across_wait_scan_is_carried_into_the_read_stream():
+    """A capture that begins while the wait's pending scan runs must not be
+    orphaned: the scan ends on the bare marker prefix, the wait carries the
+    fragment into its read stream, and the tail that lands later completes
+    the capture (the old code discarded the prefix and the parser rejected
+    the markerless-tail response)."""
+    serial = SplitCaptureScanSerial(_SPLIT_PREFIX, _SPLIT_TAIL)
+    radar = _carryover_radar(serial)
+
+    response = radar.wait_for_hardware_trigger(timeout=2.0, discard_pending_input=True)
+
+    assert response == (_SPLIT_PREFIX + _SPLIT_TAIL).decode("ascii")
+    assert serial.resets == 0  # the split capture was carried, not flushed
+
+
+class WindowFragmentSerial:
+    """Quiet drain; the write window opens with a bare marker prefix; the
+    capture tail lands a short while later."""
+
+    def __init__(self, prefix: bytes, tail: bytes, tail_delay_s: float = 1.0):
+        self.is_open = True
+        self.writes = []
+        self.resets = 0
+        self._prefix = prefix
+        self._tail = tail
+        self._window_open = False
+        self._tail_ready_at = time.monotonic() + tail_delay_s
+
+    @property
+    def in_waiting(self):
+        if self._prefix and self._window_open:
+            return len(self._prefix)
+        if time.monotonic() >= self._tail_ready_at:
+            return len(self._tail)
+        return 0
+
+    def read(self, _n):
+        if self._prefix and self._window_open:
+            out = self._prefix
+            self._prefix = b""
+            return out
+        if time.monotonic() >= self._tail_ready_at:
+            out = self._tail
+            self._tail = b""
+            return out
+        return b""
+
+    def reset_input_buffer(self):
+        self.resets += 1
+        if self._window_open:
+            self._prefix = b""
+            self._tail = b""
+
+    def write(self, data):
+        self.writes.append(data)
+        if len(self.writes) >= 3:
+            self._window_open = True
+
+    def flush(self):
+        pass
+
+
+def test_window_fragment_is_carried_to_the_next_wait():
+    """A capture that began during the re-arm window and split across the
+    scan: the fragment is carried to the next wait (no reset — the tail is
+    still streaming) and the complete capture is delivered."""
+    serial = WindowFragmentSerial(_SPLIT_PREFIX, _SPLIT_TAIL)
+    radar = _carryover_radar(serial)
+
+    # The re-arm itself worked: the board is armed, the fragment is not a
+    # capture head, and nothing may be flushed while the tail streams in.
+    assert radar.rearm_rolling_buffer(16) is True
+    assert radar.rearm_carryover is None
+    assert radar._rearm_scan_fragment == _SPLIT_PREFIX  # pylint: disable=protected-access
+    assert serial.resets == 0
+
+    response = radar.wait_for_hardware_trigger(timeout=2.0, discard_pending_input=True)
+
+    assert response == (_SPLIT_PREFIX + _SPLIT_TAIL).decode("ascii")
+    assert serial.resets == 0
+
+
+class ConstantTrickleSerial:
+    """One noise byte is always available: a scan never goes quiet and the
+    buffer is never empty at the reset decision."""
+
+    def __init__(self):
+        self.is_open = True
+        self.writes = []
+        self.resets = 0
+
+    @property
+    def in_waiting(self):
+        return 1
+
+    def read(self, _n):
+        return b"."
+
+    def reset_input_buffer(self):
+        self.resets += 1
+
+    def write(self, data):
+        self.writes.append(data)
+
+    def flush(self):
+        pass
+
+
+def test_rearm_reset_is_skipped_when_bytes_land_after_the_scan():
+    """Bytes that land between the window scan's final read and the reset
+    decision are kept for the next wait instead of being flushed: a capture
+    starting in that gap would otherwise be destroyed."""
+    radar = _carryover_radar(ConstantTrickleSerial())
+    radar.REARM_DRAIN_TIMEOUT_S = 0.6  # instance shadow keeps the test fast
+
+    assert radar.rearm_rolling_buffer(16) is True
+    assert radar.serial.resets == 0  # buffer non-empty at the decision
+    assert radar.rearm_carryover is None
+
+
+def test_wait_reset_is_skipped_when_bytes_land_after_the_pending_scan():
+    """The same guard on the wait side: pending bytes at the reset decision
+    are kept for the read loop instead of being flushed."""
+    radar = _carryover_radar(ConstantTrickleSerial())
+
+    response = radar.wait_for_hardware_trigger(timeout=0.4, discard_pending_input=True)
+
+    assert response == ""  # noise only: no capture, no crash
+    assert radar.serial.resets == 0
