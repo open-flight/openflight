@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Per-profile club visibility.** Each profile can now hide clubs it doesn't
+  carry from the club picker, via a new clubs button (🏌) on its card in the
+  Profiles panel. Pick which clubs show and save; the picker filters down to
+  just those clubs for that profile, and empty club-family tabs are hidden.
+  Existing profiles are unaffected until customized (all clubs remain
+  visible by default). Backed by a new `enabled_clubs` key in the profile's
+  existing open `settings` dict and a new `set_profile_clubs` socket event.
 - **The OPS243 idles while OpenFlight is not running.** OpenFlight sends
   `PI` when it shuts down, so the radar stops sampling and powers its RF down
   (about 0.6 W instead of 1.5 W) instead of running until power is removed.
