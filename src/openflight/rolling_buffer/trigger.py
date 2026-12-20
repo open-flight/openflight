@@ -776,7 +776,15 @@ class SoundTrigger(TriggerStrategy):
         instead of returning silently; an idle board never delivers a hardware
         trigger, so the failed re-arm is the difference between one retry and
         every later swing being lost until a power cycle.
+
+        A deferred re-arm that stashed a carryover capture is the exception:
+        re-arming now would drain the in-flight tail of that capture and lose
+        the shot. The next wait delivers the carryover instead, and the
+        post-capture housekeeping re-arm follows.
         """
+        if getattr(radar, "rearm_carryover", None):
+            logger.info("[TRIGGER] Deferring re-arm recovery: a carryover capture awaits delivery")
+            return
         owed = bool(getattr(radar, "rolling_buffer_rearm_pending", False))
         if not owed and self._idle_trigger_timeouts < self.REARM_RETRY_AFTER_IDLE_TIMEOUTS:
             return
@@ -825,9 +833,11 @@ class SoundTrigger(TriggerStrategy):
             except Exception:  # pylint: disable=broad-exception-caught
                 logger.warning("[TRIGGER] Post-shot clock sync failed", exc_info=True)
             if not radar.rearm_rolling_buffer(self.pre_trigger_segments):
-                # Timeout re-arm: recorded as re-arm-pending on the radar;
-                # the next trigger cycle retries before waiting. Not an
-                # error to propagate — recovery is built into the cycle.
+                # Deferred re-arm: either a write timeout (board may be idle,
+                # recorded as re-arm-pending) or a fresh capture carried over
+                # for the next wait to deliver. The next trigger cycle handles
+                # both before waiting. Not an error to propagate — recovery is
+                # built into the cycle.
                 logger.warning(
                     "[TRIGGER] Post-shot re-arm deferred — board may be idle; "
                     "next trigger cycle will retry"

@@ -127,3 +127,39 @@ def test_timed_out_housekeeping_rearm_leaves_board_pending():
     assert radar.rolling_buffer_rearm_pending is True, (
         "a deferred re-arm must stay recorded so the next cycle retries it"
     )
+
+
+def test_rearm_recovery_defers_while_carryover_awaits_delivery():
+    """Re-arming over an undelivered carryover would drain its dump tail.
+
+    The wait delivers the carried capture instead; the post-capture
+    housekeeping re-arm follows, so the board is re-armed right after.
+    """
+    radar = RecoveryRadar([_dump_response()])
+    radar.rolling_buffer_rearm_pending = True
+    radar.rearm_carryover = b'{"sample_time": "964.003"}'
+    trigger = SoundTrigger()
+
+    capture = trigger.wait_for_trigger(radar, RollingBufferProcessor(), timeout=1.0)
+    trigger.finish_housekeeping()
+
+    assert capture is not None
+    assert radar.calls == ["wait", "clock_sync", "rearm"], (
+        f"recovery must defer to the carryover delivery and let housekeeping "
+        f"re-arm afterwards; got {radar.calls}"
+    )
+    assert radar.rolling_buffer_rearm_pending is False
+
+
+def test_rearm_due_after_idle_timeouts_still_defers_to_carryover():
+    """The proactive re-arm must not drain a carryover capture either."""
+    radar = RecoveryRadar([None, None, None, _dump_response()])
+    radar.rearm_carryover = b'{"sample_time": "964.003"}'
+    trigger = SoundTrigger()
+
+    for _ in range(SoundTrigger.REARM_RETRY_AFTER_IDLE_TIMEOUTS + 1):
+        assert trigger.wait_for_trigger(radar, RollingBufferProcessor(), timeout=1.0) is None
+
+    assert "rearm" not in radar.calls, (
+        f"re-arm is due after idle timeouts but a carryover awaits delivery; got {radar.calls}"
+    )
