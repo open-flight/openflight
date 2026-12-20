@@ -1522,17 +1522,19 @@ class TestMonitorSessionListSafety:
 
         A capture thread appending while a handler clears one profile must
         not lose any appended shot: keepers all survive, no exceptions.
-        The clearer must actually overlap the appends: coordinate with an
-        event so the clear loop cannot spin down before the producer
-        starts, and assert that overlapping clears ran.
+        The clearer must overlap the append work itself: the producer waits
+        for the clearer's first clear after every append, so a clear lands
+        while appends are still in progress (asserted), and the producer
+        stays alive so the clearer's loop condition holds.
         """
         from openflight.rolling_buffer import RollingBufferMonitor
 
         monitor = RollingBufferMonitor(port=None, trigger_type="sound")
         errors = []
         appending = threading.Event()
-        clear_done = threading.Event()
+        first_clear = threading.Event()
         clears = [0]
+        appends_before_first_clear = [None]
 
         def append_work():
             appending.set()
@@ -1541,12 +1543,15 @@ class TestMonitorSessionListSafety:
                     monitor._record_shot(  # pylint: disable=protected-access
                         self._shot(number, profile_id="keeper" if number % 2 else "doomed")
                     )
-                # Block until the clearer completed at least one clear. The
-                # thread stays alive while waiting, so the clearer's loop
-                # condition holds and the overlap is guaranteed — without
-                # this the producer can finish before the clearer wakes up
-                # and the test passes without ever testing concurrency.
-                clear_done.wait(timeout=5.0)
+                    # Wait for the clearer's first clear after every append
+                    # (a no-op once it has landed): this guarantees a clear
+                    # happens before the append loop finishes — the clear
+                    # overlaps the append work, not just the producer's
+                    # exit — and keeps the producer alive while the clearer
+                    # runs, so the clearer's loop condition holds.
+                    if first_clear.wait(timeout=5.0):
+                        if appends_before_first_clear[0] is None:
+                            appends_before_first_clear[0] = number + 1
             except Exception as exc:  # pylint: disable=broad-except
                 errors.append(exc)
 
@@ -1556,7 +1561,7 @@ class TestMonitorSessionListSafety:
                 while append_thread.is_alive():
                     monitor.clear_profile_rows("doomed")
                     clears[0] += 1
-                    clear_done.set()
+                    first_clear.set()
                     time.sleep(0.001)
             except Exception as exc:  # pylint: disable=broad-except
                 errors.append(exc)
@@ -1569,6 +1574,10 @@ class TestMonitorSessionListSafety:
         clear_thread.join(timeout=10.0)
 
         assert errors == []
+        assert appends_before_first_clear[0] is not None, "the clearer never cleared"
+        assert appends_before_first_clear[0] < 300, (
+            "the first clear landed only after the appends finished"
+        )
         assert clears[0] > 0, "the clearer never overlapped with appends"
         monitor.clear_profile_rows("doomed")
         remaining = monitor.get_shots()

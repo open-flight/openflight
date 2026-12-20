@@ -233,9 +233,10 @@ def test_concurrent_record_and_profile_clear_lose_no_reps():
 
     The capture thread appends reps while a UI handler clears one profile;
     no appended rep may be lost and no exception may escape. The clearer
-    must actually overlap the appends: coordinate with an event so the
-    clear loop cannot spin down before the producer starts, and assert
-    that overlapping clears ran.
+    must overlap the append work itself: the producer waits for the
+    clearer's first clear after every append, so a clear lands while
+    appends are still in progress (asserted), and the producer stays
+    alive so the clearer's loop condition holds.
     """
     import threading
     import time
@@ -243,8 +244,9 @@ def test_concurrent_record_and_profile_clear_lose_no_reps():
     monitor = SwingSpeedMonitor()
     errors = []
     appending = threading.Event()
-    clear_done = threading.Event()
+    first_clear = threading.Event()
     clears = [0]
+    appends_before_first_clear = [None]
 
     def append_work():
         appending.set()
@@ -253,12 +255,15 @@ def test_concurrent_record_and_profile_clear_lose_no_reps():
                 monitor._record_event(  # pylint: disable=protected-access
                     _make_event(number, profile_id="keeper" if number % 2 else "doomed")
                 )
-            # Block until the clearer completed at least one clear. The
-            # thread stays alive while waiting, so the clearer's loop
-            # condition holds and the overlap is guaranteed — without this
-            # the producer can finish before the clearer wakes up and the
-            # test passes without ever testing concurrency.
-            clear_done.wait(timeout=5.0)
+                # Wait for the clearer's first clear after every append
+                # (a no-op once it has landed): this guarantees a clear
+                # happens before the append loop finishes — the clear
+                # overlaps the append work, not just the producer's exit —
+                # and keeps the producer alive while the clearer runs, so
+                # the clearer's loop condition holds.
+                if first_clear.wait(timeout=5.0):
+                    if appends_before_first_clear[0] is None:
+                        appends_before_first_clear[0] = number + 1
         except Exception as exc:  # pylint: disable=broad-except
             errors.append(exc)
 
@@ -268,7 +273,7 @@ def test_concurrent_record_and_profile_clear_lose_no_reps():
             while append_thread.is_alive():
                 monitor.clear_profile_rows("doomed")
                 clears[0] += 1
-                clear_done.set()
+                first_clear.set()
                 time.sleep(0.001)
         except Exception as exc:  # pylint: disable=broad-except
             errors.append(exc)
@@ -281,6 +286,10 @@ def test_concurrent_record_and_profile_clear_lose_no_reps():
     clear_thread.join(timeout=10.0)
 
     assert errors == []
+    assert appends_before_first_clear[0] is not None, "the clearer never cleared"
+    assert appends_before_first_clear[0] < 300, (
+        "the first clear landed only after the appends finished"
+    )
     assert clears[0] > 0, "the clearer never overlapped with appends"
     monitor.clear_profile_rows("doomed")
     remaining = monitor.get_events()
