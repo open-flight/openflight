@@ -1003,6 +1003,12 @@ class RollingBufferMonitor:
         not prevent delivery to the others. Callbacks run outside the lock
         so a slow consumer cannot block the capture thread's session-list
         access.
+
+        A production callback that raises re-raises after every waiter has
+        been notified: the capture loop then emits its ``"failed"``
+        processing notification and records the session error — without
+        that, the UI keeps its ``"calculating"`` state until its fallback
+        timer. Waiter delivery itself is never affected.
         """
         with self._lock:
             waiters = list(self._shot_waiters)
@@ -1016,7 +1022,11 @@ class RollingBufferMonitor:
             try:
                 callback(shot)
             except Exception:  # pylint: disable=broad-except
-                logger.exception("[SHOT] The production shot callback raised (waiters notified)")
+                logger.exception(
+                    "[SHOT] The production shot callback raised (waiters notified); "
+                    "propagating so the capture loop records the failure"
+                )
+                raise
 
     def wait_for_shot(self, timeout: float = 60) -> Optional[Shot]:
         """

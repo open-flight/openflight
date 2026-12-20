@@ -232,27 +232,43 @@ def test_concurrent_record_and_profile_clear_lose_no_reps():
     """Regression guard for the unlocked read-modify-write clear.
 
     The capture thread appends reps while a UI handler clears one profile;
-    no appended rep may be lost and no exception may escape.
+    no appended rep may be lost and no exception may escape. The clearer
+    must actually overlap the appends: coordinate with an event so the
+    clear loop cannot spin down before the producer starts, and assert
+    that overlapping clears ran.
     """
     import threading
     import time
 
     monitor = SwingSpeedMonitor()
     errors = []
+    appending = threading.Event()
+    clear_done = threading.Event()
+    clears = [0]
 
     def append_work():
+        appending.set()
         try:
             for number in range(300):
                 monitor._record_event(  # pylint: disable=protected-access
                     _make_event(number, profile_id="keeper" if number % 2 else "doomed")
                 )
+            # Block until the clearer completed at least one clear. The
+            # thread stays alive while waiting, so the clearer's loop
+            # condition holds and the overlap is guaranteed — without this
+            # the producer can finish before the clearer wakes up and the
+            # test passes without ever testing concurrency.
+            clear_done.wait(timeout=5.0)
         except Exception as exc:  # pylint: disable=broad-except
             errors.append(exc)
 
     def clear_work():
+        appending.wait(timeout=5.0)
         try:
             while append_thread.is_alive():
                 monitor.clear_profile_rows("doomed")
+                clears[0] += 1
+                clear_done.set()
                 time.sleep(0.001)
         except Exception as exc:  # pylint: disable=broad-except
             errors.append(exc)
@@ -265,6 +281,7 @@ def test_concurrent_record_and_profile_clear_lose_no_reps():
     clear_thread.join(timeout=10.0)
 
     assert errors == []
+    assert clears[0] > 0, "the clearer never overlapped with appends"
     monitor.clear_profile_rows("doomed")
     remaining = monitor.get_events()
     assert len(remaining) == 150

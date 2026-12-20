@@ -1522,25 +1522,41 @@ class TestMonitorSessionListSafety:
 
         A capture thread appending while a handler clears one profile must
         not lose any appended shot: keepers all survive, no exceptions.
+        The clearer must actually overlap the appends: coordinate with an
+        event so the clear loop cannot spin down before the producer
+        starts, and assert that overlapping clears ran.
         """
         from openflight.rolling_buffer import RollingBufferMonitor
 
         monitor = RollingBufferMonitor(port=None, trigger_type="sound")
         errors = []
+        appending = threading.Event()
+        clear_done = threading.Event()
+        clears = [0]
 
         def append_work():
+            appending.set()
             try:
                 for number in range(300):
                     monitor._record_shot(  # pylint: disable=protected-access
                         self._shot(number, profile_id="keeper" if number % 2 else "doomed")
                     )
+                # Block until the clearer completed at least one clear. The
+                # thread stays alive while waiting, so the clearer's loop
+                # condition holds and the overlap is guaranteed — without
+                # this the producer can finish before the clearer wakes up
+                # and the test passes without ever testing concurrency.
+                clear_done.wait(timeout=5.0)
             except Exception as exc:  # pylint: disable=broad-except
                 errors.append(exc)
 
         def clear_work():
+            appending.wait(timeout=5.0)
             try:
                 while append_thread.is_alive():
                     monitor.clear_profile_rows("doomed")
+                    clears[0] += 1
+                    clear_done.set()
                     time.sleep(0.001)
             except Exception as exc:  # pylint: disable=broad-except
                 errors.append(exc)
@@ -1553,6 +1569,7 @@ class TestMonitorSessionListSafety:
         clear_thread.join(timeout=10.0)
 
         assert errors == []
+        assert clears[0] > 0, "the clearer never overlapped with appends"
         monitor.clear_profile_rows("doomed")
         remaining = monitor.get_shots()
         assert len(remaining) == 150
@@ -1639,7 +1656,12 @@ class TestMonitorSessionListSafety:
 
     def test_waiter_receives_the_shot_even_when_production_callback_raises(self):
         """A raising production callback must not starve queue-backed waiters:
-        wait_for_shot would otherwise time out on a shot already recorded."""
+        wait_for_shot would otherwise time out on a shot already recorded.
+
+        The exception still propagates after waiter delivery so the capture
+        loop can emit its failure notification and record the session error
+        (the UI would otherwise stay on "calculating" until its fallback).
+        """
         from openflight.rolling_buffer import RollingBufferMonitor
 
         monitor = RollingBufferMonitor(port=None, trigger_type="sound")
@@ -1652,9 +1674,67 @@ class TestMonitorSessionListSafety:
         monitor._shot_waiters.append(received.append)  # pylint: disable=protected-access
 
         shot = self._shot(0)
-        monitor._dispatch_shot(shot)  # pylint: disable=protected-access
+        with pytest.raises(RuntimeError, match="production consumer exploded"):
+            monitor._dispatch_shot(shot)  # pylint: disable=protected-access
 
         assert received == [shot]
+
+    def test_capture_loop_records_failure_when_production_callback_raises(self, monkeypatch):
+        """The capture loop must surface a production callback failure:
+        "failed" processing state + a session error entry."""
+        from openflight.rolling_buffer import RollingBufferMonitor, monitor as monitor_module
+
+        monkeypatch.setattr(monitor_module, "get_session_logger", lambda: None)
+        session_errors = []
+        monkeypatch.setattr(
+            monitor_module,
+            "log_session_error",
+            lambda *args, **kwargs: session_errors.append((args, kwargs)),
+        )
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+        processing = []
+        monkeypatch.setattr(monitor, "_notify_processing", lambda state: processing.append(state))
+
+        def on_production(shot):
+            raise RuntimeError("production consumer exploded")
+
+        monitor._shot_callback = on_production  # pylint: disable=protected-access
+        processed = self._processed(1000.0)
+        go = threading.Event()
+
+        class GateTrigger:
+            calls = 0
+
+            def wait_for_trigger(self, **_kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    go.wait(timeout=5.0)
+                    return processed.capture
+                monitor._running = False
+                return None
+
+            @staticmethod
+            def drain_diagnostics():
+                return []
+
+            @staticmethod
+            def reset():
+                return None
+
+        monitor.trigger = GateTrigger()
+        monitor.processor = MagicMock(process_capture=MagicMock(return_value=processed))
+        monitor._running = True
+
+        capture_thread = threading.Thread(target=monitor._capture_loop)  # pylint: disable=protected-access
+        capture_thread.start()
+        go.set()
+        capture_thread.join(timeout=10.0)
+
+        assert "failed" in processing
+        assert session_errors, "the callback failure must be recorded as a session error"
+        # The shot itself was recorded before dispatch — only the consumers
+        # failed, the capture is not lost.
+        assert len(monitor.get_shots()) == 1
 
     def test_one_failing_waiter_does_not_block_others_or_the_callback(self):
         """Each consumer is isolated: a waiter raising must not prevent the
