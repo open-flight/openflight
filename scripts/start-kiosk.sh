@@ -373,6 +373,17 @@ fi
 
 UV_SYNC_ARGS=(--quiet)
 if has_camera_arg; then
+    # The camera environment is built from the OS's own Python (for Picamera2),
+    # so the OS must be current: OpenFlight is built for the latest Pi OS.
+    # shellcheck source=require-python.sh
+    source "$SCRIPT_DIR/require-python.sh"
+    if ! openflight_python_meets_min /usr/bin/python3; then
+        openflight_python_install_hint >&2
+        show_startup_failure \
+            "server" \
+            "OpenFlight preparation failed" \
+            "The camera needs Python ${OPENFLIGHT_MIN_PYTHON}+ from Raspberry Pi OS Trixie (found $(openflight_python_version /usr/bin/python3 2>/dev/null || echo none)). Update the OS, then relaunch."
+    fi
     export UV_PYTHON=/usr/bin/python3
     if [ ! -x .venv/bin/python ] || ! .venv/bin/python -c 'import picamera2' >/dev/null 2>&1; then
         uv venv --clear --system-site-packages --python /usr/bin/python3 || show_startup_failure \

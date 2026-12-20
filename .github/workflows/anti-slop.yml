@@ -1,11 +1,15 @@
 name: Anti-slop Audit
 
+# pull_request, not pull_request_target: GitHub blocks pull_request_target on
+# public repositories by default since 2026-12-02, and the audit only reads PR
+# data, so it needs no privileged token. It never checks out the PR's code.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, edited, ready_for_review]
 
-# The audit only reads PR data. Change pull-requests to write when close-pr is
-# enabled or when label/comment failure actions are configured.
+# The audit only reads PR data. Fork PRs always get a read-only token under
+# pull_request, so enabling close-pr or label/comment failure actions would
+# need a different trigger, not just pull-requests: write.
 permissions:
   contents: read
   issues: read
