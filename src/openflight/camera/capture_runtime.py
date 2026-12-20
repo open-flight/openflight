@@ -40,6 +40,8 @@ CameraCaptureStream = Literal["raw", "main-y"]
 RASPBERRY_PI_DIST_PACKAGES = Path("/usr/lib/python3/dist-packages")
 OV9281_VERTICAL_OFFSET_PATH = Path("/sys/module/ov9282/parameters/strip_y_offset")
 AUTO_EXPOSURE_STARTUP_SETTLE_S = 0.3
+AUTO_EXPOSURE_SAMPLE_FRAMES = 8
+AUTO_EXPOSURE_SAMPLE_WINDOW_S = 0.06
 
 
 def vertical_crop_limits(width: int, height: int) -> dict[str, int] | None:
@@ -97,6 +99,69 @@ class SavedCameraCapture:
     def valid(self) -> bool:
         """Whether the capture was saved successfully."""
         return self.error is None
+
+
+class CaptureInbox:
+    """Saved captures waiting to be matched to OPS shots, oldest first.
+
+    Shared by the in-process runtime and the child-process proxy so both
+    match captures to shots the same way.
+    """
+
+    def __init__(self):
+        self._captures: list[SavedCameraCapture] = []
+        self._condition = threading.Condition()
+
+    def add(self, capture: SavedCameraCapture) -> None:
+        """Queue one saved capture and wake any waiting shot."""
+        with self._condition:
+            self._captures.append(capture)
+            self._condition.notify_all()
+
+    def pending(self) -> int:
+        """Number of captures not yet matched."""
+        with self._condition:
+            return len(self._captures)
+
+    def take(
+        self,
+        impact_timestamp: float | None,
+        *,
+        tolerance_s: float,
+        timeout_s: float,
+    ) -> SavedCameraCapture | None:
+        """Consume the capture matching the shot, discarding older unmatched ones.
+
+        With no timestamp, the oldest capture is taken. Waits up to
+        ``timeout_s`` for a capture that has not been saved yet.
+        """
+        deadline = time.monotonic() + timeout_s
+        with self._condition:
+            while True:
+                if impact_timestamp is None and self._captures:
+                    return self._captures.pop(0)
+
+                if impact_timestamp is not None:
+                    cutoff = impact_timestamp - tolerance_s
+                    while self._captures and self._captures[0].trigger_timestamp < cutoff:
+                        stale = self._captures.pop(0)
+                        logger.warning(
+                            "[CAMERA] Discarding unmatched capture #%d (edge %.3f, shot %.3f)",
+                            stale.sequence,
+                            stale.trigger_timestamp,
+                            impact_timestamp,
+                        )
+                    if (
+                        self._captures
+                        and abs(self._captures[0].trigger_timestamp - impact_timestamp)
+                        <= tolerance_s
+                    ):
+                        return self._captures.pop(0)
+
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                self._condition.wait(timeout=remaining)
 
 
 def parse_scaler_crop(value: str | None) -> tuple[int, int, int, int] | None:
@@ -164,8 +229,7 @@ class CameraCaptureRuntime:
         self._sequence = 0
         self._worker: threading.Thread | None = None
         self._ready: queue.Queue[TriggeredCapture | None] = queue.Queue()
-        self._captures: list[SavedCameraCapture] = []
-        self._condition = threading.Condition()
+        self._inbox = CaptureInbox()
         self._trigger_epochs: queue.Queue[float] = queue.Queue()
         self._trigger_auto_exposure: queue.Queue[dict] = queue.Queue()
         self._camera_control_lock = threading.Lock()
@@ -481,33 +545,11 @@ class CameraCaptureRuntime:
         timeout_s: float = 1.0,
     ) -> SavedCameraCapture | None:
         """Consume the saved capture nearest the OPS impact/trigger timestamp."""
-        deadline = time.monotonic() + timeout_s
-        with self._condition:
-            while True:
-                if impact_timestamp is None and self._captures:
-                    return self._captures.pop(0)
-
-                if impact_timestamp is not None:
-                    cutoff = impact_timestamp - self.settings.match_tolerance_s
-                    while self._captures and self._captures[0].trigger_timestamp < cutoff:
-                        stale = self._captures.pop(0)
-                        logger.warning(
-                            "[CAMERA] Discarding unmatched capture #%d (edge %.3f, shot %.3f)",
-                            stale.sequence,
-                            stale.trigger_timestamp,
-                            impact_timestamp,
-                        )
-                    if (
-                        self._captures
-                        and abs(self._captures[0].trigger_timestamp - impact_timestamp)
-                        <= self.settings.match_tolerance_s
-                    ):
-                        return self._captures.pop(0)
-
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return None
-                self._condition.wait(timeout=remaining)
+        return self._inbox.take(
+            impact_timestamp,
+            tolerance_s=self.settings.match_tolerance_s,
+            timeout_s=timeout_s,
+        )
 
     def _start_gpio_trigger(self) -> None:
         button_factory = self._button_factory
@@ -571,6 +613,29 @@ class CameraCaptureRuntime:
             if self._auto_exposure_stop.wait(AUTO_EXPOSURE_STARTUP_SETTLE_S):
                 return
 
+    def _flicker_robust_sample(self) -> np.ndarray:
+        """Per-pixel maximum over a few consecutive frames for the lighting check.
+
+        LED lights and projectors pulse at 100/120 Hz; with ~1 ms exposures each
+        frame catches a different phase, so judging one frame made the check pass or fail by luck. Taking the
+        brightest phase per pixel over ~1.5 flicker cycles judges the light that is
+        actually available; club analysis cancels the flicker separately.
+        """
+        images = []
+        last_id = None
+        deadline = time.monotonic() + AUTO_EXPOSURE_SAMPLE_WINDOW_S
+        while len(images) < AUTO_EXPOSURE_SAMPLE_FRAMES and time.monotonic() < deadline:
+            frame = self._ring.latest_frame
+            if frame is not None and id(frame) != last_id:
+                images.append(np.asarray(frame.image))
+                last_id = id(frame)
+            time.sleep(0.002)
+        if not images:
+            return np.asarray([])
+        if len(images) == 1:
+            return images[0]
+        return np.max(np.stack(images), axis=0)
+
     def _run_auto_exposure_cycle(self) -> AutoExposureDecision | None:
         """Measure one stable frame and apply the policy's requested control step."""
         with self._trigger_exposure_lock:
@@ -579,10 +644,7 @@ class CameraCaptureRuntime:
                     self._auto_exposure_capture_deferred = True
                 return None
 
-            frame = self._ring.latest_frame
-            observation = measure_exposure(
-                frame.image if frame is not None else np.asarray([]),
-            )
+            observation = measure_exposure(self._flicker_robust_sample())
             decision = self._auto_exposure_policy.evaluate(
                 observation,
                 exposure_us=self.settings.exposure_us,
@@ -732,9 +794,7 @@ class CameraCaptureRuntime:
                     metadata={},
                     error=str(exc),
                 )
-            with self._condition:
-                self._captures.append(saved)
-                self._condition.notify_all()
+            self._inbox.add(saved)
 
     def _save_capture(
         self,

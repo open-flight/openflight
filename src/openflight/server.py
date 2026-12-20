@@ -42,6 +42,7 @@ from .clubs.physics import (
     get_club_physics,
     get_club_simulation_profile,
 )
+from .kld7.radc import DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
 from .launch_monitor import SPIN_CONFIDENCE_HIGH, SPIN_CONFIDENCE_RELIABLE, Shot, summarize_shots
 from .ops243 import (
     UART_BAUD_COMMANDS,
@@ -1260,14 +1261,41 @@ def api_screen_sleep():
         return jsonify({"error": "Unable to control backlight"}), 500
 
 
-
-
 @app.route("/api/shutdown", methods=["POST"])
 def api_shutdown():
     """Cleanly shut down the server via REST API."""
     logger.info("[SERVER] Shutdown requested via REST API")
     threading.Thread(target=_shutdown_process_after_delay, daemon=True).start()
     return {"status": "shutting_down"}, 200
+
+
+def _camera_startup_report(runtime) -> tuple[str, str]:
+    """('ready'|'error', message) for the startup screen from the camera's status.
+
+    The capture process restarts itself, but a camera that is not capturing at
+    startup is still a failure the operator must see, not a quiet skip.
+    """
+    status = runtime.status()
+    if status.get("running"):
+        return "ready", "High-speed camera connected"
+    reason = status.get("last_error") or "camera not capturing"
+    return "error", f"High-speed camera not running ({reason}); restarting automatically"
+
+
+def _missing_camera_capture_reason(runtime) -> str:
+    """Why a shot has no camera capture, naming a restarting capture process."""
+    status = runtime.status()
+    if status.get("restarting"):
+        return f"camera_process_restarting: {status.get('last_error') or 'unknown'}"
+    return "no_matching_camera_capture"
+
+
+def _parse_cpu_cores(text: str) -> int | tuple[int, ...] | None:
+    """``--camera-cpu-core``: one core ("3"), several ("2,3"), or none ("-1")."""
+    cores = tuple(int(part) for part in str(text).split(",") if part.strip())
+    if not cores or any(core < 0 for core in cores):
+        return None
+    return cores[0] if len(cores) == 1 else cores
 
 
 def init_camera_capture(
@@ -1291,8 +1319,16 @@ def init_camera_capture(
     horizontal_offset_deg: float,
     use_gpio_trigger: bool,
     shot_analysis_enabled: bool = False,
+    camera_cpu_core: int | tuple[int, ...] | None = (2, 3),
+    camera_in_process: bool = False,
 ) -> bool:
-    """Initialize passive high-speed camera capture for offline alignment."""
+    """Initialize high-speed camera capture.
+
+    By default capture runs in its own process pinned to ``camera_cpu_core``
+    (None: not pinned), so its per-frame callbacks never compete
+    with the radar math for the GIL. ``camera_in_process`` keeps the old
+    single-process runtime.
+    """
     global camera_capture_runtime, camera_capture_config  # pylint: disable=global-statement
     global camera_replay_manager  # pylint: disable=global-statement
     global camera_reference_ball_tracker  # pylint: disable=global-statement
@@ -1318,11 +1354,21 @@ def init_camera_capture(
                 Path.home() / ".config" / "openflight" / "camera-exposure.json"
             ),
         )
-        camera_capture_runtime = CameraCaptureRuntime(
-            output_dir=output_dir,
-            settings=settings,
-            use_gpio_trigger=use_gpio_trigger,
-        )
+        if camera_in_process:
+            camera_capture_runtime = CameraCaptureRuntime(
+                output_dir=output_dir,
+                settings=settings,
+                use_gpio_trigger=use_gpio_trigger,
+            )
+        else:
+            from .camera.process import CameraCaptureProcess  # noqa: PLC0415
+
+            camera_capture_runtime = CameraCaptureProcess(
+                output_dir=output_dir,
+                settings=settings,
+                use_gpio_trigger=use_gpio_trigger,
+                cpu_core=camera_cpu_core,
+            )
         camera_capture_runtime.start()
         settings = camera_capture_runtime.settings
         from .camera.replay import CameraReplayManager
@@ -2101,7 +2147,7 @@ def _delete_session_row(timestamp: str) -> bool:
     return False
 
 
-def _emit_sim_snapshot() -> None:
+def _emit_sim_snapshot(to: str | None = None) -> None:
     """Emit the current status of every configured simulator connector.
 
     The UI builds its connector buttons from ``sim_status`` events, which
@@ -2111,6 +2157,9 @@ def _emit_sim_snapshot() -> None:
     "sometimes the sim status shows, sometimes it doesn't". Replaying a snapshot
     on connect guarantees a button for every enabled connector (sim_connectors
     holds only the enabled ones) carrying its live state.
+
+    ``to`` is one client's Socket.IO session id; without it every client gets
+    the snapshot.
     """
     for connector in sim_connectors:
         socketio.emit(
@@ -2121,6 +2170,7 @@ def _emit_sim_snapshot() -> None:
                 "host": connector.host,
                 "port": connector.port,
             },
+            to=to,
         )
 
 
@@ -2162,16 +2212,22 @@ def start_power_monitor(provider: str) -> None:
 
 @socketio.on("connect")
 def handle_connect():
-    """Handle client connection."""
+    """Send the connecting client the current state.
+
+    Every event is addressed to that client. A broadcast does not reach a
+    client whose connect handler is still running (python-socketio 5.19.1),
+    and the clients already connected have this state.
+    """
     print("Client connected")
-    _emit_sim_snapshot()
-    _emit_profiles()
+    sid = request.sid
+    _emit_sim_snapshot(to=sid)
+    _emit_profiles(to=sid)
     if power_monitor and power_monitor.status:
-        socketio.emit("power_status", power_monitor.status.to_dict())
-    socketio.emit("club_changed", {"club": active_club.value})
+        socketio.emit("power_status", power_monitor.status.to_dict(), to=sid)
+    socketio.emit("club_changed", {"club": active_club.value}, to=sid)
     if monitor:
-        socketio.emit("session_state", _session_state_payload(include_runtime_meta=True))
-        socketio.emit("trigger_status", _get_trigger_status())
+        socketio.emit("session_state", _session_state_payload(include_runtime_meta=True), to=sid)
+        socketio.emit("trigger_status", _get_trigger_status(), to=sid)
 
 
 @socketio.on("disconnect")
@@ -2197,14 +2253,17 @@ def _payload_dict(data) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _emit_profiles() -> None:
+def _emit_profiles(to: str | None = None) -> None:
     """Broadcast the authoritative roster + selection.
 
     Sent after every mutation, including rejected ones, so a stale client
     self-heals on the next round trip instead of needing an error event.
+
+    ``to`` is one client's Socket.IO session id; without it every client gets
+    the roster. The phones get it either way.
     """
     snapshot = get_profile_store().snapshot()
-    socketio.emit("profiles", snapshot)
+    socketio.emit("profiles", snapshot, to=to)
     _publish_phone_event(build_profiles_event(snapshot))
 
 
@@ -3490,7 +3549,7 @@ def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
                 )
                 horizontal_selection_details = None
                 if kld7_angle_h and kld7_angle_h.horizontal_deg is not None:
-                    horizontal_limit = 15.0
+                    horizontal_limit = DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
                     accepted_h, horizontal_selection_details = _select_horizontal_radar_launch(
                         kld7_angle_h, horizontal_limit
                     )
@@ -3625,14 +3684,15 @@ def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
                             camera_capture.error,
                         )
                 else:
+                    missing_reason = _missing_camera_capture_reason(camera_capture_runtime)
                     session_log.log_camera_capture(
                         shot_number=shot_number,
                         shot_timestamp=shot.impact_timestamp,
                         trigger_timestamp=None,
                         capture_path=None,
-                        capture_error="no_matching_camera_capture",
+                        capture_error=missing_reason,
                     )
-                    logger.warning("[SERVER] No camera capture matched this shot")
+                    logger.warning("[SERVER] No camera capture for this shot: %s", missing_reason)
     except Exception as error:  # pylint: disable=broad-exception-caught
         logger.warning("[SERVER] Camera capture matching error: %s", error, exc_info=True)
         log_session_error(
@@ -4498,7 +4558,7 @@ def _fire_cloud_push(session_logger):
         if log_dir is not None:
             fire_push_async(config, log_dir=log_dir)
     except Exception:  # pylint: disable=broad-exception-caught
-        pass
+        logger.debug("[SERVER] Cloud push trigger failed", exc_info=True)
 
 
 def _run_cloud_push_for_ui():
@@ -5013,6 +5073,18 @@ def main():
     parser.add_argument("--camera-capture-width", type=int, default=640)
     parser.add_argument("--camera-capture-height", type=int, default=400)
     parser.add_argument("--camera-capture-fps", type=float, default=300.0)
+    parser.add_argument(
+        "--camera-cpu-core",
+        type=_parse_cpu_cores,
+        default="2,3",
+        help="CPU core(s) for the camera capture process, e.g. 3 or 2,3; "
+        "the server uses the rest (-1: no pinning)",
+    )
+    parser.add_argument(
+        "--camera-in-process",
+        action="store_true",
+        help="Run camera capture inside the server process",
+    )
     parser.add_argument("--camera-capture-pre-ms", type=float, default=150.0)
     parser.add_argument("--camera-capture-post-ms", type=float, default=50.0)
     parser.add_argument(
@@ -5610,6 +5682,8 @@ def main():
             scaler_crop=camera_capture_scaler_crop,
             use_gpio_trigger=not args.iwr6843,
             shot_analysis_enabled=args.camera_shot_analysis,
+            camera_cpu_core=args.camera_cpu_core,
+            camera_in_process=args.camera_in_process,
         ):
             print("Camera capture unavailable - running without high-speed camera capture")
             startup_status.skip("camera", "High-speed camera unavailable; continuing")
@@ -5617,7 +5691,19 @@ def main():
             print(f"Camera capture enabled: {camera_capture_output_dir}")
             if args.camera_shot_analysis:
                 print("Impact-aware camera shot analysis: ENABLED")
-            startup_status.ready("camera", "High-speed camera connected")
+            camera_state, camera_message = _camera_startup_report(camera_capture_runtime)
+            if camera_state == "ready":
+                startup_status.ready("camera", camera_message)
+            else:
+                print(camera_message)
+                startup_status.error(
+                    "camera",
+                    camera_message,
+                    recovery=(
+                        "The camera restarts automatically. If it keeps failing, check the "
+                        "camera ribbon cable and the OV9281 driver, then relaunch OpenFlight."
+                    ),
+                )
 
     if args.iwr6843:
         startup_status.start("ti", "Connecting TI radar")

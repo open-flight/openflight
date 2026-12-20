@@ -1763,38 +1763,109 @@ class TestShotToDict:
         assert result["spin_rejection_reason"] == "SNR too low (2.96, need 3.0)"
 
 
+@pytest.fixture
+def socket_client(monkeypatch):
+    """Connect Socket.IO test clients to the server, as the UI does.
+
+    Flask-SocketIO's test client replaces the server's packet sender and makes
+    its handlers synchronous; monkeypatch puts both back.
+    """
+    sio = server_module.socketio.server
+    monkeypatch.setattr(sio, "_send_packet", sio._send_packet)  # pylint: disable=protected-access
+    monkeypatch.setattr(sio, "async_handlers", sio.async_handlers)
+    monkeypatch.setattr(sio.eio, "async_handlers", sio.eio.async_handlers)
+    clients = []
+
+    def connect():
+        client = server_module.socketio.test_client(server_module.app)
+        clients.append(client)
+        return client
+
+    yield connect
+    for client in clients:
+        if client.is_connected():
+            client.disconnect()
+
+
 class TestSessionStateClub:
     """Connect snapshots must include the active club so a UI reload can restore it."""
 
     @staticmethod
-    def _connect_session_state(monkeypatch, monitor):
-        emitted = []
+    def _connect_session_state(monkeypatch, socket_client, monitor):
         monkeypatch.setattr(server_module, "monitor", monitor)
         monkeypatch.setattr(server_module, "mock_mode", True)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "power_monitor", None)
-        monkeypatch.setattr(server_module, "_emit_sim_snapshot", lambda: None)
+        monkeypatch.setattr(server_module, "sim_connectors", [])
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
-        monkeypatch.setattr(
-            server_module.socketio, "emit", lambda *args, **kwargs: emitted.append(args)
-        )
-        server_module.handle_connect()
-        return next(data for name, data in emitted if name == "session_state")
+        received = socket_client().get_received()
+        return next(event["args"][0] for event in received if event["name"] == "session_state")
 
-    def test_connect_session_state_includes_current_club(self, monkeypatch):
+    def test_connect_session_state_includes_current_club(self, monkeypatch, socket_client):
         """Reload/dismiss keeps the server club, not a reset to driver."""
         monitor = MockLaunchMonitor()
         monitor.set_club(ClubType.IRON_7)
 
-        payload = self._connect_session_state(monkeypatch, monitor)
+        payload = self._connect_session_state(monkeypatch, socket_client, monitor)
 
         assert payload["club"] == "7-iron"
 
-    def test_connect_session_state_defaults_to_driver(self, monkeypatch):
+    def test_connect_session_state_defaults_to_driver(self, monkeypatch, socket_client):
         """A fresh monitor with no set_club still reports driver."""
-        payload = self._connect_session_state(monkeypatch, MockLaunchMonitor())
+        payload = self._connect_session_state(monkeypatch, socket_client, MockLaunchMonitor())
 
         assert payload["club"] == "driver"
+
+
+class TestConnectSnapshot:
+    """The connect handler's state has to reach the client that is connecting."""
+
+    @staticmethod
+    def _serve(monkeypatch, *, connectors=(), power=None):
+        monkeypatch.setattr(server_module, "monitor", MockLaunchMonitor())
+        monkeypatch.setattr(server_module, "mock_mode", True)
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "active_club", ClubType.DRIVER)
+        monkeypatch.setattr(server_module, "power_monitor", power)
+        monkeypatch.setattr(server_module, "sim_connectors", list(connectors))
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+
+    def test_a_connecting_client_receives_the_current_state(self, monkeypatch, socket_client):
+        """python-socketio 5.19.1 no longer delivers a broadcast to a client whose
+        connect handler is still running; the UI then never learned it was in mock mode."""
+        connector = SimpleNamespace(
+            name="gspro", state=SimpleNamespace(value="connected"), host="127.0.0.1", port=921
+        )
+        power = SimpleNamespace(status=SimpleNamespace(to_dict=lambda: {"state": "battery"}))
+        self._serve(monkeypatch, connectors=[connector], power=power)
+
+        received = {event["name"]: event["args"][0] for event in socket_client().get_received()}
+
+        assert set(received) == {
+            "sim_status",
+            "profiles",
+            "power_status",
+            "club_changed",
+            "session_state",
+            "trigger_status",
+        }
+        assert received["session_state"]["mock_mode"] is True
+        assert received["session_state"]["debug_mode"] is False
+        assert received["sim_status"]["target"] == "gspro"
+        assert received["power_status"] == {"state": "battery"}
+        assert received["club_changed"] == {"club": "driver"}
+
+    def test_a_connect_sends_nothing_to_the_clients_already_connected(
+        self, monkeypatch, socket_client
+    ):
+        """The state is addressed to the newcomer; the others already have it."""
+        self._serve(monkeypatch)
+        first = socket_client()
+        first.get_received()
+
+        socket_client()
+
+        assert first.get_received() == []
 
 
 class TestSwingSpeedMode:
@@ -5083,3 +5154,133 @@ class TestBallisticCarryPrecedence:
         resolved = server_module.resolve_shot(forwarded[0], server_module.SimPlayerState())
         assert resolved.carry_yards == pytest.approx(shot.carry_spin_adjusted)
         assert resolved.carry_yards > 135.0
+
+
+class TestFireCloudPush:
+    def test_logs_debug_on_exception(self, monkeypatch, caplog):
+        import logging
+
+        from openflight.server import _fire_cloud_push
+
+        def _bad_load():
+            raise RuntimeError("disk corrupted")
+
+        monkeypatch.setattr("openflight.cloud.config.load_config", _bad_load)
+        with caplog.at_level(logging.DEBUG):
+            _fire_cloud_push(None)
+
+        assert any(
+            "Cloud push trigger failed" in record.message and record.levelno == logging.DEBUG
+            for record in caplog.records
+        )
+
+
+class TestKld7AngleLimitConstant:
+    def test_default_horizontal_angle_limit_constant(self):
+        from openflight.kld7.radc import DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
+        from openflight.kld7.tracker import KLD7Tracker
+
+        assert DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG == 15.0
+        assert (
+            KLD7Tracker.radc_horizontal_angle_limit_deg == DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
+        )
+        assert server_module.DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG == (
+            DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
+        )
+
+
+class _RecordingCamera:
+    made = []
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.settings = kwargs["settings"]
+        _RecordingCamera.made.append(self)
+
+    def start(self):
+        pass
+
+
+def _init_camera(server, tmp_path, monkeypatch, **extra):
+    # init_camera_capture sets module globals; let monkeypatch restore them.
+    for name in ("camera_capture_runtime", "camera_capture_config", "camera_replay_manager",
+                 "camera_reference_ball_tracker", "camera_ball_flight_reference_tracker"):
+        monkeypatch.setattr(server, name, getattr(server, name))
+    return server.init_camera_capture(
+        output_dir=tmp_path, gpio_pin=17, width=640, height=100, fps=600.0, pre_ms=150.0,
+        post_ms=50.0, exposure_us=800, gain=8.0, stream="raw", rotate_180=True,
+        mirror_horizontal=False, roll_correction_deg=0.0, scaler_crop=None,
+        mount_height_m=0.102, lateral_offset_m=0.0, horizontal_offset_deg=0.0,
+        use_gpio_trigger=False, **extra,
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected_core"),
+    [({}, (2, 3)), ({"camera_cpu_core": 2}, 2), ({"camera_cpu_core": None}, None)],
+)
+def test_camera_capture_runs_in_its_own_pinned_process(monkeypatch, tmp_path, extra, expected_core):
+    import openflight.camera.process as process_module
+
+    _RecordingCamera.made.clear()
+    monkeypatch.setattr(process_module, "CameraCaptureProcess", _RecordingCamera)
+    assert _init_camera(server_module, tmp_path, monkeypatch, **extra)
+    (camera,) = _RecordingCamera.made
+    assert camera.kwargs["cpu_core"] == expected_core
+    assert server_module.camera_capture_runtime is camera
+
+
+def test_camera_capture_can_stay_in_process(monkeypatch, tmp_path):
+    import openflight.camera.capture_runtime as runtime_module
+
+    _RecordingCamera.made.clear()
+    monkeypatch.setattr(runtime_module, "CameraCaptureRuntime", _RecordingCamera)
+    assert _init_camera(server_module, tmp_path, monkeypatch, camera_in_process=True)
+    (camera,) = _RecordingCamera.made
+    assert "cpu_core" not in camera.kwargs
+
+
+class _StatusCamera:
+    def __init__(self, status):
+        self._status = status
+
+    def status(self):
+        return self._status
+
+
+def test_camera_startup_reports_ready_only_when_capture_is_running():
+    ready = server_module._camera_startup_report(_StatusCamera({"running": True, "restarts": 0}))
+    assert ready == ("ready", "High-speed camera connected")
+
+
+def test_camera_startup_reports_an_error_while_the_camera_restarts():
+    state, message = server_module._camera_startup_report(
+        _StatusCamera({"running": False, "restarting": True, "last_error": "start failed: no camera"})
+    )
+    assert state == "error"
+    assert "start failed: no camera" in message and "restarting automatically" in message
+
+
+def test_missing_capture_reason_names_a_restarting_camera():
+    restarting = _StatusCamera({"running": False, "restarting": True, "last_error": "exited (-11)"})
+    assert server_module._missing_camera_capture_reason(restarting) == (
+        "camera_process_restarting: exited (-11)"
+    )
+    running = _StatusCamera({"running": True, "restarting": False})
+    assert server_module._missing_camera_capture_reason(running) == "no_matching_camera_capture"
+    in_process = _StatusCamera({"running": True})  # the in-process runtime has no restart state
+    assert server_module._missing_camera_capture_reason(in_process) == "no_matching_camera_capture"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("3", 3),
+        ("2,3", (2, 3)),
+        ("-1", None),
+        ("", None),
+        ("2,-1", None),
+    ],
+)
+def test_camera_cpu_core_flag_accepts_one_or_several_cores(text, expected):
+    assert server_module._parse_cpu_cores(text) == expected
