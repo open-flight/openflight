@@ -1637,6 +1637,47 @@ class TestMonitorSessionListSafety:
         monitor._dispatch_shot(shot)  # pylint: disable=protected-access
         assert production == [shot]
 
+    def test_waiter_receives_the_shot_even_when_production_callback_raises(self):
+        """A raising production callback must not starve queue-backed waiters:
+        wait_for_shot would otherwise time out on a shot already recorded."""
+        from openflight.rolling_buffer import RollingBufferMonitor
+
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+
+        def on_production(shot):
+            raise RuntimeError("production consumer exploded")
+
+        monitor._shot_callback = on_production  # pylint: disable=protected-access
+        received = []
+        monitor._shot_waiters.append(received.append)  # pylint: disable=protected-access
+
+        shot = self._shot(0)
+        monitor._dispatch_shot(shot)  # pylint: disable=protected-access
+
+        assert received == [shot]
+
+    def test_one_failing_waiter_does_not_block_others_or_the_callback(self):
+        """Each consumer is isolated: a waiter raising must not prevent the
+        remaining waiters and the production callback from receiving the shot."""
+        from openflight.rolling_buffer import RollingBufferMonitor
+
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+
+        def bad_waiter(_shot):
+            raise RuntimeError("waiter exploded")
+
+        received = []
+        production = []
+        monitor._shot_waiters.append(bad_waiter)  # pylint: disable=protected-access
+        monitor._shot_waiters.append(received.append)  # pylint: disable=protected-access
+        monitor._shot_callback = production.append  # pylint: disable=protected-access
+
+        shot = self._shot(0)
+        monitor._dispatch_shot(shot)  # pylint: disable=protected-access
+
+        assert received == [shot]
+        assert production == [shot]
+
     def test_get_current_club_round_trip(self):
         from openflight.rolling_buffer import RollingBufferMonitor
 

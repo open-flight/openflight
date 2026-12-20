@@ -994,16 +994,29 @@ class RollingBufferMonitor:
             self._shots.append(shot)
 
     def _dispatch_shot(self, shot: Shot) -> None:
-        """Deliver one shot to the production callback and every waiter.
+        """Deliver one shot to every waiter and the production callback.
 
-        Callbacks run outside the lock so a slow consumer cannot block the
-        capture thread's session-list access.
+        Waiters are notified before the production callback, and each
+        consumer is isolated: a callback that raises must not starve the
+        queue-backed waiters (``wait_for_shot`` would otherwise time out on
+        a shot that was already recorded), and one consumer's failure must
+        not prevent delivery to the others. Callbacks run outside the lock
+        so a slow consumer cannot block the capture thread's session-list
+        access.
         """
         with self._lock:
-            callbacks = [self._shot_callback] if self._shot_callback else []
-            callbacks.extend(self._shot_waiters)
-        for callback in callbacks:
-            callback(shot)
+            waiters = list(self._shot_waiters)
+            callback = self._shot_callback
+        for waiter in waiters:
+            try:
+                waiter(shot)
+            except Exception:  # pylint: disable=broad-except
+                logger.exception("[SHOT] A shot waiter failed; others still get the shot")
+        if callback is not None:
+            try:
+                callback(shot)
+            except Exception:  # pylint: disable=broad-except
+                logger.exception("[SHOT] The production shot callback raised (waiters notified)")
 
     def wait_for_shot(self, timeout: float = 60) -> Optional[Shot]:
         """
