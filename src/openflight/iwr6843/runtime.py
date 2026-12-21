@@ -295,11 +295,17 @@ class IWR6843Runtime:
         club: str | None,
         club_speed_mph: float | None = None,
         tilt_deg: float | None = None,
+        geometry: tuple[int, Calibration, float | None] | None = None,
     ) -> IWR6843ShotResult:
-        """Match one OPS shot to TI data and run LCMF-v1."""
-        # One geometry for the whole shot, read before the capture wait, even
-        # if set_geometry() runs meanwhile.
-        generation, shot_calibration, shot_net_range_m = self.geometry_snapshot()
+        """Match one OPS shot to TI data and run LCMF-v1.
+
+        ``geometry`` is a ``geometry_snapshot()`` taken when the shot was
+        admitted; without it the snapshot is taken here, before the capture
+        wait. Either way the whole shot uses one geometry.
+        """
+        if geometry is None:
+            geometry = self.geometry_snapshot()
+        generation, shot_calibration, shot_net_range_m = geometry
         with self._geometry_lock:
             changed_at = self.geometry_changed_at
         capture = self.capture_monitor.capture_for_shot(

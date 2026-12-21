@@ -300,6 +300,14 @@ class Shot:
         repr=False,
         compare=False,
     )
+    # TI runtime geometry (generation, calibration, net range) taken when the
+    # shot was admitted, so processing uses the geometry the shot records.
+    # Deliberately excluded from websocket/session serializers.
+    iwr6843_runtime_geometry: object | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
     spin_axis_deg: Optional[float] = None  # Spin axis tilt: 0=backspin, +right(fade), -left(draw)
     inclinometer: Optional[dict] = None  # Stable enclosure orientation used for this shot
     iwr6843_geometry: Optional[dict] = None  # Bay measures (tee, net, heights) this shot used

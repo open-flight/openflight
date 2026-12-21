@@ -145,12 +145,14 @@ export function measuresProblem(measures: SetupMeasures, geometry: Iwr6843Geomet
   const lowest = heights.camera == null ? heights.radar : Math.min(heights.radar, heights.camera);
   if (lowest - measures.matOffset < MIN_HEIGHT_ABOVE_MAT_M) return 'radarBelowMat';
   // Check what the server would end up with: the exact current values, with
-  // only the changed ones replaced, so rounding an untouched field never
-  // blocks Apply.
-  const effective = { ...exactGeometry(geometry), ...geometryUpdate(measures, geometry) };
-  const outside = (Object.keys(SERVER_LIMITS_M) as (keyof typeof SERVER_LIMITS_M)[]).some((key) => {
+  // only the changed ones replaced, so an untouched field never blocks Apply.
+  const update = geometryUpdate(measures, geometry);
+  const effective = { ...exactGeometry(geometry), ...update };
+  // Live limits apply to the values sent; an untouched start-up value stays.
+  const outside = (Object.keys(update) as (keyof typeof SERVER_LIMITS_M)[]).some((key) => {
     const [low, high] = SERVER_LIMITS_M[key];
-    return effective[key] < low || effective[key] > high;
+    const value = update[key];
+    return value != null && (value < low || value > high);
   });
   if (outside || effective.net_m <= effective.tee_m) return 'outOfRange';
   return null;

@@ -1237,7 +1237,8 @@ def handle_set_iwr6843_geometry(data):
 
     These change with every mat or bay, so the kiosk asks for them at start,
     without a restart. An empty update keeps the values and only confirms
-    them. Once the session has a shot the geometry is locked (error
+    them. With ``base_revision`` (the revision the client edited), an update
+    built on older geometry is refused with error ``"stale"``. Once the session has a shot the geometry is locked (error
     ``"locked"``) until the session is cleared, so all shots of a session
     share one geometry. The change lasts until OpenFlight restarts; the
     command-line values apply again then.
@@ -1256,6 +1257,11 @@ def handle_set_iwr6843_geometry(data):
     with _iwr6843_calibration_lock:
         if _iwr6843_shots_since_setup > 0:
             return {"ok": False, "error": "locked"}
+        if isinstance(data, dict) and "base_revision" in data:
+            data = dict(data)
+            # Built on geometry another screen has since replaced.
+            if data.pop("base_revision") != _iwr6843_geometry_revision:
+                return {"ok": False, "error": "stale"}
         try:
             values = _validated_iwr6843_geometry(data)
         except ValueError as error:
@@ -2605,7 +2611,9 @@ def apply_clear_session(payload=None):
     raw_id = _payload_dict(payload).get("profile_id")
     profile_id = str(raw_id).strip() if raw_id else get_profile_store().get_active().id
     _clear_profile_rows(profile_id)
-    _unlock_iwr6843_geometry()
+    if not _session_shots():
+        # Another profile's retained shots keep the session's geometry.
+        _unlock_iwr6843_geometry()
     socketio.emit(
         "session_cleared",
         {"profile_id": profile_id, "shots": _session_shots()},
@@ -3130,6 +3138,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                 if shot.inclinometer and shot.inclinometer.get("applied")
                 else None
             ),
+            geometry=shot.iwr6843_runtime_geometry,
         )
         capture = shot_result.capture
         measurement = shot_result.measurement
@@ -3656,6 +3665,9 @@ def _snapshot_iwr6843_geometry_for_shot(shot: Shot) -> None:
             # Never risk the OPS shot over metadata.
             logger.warning("[SERVER] Could not read the IWR6843 geometry", exc_info=True)
             return
+        snapshot = getattr(iwr6843_runtime, "geometry_snapshot", None)
+        if callable(snapshot):
+            shot.iwr6843_runtime_geometry = snapshot()
         shot.iwr6843_geometry = {
             key: payload[key]
             for key in (
@@ -3695,7 +3707,6 @@ def _unlock_iwr6843_geometry() -> None:
 
 def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
     """Mutate a shot with available radar/camera measurements and timings."""
-    _snapshot_iwr6843_geometry_for_shot(shot)
     if shot.mode == "mock" and _mock_enrichment_enabled():
         return _ShotEnrichmentResult(iwr6843_ms=monitor.enrich(shot))
 
@@ -4475,6 +4486,9 @@ def _handle_shot_detected(shot: Shot) -> None:
     active_profile = get_profile_store().get_active()
     shot.profile_id = active_profile.id
     shot.profile_name = active_profile.name
+    # Lock and record the bay measures at admission, before the shot is
+    # published or its enrichment is deferred.
+    _snapshot_iwr6843_geometry_for_shot(shot)
     logger.info("[SERVER] Shot callback: %.1f mph", shot.ball_speed_mph)
 
     if not _has_slow_shot_enrichment(shot):

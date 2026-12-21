@@ -24,6 +24,9 @@ export type Iwr6843GeometryUpdate = Partial<
   Pick<Iwr6843Geometry, 'tee_m' | 'net_m' | 'ball_height_m' | 'mat_offset_m'>
 >;
 
+/** An update with the revision it was built on, so the server can refuse a stale one. */
+export type Iwr6843GeometryRequest = Iwr6843GeometryUpdate & { base_revision?: number };
+
 /** The server's answer to this client's own Apply. */
 export type Iwr6843GeometryResult = { ok: true; geometry: Iwr6843Geometry } | { ok: false; error: string };
 

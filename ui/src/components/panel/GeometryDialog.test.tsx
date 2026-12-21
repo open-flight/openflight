@@ -93,6 +93,14 @@ describe('taped measures and server geometry', () => {
     expect(measuresProblem(measures, nearTee)).toBeNull();
   });
 
+  it('lets the start-up values be confirmed even outside the live limits', () => {
+    // Started with --iwr6843-net-m 60, past the 50 m the dialog can set.
+    const farNet = { ...ON_THE_MAT, net_m: 60 };
+
+    expect(geometryUpdate(measuresFromGeometry(farNet), farNet)).toEqual({});
+    expect(measuresProblem(measuresFromGeometry(farNet), farNet)).toBeNull();
+  });
+
   it('builds a mat-only change on the latest ball distance', () => {
     // Another screen moved the ball to 2.5 m; this one edits only the mat.
     const moved = {

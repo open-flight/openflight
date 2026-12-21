@@ -163,6 +163,7 @@ export const en = {
   'geometry.start': 'Use these measures',
   'geometry.startTitle': 'Measure the bay',
   'geometry.locked': 'Locked for this session. Clear the session to change the measures.',
+  'geometry.stale': 'Another screen changed the measures meanwhile. Check them and apply again.',
   'geometry.edit': 'Edit setup',
   'geometry.apply': 'Apply',
   'geometry.cancel': 'Cancel',

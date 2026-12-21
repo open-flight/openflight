@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { PanelAction } from './PanelAction';
 import { useI18n } from '../../i18n/useI18n';
 import type { MessageKey } from '../../i18n/en';
-import type { Iwr6843Geometry, Iwr6843GeometryResult, Iwr6843GeometryUpdate } from '../../stores/useGeometryStore';
+import type { Iwr6843Geometry, Iwr6843GeometryResult, Iwr6843GeometryRequest } from '../../stores/useGeometryStore';
 import {
   GEOMETRY_FIELDS,
   geometryUpdate,
@@ -19,7 +19,7 @@ interface GeometryDialogProps {
   startup?: boolean;
   onClose: () => void;
   /** Sends the changed values; resolves with the server's answer to this request. */
-  onApply: (update: Iwr6843GeometryUpdate) => Promise<Iwr6843GeometryResult>;
+  onApply: (update: Iwr6843GeometryRequest) => Promise<Iwr6843GeometryResult>;
 }
 
 const PROBLEM_MESSAGES: Record<'netTooClose' | 'radarBelowMat' | 'outOfRange', MessageKey> = {
@@ -32,7 +32,27 @@ const CLIENT_ERRORS: Record<string, MessageKey> = {
   notConnected: 'geometry.notConnected',
   noAnswer: 'geometry.noAnswer',
   locked: 'geometry.locked',
+  stale: 'geometry.stale',
 };
+
+const FOCUSABLE =
+  'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
+
+/** Keep Tab inside the dialog: the screen behind it is covered. */
+function trapTab(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== 'Tab') return;
+  const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE));
+  if (items.length === 0) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
 
 /**
  * The per-bay measures for the IWR6843, taped from the radar front and the
@@ -68,7 +88,7 @@ export function GeometryDialog({ geometry, startup = false, onClose, onApply }: 
     }
     setSaving(true);
     setError(null);
-    const result = await onApply(update);
+    const result = await onApply(geometry.revision == null ? update : { ...update, base_revision: geometry.revision });
     if (!mounted.current) return;
     setSaving(false);
     if (result.ok) {
@@ -81,7 +101,13 @@ export function GeometryDialog({ geometry, startup = false, onClose, onApply }: 
   const title = t(startup ? 'geometry.startTitle' : 'geometry.title');
 
   return (
-    <div className="profile-name-modal geometry-modal" role="dialog" aria-modal="true" aria-label={title}>
+    <div
+      className="profile-name-modal geometry-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onKeyDown={trapTab}
+    >
       <div className="profile-name-modal__header">
         <span className="profile-name-modal__title">{title}</span>
         {startup ? null : (

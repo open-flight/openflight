@@ -35,11 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them into `tee-m`, `net-m` and `ball-height-m`, and the mat height moves the
   antenna and camera heights to the mat. The first shot locks them for the
   session, so every shot of a session shares one geometry; **Clear session**
-  unlocks them, and the menu's **Radar setup** block shows them and offers
+  unlocks them once no shots remain, and the menu's **Radar setup** block shows them and offers
   **Edit setup** while they are unlocked. Each shot records the measures it
   used (`iwr6843_geometry` in the shot record and session log). The server
   takes only the changed values with the Socket.IO event
-  `set_iwr6843_geometry` (an empty update confirms), answers that request
+  `set_iwr6843_geometry` (an empty update confirms; an update built on an
+  older revision is refused as `stale`), answers that request
   with the applied geometry or an error, and sends the new geometry to every
   screen (`get_iwr6843_geometry` reads it). A new tee or mat height also
   resets the camera's reference ball. The measures last until OpenFlight

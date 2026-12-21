@@ -165,6 +165,7 @@ export const pt: Messages = {
   'geometry.start': 'Usar estas medidas',
   'geometry.startTitle': 'Meça o posto',
   'geometry.locked': 'Bloqueado nesta sessão. Limpe a sessão para mudar as medidas.',
+  'geometry.stale': 'Outro ecrã alterou as medidas entretanto. Verifique-as e aplique de novo.',
   'geometry.edit': 'Editar configuração',
   'geometry.apply': 'Aplicar',
   'geometry.cancel': 'Cancelar',

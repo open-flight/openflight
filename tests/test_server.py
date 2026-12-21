@@ -135,9 +135,12 @@ class TestIwr6843Geometry:
     def test_first_shot_locks_the_geometry_until_the_session_is_cleared(self, monkeypatch):
         _runtime, _config, emitted, _changes = self._install_runtime(monkeypatch)
         server_module.handle_set_iwr6843_geometry({"net_m": 6.0})
-        shot = SimpleNamespace(iwr6843_geometry=None)
+        shot = SimpleNamespace(iwr6843_geometry=None, iwr6843_runtime_geometry=None)
 
         server_module._snapshot_iwr6843_geometry_for_shot(shot)
+
+        # Processing gets the same geometry the shot records.
+        assert shot.iwr6843_runtime_geometry[2] == 6.0
 
         assert shot.iwr6843_geometry == {
             "tee_m": 1.575,
@@ -157,6 +160,53 @@ class TestIwr6843Geometry:
         server_module._unlock_iwr6843_geometry()
 
         assert emitted[-1][1]["locked"] is False
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["ok"]
+
+    def test_shot_locks_the_geometry_before_its_enrichment_is_deferred(self, monkeypatch):
+        self._install_runtime(monkeypatch)
+        deferred = []
+        monkeypatch.setattr(server_module, "_assign_shot_number", lambda _shot: None)
+        monkeypatch.setattr(server_module, "_has_slow_shot_enrichment", lambda _shot: True)
+        monkeypatch.setattr(server_module, "_emit_initial_ops_shot", lambda _shot: True)
+        monkeypatch.setattr(
+            server_module, "_register_shot_for_finalization", lambda *_args, **_kwargs: None
+        )
+        monkeypatch.setattr(
+            server_module,
+            "_defer_shot_enrichment",
+            lambda shot, **_kwargs: deferred.append(shot.iwr6843_geometry),
+        )
+        shot = Shot(ball_speed_mph=120.0, timestamp=datetime.now())
+
+        server_module._handle_shot_detected(shot)
+
+        assert deferred == [shot.iwr6843_geometry]
+        assert shot.iwr6843_geometry["tee_m"] == 1.575
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["error"] == "locked"
+
+    def test_update_built_on_old_geometry_is_refused(self, monkeypatch):
+        runtime, _config, _emitted, _changes = self._install_runtime(monkeypatch)
+        server_module.handle_set_iwr6843_geometry({"net_m": 6.0, "base_revision": 0})
+
+        result = server_module.handle_set_iwr6843_geometry({"net_m": 7.0, "base_revision": 0})
+
+        assert result == {"ok": False, "error": "stale"}
+        assert runtime.net_range_m == 6.0
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0, "base_revision": 1})["ok"]
+
+    def test_clearing_one_profile_keeps_the_lock_while_shots_remain(self, monkeypatch):
+        self._install_runtime(monkeypatch)
+        server_module._snapshot_iwr6843_geometry_for_shot(SimpleNamespace(iwr6843_geometry=None))
+        monkeypatch.setattr(server_module, "_clear_profile_rows", lambda _profile_id: None)
+        monkeypatch.setattr(server_module, "_publish_phone_event", lambda _event: None)
+        remaining = [{"shot_number": 1}]
+        monkeypatch.setattr(server_module, "_session_shots", lambda: list(remaining))
+
+        server_module.apply_clear_session({"profile_id": "empty-profile"})
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["error"] == "locked"
+
+        remaining.clear()
+        server_module.apply_clear_session({"profile_id": "owner"})
         assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["ok"]
 
     def test_untouched_start_up_value_may_be_outside_the_live_limits(self, monkeypatch):

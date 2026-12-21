@@ -7,7 +7,7 @@ import {
   useGeometryStore,
   type Iwr6843Geometry,
   type Iwr6843GeometryResult,
-  type Iwr6843GeometryUpdate,
+  type Iwr6843GeometryRequest,
 } from '../stores/useGeometryStore';
 import {
   type Shot,
@@ -287,7 +287,7 @@ class SocketService {
    * answer to this request alone, or a failure when there is no connection
    * or no answer in time, so the caller never waits forever.
    */
-  setIwr6843Geometry(geometry: Iwr6843GeometryUpdate, timeoutMs = 5000): Promise<Iwr6843GeometryResult> {
+  setIwr6843Geometry(geometry: Iwr6843GeometryRequest, timeoutMs = 5000): Promise<Iwr6843GeometryResult> {
     const socket = this.socket;
     if (!socket?.connected) {
       return Promise.resolve({ ok: false, error: 'notConnected' });
