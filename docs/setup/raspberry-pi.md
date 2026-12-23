@@ -9,7 +9,7 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
 **Required:**
 - Raspberry Pi 5 (4GB+ recommended)
 - Raspberry Pi Touch Display 2 (or the cheaper Hosyond 7" DSI display; see the [parts list](../get-started/parts.md#core-components))
-- MicroSD Card (32GB+)
+- MicroSD Card (32GB+; see [how much storage recordings take](#how-much-storage-recordings-take) before picking a size)
 - 27W USB-C Power Supply (official Pi 5 PSU recommended)
 - OPS243-A Doppler Radar + USB cable
 - SparkFun SEN-14262 sound detector (wired per the [Sound Trigger Wiring Guide](../build/sound-trigger.md))
@@ -277,6 +277,40 @@ sudo systemctl restart openflight
 ```
 
 </details>
+
+## How much storage recordings take
+
+OpenFlight records every trigger, including false ones, so count triggers
+rather than shots. Measured on a Pi 5 during one studio session on
+2026-11-01 (127 triggers, 41 of them false):
+
+| Recording | Size per trigger | Written when |
+| --- | --- | --- |
+| Camera clip (OV9281, 320×200, 91 frames, `npz_uncompressed`) | 5.83 MB | `--camera-capture` |
+| IWR6843 full readback (`.l3dump`) | 0.73 MB | `--debug` |
+| Session JSONL and kiosk log | about 0.04 MB | always |
+| **Camera and `--debug` together** | **about 6.6 MB** | |
+
+That session took about 0.83 GB. Without the camera and `--debug`, only the
+session logs are written, and storage is rarely a concern.
+
+| Card | Free after Raspberry Pi OS and OpenFlight | Triggers with camera and `--debug` |
+| --- | --- | --- |
+| 32 GB | about 16 GB | about 2,400 (about 19 sessions like the one above) |
+| 64 GB | about 48 GB | about 7,000 |
+
+A 32 GB card is enough for radar-only use. If you record camera clips or
+run with `--debug` often, use 64 GB or more, or copy sessions off the Pi
+regularly.
+
+Recordings are written under `~/openflight_sessions/` (camera clips in
+`<location>/camera/`, IWR6843 dumps in `iwr6843/`). To see how much space
+is left and what the recordings use:
+
+```bash
+df -h ~
+du -sh ~/openflight_sessions
+```
 
 ## Running OpenFlight
 
