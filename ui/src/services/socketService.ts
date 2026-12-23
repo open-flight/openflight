@@ -292,6 +292,11 @@ class SocketService {
     if (!socket?.connected) {
       return Promise.resolve({ ok: false, error: 'notConnected' });
     }
+    // After a reconnect the kiosk may still show geometry another screen has
+    // replaced, and has no revision for the server to check.
+    if (!useGeometryStore.getState().synced) {
+      return Promise.resolve({ ok: false, error: 'stale' });
+    }
     return new Promise((resolve) => {
       socket
         .timeout(timeoutMs)

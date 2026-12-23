@@ -31,6 +31,8 @@ export type Iwr6843GeometryRequest = Iwr6843GeometryUpdate & { base_revision?: n
 export type Iwr6843GeometryResult = { ok: true; geometry: Iwr6843Geometry } | { ok: false; error: string };
 
 interface GeometryState {
+  /** False from a (re)connect until the server sends its geometry. */
+  synced: boolean;
   /** The latest geometry any client applied; a snapshot, not a save result. */
   geometry: Iwr6843Geometry;
   /** Keeps the newer of the stored and the incoming geometry. */
@@ -40,12 +42,13 @@ interface GeometryState {
 }
 
 export const useGeometryStore = create<GeometryState>((set) => ({
+  synced: false,
   geometry: { available: false },
   setGeometry: (geometry) =>
     set((state) => {
       const current = state.geometry.revision;
       if (current != null && geometry.revision != null && geometry.revision < current) return state;
-      return { geometry };
+      return { synced: true, geometry };
     }),
-  resetRevision: () => set((state) => ({ geometry: { ...state.geometry, revision: undefined } })),
+  resetRevision: () => set((state) => ({ synced: false, geometry: { ...state.geometry, revision: undefined } })),
 }));

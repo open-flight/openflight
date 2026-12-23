@@ -611,3 +611,29 @@ def test_shot_hit_before_a_geometry_change_does_not_feed_the_new_prior():
         runtime.process_shot(impact_timestamp=hit_at, ball_speed_mph=100.0, club=None)
 
     assert runtime.recovery_observations == []
+
+
+def test_impact_recovery_does_not_use_a_prior_from_a_newer_geometry():
+    runtime = IWR6843Runtime(
+        capture_monitor=FakeMonitor(), calibration=SimpleNamespace(tee_range_m=1.5), net_range_m=4.0
+    )
+    generation, calibration, net_range_m = runtime.geometry_snapshot()
+    # The session is cleared and the bay changed while the shot is processed.
+    runtime.set_geometry(SimpleNamespace(tee_range_m=1.8), 7.0)
+    runtime.recovery_observations.extend([(1.0, 0.012, 0.02)] * 3)
+
+    with (
+        patch("openflight.iwr6843.runtime.RecoveryPrior.fit"),
+        patch("openflight.iwr6843.runtime.find_recovery_candidates"),
+        patch(
+            "openflight.iwr6843.runtime.select_recovery_candidate",
+            return_value=SimpleNamespace(impact_s=0.012),
+        ),
+    ):
+        old = runtime._recover_impact_time(b"", calibration, 100.0, net_range_m, generation)
+        new = runtime._recover_impact_time(
+            b"", runtime.calibration, 100.0, 7.0, runtime.geometry_generation
+        )
+
+    assert old is None
+    assert new == 0.012

@@ -12,6 +12,8 @@ export const RADAR_FRONT_TO_ANTENNA_M = 0.035;
 export const BALL_RADIUS_M = 0.021;
 /** The antenna and camera must stay at least this far above the mat (server rule). */
 export const MIN_HEIGHT_ABOVE_MAT_M = 0.005;
+/** Float error the server accepts at that minimum (_IWR6843_HEIGHT_TOLERANCE_M). */
+const HEIGHT_TOLERANCE_M = 1e-9;
 
 /** What the user tapes at the bay, in metres. */
 export interface SetupMeasures {
@@ -140,10 +142,14 @@ export const SERVER_LIMITS_M: Record<keyof Required<Iwr6843GeometryUpdate>, read
 export type MeasuresProblem = 'netTooClose' | 'radarBelowMat' | 'outOfRange' | null;
 
 export function measuresProblem(measures: SetupMeasures, geometry: Iwr6843Geometry): MeasuresProblem {
-  if (measures.netGap <= measures.ballGap + 2 * BALL_RADIUS_M) return 'netTooClose';
+  // The shown gaps are rounded, so they only judge an edited distance; an
+  // untouched one is checked on its exact values below.
+  const current = measuresFromGeometry(geometry);
+  const gapsEdited = measures.netGap !== current.netGap || measures.ballGap !== current.ballGap;
+  if (gapsEdited && measures.netGap <= measures.ballGap + 2 * BALL_RADIUS_M) return 'netTooClose';
   const heights = unitHeights(geometry);
   const lowest = heights.camera == null ? heights.radar : Math.min(heights.radar, heights.camera);
-  if (lowest - measures.matOffset < MIN_HEIGHT_ABOVE_MAT_M) return 'radarBelowMat';
+  if (lowest - measures.matOffset < MIN_HEIGHT_ABOVE_MAT_M - HEIGHT_TOLERANCE_M) return 'radarBelowMat';
   // Check what the server would end up with: the exact current values, with
   // only the changed ones replaced, so an untouched field never blocks Apply.
   const update = geometryUpdate(measures, geometry);
@@ -154,7 +160,8 @@ export function measuresProblem(measures: SetupMeasures, geometry: Iwr6843Geomet
     const value = update[key];
     return value != null && (value < low || value > high);
   });
-  if (outside || effective.net_m <= effective.tee_m) return 'outOfRange';
+  if (outside) return 'outOfRange';
+  if (effective.net_m <= effective.tee_m) return 'netTooClose';
   return null;
 }
 

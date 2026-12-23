@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { useGeometryStore } from './useGeometryStore';
 
 afterEach(() => {
-  useGeometryStore.setState({ geometry: { available: false } });
+  useGeometryStore.setState({ synced: false, geometry: { available: false } });
 });
 
 describe('useGeometryStore', () => {
@@ -21,5 +21,16 @@ describe('useGeometryStore', () => {
     store.setGeometry({ available: true, revision: 0, net_m: 4.6 });
 
     expect(useGeometryStore.getState().geometry).toMatchObject({ revision: 0, net_m: 4.6 });
+  });
+
+  it('is out of sync from a reconnect until the server sends its geometry', () => {
+    const store = useGeometryStore.getState();
+    expect(store.synced).toBe(false);
+    store.setGeometry({ available: true, revision: 4 });
+    expect(useGeometryStore.getState().synced).toBe(true);
+    store.resetRevision();
+    expect(useGeometryStore.getState().synced).toBe(false);
+    store.setGeometry({ available: true, revision: 0 });
+    expect(useGeometryStore.getState().synced).toBe(true);
   });
 });

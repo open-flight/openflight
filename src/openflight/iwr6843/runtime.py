@@ -188,8 +188,12 @@ class IWR6843Runtime:
         calibration: Calibration,
         ball_speed_mph: float,
         net_range_m: float | None = None,
+        generation: int | None = None,
     ) -> float | None:
         with self._geometry_lock:
+            if generation is not None and generation != self.geometry_generation:
+                # The prior now belongs to a newer setup than this shot's.
+                return None
             observations = list(self.recovery_observations)
         if len(observations) < 3:
             return None
@@ -368,6 +372,7 @@ class IWR6843Runtime:
                     shot_calibration,
                     ball_speed_mph,
                     shot_net_range_m,
+                    generation,
                 )
                 recovered_impact = impact_t_s is not None
             if impact_t_s is not None:

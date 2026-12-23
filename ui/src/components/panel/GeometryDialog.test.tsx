@@ -101,6 +101,23 @@ describe('taped measures and server geometry', () => {
     expect(measuresProblem(measuresFromGeometry(farNet), farNet)).toBeNull();
   });
 
+  it('lets a close net be confirmed when only its rounded gap looks too close', () => {
+    // Shown as 1.56 m and 1.6 m, though the net is 3 cm beyond the ball centre.
+    const closeNet = { ...ON_THE_MAT, tee_m: 1.62, net_m: 1.65 };
+    const shown = measuresFromGeometry(closeNet);
+
+    expect(measuresProblem(shown, closeNet)).toBeNull();
+    expect(measuresProblem({ ...shown, ballGap: 1.57 }, closeNet)).toBe('netTooClose');
+  });
+
+  it('accepts float error at the minimum height, as the server does', () => {
+    const raised = { ...ON_THE_MAT, radar_height_m: 0.257, camera_height_m: 0.293, mat_offset_m: -0.2 };
+    const measures = measuresFromGeometry(raised);
+
+    expect(measuresProblem({ ...measures, matOffset: 0.052 }, raised)).toBeNull();
+    expect(measuresProblem({ ...measures, matOffset: 0.053 }, raised)).toBe('radarBelowMat');
+  });
+
   it('builds a mat-only change on the latest ball distance', () => {
     // Another screen moved the ball to 2.5 m; this one edits only the mat.
     const moved = {
