@@ -15,7 +15,7 @@ import type { DebugReading, RadarConfig, DebugShotLog, SimShotInfo, SimStatus } 
 import type { PowerStatus } from '../types/power';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { handleShotMessage, handleShotUpdate, type ShotMessage, type ShotUpdateMessage } from './handleShotMessage';
-import { ingestSessionClub } from './sessionClubSync';
+import { ingestClubChange, ingestSessionClub, type ClubChangedMessage } from './sessionClubSync';
 import { remainingShotsAfterClear } from './sessionClear';
 import { useProfileStore } from '../stores/useProfileStore';
 import type { ProfilesSnapshot } from '../types/profile';
@@ -106,8 +106,8 @@ class SocketService {
       console.warn(`Sim shot dropped: ${data.reason}`);
     });
 
-    this.socket.on('club_changed', (data: { club: string }) => {
-      ingestSessionClub(data.club);
+    this.socket.on('club_changed', (data: ClubChangedMessage) => {
+      ingestClubChange(data);
     });
 
     this.socket.on('profiles', (data: ProfilesSnapshot) => {

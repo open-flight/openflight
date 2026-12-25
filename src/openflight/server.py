@@ -1248,7 +1248,11 @@ def current_club_selection(_payload=None):
 
 def _broadcast_club_selection(club: ClubType) -> None:
     """Fan one authoritative club update out over every active transport."""
-    club_data = {"club": club.value}
+    # "selected" marks a club chosen just now, on a screen, a phone or the
+    # simulator. The snapshot a UI client gets on connect has no such mark, so
+    # a client closes its club picker on a choice made elsewhere and keeps it
+    # open on a snapshot, also when both name the same club (#473).
+    club_data = {"club": club.value, "selected": True}
     try:
         socketio.emit("club_changed", club_data)
     except Exception:  # pylint: disable=broad-exception-caught

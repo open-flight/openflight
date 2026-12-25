@@ -2804,6 +2804,28 @@ class TestConnectSnapshot:
 
         assert first.get_received() == []
 
+    def test_a_club_chosen_on_one_screen_reaches_every_screen_as_a_choice(
+        self, monkeypatch, socket_client
+    ):
+        """#473: the kiosk kept its club picker open when the club was chosen on a
+        laptop. A choice is marked ``selected`` and the connect snapshot is not, so a
+        screen closes its picker on the first and keeps it open on the second, also
+        when both name the club it already shows (Driver, the default)."""
+        self._serve(monkeypatch)
+        quiet_stream = SimpleNamespace(publish_club=lambda _club: None)
+        monkeypatch.setattr(server_module, "shot_stream", quiet_stream)
+        monkeypatch.setattr(server_module, "ble_publisher", None)
+        kiosk, laptop = socket_client(), socket_client()
+        for screen in (kiosk, laptop):
+            snapshot = [e["args"][0] for e in screen.get_received() if e["name"] == "club_changed"]
+            assert snapshot == [{"club": "driver"}]
+
+        laptop.emit("set_club", {"club": "driver"})
+
+        for screen in (kiosk, laptop):
+            chosen = [e["args"][0] for e in screen.get_received() if e["name"] == "club_changed"]
+            assert chosen == [{"club": "driver", "selected": True}]
+
 
 class TestSwingSpeedMode:
     """Tests for swing speed training server helpers."""
