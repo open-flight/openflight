@@ -1841,6 +1841,7 @@ def init_iwr6843(
                 if camera_capture_runtime is not None
                 else None
             ),
+            ready_observers=[on_iwr6843_ready],
             self_trigger=self_trigger,
             tee_range_m=tee_range_m,
             tee_band_bins=tee_band_bins,
@@ -3120,6 +3121,22 @@ def on_shot_processing(state: str) -> None:
         _publish_phone_event(build_shot_processing_event(state))
     except ValueError:
         logger.warning("[SERVER] Ignoring invalid shot processing state %r", state)
+
+
+def on_iwr6843_ready(capture) -> None:
+    """Tell the UI the TI radar is armed again after a readback (#474).
+
+    The UI plays its "ready" tone on this. Only after a capture whose ring was
+    read back: that takes seconds (7-9 for a full ``--debug`` dump) in which
+    the board sees no swing, for a rejected trigger as much as for a shot.
+    Without the readback, or with it vetoed, the board is armed again before
+    the shot is on the screen, and a tone would only talk over the shot's.
+    """
+    if capture.onboard_only or capture.vetoed:
+        return
+    busy_s = round(time.time() - capture.trigger_timestamp, 2)
+    logger.info("[SERVER] IWR6843 armed again %.1f s after trigger #%d", busy_s, capture.sequence)
+    socketio.emit("radar_ready", {"source": "iwr6843", "busy_s": busy_s})
 
 
 def _forward_shot_to_simulators(shot: Shot) -> None:
