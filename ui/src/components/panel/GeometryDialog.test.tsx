@@ -1,10 +1,12 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { GeometryDialog } from './GeometryDialog';
+import { GeometryDiagram } from './GeometryDiagram';
 import {
   GEOMETRY_FIELDS,
   changedGeometry,
   geometryFromMeasures,
+  geometryMarker,
   geometryUpdate,
   measuresFromGeometry,
   measuresProblem,
@@ -162,5 +164,47 @@ describe('GeometryDialog', () => {
     expect(html).toContain('Use these measures');
     expect(html).not.toContain('Cancel');
     expect(html).not.toContain('Close radar setup');
+  });
+
+  it('offers the how-to-measure button, also at start, and numbers the measures', () => {
+    for (const startup of [false, true]) {
+      const html = renderDialog(ON_THE_MAT, startup);
+
+      expect(html).toContain('aria-label="How to measure" aria-pressed="false"');
+      for (const spec of GEOMETRY_FIELDS) {
+        expect(html).toContain(`aria-hidden="true">${geometryMarker(spec.field)}</span>`);
+      }
+      expect(html).not.toContain('geometry-diagram');
+    }
+  });
+
+  it('shows the diagram and all four measures instead of the steppers', () => {
+    const html = renderToString(
+      <GeometryDialog geometry={ON_THE_MAT} startup initialHelpOpen onClose={noop} onApply={answer} />
+    );
+
+    expect(html).toContain('aria-label="How to measure" aria-pressed="true"');
+    expect(html).toContain('<svg class="geometry-diagram"');
+    expect(html).toContain('Numbers 1 to 4 mark where each measure is taped.');
+    expect(html).toContain('Radar front → ball');
+    expect(html).toContain('Bottom edge of the radar front to the near side of the ball');
+    expect(html).toContain('How far the mat sits above where the unit stands (negative if lower)');
+    expect(html).toContain('How far the tee sticks out of the mat; 0 for a ball on the mat');
+    expect(html).toContain('Bottom edge of the radar front to the net');
+    expect(html).toContain('Back to the measures');
+    expect(html).not.toContain('geometry-modal__stepper');
+    expect(html).not.toContain('Use these measures');
+  });
+});
+
+describe('GeometryDiagram', () => {
+  it('numbers each measure as the dialog rows do', () => {
+    expect(GEOMETRY_FIELDS.map((spec) => geometryMarker(spec.field))).toEqual([1, 2, 3, 4]);
+
+    const html = renderToString(<GeometryDiagram />);
+    const numbers = [...html.matchAll(/<text[^>]*dominant-baseline="central"[^>]*>(\d)<\/text>/g)].map((m) => m[1]);
+    expect(numbers.sort()).toEqual(['1', '2', '3', '4']);
+    expect(html).toContain('>Mat</text>');
+    expect(html).toContain('>Net</text>');
   });
 });

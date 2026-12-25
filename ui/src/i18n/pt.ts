@@ -170,6 +170,12 @@ export const pt: Messages = {
   'geometry.apply': 'Aplicar',
   'geometry.cancel': 'Cancelar',
   'geometry.close': 'Fechar configuração do radar',
+  'geometry.help': 'Como medir',
+  'geometry.helpBack': 'Voltar às medidas',
+  'geometry.diagramMat': 'Tapete',
+  'geometry.diagramNet': 'Rede',
+  'geometry.diagramAlt':
+    'Vista lateral: a unidade fica à esquerda, a bola sobre o tapete e a rede à direita. Os números 1 a 4 marcam onde tirar cada medida.',
 
   'app.changeImplement': 'Trocar implemento',
   'app.changeClub': 'Trocar taco',

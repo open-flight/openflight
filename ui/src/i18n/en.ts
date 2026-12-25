@@ -168,6 +168,12 @@ export const en = {
   'geometry.apply': 'Apply',
   'geometry.cancel': 'Cancel',
   'geometry.close': 'Close radar setup',
+  'geometry.help': 'How to measure',
+  'geometry.helpBack': 'Back to the measures',
+  'geometry.diagramMat': 'Mat',
+  'geometry.diagramNet': 'Net',
+  'geometry.diagramAlt':
+    'Side view: the unit stands on the left, the ball sits on the mat and the net is on the right. Numbers 1 to 4 mark where each measure is taped.',
 
   'app.changeImplement': 'Change implement',
   'app.changeClub': 'Change club',

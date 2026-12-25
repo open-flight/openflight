@@ -1862,3 +1862,135 @@
 .geometry-modal__note--error {
   color: var(--color-danger);
 }
+
+.geometry-modal__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The "i" button: how to measure. */
+.geometry-modal__help {
+  border-radius: 50%;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: 1.25rem;
+}
+
+.geometry-modal__help[aria-pressed='true'] {
+  border-color: var(--color-accent-block);
+  background: var(--color-accent-block);
+  color: var(--color-accent-fg);
+}
+
+/* The number that ties a measure to the help diagram. */
+.geometry-modal__marker {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--color-accent-block);
+  color: var(--color-accent-fg);
+  font-weight: 700;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.geometry-modal__help-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 18px 4px;
+}
+
+.geometry-modal__legend {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.geometry-modal__legend-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.geometry-diagram {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.geometry-diagram__ground {
+  stroke: var(--color-text-muted);
+  stroke-width: 2;
+}
+
+.geometry-diagram__mat {
+  fill: var(--color-surface);
+  stroke: var(--color-text-muted);
+  stroke-width: 1.5;
+}
+
+.geometry-diagram__unit {
+  fill: var(--color-surface);
+  stroke: var(--color-text);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.geometry-diagram__tee {
+  stroke: var(--color-text);
+  stroke-width: 3;
+}
+
+.geometry-diagram__ball {
+  fill: var(--color-text);
+}
+
+.geometry-diagram__net {
+  stroke: var(--color-text);
+  stroke-width: 3;
+  stroke-dasharray: 3 4;
+}
+
+.geometry-diagram__label {
+  fill: var(--color-text-muted);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.geometry-diagram__extension line {
+  stroke: var(--color-text-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.geometry-diagram__dimension line {
+  stroke: var(--color-accent);
+  stroke-width: 2;
+}
+
+.geometry-diagram__origin {
+  fill: var(--color-accent);
+}
+
+.geometry-diagram__marker circle {
+  fill: var(--color-accent-block);
+}
+
+.geometry-diagram__marker text {
+  fill: var(--color-accent-fg);
+  font-weight: 700;
+}

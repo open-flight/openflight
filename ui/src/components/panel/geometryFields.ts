@@ -85,6 +85,11 @@ export const GEOMETRY_FIELDS: readonly FieldSpec[] = [
   },
 ];
 
+/** The number a measure carries in the dialog's rows and in the help diagram. */
+export function geometryMarker(field: keyof SetupMeasures): number {
+  return GEOMETRY_FIELDS.findIndex((spec) => spec.field === field) + 1;
+}
+
 export function stepGeometry(value: number, step: number, spec: Pick<FieldSpec, 'min' | 'max'>): number {
   const next = Math.round((value + step) * 1000) / 1000;
   return Math.min(spec.max, Math.max(spec.min, next));

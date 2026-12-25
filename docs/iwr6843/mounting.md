@@ -91,7 +91,8 @@ the CAD puts the antenna center:
     With the IWR6843 enabled, the kiosk asks for the bay's measures at start:
     from the bottom edge of the radar front to the near side of the ball and
     to the net, the mat's height above the surface the unit stands on, and
-    the tee height above the mat. It works out `tee-m`, `net-m` and
+    the tee height above the mat. The **i** button in that dialog shows a
+    diagram of where each measure is taped. It works out `tee-m`, `net-m` and
     `ball-height-m` from them, taking the antenna center as 35 mm behind that
     edge (the 27 mm above plus the front's 10° lean), and lowers the radar
     and camera heights by the mat height. Give `--iwr6843-radar-height-m` and

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { GeometryDiagram } from './GeometryDiagram';
 import { PanelAction } from './PanelAction';
 import { useI18n } from '../../i18n/useI18n';
 import type { MessageKey } from '../../i18n/en';
 import type { Iwr6843Geometry, Iwr6843GeometryResult, Iwr6843GeometryRequest } from '../../stores/useGeometryStore';
 import {
   GEOMETRY_FIELDS,
+  geometryMarker,
   geometryUpdate,
   measuresFromGeometry,
   measuresProblem,
@@ -17,6 +19,8 @@ interface GeometryDialogProps {
   geometry: Iwr6843Geometry;
   /** Asked at start: the user confirms the measures, even unchanged, before shooting. */
   startup?: boolean;
+  /** Open on the "how to measure" diagram instead of the measures. */
+  initialHelpOpen?: boolean;
   onClose: () => void;
   /** Sends the changed values; resolves with the server's answer to this request. */
   onApply: (update: Iwr6843GeometryRequest) => Promise<Iwr6843GeometryResult>;
@@ -59,8 +63,16 @@ function trapTab(event: KeyboardEvent<HTMLDivElement>) {
  * mat. They change with every mat or bay, so the kiosk sets them without a
  * restart; the start-up values return when OpenFlight restarts.
  */
-export function GeometryDialog({ geometry, startup = false, onClose, onApply }: GeometryDialogProps) {
+export function GeometryDialog({
+  geometry,
+  startup = false,
+  initialHelpOpen = false,
+  onClose,
+  onApply,
+}: GeometryDialogProps) {
   const { t } = useI18n();
+  // The "i" button swaps the measures for a diagram of where to tape them.
+  const [helpOpen, setHelpOpen] = useState(initialHelpOpen);
   // Only the measures edited here. The others follow the latest geometry, so
   // a change from another screen is not overwritten with an old value.
   const [edits, setEdits] = useState<Partial<SetupMeasures>>({});
@@ -110,71 +122,141 @@ export function GeometryDialog({ geometry, startup = false, onClose, onApply }: 
     >
       <div className="profile-name-modal__header">
         <span className="profile-name-modal__title">{title}</span>
-        {startup ? null : (
+        <div className="geometry-modal__header-actions">
           <button
             type="button"
-            className="profile-name-modal__close"
-            aria-label={t('geometry.close')}
-            onClick={onClose}
-            autoFocus
+            className="profile-name-modal__close geometry-modal__help"
+            aria-label={t('geometry.help')}
+            aria-pressed={helpOpen}
+            onClick={() => setHelpOpen((open) => !open)}
           >
-            ✕
+            i
           </button>
-        )}
+          {startup ? null : (
+            <button
+              type="button"
+              className="profile-name-modal__close"
+              aria-label={t('geometry.close')}
+              onClick={onClose}
+              autoFocus
+            >
+              ✕
+            </button>
+          )}
+        </div>
       </div>
-      <div className="geometry-modal__fields">
-        {GEOMETRY_FIELDS.map((spec) => {
-          const [small, large] = spec.steps;
-          const [smallLabel, largeLabel] = spec.stepLabels;
-          const change = (step: number) =>
-            setEdits((current) => ({ ...current, [spec.field]: stepGeometry(measures[spec.field], step, spec) }));
-          return (
-            <div className="geometry-modal__row" key={spec.field}>
-              <div className="geometry-modal__text">
+      {helpOpen ? (
+        <GeometryHelp onBack={() => setHelpOpen(false)} />
+      ) : (
+        <>
+          <div className="geometry-modal__fields">
+            {GEOMETRY_FIELDS.map((spec) => {
+              const [small, large] = spec.steps;
+              const [smallLabel, largeLabel] = spec.stepLabels;
+              const change = (step: number) =>
+                setEdits((current) => ({ ...current, [spec.field]: stepGeometry(measures[spec.field], step, spec) }));
+              return (
+                <div className="geometry-modal__row" key={spec.field}>
+                  <span className="geometry-modal__marker" aria-hidden="true">
+                    {geometryMarker(spec.field)}
+                  </span>
+                  <div className="geometry-modal__text">
+                    <span className="geometry-modal__label">{t(spec.label)}</span>
+                    <span className="geometry-modal__hint">{t(spec.hint)}</span>
+                  </div>
+                  <div className="geometry-modal__stepper" role="group" aria-label={t(spec.label)}>
+                    <button
+                      type="button"
+                      className="geometry-modal__step"
+                      disabled={saving}
+                      onClick={() => change(-large)}
+                    >
+                      −{largeLabel}
+                    </button>
+                    <button
+                      type="button"
+                      className="geometry-modal__step"
+                      disabled={saving}
+                      onClick={() => change(-small)}
+                    >
+                      −{smallLabel}
+                    </button>
+                    <output className="geometry-modal__value">{spec.format(measures[spec.field])}</output>
+                    <button
+                      type="button"
+                      className="geometry-modal__step"
+                      disabled={saving}
+                      onClick={() => change(small)}
+                    >
+                      +{smallLabel}
+                    </button>
+                    <button
+                      type="button"
+                      className="geometry-modal__step"
+                      disabled={saving}
+                      onClick={() => change(large)}
+                    >
+                      +{largeLabel}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p
+            className={`geometry-modal__note${message ? ' geometry-modal__note--error' : ''}`}
+            role={message ? 'alert' : undefined}
+          >
+            {message ?? t('geometry.note')}
+          </p>
+          <div className="profile-name-modal__actions">
+            {startup ? null : (
+              <PanelAction variant="secondary" onClick={onClose}>
+                {t('geometry.cancel')}
+              </PanelAction>
+            )}
+            <PanelAction
+              disabled={problem !== null || saving}
+              autoFocus={startup}
+              onClick={() => {
+                void apply();
+              }}
+            >
+              {t(startup ? 'geometry.start' : 'geometry.apply')}
+            </PanelAction>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Where to tape each measure: the diagram, then the four measures by number. */
+function GeometryHelp({ onBack }: { onBack: () => void }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <div className="geometry-modal__help-view">
+        <GeometryDiagram />
+        <ol className="geometry-modal__legend">
+          {GEOMETRY_FIELDS.map((spec) => (
+            <li className="geometry-modal__legend-item" key={spec.field}>
+              <span className="geometry-modal__marker" aria-hidden="true">
+                {geometryMarker(spec.field)}
+              </span>
+              <span className="geometry-modal__text">
                 <span className="geometry-modal__label">{t(spec.label)}</span>
                 <span className="geometry-modal__hint">{t(spec.hint)}</span>
-              </div>
-              <div className="geometry-modal__stepper" role="group" aria-label={t(spec.label)}>
-                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(-large)}>
-                  −{largeLabel}
-                </button>
-                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(-small)}>
-                  −{smallLabel}
-                </button>
-                <output className="geometry-modal__value">{spec.format(measures[spec.field])}</output>
-                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(small)}>
-                  +{smallLabel}
-                </button>
-                <button type="button" className="geometry-modal__step" disabled={saving} onClick={() => change(large)}>
-                  +{largeLabel}
-                </button>
-              </div>
-            </div>
-          );
-        })}
+              </span>
+            </li>
+          ))}
+        </ol>
       </div>
-      <p
-        className={`geometry-modal__note${message ? ' geometry-modal__note--error' : ''}`}
-        role={message ? 'alert' : undefined}
-      >
-        {message ?? t('geometry.note')}
-      </p>
       <div className="profile-name-modal__actions">
-        {startup ? null : (
-          <PanelAction variant="secondary" onClick={onClose}>
-            {t('geometry.cancel')}
-          </PanelAction>
-        )}
-        <PanelAction
-          disabled={problem !== null || saving}
-          autoFocus={startup}
-          onClick={() => {
-            void apply();
-          }}
-        >
-          {t(startup ? 'geometry.start' : 'geometry.apply')}
+        <PanelAction autoFocus onClick={onBack}>
+          {t('geometry.helpBack')}
         </PanelAction>
       </div>
-    </div>
+    </>
   );
 }
