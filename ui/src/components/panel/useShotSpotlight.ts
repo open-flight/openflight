@@ -25,6 +25,15 @@ export function isFreshShot(isNewShot: boolean, shotKey: string | null): boolean
   return isNewShot && !isSpotlightClosed(shotKey);
 }
 
+/**
+ * An open spotlight shows only while the shot on screen is the one it opened
+ * for. The panel stays mounted when that shot is deleted elsewhere, and the
+ * spotlight would otherwise show the previous shot's numbers.
+ */
+export function isSpotlightShowing(open: boolean, openedFor: string | null, shotKey: string | null): boolean {
+  return open && shotKey === openedFor;
+}
+
 /** Test hook: forget the closed shot. */
 export function resetSpotlightMemory(): void {
   closedShotKey = null;
@@ -82,5 +91,5 @@ export function useShotSpotlight(mode: LiveViewMode, durationMs: number, isNewSh
     };
   }, [controller, instanceShotKey]);
 
-  return { open, dismiss: close };
+  return { open: isSpotlightShowing(open, instanceShotKey, shotKey), dismiss: close };
 }

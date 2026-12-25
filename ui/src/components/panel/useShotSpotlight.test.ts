@@ -3,6 +3,7 @@ import {
   createSpotlightController,
   isFreshShot,
   isSpotlightClosed,
+  isSpotlightShowing,
   rememberSpotlightClosed,
   resetSpotlightMemory,
   shouldOpenSpotlight,
@@ -39,6 +40,18 @@ describe('spotlight memory', () => {
     rememberSpotlightClosed(shotKey);
     expect(opensOnReturn()).toBe(false);
     expect(isFreshShot(false, '2026-12-25T10:00:07')).toBe(false);
+  });
+});
+
+describe('isSpotlightShowing', () => {
+  it('shows an open spotlight for the shot it opened for', () => {
+    expect(isSpotlightShowing(true, '2026-12-25T10:00:07', '2026-12-25T10:00:07')).toBe(true);
+    expect(isSpotlightShowing(false, '2026-12-25T10:00:07', '2026-12-25T10:00:07')).toBe(false);
+  });
+
+  it('hides it when that shot is deleted and another one, or none, is on screen', () => {
+    expect(isSpotlightShowing(true, '2026-12-25T10:00:07', '2026-12-25T10:00:00')).toBe(false);
+    expect(isSpotlightShowing(true, '2026-12-25T10:00:07', null)).toBe(false);
   });
 });
 
