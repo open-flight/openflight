@@ -12,6 +12,7 @@ import {
 import { useLocaleStore } from '../../stores/useLocaleStore';
 import { useOnboardingStore } from '../../stores/useOnboardingStore';
 import { useThemeStore } from '../../stores/useThemeStore';
+import { getUnitsLabel, UNIT_SYSTEM_IDS } from '../../utils/units';
 import './OnboardingFlow.css';
 
 export type OnboardingStep = 'welcome' | 'language' | 'theme' | 'live' | 'done';
@@ -112,9 +113,12 @@ function Tile({
 
 export function OnboardingFlow({
   onFinished,
+  clubLabel,
   initialStep = 'welcome',
 }: {
   onFinished: () => void;
+  /** The club (or training implement) Live will open with, named on the last step. */
+  clubLabel: string;
   initialStep?: OnboardingStep;
 }) {
   const [step, setStep] = useState<OnboardingStep>(initialStep);
@@ -190,8 +194,14 @@ export function OnboardingFlow({
             </div>
             <h2 className="onboarding__subtitle">{t('onboarding.unitsTitle')}</h2>
             <div className="onboarding__grid onboarding__grid--units">
-              <Tile selected={unitSystem === 'imperial'} label="MPH / YDS" onClick={() => setUnitSystem('imperial')} />
-              <Tile selected={unitSystem === 'metric'} label="KMH / M" onClick={() => setUnitSystem('metric')} />
+              {UNIT_SYSTEM_IDS.map((id) => (
+                <Tile
+                  key={id}
+                  selected={unitSystem === id}
+                  label={getUnitsLabel(id).toUpperCase()}
+                  onClick={() => setUnitSystem(id)}
+                />
+              ))}
             </div>
           </>
         ) : null}
@@ -262,7 +272,7 @@ export function OnboardingFlow({
             <h1 id="onboarding-title" className="onboarding__title">
               {t('onboarding.doneTitle')}
             </h1>
-            <p className="onboarding__detail">{t('onboarding.doneDetail')}</p>
+            <p className="onboarding__detail">{t('onboarding.doneDetail', { club: clubLabel })}</p>
           </div>
         ) : null}
       </div>

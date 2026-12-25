@@ -171,7 +171,7 @@ export const pt: Messages = {
   'onboarding.duration10': '10s',
   'onboarding.duration15': '15s',
   'onboarding.doneTitle': 'Tudo pronto',
-  'onboarding.doneDetail': 'O driver está selecionado. Troque o taco quando quiser em Ao vivo.',
+  'onboarding.doneDetail': '{club} está selecionado. Troque o taco quando quiser em Ao vivo.',
   'onboarding.step': 'Passo {current} de {total}',
   'menu.liveView': 'Visão ao vivo',
   'menu.liveTiles': 'Mosaicos',

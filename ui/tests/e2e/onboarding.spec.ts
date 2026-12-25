@@ -14,7 +14,8 @@ test('walks setup and lands on Live with Driver and no picker', async ({ page })
   await page.getByRole('button', { name: 'Español' }).click();
   await expect(page.getByRole('button', { name: 'Continuar' })).toBeVisible();
   await page.getByRole('button', { name: 'English' }).click();
-  await page.getByRole('button', { name: 'KMH / M' }).click();
+  await page.getByRole('button', { name: 'KM/H / M' }).click();
+  await page.getByRole('button', { name: 'MPH / M' }).click();
   await page.getByRole('button', { name: 'MPH / YDS' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Light' }).click();

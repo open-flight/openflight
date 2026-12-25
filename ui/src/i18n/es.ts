@@ -171,7 +171,7 @@ export const es: Messages = {
   'onboarding.duration10': '10s',
   'onboarding.duration15': '15s',
   'onboarding.doneTitle': 'Listo',
-  'onboarding.doneDetail': 'Driver está seleccionado. Cambia el palo cuando quieras desde En vivo.',
+  'onboarding.doneDetail': '{club} está seleccionado. Cambia el palo cuando quieras desde En vivo.',
   'onboarding.step': 'Paso {current} de {total}',
   'menu.liveView': 'Vista en vivo',
   'menu.liveTiles': 'Mosaicos',

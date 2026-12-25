@@ -277,7 +277,7 @@ function AppContent() {
   }
 
   if (!onboardingCompleted) {
-    return <OnboardingFlow onFinished={() => setPickerOpen(false)} />;
+    return <OnboardingFlow clubLabel={activeImplementLabel} onFinished={() => setPickerOpen(false)} />;
   }
 
   const changeClubAction = (
@@ -352,7 +352,9 @@ function AppContent() {
           <>
             <ShotProcessingArea phase={shotProcessingPhase}>
               <LivePanel
-                key={shotVersion}
+                // Remount per shot and per profile: an open shot preview belongs
+                // to the shot and profile that triggered it.
+                key={`${shotVersion}:${activeProfileId}`}
                 shot={profileLatestShot}
                 shots={shots}
                 profileId={activeProfileId}

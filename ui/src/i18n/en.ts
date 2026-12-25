@@ -169,7 +169,7 @@ export const en = {
   'onboarding.duration10': '10s',
   'onboarding.duration15': '15s',
   'onboarding.doneTitle': "You're ready",
-  'onboarding.doneDetail': 'Driver is selected. Change club anytime from Live.',
+  'onboarding.doneDetail': '{club} is selected. Change club anytime from Live.',
   'onboarding.step': 'Step {current} of {total}',
   'menu.liveView': 'Live view',
   'menu.liveTiles': 'Tiles',

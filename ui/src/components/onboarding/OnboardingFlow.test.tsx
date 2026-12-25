@@ -4,7 +4,10 @@ import { OnboardingFlow } from './OnboardingFlow';
 import { useLiveViewStore } from '../../stores/useLiveViewStore';
 
 function render(initialStep?: 'welcome' | 'language' | 'theme' | 'live' | 'done') {
-  return renderToString(<OnboardingFlow onFinished={() => {}} initialStep={initialStep} />).replace(/<!-- -->/g, '');
+  return renderToString(<OnboardingFlow clubLabel="7 Iron" onFinished={() => {}} initialStep={initialStep} />).replace(
+    /<!-- -->/g,
+    ''
+  );
 }
 
 describe('OnboardingFlow', () => {
@@ -24,8 +27,10 @@ describe('OnboardingFlow', () => {
     expect(html).toContain('Español');
     expect(html).toContain('Français');
     expect(html).toContain('Português');
-    expect(html).toContain('MPH / YDS');
-    expect(html).toContain('KMH / M');
+    // The same three presets the menu offers.
+    expect(html).toContain('>MPH / YDS<');
+    expect(html).toContain('>KM/H / M<');
+    expect(html).toContain('>MPH / M<');
     expect(html).toContain('Continue');
     expect(html).toContain('Back');
   });
@@ -63,5 +68,11 @@ describe('OnboardingFlow', () => {
     expect(html).toContain('You&#x27;re ready');
     expect(html).toContain('Start');
     expect(html).not.toContain('Continue');
+  });
+
+  it('names the club Live will open with on the done screen', () => {
+    const html = render('done');
+    expect(html).toContain('7 Iron is selected.');
+    expect(html).not.toContain('Driver');
   });
 });

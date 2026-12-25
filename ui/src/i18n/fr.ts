@@ -171,7 +171,7 @@ export const fr: Messages = {
   'onboarding.duration10': '10s',
   'onboarding.duration15': '15s',
   'onboarding.doneTitle': 'Vous êtes prêt',
-  'onboarding.doneDetail': 'Le driver est sélectionné. Changez de club depuis Direct à tout moment.',
+  'onboarding.doneDetail': '{club} est sélectionné. Changez de club depuis Direct à tout moment.',
   'onboarding.step': 'Étape {current} sur {total}',
   'menu.liveView': 'Vue Direct',
   'menu.liveTiles': 'Tuiles',

@@ -101,7 +101,11 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.onboarding__grid--units,
+.onboarding__grid--units {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: 1;
+}
+
 .onboarding__grid--theme {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   flex: 1;
