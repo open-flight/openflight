@@ -252,6 +252,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **The club picker closes on every screen once the club is chosen (#473).**
+  With the UI open on the kiosk and in a browser, choosing the club on one
+  left the opening picker over the Live view on the other until it was tapped
+  there. A `club_changed` event for a club chosen just now (on a screen, a
+  phone or the simulator) carries `selected: true`, and every connected screen
+  closes its club picker on it. The club a screen is sent on connect is not a
+  choice, so the picker still opens on every load.
 - **Dump viewer: each capture replays at its own settings.** Opening a
   capture saved its session's settings as the user's, so every later capture
   replayed at the first one's tee, trigger snr, tilt and heights (a Studio

@@ -63,13 +63,14 @@ function getEnabledClubIds(profile: Profile | null): string[] | undefined {
 function AppContent() {
   const { t } = useI18n();
   const { shutdown, sleepScreen, fetchSleepAvailable } = useSocket();
-  const { connected, mockMode, debugMode, latestSimShots, serverClub, iwrSetup } = useSystemStore(
+  const { connected, mockMode, debugMode, latestSimShots, serverClub, clubSelections, iwrSetup } = useSystemStore(
     useShallow((state) => ({
       connected: state.connected,
       mockMode: state.mockMode,
       debugMode: state.debugMode,
       latestSimShots: state.latestSimShots,
       serverClub: state.serverClub,
+      clubSelections: state.clubSelections,
       iwrSetup: state.iwrSetup,
     }))
   );
@@ -151,6 +152,21 @@ function AppContent() {
   const { isLaunchDaddyMode, isExploding, triggerExplosion } = useLaunchDaddy();
   const isDisplayRoute = typeof window !== 'undefined' && window.location.pathname.replace(/\/$/, '') === '/display';
   const isSwingSpeedMode = triggerStatus.mode === 'swing-speed';
+
+  // A club chosen anywhere (another screen, a phone, the simulator) is chosen
+  // for this screen too: close its club picker instead of leaving it over the
+  // Live view until someone taps it here (#473). Done during render, like the
+  // club above. The snapshot a client gets on connect is not a choice and is
+  // not counted, so the picker still opens on every load. In swing-speed mode
+  // the picker holds training implements, which a club choice leaves alone.
+  const [seenClubSelections, setSeenClubSelections] = useState(clubSelections);
+  if (clubSelections !== seenClubSelections) {
+    setSeenClubSelections(clubSelections);
+    if (!isSwingSpeedMode) {
+      setPickerOpen(false);
+    }
+  }
+
   const activeImplementLabel = isSwingSpeedMode
     ? getTrainingImplementLabel(selectedTrainingImplement)
     : getClubName(selectedClub);
