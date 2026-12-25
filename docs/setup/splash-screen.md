@@ -128,6 +128,14 @@ installer always preserves that checkout's local wrapper. No reboot is
 required. Close an existing OpenFlight session first, then launch the refreshed
 desktop icon.
 
+If this pull is the first that launches **Electron** instead of system
+Chromium, browser-local settings (units, theme, language, pinned Live metric)
+and Shots validation notes do not migrate. Export **Export CSV** on the Shots
+tab while Chromium is still the kiosk, then re-set preferences after Electron
+starts. See [Electron Kiosk Shell](../electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
+If Node is still 20 or the Pi is offline, startup keeps using Chromium until
+Electron can be installed.
+
 Raspberry Pi desktop settings determine whether icons require a single click or
 a double click. The installer removes the separate “execute or execute in
 terminal” choice; it does not change the user's global file-manager click
@@ -144,12 +152,9 @@ export OPENFLIGHT_UV_RUN_ARGS=--no-sync
 ```
 
 Run `uv sync` again after pulling a dependency change. Camera installations
-that rely on Raspberry Pi OS's system Picamera2 package may also require the
-following local setting:
-
-```bash
-export UV_PYTHON=/usr/bin/python3
-```
+use Raspberry Pi OS's system Picamera2 package; `start-kiosk.sh` builds the
+venv on `/usr/bin/python3` with system site-packages when a camera flag is
+passed, so no `UV_PYTHON` override is needed.
 
 Do not add `GPIOZERO_PIN_FACTORY=lgpio`. OpenFlight selects the Raspberry Pi 5
 GPIO chip explicitly; the environment override enters gpiozero's broken

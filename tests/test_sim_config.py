@@ -42,9 +42,9 @@ def test_gspro_default_port(tmp_path):
 
 
 def test_opengolfsim_default_port(tmp_path):
-    # OGS is reached on its Developer API port (3111).
+    # OGS is reached through its OpenConnect plugin, on the OpenConnect port (921).
     p = _write(tmp_path, {"connectors": [{"type": "opengolfsim", "enabled": True}]})
-    assert load_sim_config(config_path=p)[0].port == 3111
+    assert load_sim_config(config_path=p)[0].port == 921
 
 
 def test_partee_default_port(tmp_path):

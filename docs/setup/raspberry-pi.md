@@ -8,14 +8,14 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
 
 **Required:**
 - Raspberry Pi 5 (4GB+ recommended)
-- 7" Touchscreen Display
+- Raspberry Pi Touch Display 2 (or the cheaper Hosyond 7" DSI display; see the [parts list](../get-started/parts.md#core-components))
 - MicroSD Card (32GB+)
 - 27W USB-C Power Supply (official Pi 5 PSU recommended)
 - OPS243-A Doppler Radar + USB cable
 - SparkFun SEN-14262 sound detector (wired per the [Sound Trigger Wiring Guide](../build/sound-trigger.md))
 
 **Optional:**
-- TI IWR6843LEVM + data cable — measured launch angle and experimental club path; see the [IWR6843 Operator Guide](../iwr6843/index.md)
+- TI IWR6843LEVM (its micro-USB cable comes in the kit) — measured launch angle and experimental club path; see the [IWR6843 Operator Guide](../iwr6843/index.md)
 - Geekworm X1202 or X1206 UPS HAT — portable Pi 5 power using four separately purchased 18650 or 21700 cells; see the [battery monitoring overview](../using/battery.md) and [Geekworm operator guide](../build/battery.md)
 - InnoMaker OV9281 global-shutter camera (~$30) — experimental vision work; see [Camera and YOLO Experiments](../development/camera-yolo.md)
 
@@ -26,7 +26,35 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
 
 ### 1. Install Raspberry Pi OS and Dependencies
 
-Use Raspberry Pi Imager to flash **Raspberry Pi OS (64-bit)** to your SD card.
+!!! warning "Keep your OS updated"
+    OpenFlight is built for the **latest Raspberry Pi OS** (Trixie, Python 3.13).
+
+Use Raspberry Pi Imager to flash **Raspberry Pi OS (64-bit) Trixie** to your SD card.
+
+<details markdown="1">
+<summary>Tip: no microSD card reader? Flash through the Pi itself</summary>
+
+Raspberry Pi's [usbboot](https://github.com/raspberrypi/usbboot) (`rpiboot`)
+can make the Pi 5 show up on your computer as a USB drive, with the
+microSD card in its slot. Raspberry Pi Imager then writes to it like any
+card reader.
+
+1. Install `rpiboot` on your computer. Windows has an installer
+   (`rpiboot_setup.exe` on the
+   [releases page](https://github.com/raspberrypi/usbboot/releases)). On
+   Linux and macOS, build it as described in the repository README.
+2. Insert the microSD card into the Pi and remove its power completely.
+3. Hold the Pi's power button, then connect a USB-C data cable from your
+   computer to the Pi's USB-C power port.
+4. Run `sudo rpiboot -d mass-storage-gadget` on Linux and macOS. On
+   Windows, use the **rpiboot - Mass Storage Gadget** Start menu shortcut.
+5. When the card appears as a drive, flash it with Raspberry Pi Imager as
+   usual. Then disconnect the cable and power the Pi normally.
+
+If the Pi does not appear, the computer's USB port may not supply enough
+power. Remove any HATs or connect through a powered USB hub.
+
+</details>
 
 On the first boot, before cloning OpenFlight, you'll likely need a few dependencies to run the setup.sh script.
 
@@ -34,6 +62,19 @@ Run the following command:
 
 ```bash
 sudo apt update && sudo apt install -y swig liblgpio-dev python3-dev
+```
+
+The UI/Electron kiosk shell needs **Node.js 22.12 or newer** to *install*
+Electron. Raspberry Pi OS `apt` Node is often 18 or 20 and will print
+`EBADENGINE` (or fail) for `electron@44`. A Pi that already has `ui/dist` can
+still start: `start-kiosk.sh` falls back to system Chromium until Node is
+upgraded and `npm install` in `ui/` succeeds. Install Node 22 LTS before a
+first UI build or to actually run the Electron shell:
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt-get install -y nodejs
+node -v   # should report v22.12.0 or later
 ```
 
 If `./scripts/setup/setup.sh` updates `~/.bashrc`, you may need to run `source ~/.bashrc` (or open a new terminal) so your current shell picks up the new environment variables immediately without needing to reboot or re-login.
@@ -44,7 +85,7 @@ Plug in the OPS243-A (and the K-LD7 adapters if you have them), then:
 
 ```bash
 cd ~
-git clone https://github.com/jewbetcha/openflight.git
+git clone https://github.com/open-flight/openflight.git
 cd openflight
 ./scripts/setup/setup.sh
 ```
@@ -59,9 +100,11 @@ configuration with prompts:
    plugging them in one at a time, so OpenFlight always knows which is which
 4. **Geekworm UPS** (optional) — enables native X1202/X1206 battery and
    external-power telemetry, Pi power settings, and desktop battery support
-5. **Auto-start on boot** — optional systemd service
-6. **Desktop shortcut** — optional
-7. **FlightWeb cloud sync** — optional uploader and device linking
+5. **RTC battery charging** (optional, rechargeable battery only) — keeps the
+   clock running while unplugged; see [RTC Backup Battery](#rtc-backup-battery)
+6. **Auto-start on boot** — optional systemd service
+7. **Desktop shortcut** — optional
+8. **FlightWeb cloud sync** — optional uploader and device linking
 
 Every step can be skipped and the script is **safe to re-run** any time —
 it picks up where you left off.
@@ -107,8 +150,8 @@ the board. That is covered end to end in the
 
 Do it in this order, and confirm each step works before starting the next:
 
-1. **Move the OPS243 to the Pi GPIO UART** —
-   [migration guide](../build/ops243-uart.md). The Pi cannot power both radars
+1. **Connect the OPS243 to the Pi GPIO UART** —
+   [Connecting the OPS243 to the Pi](../build/ops243-uart.md). The Pi cannot power both radars
    over USB, so the OPS243 has to vacate the USB port. Validate the OPS on its
    own after rewiring, before the TI board is involved at all.
 2. **Flash the IWR6843** — operator guide, *Flash The IWR6843 Firmware*. A
@@ -142,11 +185,30 @@ sudo reboot
 
 It enables I2C, native Linux battery and charger devices, the Pi 5 EEPROM power
 settings required by Geekworm, and the Raspberry Pi taskbar compatibility
-package. It does not install automatic shutdown or charging-control services.
+package. It does not install charging control or the low-battery shutdown.
+`scripts/setup/setup.sh` offers the
+[low-battery shutdown](../build/battery.md#low-battery-shutdown) right after the
+UPS step; on its own, install it with `scripts/battery/install_battery_guard.sh`.
 
 Cell type, board-revision power limits, physical installation, every system
 change, and troubleshooting are documented in the
 **[Geekworm X1202/X1206 Operator Guide](../build/battery.md)**.
+
+### RTC Backup Battery
+
+A battery on the Pi 5's **J5 (BAT)** connector keeps the clock running while
+unplugged, so logs have the correct time without a network or the phone app.
+Charging is off by default; turn it on with:
+
+```bash
+./scripts/setup/enable_rtc_battery_charging.sh   # --disable to undo
+sudo reboot
+```
+
+> [!WARNING]
+> **Rechargeable batteries only**, such as the
+> [official Raspberry Pi RTC battery](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#add-a-backup-battery).
+> Never charge a CR2032 or other non-rechargeable cell — it can leak or burst.
 
 ### K-LD7 Device Names (Deprecated Hardware)
 
@@ -283,6 +345,27 @@ If the mapping is missing or points at the wrong radar, re-run the wizard:
 `./scripts/setup/setup_kld7_devices.sh`. Look for `[KLD7] Connected on
 /dev/ttyUSB...` in the server logs. See [K-LD7 Troubleshooting](../legacy/troubleshooting.md)
 for "Wrong length reply" and other connection issues.
+
+### Kiosk Window Closes Seconds After Loading
+
+If the UI appears and then vanishes with `GPU process launch failed`,
+`Failed to send GetTerminationStatus message to zygote`, and finally
+`GPU process isn't usable. Goodbye.` in the terminal, something outside the
+window killed Electron's helper processes. The usual culprit is a second
+copy of `start-kiosk.sh`, typically a failing boot service restarting in a
+loop while you launch by hand:
+
+```bash
+sudo systemctl status openflight --no-pager   # "activating (auto-restart)" = looping
+journalctl -u openflight -n 40 --no-pager     # the recovery hint is printed here
+```
+
+Fix whatever the journal reports, or `sudo systemctl disable openflight` if
+you launch from the desktop instead. Current launchers refuse to start while
+another instance holds `/tmp/openflight-kiosk-<port>.lock` (exit code 3) and
+only ever stop the browser they started, so an old unit file is the one thing
+left to update: re-copy `scripts/setup/openflight.service` as shown in
+[Auto-Start on Boot](#auto-start-on-boot).
 
 ### Service Won't Start
 

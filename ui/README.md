@@ -9,7 +9,7 @@ and how the whole system fits together, see the [root README](../README.md).
 
 ## Quick start
 
-You need Node 20+.
+You need Node 22.12 or newer (`electron@44` will not install cleanly on Node 20).
 
 ### Frontend-only (recommended for UI work)
 
@@ -131,7 +131,9 @@ preparation/playback errors.
 
 The pin is stored in
 `localStorage` under `openflight.hero-metric`. Theme is stored under
-`openflight.theme` (default dark).
+`openflight.theme` (default dark). Those keys live in the **current browser
+profile**. Electron does not share Chromium's profile; see
+[Electron Kiosk Shell](../docs/electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 **Display mode** lives at `/display`: a compact, fullscreen-friendly dashboard
 for mounted screens and TVs. The [root README](../README.md#tv-display-mode)
@@ -141,7 +143,7 @@ covers casting it.
 and title toggle it. When on, new shots can fire an animation; tap the brand
 mark to turn it off.
 
-Touch and type conventions for the Pi kiosk are in [`AGENTS.md`](./AGENTS.md).
+Touch and type conventions for the Pi kiosk are enforced in code: `useDragScroll` (spread it onto the scroller) and `tests/kiosk-conventions.test.ts` (rem type).
 
 ## Languages
 
