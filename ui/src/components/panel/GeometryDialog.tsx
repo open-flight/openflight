@@ -6,12 +6,15 @@ import type { MessageKey } from '../../i18n/en';
 import type { Iwr6843Geometry, Iwr6843GeometryResult, Iwr6843GeometryRequest } from '../../stores/useGeometryStore';
 import {
   GEOMETRY_FIELDS,
+  editMeasure,
+  editedMeasures,
   geometryMarker,
   geometryUpdate,
   measuresFromGeometry,
   measuresProblem,
   stepGeometry,
-  type SetupMeasures,
+  withoutConflicts,
+  type MeasureEdits,
 } from './geometryFields';
 
 interface GeometryDialogProps {
@@ -75,7 +78,7 @@ export function GeometryDialog({
   const [helpOpen, setHelpOpen] = useState(initialHelpOpen);
   // Only the measures edited here. The others follow the latest geometry, so
   // a change from another screen is not overwritten with an old value.
-  const [edits, setEdits] = useState<Partial<SetupMeasures>>({});
+  const [edits, setEdits] = useState<MeasureEdits>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -88,11 +91,20 @@ export function GeometryDialog({
     };
   }, []);
 
-  const measures: SetupMeasures = { ...measuresFromGeometry(geometry), ...edits };
+  const current = measuresFromGeometry(geometry);
+  const measures = editedMeasures(edits, current);
   const problem = measuresProblem(measures, geometry);
   const message = problem ? t(PROBLEM_MESSAGES[problem]) : error;
 
   const apply = async () => {
+    // Another screen changed a measure edited here: show its value and ask
+    // again, rather than overwrite it with one chosen before that change.
+    const kept = withoutConflicts(edits, current);
+    if (kept !== edits) {
+      setEdits(kept);
+      setError(t('geometry.stale'));
+      return;
+    }
     const update = geometryUpdate(measures, geometry);
     if (Object.keys(update).length === 0 && !startup) {
       onClose();
@@ -110,6 +122,14 @@ export function GeometryDialog({
     }
   };
 
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    trapTab(event);
+    if (event.key !== 'Escape') return;
+    // Back from the diagram first. At start the measures must be confirmed.
+    if (helpOpen) setHelpOpen(false);
+    else if (!startup) onClose();
+  };
+
   const title = t(startup ? 'geometry.startTitle' : 'geometry.title');
 
   return (
@@ -118,7 +138,7 @@ export function GeometryDialog({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onKeyDown={trapTab}
+      onKeyDown={onKeyDown}
     >
       <div className="profile-name-modal__header">
         <span className="profile-name-modal__title">{title}</span>
@@ -154,7 +174,9 @@ export function GeometryDialog({
               const [small, large] = spec.steps;
               const [smallLabel, largeLabel] = spec.stepLabels;
               const change = (step: number) =>
-                setEdits((current) => ({ ...current, [spec.field]: stepGeometry(measures[spec.field], step, spec) }));
+                setEdits((previous) =>
+                  editMeasure(previous, spec.field, stepGeometry(measures[spec.field], step, spec), current)
+                );
               return (
                 <div className="geometry-modal__row" key={spec.field}>
                   <span className="geometry-modal__marker" aria-hidden="true">

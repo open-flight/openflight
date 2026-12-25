@@ -90,6 +90,47 @@ export function geometryMarker(field: keyof SetupMeasures): number {
   return GEOMETRY_FIELDS.findIndex((spec) => spec.field === field) + 1;
 }
 
+/** An edited measure, with the value the dialog showed when the edit began. */
+export interface MeasureEdit {
+  value: number;
+  from: number;
+}
+
+export type MeasureEdits = Partial<Record<keyof SetupMeasures, MeasureEdit>>;
+
+/** The edits with one measure changed; it keeps the value it started from. */
+export function editMeasure(
+  edits: MeasureEdits,
+  field: keyof SetupMeasures,
+  value: number,
+  current: SetupMeasures
+): MeasureEdits {
+  return { ...edits, [field]: { value, from: edits[field]?.from ?? current[field] } };
+}
+
+/** The current measures with the edited ones on top. */
+export function editedMeasures(edits: MeasureEdits, current: SetupMeasures): SetupMeasures {
+  const measures = { ...current };
+  for (const { field } of GEOMETRY_FIELDS) measures[field] = edits[field]?.value ?? current[field];
+  return measures;
+}
+
+/**
+ * The edits without those whose measure another screen changed meanwhile to a
+ * different value. Returns the same object when there is no such conflict.
+ */
+export function withoutConflicts(edits: MeasureEdits, current: SetupMeasures): MeasureEdits {
+  const kept: MeasureEdits = {};
+  let conflict = false;
+  for (const { field } of GEOMETRY_FIELDS) {
+    const edit = edits[field];
+    if (!edit) continue;
+    if (current[field] !== edit.from && current[field] !== edit.value) conflict = true;
+    else kept[field] = edit;
+  }
+  return conflict ? kept : edits;
+}
+
 export function stepGeometry(value: number, step: number, spec: Pick<FieldSpec, 'min' | 'max'>): number {
   const next = Math.round((value + step) * 1000) / 1000;
   return Math.min(spec.max, Math.max(spec.min, next));

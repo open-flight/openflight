@@ -5,12 +5,15 @@ import { GeometryDiagram } from './GeometryDiagram';
 import {
   GEOMETRY_FIELDS,
   changedGeometry,
+  editMeasure,
+  editedMeasures,
   geometryFromMeasures,
   geometryMarker,
   geometryUpdate,
   measuresFromGeometry,
   measuresProblem,
   stepGeometry,
+  withoutConflicts,
 } from './geometryFields';
 import type { Iwr6843Geometry, Iwr6843GeometryResult } from '../../stores/useGeometryStore';
 
@@ -130,6 +133,31 @@ describe('taped measures and server geometry', () => {
 
     expect(update.mat_offset_m).toBe(-0.2);
     expect(update.tee_m).toBeCloseTo(Math.hypot(2.556, 0.021 - 0.257), 3);
+  });
+});
+
+describe('edits while another screen changes the measures', () => {
+  const start = measuresFromGeometry(ON_THE_MAT);
+  const edits = editMeasure(editMeasure({}, 'ballGap', 1.51, start), 'ballGap', 1.6, start);
+
+  it('keeps an edit when the other screen changed another measure', () => {
+    const current = { ...start, netGap: 6 };
+
+    expect(withoutConflicts(edits, current)).toBe(edits);
+    expect(editedMeasures(edits, current)).toEqual({ ...start, ballGap: 1.6, netGap: 6 });
+  });
+
+  it('drops only the edit of the measure both screens changed', () => {
+    const both = editMeasure(edits, 'teeHeight', 0.01, start);
+    const current = { ...start, ballGap: 2 };
+    const kept = withoutConflicts(both, current);
+
+    expect(kept).not.toBe(both);
+    expect(editedMeasures(kept, current)).toEqual({ ...start, ballGap: 2, teeHeight: 0.01 });
+  });
+
+  it('sees no conflict when both screens chose the same value', () => {
+    expect(withoutConflicts(edits, { ...start, ballGap: 1.6 })).toBe(edits);
   });
 });
 
