@@ -3,19 +3,22 @@
 Exercises TcpSimClient through a real codec (GSProCodec) against the mock
 sim server, plus framing unit tests for the brace-balanced JSON framer.
 """
+
 import json
 import time
-from typing import List, Optional
+from typing import Optional
 
 import pytest
 
+from openflight.clubs import ClubType
 from openflight.gspro.codec import GSProCodec
-from openflight.sim.transport import find_json_end, TcpSimClient
+from openflight.sim.transport import TcpSimClient, find_json_end
 from openflight.sim.types import (
-    ConnectionState, PlayerUpdate, ResolvedShot, ShotAck,
+    ConnectionState,
+    PlayerUpdate,
+    ResolvedShot,
+    ShotAck,
 )
-from openflight.launch_monitor import ClubType
-
 
 # --- framing unit tests ------------------------------------------------------
 
@@ -52,7 +55,7 @@ def test_nested_objects():
 
 
 def test_empty_buffer_returns_none():
-    assert find_json_end(b'') is None
+    assert find_json_end(b"") is None
 
 
 def test_leading_whitespace_before_object():
@@ -69,6 +72,7 @@ def test_non_ascii_inside_string():
 
 class _NoHeartbeatCodec:
     """Minimal codec whose protocol has no keepalive (no heartbeat thread)."""
+
     name = "noheartbeat"
 
     def build_shot(self, resolved) -> bytes:
@@ -102,10 +106,19 @@ def _wait_for_state(client, state, deadline=3.0):
 
 def _resolved() -> ResolvedShot:
     return ResolvedShot(
-        shot_number=7, ball_speed_mph=140.0, vla=12.0, hla=0.0,
-        total_spin_rpm=2500.0, spin_axis_deg=0.0, back_spin_rpm=2500.0,
-        side_spin_rpm=0.0, carry_yards=255.0, club_path_deg=0.0,
-        club=ClubType.DRIVER, club_speed_mph=None, provenance={},
+        shot_number=7,
+        ball_speed_mph=140.0,
+        vla=12.0,
+        hla=0.0,
+        total_spin_rpm=2500.0,
+        spin_axis_deg=0.0,
+        back_spin_rpm=2500.0,
+        side_spin_rpm=0.0,
+        carry_yards=255.0,
+        club_path_deg=0.0,
+        club=ClubType.DRIVER,
+        club_speed_mph=None,
+        provenance={},
     )
 
 
@@ -231,7 +244,13 @@ def test_start_transitions_to_connected_then_stopped(mock_sim):
 
 
 def test_reconnect_after_server_drop(mock_sim):
-    client = _client(mock_sim.host, mock_sim.port, backoff_seconds=(0.1, 0.2, 0.4))
+    statuses = []
+    client = _client(
+        mock_sim.host,
+        mock_sim.port,
+        backoff_seconds=(0.1, 0.2, 0.4),
+        on_status=statuses.append,
+    )
     client.start()
     try:
         assert _wait_for_state(client, ConnectionState.CONNECTED)
@@ -243,27 +262,69 @@ def test_reconnect_after_server_drop(mock_sim):
         while time.time() < recv_deadline and not mock_sim.received:
             time.sleep(0.02)
         assert mock_sim.received
+        statuses.clear()
         mock_sim.disconnect_client()
         assert _wait_for_state(client, ConnectionState.RECONNECT_BACKOFF, 2.0)
+        reconnect = next(
+            status for status in statuses if status.state == ConnectionState.RECONNECT_BACKOFF
+        )
+        assert reconnect.message == "peer closed connection (EOF)"
         assert _wait_for_state(client, ConnectionState.CONNECTED, 3.0)
     finally:
         client.stop()
 
 
-def test_backoff_progression_capped():
-    client = TcpSimClient("127.0.0.1", 1, GSProCodec(), heartbeat_interval_s=60,
-                          backoff_seconds=(0.05, 0.1, 0.1))
+def test_backoff_progression_capped(monkeypatch):
+    # Refuse instantly instead of dialing a real closed port: how fast the OS
+    # rejects a connect to 127.0.0.1:1 is platform-dependent (slow enough on
+    # Windows that a fixed sleep captured fewer than two retries), and the
+    # backoff schedule under test doesn't need a real socket at all.
+    from openflight.sim import transport as transport_mod
+
+    class _InstantRefusalSocket:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def settimeout(self, _timeout):
+            pass
+
+        def connect(self, _addr):
+            raise ConnectionRefusedError("refused (test)")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(transport_mod.socket, "socket", _InstantRefusalSocket)
+
+    client = TcpSimClient(
+        "127.0.0.1", 1, GSProCodec(), heartbeat_interval_s=60, backoff_seconds=(0.05, 0.1, 0.1)
+    )
     statuses = []
     client.on_status = statuses.append
     client.start()
-    time.sleep(0.5)
-    client.stop()
+    try:
+        # Poll for the retries instead of sleeping a fixed interval.
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            backoffs = [
+                s.next_retry_in_s
+                for s in statuses
+                if s.state == ConnectionState.CONNECTING and s.next_retry_in_s > 0
+            ]
+            if len(backoffs) >= 3:
+                break
+            time.sleep(0.02)
+    finally:
+        client.stop()
     # Before the first successful connection the client reports CONNECTING during
     # the retry backoff (RECONNECT_BACKOFF is reserved for a connection that was
     # established and then dropped). The backoff schedule is still carried on
     # next_retry_in_s, so assert on the CONNECTING retries here.
-    backoffs = [s.next_retry_in_s for s in statuses
-                if s.state == ConnectionState.CONNECTING and s.next_retry_in_s > 0]
+    backoffs = [
+        s.next_retry_in_s
+        for s in statuses
+        if s.state == ConnectionState.CONNECTING and s.next_retry_in_s > 0
+    ]
     assert len(backoffs) >= 2
     assert max(backoffs) <= 0.1
 
@@ -318,3 +379,20 @@ def test_recv_buffer_resets_on_oversized_unclosed_frame():
 
     assert len(events) == 1
     assert isinstance(events[0], PlayerUpdate)
+
+
+def test_recv_loop_reports_socket_error():
+    client = _client("127.0.0.1", 1)
+
+    class _ResetSock:
+        def settimeout(self, _timeout):
+            pass
+
+        def recv(self, _size):
+            raise ConnectionResetError(104, "Connection reset by peer")
+
+    client._sock = _ResetSock()
+
+    reason = client._recv_loop()
+
+    assert reason == ("receive failed: ConnectionResetError: [Errno 104] Connection reset by peer")

@@ -35,11 +35,13 @@ Speed limits by sample rate:
 
 import json
 import logging
+import math
 import re
+import threading
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 import serial
 import serial.tools.list_ports
@@ -90,6 +92,10 @@ def set_show_raw_readings(enabled: bool):
 
 
 _CLOCK_RE = re.compile(r'"?Clock"?\s*:\s*"?(-?\d+(?:\.\d+)?)"?')
+_OPS243_FIRMWARE_RE = re.compile(r"(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)")
+# Only rolling-buffer dumps carry a Q array, so one arriving before a capture
+# marker is the tail of a dump that lost its head.
+_ORPHANED_DUMP_MARKER = b'{"Q"'
 
 
 def _parse_ops_clock(response: str) -> Optional[float]:
@@ -160,6 +166,15 @@ class OPS243Radar:
     # Default serial settings per datasheet
     DEFAULT_BAUD = 57600
     DEFAULT_TIMEOUT = 1.0
+    INTERNAL_TRIGGER_FIRMWARE_MINIMUM = (1, 3, 2)
+    REQUIRED_INTERNAL_TRIGGER_FIRMWARE = ".".join(
+        str(part) for part in INTERNAL_TRIGGER_FIRMWARE_MINIMUM
+    )
+    # GC can restore the detector units to m/s before US is sent. 90 is below
+    # the 30 ksps ceiling of 93.2 m/s, and is still above ordinary startup
+    # motion if the board retained mph units.
+    INTERNAL_TRIGGER_GUARD_THRESHOLD = 90.0
+    INTERNAL_TRIGGER_MPH_GUARD_THRESHOLD = 200.0
 
     # Target rate on the J3 UART. At 230,400 a dump moves in ~1.8s; the
     # 19,200 factory default would take 21s and miss every shot.
@@ -173,6 +188,12 @@ class OPS243Radar:
     # Measured size of one rolling-buffer dump: 40,556 bytes of JSON for
     # 4096 I + 4096 Q samples, plus margin for whitespace and timing lines.
     DUMP_BYTES = 45000
+
+    # USB CDC can pause for more than one half-second while a rolling-buffer
+    # dump is still in flight. Wait through that gap, but cap startup drain so
+    # a continuously streaming or wedged board cannot hang connection.
+    SERIAL_DRAIN_QUIET_S = 1.0
+    SERIAL_DRAIN_TIMEOUT_S = 8.0
 
     # Bound every serial write. A radar that is mid-dump (e.g. HOST_INT
     # re-asserted by the ball hitting the net) stops servicing commands;
@@ -220,6 +241,9 @@ class OPS243Radar:
         self._unit = "mph"
         self._json_mode = False
         self._magnitude_enabled = False
+        self._speed_read_buffer = ""
+        self._internal_speed_trigger_config = None
+        self._hardware_trigger_recovery_required = False
         self.last_hardware_trigger_first_byte_timestamp: Optional[float] = None
         # Most recent OPS-clock -> host-epoch sync (see read_clock_sync).
         self.last_clock_sync: Optional[dict] = None
@@ -262,9 +286,9 @@ class OPS243Radar:
             if not ports:
                 raise ConnectionError(
                     "No OPS243 radar found on USB. If it is wired to the Pi GPIO "
-                    "UART (J3 pins 6/7), pass the port explicitly — e.g. "
-                    "--radar-port /dev/ttyAMA0 — since a raw UART has no USB "
-                    "descriptors to auto-detect."
+                    "UART (J3 pins 6/7), pass the serial port explicitly via "
+                    "your command's port option (e.g. /dev/ttyAMA0) — a raw "
+                    "UART has no USB descriptors to auto-detect."
                 )
             self.port = ports[0]
 
@@ -448,7 +472,11 @@ class OPS243Radar:
             self.serial.close()
             self.serial = None
 
-    def _drain_serial(self, quiet_period: float = 0.5, max_wait: Optional[float] = None):
+    def _drain_serial(
+        self,
+        quiet_period: float = SERIAL_DRAIN_QUIET_S,
+        max_wait: Optional[float] = None,
+    ):
         """
         Drain serial port until no data arrives for quiet_period seconds.
 
@@ -459,23 +487,41 @@ class OPS243Radar:
         Args:
             quiet_period: Seconds of silence before considering drain complete
             max_wait: Maximum total seconds to wait before giving up. None
-                derives it from baud (floor 5s) so a slow UART link gets
+                derives it from baud (with an 8s floor) so a slow UART link gets
                 long enough to finish a straggling dump.
         """
         if max_wait is None:
-            max_wait = self.transfer_budget_s(floor=5.0)
-        start = time.monotonic()
+            max_wait = self.transfer_budget_s(floor=self.SERIAL_DRAIN_TIMEOUT_S)
+        deadline = time.monotonic() + max_wait
         drained = 0
         old_timeout = self.serial.timeout
-        self.serial.timeout = quiet_period
+        deadline_exceeded = False
 
-        while time.monotonic() - start < max_wait:
-            chunk = self.serial.read(4096)
-            if not chunk:
-                break  # No data for quiet_period — drain complete
-            drained += len(chunk)
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    deadline_exceeded = True
+                    break
 
-        self.serial.timeout = old_timeout
+                self.serial.timeout = min(quiet_period, remaining)
+                chunk = self.serial.read(4096)
+                if not chunk:
+                    # No data for quiet_period means the dump ended. If the
+                    # read itself consumed the remaining budget, it did not.
+                    deadline_exceeded = time.monotonic() >= deadline
+                    break
+                drained += len(chunk)
+        finally:
+            self.serial.timeout = old_timeout
+
+        if deadline_exceeded:
+            raise ConnectionError(
+                "OPS243 serial stream did not quiesce within "
+                f"{max_wait:.1f}s ({drained} bytes drained); "
+                "the radar may still be finishing a rolling-buffer dump"
+            )
+
         self.serial.reset_input_buffer()
 
         if drained > 0:
@@ -778,6 +824,24 @@ class OPS243Radar:
             return data.get("Version", "unknown")
         except json.JSONDecodeError:
             return response
+
+    def validate_internal_trigger_firmware(self) -> str:
+        """Require a compatible OPS243-A firmware release for internal triggering."""
+        version = self._probe_firmware_version()
+        required = self.REQUIRED_INTERNAL_TRIGGER_FIRMWARE
+        match = _OPS243_FIRMWARE_RE.fullmatch(version or "")
+        parsed = (
+            tuple(int(match.group(part)) for part in ("major", "minor", "patch")) if match else None
+        )
+        minimum = self.INTERNAL_TRIGGER_FIRMWARE_MINIMUM
+        if parsed is None or parsed[:2] != minimum[:2] or parsed < minimum:
+            detected = f"v{version}" if version else "no response"
+            raise RuntimeError(
+                f"Internal hardware trigger requires OPS243-A firmware v{required} "
+                "or newer in the 1.3 release train; "
+                f"detected {detected}. Update the OPS243 before using --trigger hardware."
+            )
+        return version
 
     def set_units(self, unit: SpeedUnit):
         """
@@ -1121,6 +1185,56 @@ class OPS243Radar:
             logger.warning("[OPS] Failed to parse reading: %r - %s", line, e)
             return None
 
+    def _parse_readings(self, line: str) -> List[SpeedReading]:
+        """Parse all readings from a radar output line.
+
+        JSON multi-object mode reports arrays ordered by magnitude. For normal
+        launch-monitor trigger detection, _parse_reading() keeps returning the
+        strongest target for backwards compatibility. Swing-speed training needs
+        every candidate so it can choose the fastest club-head-like reflection.
+        """
+        if _show_raw_readings:
+            print(f"[SERIAL] {line!r}")
+
+        try:
+            if self._json_mode and line.startswith("{"):
+                data = json.loads(line)
+                speed_data = data.get("speed", 0)
+                magnitude_data = data.get("magnitude")
+
+                if not isinstance(speed_data, list):
+                    reading = self._parse_reading(line)
+                    return [reading] if reading else []
+
+                readings = []
+                for index, raw_speed in enumerate(speed_data):
+                    speed = float(raw_speed)
+                    if speed > 0:
+                        direction = Direction.INBOUND
+                    else:
+                        direction = Direction.OUTBOUND
+
+                    magnitude = None
+                    if isinstance(magnitude_data, list) and index < len(magnitude_data):
+                        magnitude = float(magnitude_data[index])
+
+                    readings.append(
+                        SpeedReading(
+                            speed=abs(speed),
+                            direction=direction,
+                            magnitude=magnitude,
+                            timestamp=time.time(),
+                            unit=self._unit,
+                        )
+                    )
+                return readings
+
+            reading = self._parse_reading(line)
+            return [reading] if reading else []
+        except (ValueError, json.JSONDecodeError) as e:
+            logger.warning("[OPS] Failed to parse readings: %r - %s", line, e)
+            return []
+
     def save_config(self):
         """Save current configuration to persistent memory."""
         self._send_command("A!")
@@ -1226,6 +1340,17 @@ class OPS243Radar:
         time.sleep(0.1)
         logger.info("[OPS] Rolling buffer mode disabled (returned to CW mode)")
 
+    def idle(self):
+        """Stop sampling and power down the RF front end (``PI``).
+
+        A power state, not a mode change: the radar stays in rolling-buffer
+        mode, so the HOST_INT runtime-transition bug does not apply, and the
+        PI → GC → PA sequence in enter_rolling_buffer_mode() wakes it. The
+        OPS243 datasheet gives about 0.6 W idle against 1.5 W active.
+        """
+        logger.info("[OPS] Idling radar (PI)")
+        self._send_command("PI")
+
     def persist_rolling_buffer_mode(
         self, pre_trigger_segments: int = 16, sample_rate_ksps: int = 30
     ):
@@ -1270,6 +1395,60 @@ class OPS243Radar:
         )
         print("[RADAR] Settings saved to persistent memory.")
         print("[RADAR] Power cycle the board (unplug USB, wait 3s, replug).")
+
+    def restore_rolling_buffer_mode(
+        self, pre_trigger_segments: int = 16, sample_rate_ksps: int = 30
+    ):
+        """
+        Restore rolling-buffer mode after a temporary speed-mode session.
+
+        Swing-speed training uses CW speed reporting and sends GS as part of
+        that setup. Before returning the radar to launch-monitor use, put it
+        back into rolling-buffer mode using volatile commands only. Saving with
+        A! is intentionally reserved for the one-time setup path because it
+        writes persistent flash and is not needed for normal mode switching.
+        """
+        if not self.serial or not self.serial.is_open:
+            raise ConnectionError("Not connected to radar")
+
+        logger.info("[OPS] Restoring rolling buffer mode after speed mode...")
+        self.set_units(SpeedUnit.MPH)
+        logger.info("[OPS] Units: MPH")
+        self.set_transmit_power(3)
+        logger.info("[OPS] Transmit power: level 3 (reduced to avoid clipping)")
+        self.enter_rolling_buffer_mode(
+            pre_trigger_segments=pre_trigger_segments,
+            sample_rate_ksps=sample_rate_ksps,
+        )
+        self.serial.reset_input_buffer()
+        logger.info("[OPS] Rolling buffer mode restored for launch-monitor use")
+
+    def prepare_persisted_rolling_buffer(
+        self, pre_trigger_segments: int = 16, sample_rate_ksps: int = 30
+    ):
+        """
+        Prepare a radar that already booted in persisted rolling-buffer mode.
+
+        Do not send GC/A! here. The OPS243-A HOST_INT workaround requires the
+        board to boot in rolling-buffer mode from flash. If swing-speed mode
+        has put the radar into speed-reporting mode, save rolling-buffer mode
+        separately and physically power-cycle the radar before launch mode.
+        """
+        if not self.serial or not self.serial.is_open:
+            raise ConnectionError("Not connected to radar")
+
+        self.set_units(SpeedUnit.MPH)
+        logger.info("[OPS] Units: MPH")
+        self.set_transmit_power(3)
+        logger.info("[OPS] Transmit power: level 3 (reduced to avoid clipping)")
+        self.set_sample_rate(sample_rate_ksps * 1000)
+        logger.info("[OPS] Sample rate: %dksps", sample_rate_ksps)
+        self.rearm_rolling_buffer(pre_trigger_segments=pre_trigger_segments)
+        logger.info(
+            "[OPS] Persisted rolling buffer prepared (S#%d, %dksps)",
+            pre_trigger_segments,
+            sample_rate_ksps,
+        )
 
     def trigger_capture(self, timeout: Optional[float] = None) -> str:
         """
@@ -1362,7 +1541,13 @@ class OPS243Radar:
         return full_response
 
     def wait_for_hardware_trigger(
-        self, timeout: float = 30.0, dump_grace: Optional[float] = None
+        self,
+        timeout: float = 30.0,
+        dump_grace: Optional[float] = None,
+        cancel_event: Optional[threading.Event] = None,
+        on_first_byte: Optional[Callable[[], None]] = None,
+        discard_pending_input: bool = True,
+        detect_orphaned_dump: bool = False,
     ) -> str:
         """
         Wait for hardware trigger to fire and read the buffer dump.
@@ -1378,6 +1563,17 @@ class OPS243Radar:
                 timeout window must not have its dump cut off by the original
                 deadline. None derives it from baud (floor 8s): the ~40.6KB
                 dump takes ~1.8s over UART at 230,400 but 21s at 19,200.
+            cancel_event: Stops an idle wait promptly during shutdown. Once a
+                dump has started, it is allowed to finish normally.
+            on_first_byte: Called once when a hardware-triggered dump begins.
+            discard_pending_input: Clear the input buffer before waiting. The
+                internal trigger passes False: the board may already be
+                dumping when the wait starts, and pre-marker output is skipped
+                below anyway.
+            detect_orphaned_dump: Return early, with
+                ``last_hardware_trigger_orphaned_dump`` set, when a ``Q`` array
+                arrives before any capture marker. That is the tail of a dump
+                whose head was discarded; the board goes idle after it.
 
         Returns:
             Raw response string containing JSON lines, or empty string on timeout
@@ -1388,25 +1584,66 @@ class OPS243Radar:
         if dump_grace is None:
             dump_grace = self.transfer_budget_s(floor=8.0)
 
-        # Clear any stale data
-        self.serial.reset_input_buffer()
+        self.last_hardware_trigger_orphaned_dump = False
+        if discard_pending_input:
+            self.serial.reset_input_buffer()
 
         response_lines = []
+        idle_bytes = bytearray()
+        capture_markers = (b'{"sample_time"', b'{"trigger_time"')
         start_time = time.time()
         deadline = start_time + timeout
         last_data_time = None
         bytes_received = 0
         self.last_hardware_trigger_first_byte_timestamp = None
+        recovery_required = bool(getattr(self, "_hardware_trigger_recovery_required", False))
+        capture_started = False
+        orphan_last_data_time = None
+        if recovery_required:
+            logger.info(
+                "[OPS] Re-arm recovery: discarding trailing output until a fresh capture starts"
+            )
 
         while time.time() < deadline:
-            if self.serial.in_waiting:
-                first_byte_timestamp = time.time() if last_data_time is None else None
-                chunk = self.serial.read(self.serial.in_waiting)
+            waiting = self.serial.in_waiting
+            if waiting:
+                chunk = self.serial.read(waiting)
+                first_byte_timestamp = None
+                if not capture_started:
+                    idle_bytes.extend(chunk)
+                    marker_offsets = [idle_bytes.find(marker) for marker in capture_markers]
+                    marker_offsets = [offset for offset in marker_offsets if offset >= 0]
+                    if not marker_offsets:
+                        if detect_orphaned_dump and (
+                            orphan_last_data_time is not None or _ORPHANED_DUMP_MARKER in idle_bytes
+                        ):
+                            orphan_last_data_time = time.time()
+                        # Preserve enough trailing bytes to recognize a marker split
+                        # across reads, while discarding unsolicited CLI/clock noise.
+                        max_marker = max(len(marker) for marker in capture_markers)
+                        if len(idle_bytes) > max_marker:
+                            del idle_bytes[:-max_marker]
+                        time.sleep(0.01)
+                        continue
+                    capture_start = min(marker_offsets)
+                    chunk = bytes(idle_bytes[capture_start:])
+                    idle_bytes.clear()
+                    capture_started = True
+                    if recovery_required:
+                        self._hardware_trigger_recovery_required = False
+                        logger.info("[OPS] Re-arm recovery: fresh capture boundary found")
+                    first_byte_timestamp = time.time()
+
                 response_lines.append(chunk.decode("ascii", errors="ignore"))
                 bytes_received += len(chunk)
                 if first_byte_timestamp is not None:
                     last_data_time = first_byte_timestamp
                     self.last_hardware_trigger_first_byte_timestamp = last_data_time
+                    if on_first_byte is not None:
+                        try:
+                            on_first_byte()
+                        except Exception:
+                            logger.warning("[OPS] First-byte callback failed", exc_info=True)
                     # The trigger fired — the dump is now in flight. Extend
                     # the deadline so a late trigger gets its full dump.
                     deadline = max(deadline, last_data_time + dump_grace)
@@ -1430,6 +1667,17 @@ class OPS243Radar:
 
                 time.sleep(0.01)
             else:
+                if cancel_event is not None and cancel_event.is_set() and last_data_time is None:
+                    logger.info("[OPS] Hardware trigger wait cancelled before capture")
+                    break
+                # Let the orphaned tail finish so the re-arm drain sees a quiet line.
+                if orphan_last_data_time and (time.time() - orphan_last_data_time) > 0.5:
+                    self.last_hardware_trigger_orphaned_dump = True
+                    logger.warning(
+                        "[OPS] Hardware trigger: received the tail of a dump whose start "
+                        "was discarded; the board is idle until re-armed"
+                    )
+                    break
                 # If we've started receiving data, use shorter timeout
                 if last_data_time and (time.time() - last_data_time) > 0.5:
                     full_response = "".join(response_lines)
@@ -1437,9 +1685,11 @@ class OPS243Radar:
                         break
                 time.sleep(0.02)
 
-        full_response = "".join(response_lines) if response_lines else ""
+        full_response = "".join(response_lines) if capture_started else ""
 
-        if not full_response:
+        if self.last_hardware_trigger_orphaned_dump:
+            pass  # Already reported above.
+        elif not full_response:
             logger.info("[OPS] Hardware trigger: no data received within %.0fs", timeout)
         else:
             logger.info(
@@ -1539,6 +1789,188 @@ class OPS243Radar:
         self.serial.reset_input_buffer()
         logger.info("[OPS] Rolling buffer re-armed (S#%d)", pre_trigger_segments)
 
+    def _drain_rearm_serial(self, quiet_period: float = 0.2):
+        """Drain any tail bytes before changing the board mode.
+
+        The internal trigger returns a complete I/Q dump without an ``S!``
+        command.  A few firmware versions can still have a short tail in the
+        UART buffer when the Q array is complete, so PA must wait for a quiet
+        gap before it is sent.  The wait is bounded by the same dump budget
+        used by the ordinary re-arm path.
+        """
+        if not self.serial or not self.serial.is_open:
+            raise ConnectionError("Not connected to radar")
+
+        budget = self.transfer_budget_s(floor=self.REARM_DRAIN_TIMEOUT_S)
+        started = time.monotonic()
+        last_data = started
+        drained = 0
+
+        while time.monotonic() - started < budget:
+            waiting = self.serial.in_waiting
+            if waiting:
+                drained += len(self.serial.read(waiting))
+                last_data = time.monotonic()
+            elif time.monotonic() - last_data >= quiet_period:
+                break
+            time.sleep(0.02)
+
+        if drained:
+            logger.info("[OPS] Internal-trigger re-arm drained %d trailing bytes", drained)
+
+    @staticmethod
+    def _format_internal_trigger_threshold(threshold_mph: float) -> str:
+        """Format the outbound (negative radar velocity) ``ST`` threshold."""
+        return f"-{abs(float(threshold_mph)):g}"
+
+    def _send_internal_trigger_threshold(self, threshold_mph: float):
+        """Set an internal trigger threshold as one complete serial command."""
+        signed_threshold = self._format_internal_trigger_threshold(threshold_mph)
+        self.serial.write(f"ST{signed_threshold}\r".encode("ascii"))
+        self.serial.flush()
+
+    def configure_for_internal_speed_trigger(
+        self,
+        trigger_threshold_mph: float = 25.0,
+        pre_trigger_segments: int = 6,
+        trigger_magnitude: int = 25,
+        sample_rate_ksps: int = 30,
+    ):
+        """Configure the OPS243's internal speed-triggered rolling buffer.
+
+        The board owns the trigger edge in this mode.  ``ST`` arms the
+        internal speed threshold, ``GC`` enters rolling-buffer mode, and the
+        detector settings are restored after GC because the firmware resets
+        them when changing modes.  This path intentionally does not enable
+        the optional SZ board-processing stream.
+        """
+        if not self.serial or not self.serial.is_open:
+            raise ConnectionError("Not connected to radar")
+
+        threshold = float(trigger_threshold_mph)
+        if not math.isfinite(threshold) or threshold < 0:
+            raise ValueError("Trigger threshold must be non-negative")
+        if not isinstance(pre_trigger_segments, int):
+            raise ValueError("Pre-trigger segments must be an integer")
+        if not isinstance(trigger_magnitude, int) or not 1 <= trigger_magnitude <= 2000:
+            raise ValueError("Trigger magnitude must be between 1 and 2000")
+        if sample_rate_ksps != 30:
+            raise ValueError("Internal speed trigger requires a 30 ksps sample rate")
+
+        self.validate_internal_trigger_firmware()
+
+        pre_trigger_segments = max(0, min(32, pre_trigger_segments))
+        signed_threshold = self._format_internal_trigger_threshold(threshold)
+        guard_threshold = self.INTERNAL_TRIGGER_GUARD_THRESHOLD
+        self._speed_read_buffer = ""
+        self.serial.reset_input_buffer()
+        self._hardware_trigger_recovery_required = False
+
+        # Keep the board from starting a dump while GC and the detector
+        # settings are being restored. GC resets the trigger settings, so the
+        # guard is sent on both sides of the mode transition.
+        self._send_command("PI")
+        self._send_internal_trigger_threshold(guard_threshold)
+        time.sleep(0.1)
+        self._send_command("GC")
+        self._send_internal_trigger_threshold(guard_threshold)
+
+        self._internal_speed_trigger_config = (
+            threshold,
+            pre_trigger_segments,
+            trigger_magnitude,
+            sample_rate_ksps,
+        )
+        # No reset_input_buffer from here on: the restore ends by writing the
+        # live threshold, and a dump can start immediately. Command replies
+        # left in the buffer carry no capture marker and are skipped by
+        # wait_for_hardware_trigger.
+        self._restore_internal_speed_trigger_settings()
+
+        # A 4,096-sample buffer takes about 136.5 ms at 30 ksps.
+        time.sleep(0.3)
+        logger.info(
+            "[OPS] Internal speed trigger armed (ST%s, S#%d, S=%d, SM%d)",
+            signed_threshold,
+            pre_trigger_segments,
+            sample_rate_ksps,
+            trigger_magnitude,
+        )
+
+    def _restore_internal_speed_trigger_settings(self):
+        """Restore detector settings cleared by the last GC command."""
+        if self._internal_speed_trigger_config is None:
+            raise RuntimeError("Internal speed trigger has not been configured")
+
+        threshold, pre_trigger_segments, trigger_magnitude, sample_rate_ksps = (
+            self._internal_speed_trigger_config
+        )
+        threshold_text = f"{threshold:g}"
+        signed_threshold = self._format_internal_trigger_threshold(threshold)
+
+        self.set_sample_rate(sample_rate_ksps * 1000)
+        self.set_units(SpeedUnit.MPH)
+        # The first guard is valid in either unit system. Once MPH is explicit,
+        # raise it near the 30 ksps ceiling while the remaining writes run.
+        self._send_internal_trigger_threshold(self.INTERNAL_TRIGGER_MPH_GUARD_THRESHOLD)
+        self.set_transmit_power(0)
+        self.set_buffer_size(128)
+        self.set_fft_size(2)
+        self._send_command("R-")
+        self._send_command(f"R>{threshold_text}")
+        self.enable_json_output(True)
+        self.enable_magnitude_report(True)
+        self._send_command("W0")
+        self._send_command(f"S#{pre_trigger_segments}")
+
+        # Keep the threshold guarded until every other setting is restored.
+        # ST/SM require a terminating carriage return and are deliberately
+        # sent after MPH is restored so the threshold is interpreted in mph.
+        self.serial.write(f"SM{trigger_magnitude}\r".encode("ascii"))
+        self.serial.write(f"ST{signed_threshold}\r".encode("ascii"))
+        self.serial.flush()
+        time.sleep(0.1)
+
+    def rearm_internal_speed_trigger(self, sample_rate_ksps: int = 30) -> bool:
+        """Re-arm an internal hardware trigger after a completed dump.
+
+        After a dump, firmware 1.3.2 drops to idle power mode with every
+        detector setting intact, and ``PA`` resumes sampling.  ``GC`` is not
+        used here: it resets the detector settings, and motion during the
+        rebuild fired an unguarded trigger whose dump the rebuild's command
+        replies then consumed, leaving the board idle for good.
+
+        Input is never cleared after ``PA``; a dump can start immediately and
+        ``wait_for_hardware_trigger`` skips any output before its marker.  A
+        serial write timeout is recoverable: the capture is valid and the next
+        cycle retries.
+        """
+        if not self.serial or not self.serial.is_open:
+            raise ConnectionError("Not connected to radar")
+        if sample_rate_ksps != 30:
+            raise ValueError("Internal speed trigger requires a 30 ksps sample rate")
+        if self._internal_speed_trigger_config is None:
+            raise RuntimeError("Internal speed trigger has not been configured")
+
+        try:
+            # The board is idle until PA, so clearing the dump tail here is safe.
+            self._drain_rearm_serial()
+            self.serial.reset_input_buffer()
+            self.serial.write(b"PA")
+            self.serial.flush()
+        except serial.SerialTimeoutException as error:
+            self._hardware_trigger_recovery_required = True
+            logger.warning(
+                "[OPS] Internal trigger re-arm timed out; capture retained and "
+                "re-arm will be retried: %s",
+                error,
+            )
+            return False
+
+        time.sleep((4096 / (sample_rate_ksps * 1000)) + 0.05)
+        logger.info("[OPS] Internal speed trigger re-armed (PA)")
+        return True
+
     def configure_for_rolling_buffer(
         self, pre_trigger_segments: int = 16, sample_rate_ksps: int = 30
     ):
@@ -1577,6 +2009,94 @@ class OPS243Radar:
         )
 
         logger.info("[OPS] Rolling buffer mode configured")
+
+    def configure_for_swing_speed_training(self, min_speed_mph: float = 20, num_reports: int = 1):
+        """
+        Configure the radar for standalone swing-speed training.
+
+        Training streams raw CW speed reports and never captures a rolling
+        buffer. Per AN-010-AD (API Commands, p21) GS selects "CW operation
+        only" -- the documented way out of rolling-buffer mode and the
+        OPS243-A default -- so this path sends GS and never GC/S#n/S!.
+
+        Nothing here writes flash (no A!). The HOST_INT workaround needs the
+        board to *boot* into rolling-buffer mode from persistent memory, so a
+        stray A! in this path would clobber launch mode until the setup script
+        was re-run. Use restore_rolling_buffer_mode() to hand the radar back.
+
+        Deliberately kept separate from configure_for_speed_trigger(): that
+        path tunes the radar to *detect* a swing and immediately hand off to
+        the rolling buffer, so retuning it for the launch monitor must not
+        silently change training measurements. The two configurations are
+        expected to diverge.
+
+        Args:
+            min_speed_mph: Ignore reports below this speed, filtering leg
+                movement and backswing (R>n).
+            num_reports: Speed reports per sample cycle (On). >1 surfaces
+                several candidate reflections so the caller can pick the
+                club head.
+        """
+        if not self.serial or not self.serial.is_open:
+            raise ConnectionError("Not connected to radar")
+
+        logger.info("[OPS] Configuring for swing speed training (CW speed reporting)...")
+
+        # CW mode, then idle while we reconfigure.
+        self._send_command("GS")
+        time.sleep(0.1)
+        logger.info("[OPS] GS: CW mode (standard radar signal processing)")
+
+        self._send_command("PI")
+        time.sleep(0.1)
+
+        self.set_units(SpeedUnit.MPH)
+        logger.info("[OPS] Units: MPH")
+
+        # Max transmit power: the club head is a smaller, less reflective
+        # target than a ball, and there is no rolling-buffer capture to clip.
+        self.set_transmit_power(0)
+        logger.info("[OPS] Transmit power: max (P0)")
+
+        # 30ksps -> 208mph ceiling, above any club head speed (AN-027 Table 1).
+        self.set_sample_rate(30000)
+        time.sleep(0.1)
+        logger.info("[OPS] Sample rate: 30ksps")
+
+        self.set_buffer_size(128)
+        time.sleep(0.1)
+        logger.info("[OPS] Buffer size: 128")
+
+        # X=2 (256-point FFT) trades speed resolution for report rate, keeping
+        # enough reports across the ~100ms of a swing to find its peak.
+        self.set_fft_size(2)
+        time.sleep(0.1)
+        logger.info("[OPS] FFT size: 256 (X=2)")
+
+        # Outbound only: the downswing moves away from a radar placed behind
+        # the player, so R- drops the backswing.
+        self._send_command("R-")
+        time.sleep(0.05)
+        logger.info("[OPS] Direction filter: outbound only (R-)")
+
+        self.set_min_speed_filter(min_speed_mph)
+        time.sleep(0.05)
+        logger.info("[OPS] Min speed filter: %s mph", min_speed_mph)
+
+        self.set_num_reports(num_reports)
+        time.sleep(0.05)
+        logger.info("[OPS] Reports per cycle: %d", num_reports)
+
+        self.enable_json_output(True)
+        self.enable_magnitude_report(True)
+
+        # No inter-report delay.
+        self._send_command("W0")
+        time.sleep(0.05)
+
+        self._send_command("PA")
+        time.sleep(0.1)
+        logger.info("[OPS] Swing speed training mode ready (PA)")
 
     def configure_for_speed_trigger(self):
         """
@@ -1696,25 +2216,56 @@ class OPS243Radar:
             return None
 
         try:
-            # Read available data
+            # Read available data and preserve partial JSON lines for the next poll.
             raw_bytes = self.serial.read(self.serial.in_waiting)
-            line = raw_bytes.decode("ascii", errors="ignore").strip()
+            self._speed_read_buffer += raw_bytes.decode("ascii", errors="ignore")
 
-            if not line:
+            if "\n" not in self._speed_read_buffer and "\r" not in self._speed_read_buffer:
                 return None
 
-            # May have multiple lines - take the last complete one
-            lines = line.split("\n")
+            lines = self._speed_read_buffer.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            self._speed_read_buffer = lines.pop()
+
+            # May have multiple complete lines - take the last valid one.
             for candidate in reversed(lines):
                 candidate = candidate.strip()
-                if candidate.startswith("{"):
-                    reading = self._parse_reading(candidate)
-                    if reading:
-                        return reading
+                if not candidate:
+                    continue
+                reading = self._parse_reading(candidate)
+                if reading:
+                    return reading
 
             return None
         except Exception:
             return None
+
+    def read_speed_candidates_nonblocking(self) -> List[SpeedReading]:
+        """Non-blocking speed read returning every candidate from complete lines."""
+        if not self.serial or not self.serial.is_open:
+            return []
+
+        if self.serial.in_waiting == 0:
+            return []
+
+        try:
+            raw_bytes = self.serial.read(self.serial.in_waiting)
+            self._speed_read_buffer += raw_bytes.decode("ascii", errors="ignore")
+
+            if "\n" not in self._speed_read_buffer and "\r" not in self._speed_read_buffer:
+                return []
+
+            lines = self._speed_read_buffer.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            self._speed_read_buffer = lines.pop()
+
+            readings: List[SpeedReading] = []
+            for candidate in lines:
+                candidate = candidate.strip()
+                if candidate:
+                    readings.extend(self._parse_readings(candidate))
+
+            return readings
+        except Exception:
+            return []
 
     def __enter__(self):
         """Context manager entry."""

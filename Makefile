@@ -1,8 +1,12 @@
-.PHONY: test lint format dev build-ui start
+.PHONY: test test-ui lint format dev build-ui start docs docs-build
 
 ## Run Python tests
 test:
 	uv run pytest tests/ -v
+
+## Run UI unit tests (Vitest)
+test-ui:
+	cd ui && npm run test
 
 ## Run all linters (Python + UI)
 lint:
@@ -35,3 +39,11 @@ install:
 ## Install pre-commit hooks
 hooks:
 	uv run pre-commit install
+
+## Serve the docs site with live reload at http://localhost:8000
+docs:
+	uv run --group docs zensical serve
+
+## Build the docs site; fails on broken internal links
+docs-build:
+	uv run --group docs zensical build --clean --strict

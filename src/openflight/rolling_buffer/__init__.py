@@ -27,10 +27,9 @@ from .monitor import (
 )
 from .processor import RollingBufferProcessor
 from .trigger import (
-    ManualTrigger,
-    PollingTrigger,
+    HardwareTriggeredCapture,
+    SoundTrigger,
     SpeedTriggeredCapture,
-    ThresholdTrigger,
     TriggerStrategy,
     create_trigger,
 )
@@ -57,9 +56,8 @@ __all__ = [
     "RollingBufferProcessor",
     # Triggers
     "TriggerStrategy",
-    "PollingTrigger",
-    "ThresholdTrigger",
-    "ManualTrigger",
+    "HardwareTriggeredCapture",
+    "SoundTrigger",
     "SpeedTriggeredCapture",
     "create_trigger",
     # Monitor

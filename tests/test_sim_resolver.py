@@ -4,7 +4,8 @@ from datetime import datetime
 
 import pytest
 
-from openflight.launch_monitor import ClubType, Shot
+from openflight.clubs import ClubType
+from openflight.launch_monitor import Shot
 from openflight.sim.resolver import resolve_shot, SPIN_MODEL_RPM
 from openflight.sim.types import IncompleteShotError, PlayerState
 
@@ -109,3 +110,43 @@ def test_shot_number_uses_player_state():
     ps.next_shot_number()  # consume one
     r = resolve_shot(_shot(spin_rpm=2500.0, spin_confidence=0.9), ps)
     assert r.shot_number == 2
+
+
+def test_carry_prefers_committed_spin_adjusted_carry():
+    shot = _shot(launch_angle_vertical=12.0, carry_spin_adjusted=244.0)
+    assert resolve_shot(shot, PlayerState()).carry_yards == pytest.approx(244.0)
+
+
+def test_carry_falls_back_to_table_when_nothing_committed():
+    shot = _shot(launch_angle_vertical=12.0)
+    assert resolve_shot(shot, PlayerState()).carry_yards == pytest.approx(
+        shot.estimated_carry_yards
+    )
+
+
+def test_server_estimated_launch_angles_are_tagged_estimated():
+    # server._ensure_user_facing_launch_angles fills missing angles before the
+    # sim fan-out and marks them with source "estimated".
+    shot = _shot(
+        launch_angle_vertical=11.0, launch_angle_vertical_source="estimated",
+        launch_angle_horizontal=0.0, launch_angle_horizontal_source="estimated",
+    )
+    r = resolve_shot(shot, PlayerState())
+    assert r.vla == 11.0
+    assert r.hla == 0.0
+    assert r.provenance["vla"] == "estimated"
+    assert r.provenance["hla"] == "estimated"
+    assert r.provenance["carry"] == "estimated"
+
+
+def test_measured_vla_keeps_measured_carry_when_only_hla_is_estimated():
+    # A vertical angle radar alone gives a measured VLA, and the server fills in
+    # the neutral 0.0 HLA.
+    shot = _shot(
+        launch_angle_vertical=12.0, launch_angle_vertical_source="radar",
+        launch_angle_horizontal=0.0, launch_angle_horizontal_source="estimated",
+    )
+    r = resolve_shot(shot, PlayerState())
+    assert r.provenance["vla"] == "measured"
+    assert r.provenance["hla"] == "estimated"
+    assert r.provenance["carry"] == "measured"
