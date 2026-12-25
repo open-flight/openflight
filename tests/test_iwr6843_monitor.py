@@ -1952,6 +1952,103 @@ def test_an_edge_while_the_board_is_being_rearmed_is_rejected_as_busy(tmp_path):
     monitor.stop()
 
 
+# --- ready again (#474) -----------------------------------------------------------
+#
+# A --debug readback takes 7-9 s in which the board sees no swing, and nothing
+# told the golfer when it was over (studio session, 2026-12-25). The worker
+# tells its ready observers, with the capture, once the board is armed again.
+
+
+def test_ready_observers_hear_of_a_capture_once_the_board_is_checked(tmp_path):
+    radar = SelfTriggerRadar(_raw_dump())
+    ready = []
+    monitor = _started(
+        tmp_path,
+        radar,
+        ready_observers=[lambda capture: ready.append((capture, radar.stats_reads))],
+    )
+
+    capture = _self_triggered_capture(monitor, radar)
+
+    assert capture is not None and capture.valid
+    assert _wait_until(lambda: len(ready) == 1)
+    assert ready == [(capture, 1)], "told after the armed check, with the capture"
+    monitor.stop()
+
+
+def test_a_failed_readback_is_ready_only_after_the_rearm(tmp_path):
+    """A trigger that gave no usable dump blinds the board just as long."""
+    radar = SelfTriggerRadar(b"x" * 18)
+    radar.stats_replies = [FROZEN_STATS]
+    ready = []
+    monitor = _started(
+        tmp_path, radar, ready_observers=[lambda capture: ready.append((capture, radar.releases))]
+    )
+
+    capture = _self_triggered_capture(monitor, radar)
+
+    assert capture is not None and not capture.valid
+    assert _wait_until(lambda: len(ready) == 1)
+    assert ready == [(capture, 1)], "the ring was released first"
+    monitor.stop()
+
+
+def test_a_capture_without_readback_is_reported_ready_too(tmp_path):
+    """The monitor reports every capture; who listens decides what to do with it."""
+    radar = SelfTriggerRadar(_raw_dump())
+    ready = []
+    monitor = _started(tmp_path, radar, readback=False, ready_observers=[ready.append])
+
+    capture = _self_triggered_capture(monitor, radar)
+
+    assert capture is not None and capture.onboard_only
+    assert _wait_until(lambda: ready == [capture])
+    monitor.stop()
+
+
+def test_a_failing_ready_observer_costs_neither_the_others_nor_the_next_capture(tmp_path, caplog):
+    def failing(_capture):
+        raise RuntimeError("socket closed")
+
+    radar = SelfTriggerRadar(_raw_dump())
+    ready = []
+    monitor = _started(tmp_path, radar, ready_observers=[failing, ready.append])
+
+    with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
+        first = _self_triggered_capture(monitor, radar)
+        assert _wait_until(lambda: ready == [first])
+        # Past the 0.1 s in which a second edge counts as ringing.
+        time.sleep(0.12)
+        second = _self_triggered_capture(monitor, radar)
+
+    assert second is not None and second.sequence == first.sequence + 1
+    assert _wait_until(lambda: ready == [first, second])
+    assert "Ready observer failed" in caplog.text
+    monitor.stop()
+
+
+def test_a_monitor_stopped_before_the_board_ran_again_is_not_ready(tmp_path, monkeypatch):
+    monkeypatch.setattr(iwr_monitor, "_REARM_RETRY_BACKOFF_S", 0.0)
+
+    class NeverRestarts(SelfTriggerRadar):
+        def send_config(self, path: str, lines=None):
+            if self.configs:  # the restart, not the start
+                raise RuntimeError("config rejected")
+            super().send_config(path, lines)
+
+    radar = NeverRestarts(b"x" * 18)
+    radar.stats_replies = [STOPPED_STATS]
+    radar.release_error = RuntimeError("refused")
+    ready = []
+    monitor = _started(tmp_path, radar, ready_observers=[ready.append])
+
+    _self_triggered_capture(monitor, radar)
+    assert _wait_until(lambda: monitor._rearming)  # pylint: disable=protected-access
+    monitor.stop()
+
+    assert ready == []
+
+
 # --- the no-ball veto (2026-10-01) ------------------------------------------------
 #
 # Raking a ball onto the tee or a waggle fired the self-trigger 8 times in 10 on

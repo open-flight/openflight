@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A tone when the radar is ready for the next shot (#474).** With `--debug`
+  the IWR6843 reads each capture back for 7-9 seconds and sees no swing until
+  it is armed again. The UI now plays two low pips at that moment, after a
+  shot and after a trigger rejected as not a shot, next to the unchanged
+  rising chirp for a shot. The server sends a new `radar_ready` socket event
+  when the board is armed again after a readback. Menu → Sounds turns both
+  tones off for that device, and a browser that holds audio back until the
+  page is tapped says so.
 - **Per-profile club visibility.** Each profile can now hide clubs it doesn't
   carry from the club picker, via a new clubs button (🏌) on its card in the
   Profiles panel. Pick which clubs show and save; the picker filters down to

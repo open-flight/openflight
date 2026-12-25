@@ -7,6 +7,7 @@ import { useCameraStore } from './stores/useCameraStore';
 import { useDebugStore } from './stores/useDebugStore';
 import { useProfileStore } from './stores/useProfileStore';
 import { useHeroMetricStore } from './stores/useHeroMetricStore';
+import { selectSoundHintVisible, useSoundStore } from './stores/useSoundStore';
 import { useCameraReplayController } from './hooks/useCameraReplayController';
 import { socketService } from './services/socketService';
 import { DebugPanel } from './components/DebugPanel';
@@ -42,7 +43,8 @@ import { filterShotsByProfile } from './types/shot';
 import type { Profile } from './types/profile';
 import { getClubName } from './data/clubs';
 import { getTrainingImplementLabel } from './data/trainingImplements';
-import { unlockAudioCue } from './utils/audioCue';
+import { prepareAudioCue, unlockAudioCue } from './utils/audioCue';
+import { SoundHint } from './components/SoundHint';
 import { useLaunchDaddy, LaunchDaddyOverlay, LaunchDaddyBrand } from './components/LaunchDaddy';
 
 import { useI18n } from './i18n/useI18n';
@@ -99,6 +101,7 @@ function AppContent() {
   const { heroMetricId, setHeroMetricId } = useHeroMetricStore(
     useShallow((state) => ({ heroMetricId: state.heroMetricId, setHeroMetricId: state.setHeroMetricId }))
   );
+  const soundHintVisible = useSoundStore(selectSoundHintVisible);
   const {
     debugReadings,
     debugShotLogs,
@@ -185,14 +188,18 @@ function AppContent() {
     };
   }, [showShutdown, fetchSleepAvailable]);
 
+  // A browser holds audio back until the page is tapped or clicked. Look at the
+  // audio state now, so SoundHint can say so before a tone is missed, and try
+  // to unlock on every press: a touch counts only when the finger lifts
+  // (pointerup), and audio can be suspended again later.
   useEffect(() => {
+    prepareAudioCue();
     const unlock = () => unlockAudioCue();
-    window.addEventListener('pointerdown', unlock, { once: true });
-    window.addEventListener('keydown', unlock, { once: true });
+    const events = ['pointerdown', 'pointerup', 'keydown'] as const;
+    events.forEach((event) => window.addEventListener(event, unlock));
 
     return () => {
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
+      events.forEach((event) => window.removeEventListener(event, unlock));
     };
   }, []);
 
@@ -288,7 +295,10 @@ function AppContent() {
 
   if (isDisplayRoute) {
     return (
-      <DisplayMode connected={connected} captureSettings={captureSettings} latestShot={latestShot} shots={shots} />
+      <>
+        <SoundHint visible={soundHintVisible} />
+        <DisplayMode connected={connected} captureSettings={captureSettings} latestShot={latestShot} shots={shots} />
+      </>
     );
   }
 
@@ -327,6 +337,7 @@ function AppContent() {
   return (
     <div className={`panel-app ${isLaunchDaddyMode ? 'app--launch-daddy' : ''} ${isExploding ? 'app--exploding' : ''}`}>
       <LaunchDaddyOverlay />
+      <SoundHint visible={soundHintVisible} />
 
       {iwr6843Alert && (
         <div className="iwr-alert" role="alert">

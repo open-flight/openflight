@@ -135,6 +135,10 @@ export const fr: Messages = {
   'menu.theme': 'Thème',
   'menu.themeDark': 'Sombre',
   'menu.themeLight': 'Clair',
+  'menu.sounds': 'Sons',
+  'menu.soundsLabel': 'Sons de coup et de prêt',
+  'menu.soundsOn': 'Oui',
+  'menu.soundsOff': 'Non',
   'menu.language': 'Langue',
   'menu.system': 'Système',
   'menu.battery': 'Batterie',
@@ -147,6 +151,8 @@ export const fr: Messages = {
   'menu.disable': 'Désactiver',
   'menu.enable': 'Activer',
   'menu.shutdown': 'Éteindre',
+
+  'sound.locked': "Touchez ou cliquez n'importe où pour activer le son",
 
   'app.changeImplement': 'Changer d’outil',
   'app.changeClub': 'Changer de club',

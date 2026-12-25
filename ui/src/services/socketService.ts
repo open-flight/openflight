@@ -14,6 +14,7 @@ import {
 import type { DebugReading, RadarConfig, DebugShotLog, SimShotInfo, SimStatus } from '../types/socket';
 import type { PowerStatus } from '../types/power';
 import { getServerOrigin } from '../utils/serverOrigin';
+import { playReadyCue } from '../utils/audioCue';
 import { handleShotMessage, handleShotUpdate, type ShotMessage, type ShotUpdateMessage } from './handleShotMessage';
 import { ingestSessionClub } from './sessionClubSync';
 import { remainingShotsAfterClear } from './sessionClear';
@@ -74,6 +75,12 @@ class SocketService {
 
     this.socket.on('shot', (data: ShotMessage) => {
       handleShotMessage(data);
+    });
+
+    // The TI radar is armed again after reading a capture back (a `--debug`
+    // dump takes 7-9 s), for a rejected trigger as much as for a shot (#474).
+    this.socket.on('radar_ready', () => {
+      playReadyCue();
     });
 
     this.socket.on('shot_update', (data: ShotUpdateMessage) => {
