@@ -11,6 +11,7 @@ import os
 import queue
 import random
 import statistics
+import subprocess
 import sys
 import threading
 import time
@@ -1453,14 +1454,62 @@ def find_backlight(root: Optional[Path] = None) -> Optional[Path]:
     return (panels or candidates or [None])[0]
 
 
+SCREEN_WAKE_SERVICE = "openflight-screen-wake.service"
+
+
+def screen_wake_active() -> bool:
+    """Whether the double-tap wake service is running, as systemd reports it.
+
+    Without it a sleeping screen cannot be woken by touch, so sleep must not be
+    offered. OPENFLIGHT_SCREEN_WAKE_SERVICE names the unit if it was installed
+    under another name. No systemctl (a laptop running --mock) counts as not running.
+    """
+    unit = os.environ.get("OPENFLIGHT_SCREEN_WAKE_SERVICE", SCREEN_WAKE_SERVICE)
+    try:
+        result = subprocess.run(
+            ["systemctl", "is-active", "--quiet", unit],
+            check=False,
+            capture_output=True,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def screen_sleep_blocker() -> Optional[str]:
+    """Why the screen cannot be put to sleep safely, or None when it can."""
+    backlight = find_backlight()
+    if backlight is None or not backlight.exists():
+        return "backlight_not_found"
+    if not screen_wake_active():
+        return "wake_service_not_running"
+    return None
+
+
+@app.route("/api/screen/status", methods=["GET"])
+def api_screen_status():
+    """Whether the kiosk may offer Sleep Screen."""
+    blocker = screen_sleep_blocker()
+    return jsonify({"sleep_available": blocker is None, "reason": blocker}), 200
+
+
 @app.route("/api/screen/sleep", methods=["POST"])
 def api_screen_sleep():
-    """Switch off the display without stopping OpenFlight."""
+    """Switch off the display without stopping OpenFlight.
+
+    Refused while the wake service is not running, since nothing could switch
+    the display back on by touch.
+    """
     backlight = find_backlight()
 
     try:
         if backlight is None or not backlight.exists():
             return jsonify({"error": "Display backlight not found"}), 404
+
+        if not screen_wake_active():
+            logger.warning("[SERVER] Screen sleep refused: wake service is not running")
+            return jsonify({"error": "Screen wake service is not running"}), 409
 
         backlight.write_text("0\n")
         logger.info("[SERVER] Screen backlight switched off")
