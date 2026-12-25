@@ -3478,3 +3478,208 @@ def test_ops_pre_trigger_segments_follow_the_trigger_source(explicit, self_trigg
     )
 
     assert ops_pre_trigger_segments(explicit, self_trigger=self_trigger) == expected
+
+
+class TestProcessorCaptureMidpointFallback:
+    def test_fallback_derived_from_sample_rate_and_buffer_length(self, monkeypatch):
+        """When overlapping timeline lacks outbound readings, midpoint is derived
+        dynamically from sample_rate and capture length."""
+        processor_30k = RollingBufferProcessor(sample_rate=30000)
+        capture = IQCapture(
+            sample_time=0.0,
+            trigger_time=0.068,
+            i_samples=[2048] * 4096,
+            q_samples=[2048] * 4096,
+        )
+        standard_res = SpeedTimeline(
+            readings=[
+                SpeedReading(
+                    speed_mph=100.0, direction="outbound", magnitude=1000.0, timestamp_ms=0.0
+                )
+            ],
+            sample_rate_hz=56.0,
+        )
+        empty_timeline = SpeedTimeline(
+            readings=[
+                SpeedReading(speed_mph=50.0, direction="inbound", magnitude=100.0, timestamp_ms=0.0)
+            ],
+            sample_rate_hz=937.0,
+        )
+        monkeypatch.setattr(
+            processor_30k,
+            "_process_overlapping_with_standard",
+            lambda c: (standard_res, empty_timeline),
+        )
+        monkeypatch.setattr(processor_30k, "_find_consistent_ball_speed", lambda r: 100.0)
+        monkeypatch.setattr(processor_30k, "find_club_speed", lambda tl, bs, bt, **kw: (None, None))
+        monkeypatch.setattr(
+            processor_30k,
+            "estimate_impact",
+            lambda *a, **kw: ImpactEstimate(timestamp_ms=0.0, source="fallback"),
+        )
+        monkeypatch.setattr(processor_30k, "detect_spin", lambda *a, **kw: SpinResult())
+
+        result_30k = processor_30k.process_capture(capture)
+        assert result_30k is not None
+        assert result_30k.ball_timestamp_ms == pytest.approx((4096 / 30000) * 500.0)
+
+        # Verify sample_rate = 20000 derives midpoint appropriately (102.4 ms)
+        processor_20k = RollingBufferProcessor(sample_rate=20000)
+        monkeypatch.setattr(
+            processor_20k,
+            "_process_overlapping_with_standard",
+            lambda c: (standard_res, empty_timeline),
+        )
+        monkeypatch.setattr(processor_20k, "_find_consistent_ball_speed", lambda r: 100.0)
+        monkeypatch.setattr(processor_20k, "find_club_speed", lambda tl, bs, bt, **kw: (None, None))
+        monkeypatch.setattr(
+            processor_20k,
+            "estimate_impact",
+            lambda *a, **kw: ImpactEstimate(timestamp_ms=0.0, source="fallback"),
+        )
+        monkeypatch.setattr(processor_20k, "detect_spin", lambda *a, **kw: SpinResult())
+
+        result_20k = processor_20k.process_capture(capture)
+        assert result_20k is not None
+        assert result_20k.ball_timestamp_ms == pytest.approx((4096 / 20000) * 500.0)
+
+
+class TestRejectedTriggerCaptures:
+    """A trigger rejected after its dump parsed keeps the I/Q for offline
+    analysis: the samples ride on the diagnostic and the monitor logs them as
+    a ``rejected_capture`` entry (never a ``rolling_buffer_capture``, which
+    readers treat as a shot)."""
+
+    @staticmethod
+    def _capture():
+        return IQCapture(
+            sample_time=100.0,
+            trigger_time=100.068,
+            i_samples=[2048, 2050, 2046],
+            q_samples=[2047, 2049, 2051],
+        )
+
+    def test_sound_trigger_rejection_carries_the_capture(self):
+        radar = MagicMock()
+        radar.wait_for_hardware_trigger.return_value = '{"Q": [1]}'
+        radar.last_hardware_trigger_first_byte_timestamp = None
+        capture = self._capture()
+        processor = MagicMock()
+        processor.parse_capture.return_value = capture
+        processor.process_standard.return_value = SpeedTimeline(
+            readings=[SpeedReading(12.0, 900.0, 68.0, "outbound")], sample_rate_hz=937.5
+        )
+        trigger = SoundTrigger(pre_trigger_segments=12)
+
+        assert trigger.wait_for_trigger(radar, processor, timeout=1.0) is None
+
+        diagnostic = trigger.drain_diagnostics()[0]
+        assert diagnostic["reason"] == "no_outbound_speed"
+        assert diagnostic["capture"] is capture
+        radar.rearm_rolling_buffer.assert_called_once_with(12)
+
+    def test_hardware_trigger_rejection_carries_the_capture(self):
+        radar = MagicMock()
+        radar.wait_for_hardware_trigger.return_value = '{"Q": [1]}'
+        capture = self._capture()
+        processor = MagicMock()
+        processor.parse_capture.return_value = capture
+        processor.process_standard.return_value = SpeedTimeline([], 937.5)
+        trigger = HardwareTriggeredCapture()
+
+        assert trigger.wait_for_trigger(radar, processor, timeout=1.0) is None
+
+        diagnostic = trigger.drain_diagnostics()[0]
+        assert diagnostic["reason"] == "no_ball_speed"
+        assert diagnostic["capture"] is capture
+
+    def test_accepted_and_unparsed_triggers_carry_no_capture(self):
+        """The accepted capture is returned (and logged as the shot's) with no
+        diagnostic; a dump that did not parse has no samples."""
+        radar = MagicMock()
+        radar.wait_for_hardware_trigger.return_value = '{"Q": [1]}'
+        processor = MagicMock()
+        processor.parse_capture.return_value = self._capture()
+        processor.process_standard.return_value = SpeedTimeline(
+            readings=[SpeedReading(100.0, 900.0, 68.0, "outbound")], sample_rate_hz=937.5
+        )
+        trigger = HardwareTriggeredCapture()
+        assert trigger.wait_for_trigger(radar, processor, timeout=1.0) is not None
+        processor.parse_capture.return_value = None
+        assert trigger.wait_for_trigger(radar, processor, timeout=1.0) is None
+
+        (unparsed,) = trigger.drain_diagnostics()
+        assert unparsed["reason"] == "parse_failed" and "capture" not in unparsed
+
+    def test_monitor_logs_the_rejected_capture_and_keeps_the_event_plain(self, monkeypatch):
+        from openflight.rolling_buffer import RollingBufferMonitor, monitor as monitor_module
+
+        monitor = RollingBufferMonitor(port=None, trigger_type="sound")
+        capture = self._capture()
+        rejected = {
+            "accepted": False,
+            "reason": "no_outbound_speed",
+            "response_bytes": 32768,
+            "peak_outbound_mph": 12.0,
+            "capture": capture,
+        }
+
+        class RejectingTrigger:
+            calls = 0
+
+            def wait_for_trigger(self, **_kwargs):
+                self.calls += 1
+                if self.calls > 1:
+                    monitor._running = False
+                return None
+
+            def drain_diagnostics(self):
+                return [rejected] if self.calls == 1 else []
+
+            @staticmethod
+            def reset():
+                return None
+
+        events = []
+        session_logger = MagicMock()
+        monkeypatch.setattr(monitor_module, "get_session_logger", lambda: session_logger)
+        monitor.trigger = RejectingTrigger()
+        monitor._diagnostic_callback = events.append
+        monitor._processing_callback = None
+        monitor._running = True
+
+        monitor._capture_loop()
+
+        logged = session_logger.log_rejected_capture.call_args.kwargs
+        assert logged["reason"] == "no_outbound_speed"
+        assert logged["trigger_type"] == "sound"
+        assert logged["i_samples"] == capture.i_samples
+        assert logged["q_samples"] == capture.q_samples
+        assert logged["sample_time"] == 100.0
+        assert logged["trigger_time"] == 100.068
+        assert logged["peak_outbound_mph"] == 12.0
+        session_logger.log_rolling_buffer_capture.assert_not_called()
+        assert session_logger.log_trigger_event.call_args.kwargs["reason"] == "no_outbound_speed"
+        assert len(events) == 1 and "capture" not in events[0]
+        json.dumps(events[0])
+
+    def test_a_failing_capture_log_still_records_the_trigger(self, monkeypatch):
+        from openflight.rolling_buffer import RollingBufferMonitor, monitor as monitor_module
+
+        monitor = RollingBufferMonitor(port=None, trigger_type="hardware")
+        session_logger = MagicMock()
+        session_logger.log_rejected_capture.side_effect = RuntimeError("disk full")
+        monkeypatch.setattr(monitor_module, "get_session_logger", lambda: session_logger)
+        capture = self._capture()
+
+        class OneRejection:
+            @staticmethod
+            def drain_diagnostics():
+                return [{"accepted": False, "reason": "no_ball_speed", "capture": capture}]
+
+        monitor.trigger = OneRejection()
+        monitor._diagnostic_callback = None
+
+        monitor._emit_diagnostics()
+
+        assert session_logger.log_trigger_event.call_args.kwargs["reason"] == "no_ball_speed"
