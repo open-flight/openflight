@@ -813,87 +813,69 @@ def _clubhead_pair_tracks(
     return np.stack((flat0[consensus], flat1[consensus]), axis=1), head_thickness
 
 
-def _clubhead_feature_tracks(
-    frames: np.ndarray,
-    background: np.ndarray,
-    ball,
-    *,
-    impact_idx: int,
-    bright_now: float,
-    dark_bg: float,
-) -> tuple[np.ndarray | None, float | None]:
-    """Track identical clubhead pixels from pre-impact through post-impact."""
-    import cv2  # pylint: disable=import-outside-toplevel
+# Frame-to-frame illumination flicker: LED lighting and projectors pulse at
+# 100/120 Hz, and a ~1 ms exposure samples a different phase every frame. A mat
+# can swing from about 28 to 54 counts between frames, enough to hide the teed
+# ball's departure and to break background subtraction.
+FLICKER_REGION_TOP_FRAC = 0.75
+FLICKER_MIN_LEVEL = 4.0
+FLICKER_LEFTOVER_MAX_PCT = 5.0
+FLICKER_ROW_SMOOTH = 21
 
-    indexes = (impact_idx - 1, impact_idx, impact_idx + 1)
-    if indexes[0] < 0 or indexes[-1] >= len(frames):
-        return None, None
-    seed = frames[indexes[0]]
-    shaft_mask = _club_mask(seed, background, bright_now, dark_bg)
-    head = _head_end(shaft_mask, ball)
-    if head is None:
-        return None, None
 
-    difference = cv2.absdiff(seed, background.astype(np.uint8))
-    moving = (difference > 15).astype(np.uint8)
-    yy, xx = np.mgrid[0 : seed.shape[0], 0 : seed.shape[1]]
-    scale = _image_scale(seed.shape)
-    local_radius = max(24.0, 75.0 * scale)
-    feature_radius = max(14, round(38 * scale))
-    local = (xx - head[0]) ** 2 + (yy - head[1]) ** 2 <= local_radius**2
-    distance = cv2.distanceTransform(moving, cv2.DIST_L2, 5)
-    head_score = np.where(local, distance, 0.0)
-    center_y, center_x = np.unravel_index(np.argmax(head_score), head_score.shape)
-    head_thickness = float(head_score[center_y, center_x])
-    if head_thickness < 2.5:
-        return None, head_thickness
-    feature_mask = np.zeros_like(moving)
-    cv2.circle(feature_mask, (int(center_x), int(center_y)), feature_radius, 255, -1)
-    feature_mask[difference < 8] = 0
+def normalize_flicker(frames: np.ndarray) -> np.ndarray:
+    """Flicker-corrected frames: one gain per frame, or per row when that leaves flicker.
 
-    points0 = cv2.goodFeaturesToTrack(
-        seed,
-        maxCorners=100,
-        qualityLevel=0.005,
-        minDistance=2,
-        mask=feature_mask,
-        blockSize=3,
-    )
-    if points0 is None or len(points0) < 3:
-        return None, head_thickness
+    The scene can flicker on more than one schedule, such as room lights on
+    the mat and a projector screen above it. One gain per frame follows the
+    mat. When the top quarter still swings more than FLICKER_LEFTOVER_MAX_PCT,
+    each row is scaled on its own instead.
+    Returns uint8 frames of the same shape.
+    """
+    stack = np.asarray(frames)
+    by_frame = _normalize_flicker_by_frame(stack)
+    if stack.ndim != 3 or len(stack) < 2:
+        return by_frame
+    top = by_frame[:, : max(4, stack.shape[1] // 4)].mean(axis=(1, 2)).astype(float)
+    if float(np.mean(top)) < FLICKER_MIN_LEVEL:
+        return by_frame
+    leftover_pct = 100.0 * float(np.std(top)) / float(np.mean(top))
+    if leftover_pct <= FLICKER_LEFTOVER_MAX_PCT:
+        return by_frame
+    return _normalize_flicker_by_row(stack)
 
-    lk = {
-        "winSize": (31, 31),
-        "maxLevel": 3,
-        "criteria": (
-            cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT,
-            40,
-            0.005,
-        ),
-    }
-    first, middle, last = (frames[index] for index in indexes)
-    points1, status01, _error01 = cv2.calcOpticalFlowPyrLK(first, middle, points0, None, **lk)
-    if points1 is None:
-        return None, head_thickness
-    points2, status12, _error12 = cv2.calcOpticalFlowPyrLK(middle, last, points1, None, **lk)
-    if points2 is None:
-        return None, head_thickness
-    back, status20, _error20 = cv2.calcOpticalFlowPyrLK(last, first, points2, None, **lk)
-    if back is None:
-        return None, head_thickness
 
-    flat0 = points0.reshape(-1, 2)
-    flat1 = points1.reshape(-1, 2)
-    flat2 = points2.reshape(-1, 2)
-    valid = (
-        status01.reshape(-1).astype(bool)
-        & status12.reshape(-1).astype(bool)
-        & status20.reshape(-1).astype(bool)
-    )
-    valid &= np.linalg.norm(back.reshape(-1, 2) - flat0, axis=1) < 2.0
-    if int(valid.sum()) < 3:
-        return None, head_thickness
-    return np.stack((flat0[valid], flat1[valid], flat2[valid]), axis=1), head_thickness
+def _normalize_flicker_by_frame(stack: np.ndarray) -> np.ndarray:
+    """Scale each frame so the bottom quarter (near mat) keeps a constant brightness.
+
+    The median ignores the few pixels a passing club covers. Frames whose
+    reference is too dark to measure are left unscaled.
+    """
+    if stack.ndim != 3 or len(stack) == 0:
+        return stack
+    top = int(round(stack.shape[1] * FLICKER_REGION_TOP_FRAC))
+    levels = np.median(stack[:, top:, :].reshape(len(stack), -1), axis=1).astype(float)
+    target = float(np.median(levels))
+    if target < FLICKER_MIN_LEVEL:
+        return stack
+    gains = np.where(levels >= FLICKER_MIN_LEVEL, target / np.maximum(levels, 1e-9), 1.0)
+    if np.allclose(gains, 1.0, atol=0.02):
+        return stack
+    scaled = stack.astype(np.float32) * gains[:, None, None].astype(np.float32)
+    return np.clip(np.rint(scaled), 0, 255).astype(np.uint8)
+
+
+def _normalize_flicker_by_row(stack: np.ndarray) -> np.ndarray:
+    """Scale each row of each frame to its usual brightness (gains smoothed over rows)."""
+    from scipy.ndimage import median_filter  # pylint: disable=import-outside-toplevel
+
+    levels = np.median(stack, axis=2).astype(float)  # [frame, row]
+    usual = np.median(levels, axis=0)  # [row]
+    measurable = (levels >= FLICKER_MIN_LEVEL) & (usual[None, :] >= FLICKER_MIN_LEVEL)
+    gains = np.where(measurable, usual[None, :] / np.maximum(levels, 1e-9), 1.0)
+    gains = median_filter(gains, size=(1, FLICKER_ROW_SMOOTH), mode="nearest")
+    scaled = stack.astype(np.float32) * gains[:, :, None].astype(np.float32)
+    return np.clip(np.rint(scaled), 0, 255).astype(np.uint8)
 
 
 def estimate_chained_delivery(
@@ -916,6 +898,7 @@ def estimate_chained_delivery(
     if timestamps_ns.shape != (len(frames),):
         return ChainedDelivery(status="rejected_invalid_timing")
 
+    frames = normalize_flicker(frames)
     background = np.median(frames[:15], axis=0).astype(np.uint8)
     scene_p995, _ball_threshold, bright_now, dark_bg = _adaptive_thresholds(background)
     if scene_p995 < SCENE_P995_MIN:

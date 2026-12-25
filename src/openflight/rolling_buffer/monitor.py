@@ -18,7 +18,7 @@ from ..ops243 import OPS243Radar, SpeedReading
 from ..session_logger import get_session_logger, log_session_error
 from .processor import RollingBufferProcessor
 from .trigger import create_trigger
-from .types import ProcessedCapture, SpeedTimeline
+from .types import IQCapture, ProcessedCapture, SpeedTimeline
 
 logger = logging.getLogger("openflight.rolling_buffer.monitor")
 
@@ -138,7 +138,7 @@ def estimate_carry_with_spin(
     if club_speed_mph and club_speed_mph > 0:
         smash = ball_speed_mph / club_speed_mph
 
-        target_smash = get_club_physics(club).carry_smash_reference
+        target_smash = get_club_physics(club).optimal_smash
         smash_delta = target_smash - smash
 
         if smash_delta > 0:
@@ -288,8 +288,18 @@ class RollingBufferMonitor:
         release the serial port via radar.disconnect(), and the next
         start-kiosk.sh starts cleanly because no mode transition is
         required.
+
+        It does send "PI" (idle), a power state rather than a mode: the
+        radar stops sampling and powers its RF down while OpenFlight is not
+        running, and stays in rolling-buffer mode for the next start's
+        PI → GC → PA sequence. Idling is best effort; the port is released
+        either way.
         """
         self.stop()
+        try:
+            self.radar.idle()
+        except Exception as error:  # noqa: BLE001 - shutdown must still release the port
+            logger.warning("[MONITOR] Could not idle the radar: %s", error)
         self.radar.disconnect()
 
     def get_radar_info(self) -> dict:
@@ -341,6 +351,13 @@ class RollingBufferMonitor:
                 logger.warning("[MONITOR] Capture thread still active during shutdown")
             else:
                 self._capture_thread = None
+        # A post-shot clock sync + re-arm may still be talking to the radar;
+        # let it finish before the caller closes the serial port.
+        try:
+            if not self.trigger.finish_housekeeping(timeout_s=5.0):
+                logger.warning("[MONITOR] Post-shot radar re-arm still running at shutdown")
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("[MONITOR] Post-shot radar re-arm failed at shutdown", exc_info=True)
         logger.info("[MONITOR] Rolling buffer monitor stopped")
 
     def reinitialize_radar(self) -> None:
@@ -459,10 +476,13 @@ class RollingBufferMonitor:
             latency = diag.pop("trigger_latency_ms", None) or wall_clock_ms
             diag["latency_ms"] = latency
 
+            capture = diag.pop("capture", None)
             if diag["accepted"]:
                 accepted_diagnostic = diag
                 continue
 
+            if capture is not None:
+                self._log_rejected_capture(diag, capture)
             self._record_trigger_event(
                 diag,
                 accepted=False,
@@ -470,6 +490,24 @@ class RollingBufferMonitor:
             )
 
         return accepted_diagnostic
+
+    def _log_rejected_capture(self, diagnostic: dict, capture: IQCapture):
+        """Keep a rejected trigger's I/Q for offline analysis (never raises)."""
+        try:
+            session_logger = get_session_logger()
+            if session_logger:
+                session_logger.log_rejected_capture(
+                    trigger_type=self.trigger_type,
+                    reason=diagnostic.get("reason", ""),
+                    sample_time=capture.sample_time,
+                    trigger_time=capture.trigger_time,
+                    i_samples=capture.i_samples,
+                    q_samples=capture.q_samples,
+                    peak_outbound_mph=diagnostic.get("peak_outbound_mph", 0.0),
+                    response_bytes=diagnostic.get("response_bytes", 0),
+                )
+        except Exception:
+            logger.warning("[MONITOR] Rejected capture logging failed", exc_info=True)
 
     def _capture_loop(self):
         """Main capture loop - wait for trigger, process, emit shot."""

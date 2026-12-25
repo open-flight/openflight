@@ -111,6 +111,9 @@ export const pt: Messages = {
   'profiles.shot': '{count} tacada',
   'profiles.namePlaceholder': 'Nome',
   'profiles.closeDialog': 'Fechar',
+  'clubVisibility.title': 'Tacos de {name}',
+  'clubVisibility.selectAll': 'Selecionar tudo',
+  'clubVisibility.save': 'Salvar',
   'keyboard.aria': 'Teclado',
   'keyboard.backspace': 'Apagar',
   'keyboard.space': 'Espaço',
@@ -124,6 +127,7 @@ export const pt: Messages = {
   'menu.renameProfile': 'Renomear perfil',
   'menu.renameProfileNamed': 'Renomear {name}',
   'menu.removeProfile': 'Remover {name}',
+  'menu.manageClubsNamed': 'Escolher tacos para {name}',
   'menu.add': 'Adicionar',
   'menu.units': 'Unidades',
   'menu.displayUnits': 'Unidades de exibição',
@@ -184,6 +188,8 @@ export const pt: Messages = {
   'power.critical': 'Bateria crítica',
   'power.lowDetail': 'Conecte o OpenFlight à energia em breve.',
   'power.criticalDetail': 'Conecte o OpenFlight à energia agora.',
+  'power.coldCharging':
+    'Não carregue as baterias abaixo de 0\u00a0°C (32\u00a0°F). Se o OpenFlight estiver frio, deixe-o aquecer antes de ligá-lo à energia.',
   'power.dismiss': 'Fechar',
 
   'display.tvAria': 'Modo de tela de TV',

@@ -109,6 +109,9 @@ export const en = {
   'profiles.shot': '{count} shot',
   'profiles.namePlaceholder': 'Name',
   'profiles.closeDialog': 'Close',
+  'clubVisibility.title': "{name}'s clubs",
+  'clubVisibility.selectAll': 'Select all',
+  'clubVisibility.save': 'Save',
   'keyboard.aria': 'Keyboard',
   'keyboard.backspace': 'Backspace',
   'keyboard.space': 'Space',
@@ -122,6 +125,7 @@ export const en = {
   'menu.renameProfile': 'Rename profile',
   'menu.renameProfileNamed': 'Rename {name}',
   'menu.removeProfile': 'Remove {name}',
+  'menu.manageClubsNamed': 'Choose clubs for {name}',
   'menu.add': 'Add',
   'menu.units': 'Units',
   'menu.displayUnits': 'Display units',
@@ -182,6 +186,8 @@ export const en = {
   'power.critical': 'Battery critically low',
   'power.lowDetail': 'Connect OpenFlight to external power soon.',
   'power.criticalDetail': 'Connect OpenFlight to external power now.',
+  'power.coldCharging':
+    'Do not charge the batteries below 0\u00a0°C (32\u00a0°F). If OpenFlight is cold, let it warm up before connecting power.',
   'power.dismiss': 'Dismiss',
 
   'display.tvAria': 'TV display mode',
