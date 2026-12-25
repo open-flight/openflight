@@ -300,8 +300,17 @@ class Shot:
         repr=False,
         compare=False,
     )
+    # TI runtime geometry (generation, calibration, net range) taken when the
+    # shot was admitted, so processing uses the geometry the shot records.
+    # Deliberately excluded from websocket/session serializers.
+    iwr6843_runtime_geometry: object | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
     spin_axis_deg: Optional[float] = None  # Spin axis tilt: 0=backspin, +right(fade), -left(draw)
     inclinometer: Optional[dict] = None  # Stable enclosure orientation used for this shot
+    iwr6843_geometry: Optional[dict] = None  # Bay measures (tee, net, heights) this shot used
 
     @property
     def ball_speed_ms(self) -> float:
@@ -443,6 +452,7 @@ class Shot:
             "camera_replay": dict(self.camera_replay) if self.camera_replay else None,
             "spin_axis_deg": self.spin_axis_deg,
             "inclinometer": self.inclinometer,
+            "iwr6843_geometry": dict(self.iwr6843_geometry) if self.iwr6843_geometry else None,
             "spin_rpm": self.spin_rpm,
             "spin_rpm_measured": self.spin_rpm_measured,
             "spin_source": self.spin_source,

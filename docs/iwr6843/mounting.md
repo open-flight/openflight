@@ -86,6 +86,25 @@ the CAD puts the antenna center:
     There, `tee-m` and `net-m` are taped from the front face and the software
     adds the depth itself, so do **not** add the 27 mm.
 
+!!! tip "Changing bays without SSH"
+
+    With the IWR6843 enabled, the kiosk asks for the bay's measures at start:
+    from the bottom edge of the radar front to the near side of the ball and
+    to the net, the mat's height above the surface the unit stands on, and
+    the tee height above the mat. The **i** button in that dialog shows a
+    diagram of where each measure is taped. On an open range, tap **No net**
+    under the net's value: it sets the furthest distance. The net only tells
+    the radar where to stop following the ball, which it does for about the
+    first 5.5 m, so any net further than 6 m gives the same result. It works out `tee-m`, `net-m` and
+    `ball-height-m` from them, taking the antenna center as 35 mm behind that
+    edge (the 27 mm above plus the front's 10° lean), and lowers the radar
+    and camera heights by the mat height. Give `--iwr6843-radar-height-m` and
+    `--camera-capture-mount-height-m` above the surface the unit stands on.
+    The first shot locks the measures for the session; to change bay, clear
+    the session and use **Edit setup** in the menu. Each shot records the
+    measures it used. At every start the command-line values, with a mat
+    height of 0, apply again until you confirm the bay's measures.
+
 The tilt can also come from the phone app; see
 [Calibrate TI radar tilt with the phone](../ios-ble.md#calibrate-ti-radar-tilt-with-the-phone).
 `--iwr6843-tilt-deg` wins over the saved phone value, which wins over the

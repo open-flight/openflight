@@ -45,6 +45,361 @@ def _wait_for_shot_finalization_idle(timeout_s: float = 2.0) -> None:
     assert idle, "shot finalization coordinator did not become idle"
 
 
+class TestIwr6843Geometry:
+    """Tests for the kiosk's per-setup tee, net, ball height and mat controls."""
+
+    @staticmethod
+    def _install_runtime(monkeypatch, *, tee_m=1.575, net_m=4.6, ball_m=0.04):
+        from openflight.iwr6843.runtime import IWR6843Runtime
+
+        calibration = Calibration.identity()
+        calibration.tee_range_m = tee_m
+        calibration.tee_ball_height_m = ball_m
+        calibration.meta["radar_height_m"] = 0.057
+        runtime = IWR6843Runtime(capture_monitor=None, calibration=calibration, net_range_m=net_m)
+        runtime.recovery_observations.extend([(1.0, 0.1, 0.02)] * 3)
+        monkeypatch.setattr(server_module, "_iwr6843_geometry_revision", 0)
+        monkeypatch.setattr(server_module, "_iwr6843_setup_confirmed", False)
+        monkeypatch.setattr(server_module, "_iwr6843_shots_since_setup", 0)
+        config = {"enabled": True, "tee_slant_range_m": tee_m, "net_range_m": net_m}
+        camera = {"enabled": True, "mount_height_m": 0.093}
+        emitted = []
+        changes = []
+        monkeypatch.setattr(server_module, "iwr6843_runtime", runtime)
+        monkeypatch.setattr(server_module, "iwr6843_runtime_config", config)
+        monkeypatch.setattr(server_module, "camera_capture_config", camera)
+        monkeypatch.setattr(server_module, "camera_reference_ball_tracker", None)
+        monkeypatch.setattr(server_module, "camera_ball_flight_reference_tracker", None)
+        monkeypatch.setattr(server_module, "ball_speed_correction_distance_ft", 0.0)
+        monkeypatch.setattr(server_module, "ball_speed_correction_ball_above_radar_ft", 0.0)
+        monkeypatch.setattr(
+            server_module,
+            "get_session_logger",
+            lambda: SimpleNamespace(
+                log_config_change=lambda cfg, source: changes.append((cfg, source))
+            ),
+        )
+        monkeypatch.setattr(
+            server_module.socketio,
+            "emit",
+            lambda event, payload: emitted.append((event, payload)),
+        )
+        return runtime, config, emitted, changes
+
+    def test_get_reports_unavailable_without_ti_radar(self, monkeypatch):
+        emitted = []
+        monkeypatch.setattr(server_module, "iwr6843_runtime", None)
+        monkeypatch.setattr(
+            server_module.socketio,
+            "emit",
+            lambda event, payload: emitted.append((event, payload)),
+        )
+
+        server_module.handle_get_iwr6843_geometry()
+
+        assert emitted == [("iwr6843_geometry", {"available": False})]
+
+    def test_get_reports_the_geometry_in_use(self, monkeypatch):
+        _runtime, _config, emitted, _changes = self._install_runtime(monkeypatch)
+
+        server_module.handle_get_iwr6843_geometry()
+
+        assert emitted == [
+            (
+                "iwr6843_geometry",
+                {
+                    "available": True,
+                    "revision": 0,
+                    "confirmed": False,
+                    "locked": False,
+                    "tee_m": 1.575,
+                    "net_m": 4.6,
+                    "ball_height_m": 0.04,
+                    "radar_height_m": 0.057,
+                    "mat_offset_m": 0.0,
+                    "camera_height_m": 0.093,
+                },
+            )
+        ]
+
+    def test_empty_update_confirms_the_start_up_values(self, monkeypatch):
+        runtime, _config, _emitted, _changes = self._install_runtime(monkeypatch)
+
+        result = server_module.handle_set_iwr6843_geometry({})
+
+        assert result["ok"]
+        assert result["geometry"]["confirmed"] is True
+        assert result["geometry"]["tee_m"] == 1.575
+        assert runtime.net_range_m == 4.6
+
+    def test_first_shot_locks_the_geometry_until_the_session_is_cleared(self, monkeypatch):
+        _runtime, _config, emitted, _changes = self._install_runtime(monkeypatch)
+        server_module.handle_set_iwr6843_geometry({"net_m": 6.0})
+        shot = SimpleNamespace(iwr6843_geometry=None, iwr6843_runtime_geometry=None)
+
+        server_module._snapshot_iwr6843_geometry_for_shot(shot)
+
+        # Processing gets the same geometry the shot records.
+        assert shot.iwr6843_runtime_geometry[2] == 6.0
+
+        assert shot.iwr6843_geometry == {
+            "tee_m": 1.575,
+            "net_m": 6.0,
+            "ball_height_m": 0.04,
+            "radar_height_m": 0.057,
+            "mat_offset_m": 0.0,
+            "camera_height_m": 0.093,
+            "revision": 1,
+        }
+        assert emitted[-1][1]["locked"] is True
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0}) == {
+            "ok": False,
+            "error": "locked",
+        }
+
+        server_module._unlock_iwr6843_geometry()
+
+        assert emitted[-1][1]["locked"] is False
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["ok"]
+
+    def test_shot_locks_the_geometry_before_its_enrichment_is_deferred(self, monkeypatch):
+        self._install_runtime(monkeypatch)
+        deferred = []
+        monkeypatch.setattr(server_module, "_assign_shot_number", lambda _shot: None)
+        monkeypatch.setattr(server_module, "_has_slow_shot_enrichment", lambda _shot: True)
+        monkeypatch.setattr(server_module, "_emit_initial_ops_shot", lambda _shot: True)
+        monkeypatch.setattr(
+            server_module, "_register_shot_for_finalization", lambda *_args, **_kwargs: None
+        )
+        monkeypatch.setattr(
+            server_module,
+            "_defer_shot_enrichment",
+            lambda shot, **_kwargs: deferred.append(shot.iwr6843_geometry),
+        )
+        shot = Shot(ball_speed_mph=120.0, timestamp=datetime.now())
+
+        server_module._handle_shot_detected(shot)
+
+        assert deferred == [shot.iwr6843_geometry]
+        assert shot.iwr6843_geometry["tee_m"] == 1.575
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["error"] == "locked"
+
+    def test_update_built_on_old_geometry_is_refused(self, monkeypatch):
+        runtime, _config, _emitted, _changes = self._install_runtime(monkeypatch)
+        server_module.handle_set_iwr6843_geometry({"net_m": 6.0, "base_revision": 0})
+
+        result = server_module.handle_set_iwr6843_geometry({"net_m": 7.0, "base_revision": 0})
+
+        assert result == {"ok": False, "error": "stale"}
+        assert runtime.net_range_m == 6.0
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0, "base_revision": 1})["ok"]
+
+    def test_clearing_one_profile_keeps_the_lock_while_shots_remain(self, monkeypatch):
+        self._install_runtime(monkeypatch)
+        server_module._snapshot_iwr6843_geometry_for_shot(SimpleNamespace(iwr6843_geometry=None))
+        monkeypatch.setattr(server_module, "_clear_profile_rows", lambda _profile_id: None)
+        monkeypatch.setattr(server_module, "_publish_phone_event", lambda _event: None)
+        remaining = [{"shot_number": 1}]
+        monkeypatch.setattr(server_module, "_session_shots", lambda: list(remaining))
+
+        server_module.apply_clear_session({"profile_id": "empty-profile"})
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["error"] == "locked"
+
+        remaining.clear()
+        server_module.apply_clear_session({"profile_id": "owner"})
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["ok"]
+
+    def test_deleting_the_last_shot_unlocks_the_geometry(self, monkeypatch):
+        _runtime, _config, emitted, _changes = self._install_runtime(monkeypatch)
+        monkeypatch.setattr(server_module, "_publish_phone_event", lambda _event: None)
+        shots = [
+            Shot(ball_speed_mph=120.0, timestamp=datetime(2026, 1, 1, 12, minute))
+            for minute in (0, 1)
+        ]
+        monitor = SimpleNamespace(_shots=shots, get_shots=lambda: list(shots))
+        monkeypatch.setattr(server_module, "monitor", monitor)
+        monkeypatch.setattr(server_module, "_session_state_payload", lambda: {})
+        for shot in shots:
+            server_module._snapshot_iwr6843_geometry_for_shot(shot)
+        first, last = (shot.timestamp.isoformat() for shot in shots)
+
+        server_module.apply_delete_shot({"timestamp": first})
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["error"] == "locked"
+
+        server_module.apply_delete_shot({"timestamp": last})
+        geometry = [payload for event, payload in emitted if event == "iwr6843_geometry"][-1]
+        assert geometry["locked"] is False
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["ok"]
+
+    def test_untouched_start_up_value_may_be_outside_the_live_limits(self, monkeypatch):
+        self._install_runtime(monkeypatch, net_m=60.0)
+
+        result = server_module.handle_set_iwr6843_geometry({"ball_height_m": 0.03})
+
+        assert result["ok"], result
+        assert result["geometry"]["net_m"] == 60.0
+
+    def test_each_update_gets_a_higher_revision(self, monkeypatch):
+        self._install_runtime(monkeypatch)
+
+        first = server_module.handle_set_iwr6843_geometry({"net_m": 5.0})
+        second = server_module.handle_set_iwr6843_geometry({"net_m": 6.0})
+
+        assert first["geometry"]["revision"] == 1
+        assert second["geometry"]["revision"] == 2
+
+    def test_mat_offset_may_leave_exactly_the_minimum_height(self, monkeypatch):
+        runtime, _config, _emitted, _changes = self._install_runtime(monkeypatch)
+        runtime.calibration.meta["radar_height_m"] = 0.006
+        monkeypatch.setitem(server_module.camera_capture_config, "mount_height_m", 0.5)
+        assert server_module.handle_set_iwr6843_geometry({"mat_offset_m": -0.008})["ok"]
+
+        # 0.014 - 0.009 is 0.004999... in floating point.
+        result = server_module.handle_set_iwr6843_geometry({"mat_offset_m": 0.001})
+
+        assert result["ok"], result
+        assert result["geometry"]["radar_height_m"] == pytest.approx(0.005)
+
+    def test_set_applies_to_the_next_shots(self, monkeypatch):
+        runtime, config, emitted, changes = self._install_runtime(monkeypatch)
+        previous = runtime.calibration
+        generation = runtime.geometry_generation
+
+        result = server_module.handle_set_iwr6843_geometry(
+            {"tee_m": 1.827, "net_m": 10.027, "ball_height_m": 0.065}
+        )
+
+        assert result["ok"] is True
+        assert result["geometry"]["tee_m"] == 1.827
+        assert runtime.calibration is not previous
+        assert previous.tee_range_m == 1.575
+        assert runtime.calibration.tee_range_m == 1.827
+        assert runtime.calibration.tee_ball_height_m == 0.065
+        assert runtime.calibration.radar_height_m == 0.057
+        assert runtime.net_range_m == 10.027
+        assert runtime.geometry_generation == generation + 1
+        assert runtime.recovery_observations == []
+        assert config["tee_slant_range_m"] == 1.827
+        assert config["net_range_m"] == 10.027
+        assert config["ball_height_m"] == 0.065
+        assert server_module.ball_speed_correction_distance_ft == pytest.approx(1.827 * 3.28084)
+        assert server_module.ball_speed_correction_ball_above_radar_ft == pytest.approx(
+            (0.065 - 0.057) * 3.28084
+        )
+        assert server_module.camera_capture_config["mount_height_m"] == 0.093
+        assert changes[-1][1] == "kiosk"
+        assert changes[-1][0]["iwr6843"]["tee_slant_range_m"] == 1.827
+        assert emitted == [("iwr6843_geometry", result["geometry"])]
+
+    def test_partial_update_keeps_the_other_values(self, monkeypatch):
+        runtime, _config, _emitted, _changes = self._install_runtime(monkeypatch)
+
+        server_module.handle_set_iwr6843_geometry({"ball_height_m": 0.07})
+
+        assert runtime.calibration.tee_range_m == 1.575
+        assert runtime.net_range_m == 4.6
+        assert runtime.calibration.tee_ball_height_m == 0.07
+        assert len(runtime.recovery_observations) == 3
+
+    def test_mat_offset_lowers_radar_and_camera_above_the_mat(self, monkeypatch):
+        runtime, config, emitted, _changes = self._install_runtime(monkeypatch)
+
+        server_module.handle_set_iwr6843_geometry({"mat_offset_m": 0.02})
+
+        assert runtime.calibration.radar_height_m == pytest.approx(0.037)
+        assert server_module.camera_capture_config["mount_height_m"] == pytest.approx(0.073)
+        assert config["mat_offset_m"] == 0.02
+        assert config["radar_height_m"] == pytest.approx(0.037)
+        assert emitted[-1][1]["mat_offset_m"] == 0.02
+
+        # A later offset is applied against the unit's own surface, not stacked.
+        server_module.handle_set_iwr6843_geometry({"mat_offset_m": -0.01})
+
+        assert runtime.calibration.radar_height_m == pytest.approx(0.067)
+        assert server_module.camera_capture_config["mount_height_m"] == pytest.approx(0.103)
+
+    def test_setup_change_resets_the_camera_tee_anchors(self, monkeypatch):
+        self._install_runtime(monkeypatch)
+        first, second = object(), object()
+        monkeypatch.setattr(server_module, "camera_reference_ball_tracker", first)
+        monkeypatch.setattr(server_module, "camera_ball_flight_reference_tracker", second)
+
+        server_module.handle_set_iwr6843_geometry({"net_m": 6.0})
+
+        assert server_module.camera_reference_ball_tracker is first
+        assert server_module.camera_ball_flight_reference_tracker is second
+
+        server_module.handle_set_iwr6843_geometry({"mat_offset_m": 0.01})
+
+        assert server_module.camera_reference_ball_tracker is not first
+        assert server_module.camera_ball_flight_reference_tracker is not second
+        assert server_module.camera_reference_ball_tracker._anchor() is None
+
+    def test_geometry_still_applies_when_session_logging_fails(self, monkeypatch):
+        runtime, _config, emitted, _changes = self._install_runtime(monkeypatch)
+
+        def broken_log(_cfg, source):
+            raise OSError(f"disk full ({source})")
+
+        monkeypatch.setattr(
+            server_module,
+            "get_session_logger",
+            lambda: SimpleNamespace(log_config_change=broken_log),
+        )
+
+        result = server_module.handle_set_iwr6843_geometry({"tee_m": 1.7})
+
+        assert result["ok"] is True
+        assert runtime.calibration.tee_range_m == 1.7
+        assert emitted[-1][0] == "iwr6843_geometry"
+
+    def test_mat_offset_cannot_put_the_radar_below_the_mat(self, monkeypatch):
+        runtime, _config, emitted, _changes = self._install_runtime(monkeypatch)
+
+        result = server_module.handle_set_iwr6843_geometry({"mat_offset_m": 0.06})
+
+        assert runtime.calibration.radar_height_m == 0.057
+        assert result == {
+            "ok": False,
+            "error": "With this mat offset the radar would be below the mat",
+        }
+        assert emitted == []
+
+    @pytest.mark.parametrize(
+        ("payload", "message"),
+        [
+            ("1.8", "Geometry must be an object"),
+            ({"tilt_deg": 12}, "Unknown geometry field: tilt_deg"),
+            ({"tee_m": "far"}, "tee_m must be a number"),
+            ({"tee_m": 10**400}, "tee_m must be a number"),
+            ({"tee_m": 0.1}, "tee_m must be between 0.5 and 5 m"),
+            ({"ball_height_m": float("nan")}, "ball_height_m must be between 0 and 0.3 m"),
+            ({"tee_m": 4.8}, "The net must be farther from the radar than the tee"),
+        ],
+    )
+    def test_set_rejects_bad_values_and_changes_nothing(self, monkeypatch, payload, message):
+        runtime, config, emitted, changes = self._install_runtime(monkeypatch)
+        previous = runtime.calibration
+
+        result = server_module.handle_set_iwr6843_geometry(payload)
+
+        assert runtime.calibration is previous
+        assert runtime.net_range_m == 4.6
+        assert runtime.geometry_generation == 0
+        assert config["tee_slant_range_m"] == 1.575
+        assert changes == []
+        assert emitted == []
+        assert result["ok"] is False
+        assert result["error"].startswith(message)
+
+    def test_set_without_ti_radar_is_an_error(self, monkeypatch):
+        monkeypatch.setattr(server_module, "iwr6843_runtime", None)
+
+        result = server_module.handle_set_iwr6843_geometry({"tee_m": 1.8})
+
+        assert result == {"ok": False, "error": "TI IWR6843 radar is not enabled"}
+
+
 class TestCameraCaptureSettings:
     """Tests for live-safe Camera tab controls."""
 

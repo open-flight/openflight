@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSocket } from './hooks/useSocket';
 import { useSystemStore } from './stores/useSystemStore';
@@ -7,6 +7,7 @@ import { useCameraStore } from './stores/useCameraStore';
 import { useDebugStore } from './stores/useDebugStore';
 import { useProfileStore } from './stores/useProfileStore';
 import { useHeroMetricStore } from './stores/useHeroMetricStore';
+import { useGeometryStore } from './stores/useGeometryStore';
 import { useCameraReplayController } from './hooks/useCameraReplayController';
 import { socketService } from './services/socketService';
 import { DebugPanel } from './components/DebugPanel';
@@ -19,6 +20,7 @@ import {
   CameraPanel,
   LivePanel,
   ProfileNameDialog,
+  GeometryDialog,
   ProfilesPanel,
   ClubVisibilityDialog,
   ClearSessionDialog,
@@ -120,6 +122,10 @@ function AppContent() {
   const [selectedClub, setSelectedClub] = useState('driver');
   const [selectedTrainingImplement, setSelectedTrainingImplement] = useState('driver');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [geometryOpen, setGeometryOpen] = useState(false);
+  const geometry = useGeometryStore((state) => state.geometry);
+  // At start, the bay measures are asked for before the first shot.
+  const askGeometryAtStart = geometry.available && geometry.confirmed === false && !geometry.locked;
   const [showShutdown, setShowShutdown] = useState(false);
   const [shutdownState, setShutdownState] = useState<ShutdownState>('confirm');
   const [sleepAvailable, setSleepAvailable] = useState(false);
@@ -213,6 +219,12 @@ function AppContent() {
     setProfileDialog({ mode: 'rename', target: profile });
     setProfileDialogName(profile.name);
   };
+
+  const closeGeometryDialog = useCallback(() => {
+    setGeometryOpen(false);
+    // The menu that opened the dialog is gone; give focus back to its footer button.
+    document.querySelector<HTMLButtonElement>('.panel-footer__menu')?.focus();
+  }, []);
 
   const closeProfileDialog = () => {
     setProfileDialog(null);
@@ -462,6 +474,19 @@ function AppContent() {
             setShutdownState('confirm');
             setShowShutdown(true);
           }}
+          onEditGeometry={() => {
+            setMenuOpen(false);
+            setGeometryOpen(true);
+          }}
+        />
+      ) : null}
+
+      {geometryOpen || askGeometryAtStart ? (
+        <GeometryDialog
+          geometry={geometry}
+          startup={!geometryOpen}
+          onClose={closeGeometryDialog}
+          onApply={(update) => socketService.setIwr6843Geometry(update)}
         />
       ) : null}
 

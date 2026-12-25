@@ -1763,3 +1763,284 @@
     padding: 1.25rem 1rem 1rem;
   }
 }
+
+/* ------------------------------------------------------- radar setup -- */
+
+.menu-sheet__hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.menu-sheet__edit {
+  min-height: 44px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text);
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.geometry-modal__fields {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  gap: 12px;
+  padding: 12px 18px;
+}
+
+.geometry-modal__row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+/* A short window (a phone held sideways): keep the last row off the note. */
+@media (max-height: 420px) {
+  .geometry-modal__fields {
+    gap: 4px;
+    padding: 4px 18px;
+  }
+}
+
+.geometry-modal__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.geometry-modal__label {
+  font-weight: 700;
+  font-size: 1rem;
+  color: var(--color-text);
+}
+
+.geometry-modal__hint {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+
+/* The value, with the open-range shortcut under it on the net row. */
+.geometry-modal__reading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.geometry-modal__shortcut {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 0.6875rem;
+  line-height: 1.1;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* The open-range advice in the diagram view, on its own line. */
+.geometry-modal__tip {
+  display: block;
+}
+
+/* The text is small; the tap target is not. It stays clear of the steppers. */
+.geometry-modal__shortcut::after {
+  content: '';
+  position: absolute;
+  inset: -16px 0;
+}
+
+.geometry-modal__shortcut:disabled {
+  color: var(--color-text-muted);
+  text-decoration: none;
+  cursor: default;
+}
+
+.geometry-modal__stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.geometry-modal__step {
+  min-width: 72px;
+  min-height: 52px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.geometry-modal__value {
+  min-width: 120px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-accent);
+}
+
+.geometry-modal__note {
+  margin: 0;
+  padding: 0 18px;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+
+.geometry-modal__note--error {
+  color: var(--color-danger);
+}
+
+.geometry-modal__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The "i" button: how to measure. */
+.geometry-modal__help {
+  border-radius: 50%;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: 1.25rem;
+}
+
+.geometry-modal__help[aria-pressed='true'] {
+  border-color: var(--color-accent-block);
+  background: var(--color-accent-block);
+  color: var(--color-accent-fg);
+}
+
+/* The number that ties a measure to the help diagram. */
+.geometry-modal__marker {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--color-accent-block);
+  color: var(--color-accent-fg);
+  font-weight: 700;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.geometry-modal__help-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 18px 4px;
+}
+
+.geometry-modal__legend {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.geometry-modal__legend-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.geometry-diagram {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.geometry-diagram__ground {
+  stroke: var(--color-text-muted);
+  stroke-width: 2;
+}
+
+.geometry-diagram__mat {
+  fill: var(--color-surface);
+  stroke: var(--color-text-muted);
+  stroke-width: 1.5;
+}
+
+.geometry-diagram__unit {
+  fill: var(--color-surface);
+  stroke: var(--color-text);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.geometry-diagram__tee {
+  stroke: var(--color-text);
+  stroke-width: 3;
+}
+
+.geometry-diagram__ball {
+  fill: var(--color-text);
+}
+
+.geometry-diagram__net {
+  stroke: var(--color-text);
+  stroke-width: 3;
+  stroke-dasharray: 3 4;
+}
+
+.geometry-diagram__label {
+  fill: var(--color-text-muted);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.geometry-diagram__extension line {
+  stroke: var(--color-text-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.geometry-diagram__dimension line {
+  stroke: var(--color-accent);
+  stroke-width: 2;
+}
+
+.geometry-diagram__origin {
+  fill: var(--color-accent);
+}
+
+.geometry-diagram__marker circle {
+  fill: var(--color-accent-block);
+}
+
+.geometry-diagram__marker text {
+  fill: var(--color-accent-fg);
+  font-weight: 700;
+}

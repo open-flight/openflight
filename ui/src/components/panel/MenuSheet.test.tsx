@@ -5,7 +5,7 @@ import { useSystemStore } from '../../stores/useSystemStore';
 import type { PowerStatus } from '../../types/power';
 
 function renderMenu() {
-  return renderToString(<MenuSheet onClose={() => {}} onShutdown={() => {}} />);
+  return renderToString(<MenuSheet onClose={() => {}} onShutdown={() => {}} onEditGeometry={() => {}} />);
 }
 
 describe('MenuSheet profiles', () => {
@@ -63,5 +63,11 @@ describe('MenuSheet battery', () => {
     expect(html).not.toContain('64%');
 
     useSystemStore.setState({ powerStatus: null });
+  });
+});
+
+describe('MenuSheet radar setup', () => {
+  it('hides the radar setup without a TI radar', () => {
+    expect(renderMenu()).not.toContain('Radar setup');
   });
 });

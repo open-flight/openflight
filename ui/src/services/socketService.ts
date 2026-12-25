@@ -4,6 +4,12 @@ import { useShotStore } from '../stores/useShotStore';
 import { useCameraStore, type CameraCaptureSettings } from '../stores/useCameraStore';
 import { useDebugStore } from '../stores/useDebugStore';
 import {
+  useGeometryStore,
+  type Iwr6843Geometry,
+  type Iwr6843GeometryResult,
+  type Iwr6843GeometryRequest,
+} from '../stores/useGeometryStore';
+import {
   type Shot,
   type SessionState,
   type TriggerDiagnostic,
@@ -52,6 +58,9 @@ class SocketService {
       this.socket?.emit('get_trigger_status');
       this.socket?.emit('get_radar_config');
       this.socket?.emit('get_camera_capture_settings');
+      // A restarted server counts revisions from 0 again.
+      useGeometryStore.getState().resetRevision();
+      this.socket?.emit('get_iwr6843_geometry');
       this.socket?.emit('get_profiles');
     });
 
@@ -152,6 +161,10 @@ class SocketService {
 
     this.socket.on('camera_capture_settings_error', (data: { error: string }) => {
       useCameraStore.getState().setCaptureSettingsError(data.error);
+    });
+
+    this.socket.on('iwr6843_geometry', (data: Iwr6843Geometry) => {
+      useGeometryStore.getState().setGeometry(data);
     });
 
     this.socket.on('session_cleared', (data?: { profile_id?: string; shots?: Shot[] }) => {
@@ -267,6 +280,35 @@ class SocketService {
 
   setCameraCaptureSettings(settings: Partial<CameraCaptureSettings>) {
     this.socket?.emit('set_camera_capture_settings', settings);
+  }
+
+  /**
+   * Ask the server to apply new bay geometry. Resolves with the server's
+   * answer to this request alone, or a failure when there is no connection
+   * or no answer in time, so the caller never waits forever.
+   */
+  setIwr6843Geometry(geometry: Iwr6843GeometryRequest, timeoutMs = 5000): Promise<Iwr6843GeometryResult> {
+    const socket = this.socket;
+    if (!socket?.connected) {
+      return Promise.resolve({ ok: false, error: 'notConnected' });
+    }
+    // After a reconnect the kiosk may still show geometry another screen has
+    // replaced, and has no revision for the server to check.
+    if (!useGeometryStore.getState().synced) {
+      return Promise.resolve({ ok: false, error: 'stale' });
+    }
+    return new Promise((resolve) => {
+      socket
+        .timeout(timeoutMs)
+        .emit('set_iwr6843_geometry', geometry, (error: Error | null, result?: Iwr6843GeometryResult) => {
+          if (error || !result) {
+            resolve({ ok: false, error: 'noAnswer' });
+            return;
+          }
+          if (result.ok) useGeometryStore.getState().setGeometry(result.geometry);
+          resolve(result);
+        });
+    });
   }
 }
 

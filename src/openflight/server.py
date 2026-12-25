@@ -1112,6 +1112,216 @@ def apply_iwr6843_orientation_calibration(payload):  # pylint: disable=too-many-
     return response, 200
 
 
+# Bounds for the per-setup IWR6843 geometry the kiosk can change mid-session.
+# They catch a mistyped value, not a bad measurement.
+IWR6843_GEOMETRY_LIMITS_M = {
+    "tee_m": (0.5, 5.0),
+    "net_m": (1.0, 50.0),
+    "ball_height_m": (0.0, 0.3),
+    "mat_offset_m": (-0.2, 0.2),
+}
+# The antenna and the camera must stay above the mat.
+_IWR6843_MIN_HEIGHT_ABOVE_MAT_M = 0.005
+# Room for float error at that limit (0.014 - 0.009 is 0.004999...).
+_IWR6843_HEIGHT_TOLERANCE_M = 1e-9
+# Bumped under _iwr6843_calibration_lock with each applied update, so screens
+# can drop a geometry broadcast that arrives after a newer one.
+_iwr6843_geometry_revision = 0
+# The bay measures are set once per session: the kiosk asks for them at start,
+# and the first shot locks them until the session is cleared, so every shot
+# of a session shares one geometry.
+_iwr6843_setup_confirmed = False
+_iwr6843_shots_since_setup = 0
+
+
+def _iwr6843_mat_offset_m() -> float:
+    """Mat surface above the surface the unit stands on (0 at start-up)."""
+    return float(iwr6843_runtime_config.get("mat_offset_m", 0.0))
+
+
+def _iwr6843_geometry_payload() -> dict:
+    """Return the per-setup geometry the TI estimator is using now.
+
+    Heights are above the mat, as the estimator wants them. ``mat_offset_m``
+    is how far the mat sits above the surface the unit stands on; the radar
+    and camera heights given at start-up are above that surface.
+    """
+    if iwr6843_runtime is None:
+        return {"available": False}
+    calibration = iwr6843_runtime.calibration
+    payload = {
+        "available": True,
+        "revision": _iwr6843_geometry_revision,
+        "confirmed": _iwr6843_setup_confirmed,
+        "locked": _iwr6843_shots_since_setup > 0,
+        "tee_m": calibration.tee_range_m,
+        "net_m": iwr6843_runtime.net_range_m,
+        "ball_height_m": calibration.tee_ball_height_m,
+        "radar_height_m": calibration.radar_height_m,
+        "mat_offset_m": _iwr6843_mat_offset_m(),
+    }
+    if "mount_height_m" in camera_capture_config:
+        payload["camera_height_m"] = float(camera_capture_config["mount_height_m"])
+    return payload
+
+
+def _validated_iwr6843_geometry(data) -> dict:
+    """Merge a partial geometry update into the current values and check it."""
+    if not isinstance(data, dict):
+        raise ValueError(
+            "Geometry must be an object with tee_m, net_m, ball_height_m or mat_offset_m"
+        )
+    unknown = sorted(set(data) - set(IWR6843_GEOMETRY_LIMITS_M))
+    if unknown:
+        raise ValueError(f"Unknown geometry field: {', '.join(unknown)}")
+    current = _iwr6843_geometry_payload()
+    values = {}
+    for field_name, (low, high) in IWR6843_GEOMETRY_LIMITS_M.items():
+        if field_name not in data:
+            # An untouched start-up value stays, even outside the live limits.
+            values[field_name] = float(current[field_name])
+            continue
+        try:
+            value = float(data[field_name])
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{field_name} must be a number") from None
+        if not math.isfinite(value) or not low <= value <= high:
+            raise ValueError(f"{field_name} must be between {low:g} and {high:g} m")
+        values[field_name] = value
+    if values["net_m"] <= values["tee_m"]:
+        raise ValueError("The net must be farther from the radar than the tee")
+
+    # Start-up heights are above the unit's own surface; move them to the mat.
+    shift = values["mat_offset_m"] - current["mat_offset_m"]
+    values["radar_height_m"] = _height_above_mat(current["radar_height_m"] - shift, "radar")
+    if "camera_height_m" in current:
+        values["camera_height_m"] = _height_above_mat(
+            current["camera_height_m"] - shift, "camera"
+        )
+    return values
+
+
+def _height_above_mat(height_m: float, part: str) -> float:
+    """Check a height above the mat, accepting float error at the limit."""
+    if height_m < _IWR6843_MIN_HEIGHT_ABOVE_MAT_M - _IWR6843_HEIGHT_TOLERANCE_M:
+        raise ValueError(f"With this mat offset the {part} would be below the mat")
+    return max(height_m, _IWR6843_MIN_HEIGHT_ABOVE_MAT_M)
+
+
+@socketio.on("get_iwr6843_geometry")
+def handle_get_iwr6843_geometry():
+    """Send the current per-setup geometry to the requesting UI."""
+    with _iwr6843_calibration_lock:
+        geometry = _iwr6843_geometry_payload()
+    socketio.emit("iwr6843_geometry", geometry)
+
+
+def _reset_camera_reference_balls() -> None:
+    """Forget the camera's tee anchors; they were learned at the old setup."""
+    global camera_reference_ball_tracker  # pylint: disable=global-statement
+    global camera_ball_flight_reference_tracker  # pylint: disable=global-statement
+    if camera_reference_ball_tracker is None and camera_ball_flight_reference_tracker is None:
+        return
+    from .camera.club_delivery import (  # pylint: disable=import-outside-toplevel
+        ReferenceBallTracker,
+    )
+
+    if camera_reference_ball_tracker is not None:
+        camera_reference_ball_tracker = ReferenceBallTracker()
+    if camera_ball_flight_reference_tracker is not None:
+        camera_ball_flight_reference_tracker = ReferenceBallTracker()
+
+
+@socketio.on("set_iwr6843_geometry")
+def handle_set_iwr6843_geometry(data):
+    """Apply a new tee, net, ball height or mat offset for the session.
+
+    These change with every mat or bay, so the kiosk asks for them at start,
+    without a restart. An empty update keeps the values and only confirms
+    them. With ``base_revision`` (the revision the client edited), an update
+    built on older geometry is refused with error ``"stale"``. Once the session has a shot the geometry is locked (error
+    ``"locked"``) until the session is cleared, so all shots of a session
+    share one geometry. The change lasts until OpenFlight restarts; the
+    command-line values apply again then.
+
+    Returns the result to the client that asked (Socket.IO acknowledgement):
+    ``{"ok": True, "geometry": ...}`` or ``{"ok": False, "error": ...}``. On
+    success every client also receives ``iwr6843_geometry``.
+    """
+    global ball_speed_correction_distance_ft  # pylint: disable=global-statement
+    global ball_speed_correction_ball_above_radar_ft  # pylint: disable=global-statement
+    global _iwr6843_geometry_revision  # pylint: disable=global-statement
+    global _iwr6843_setup_confirmed  # pylint: disable=global-statement
+    if iwr6843_runtime is None:
+        return {"ok": False, "error": "TI IWR6843 radar is not enabled"}
+
+    with _iwr6843_calibration_lock:
+        if _iwr6843_shots_since_setup > 0:
+            return {"ok": False, "error": "locked"}
+        if isinstance(data, dict) and "base_revision" in data:
+            data = dict(data)
+            # Built on geometry another screen has since replaced.
+            if data.pop("base_revision") != _iwr6843_geometry_revision:
+                return {"ok": False, "error": "stale"}
+        try:
+            values = _validated_iwr6843_geometry(data)
+        except ValueError as error:
+            return {"ok": False, "error": str(error)}
+        previous = iwr6843_runtime.calibration
+        calibration = replace(
+            previous,
+            tee_range_m=values["tee_m"],
+            tee_ball_height_m=values["ball_height_m"],
+            meta={**previous.meta, "radar_height_m": values["radar_height_m"]},
+        )
+        iwr6843_runtime.set_geometry(calibration, values["net_m"])
+        iwr6843_runtime_config.update(
+            {
+                "tee_slant_range_m": values["tee_m"],
+                "net_range_m": values["net_m"],
+                "ball_height_m": values["ball_height_m"],
+                "radar_height_m": values["radar_height_m"],
+                "mat_offset_m": values["mat_offset_m"],
+            }
+        )
+        if "camera_height_m" in values:
+            camera_capture_config["mount_height_m"] = values["camera_height_m"]
+        if (
+            previous.tee_range_m != calibration.tee_range_m
+            or previous.tee_ball_height_m != calibration.tee_ball_height_m
+            or previous.radar_height_m != calibration.radar_height_m
+        ):
+            _reset_camera_reference_balls()
+        ball_speed_correction_distance_ft = values["tee_m"] * 3.28084
+        ball_speed_correction_ball_above_radar_ft = calibration.tee_anchor_h_m * 3.28084
+        committed = {
+            "iwr6843": dict(iwr6843_runtime_config),
+            "camera_capture": dict(camera_capture_config),
+        }
+        _iwr6843_setup_confirmed = True
+        _iwr6843_geometry_revision += 1
+        geometry = _iwr6843_geometry_payload()
+
+    logger.info(
+        "[SERVER] IWR6843 geometry set: tee %.3f m, net %.3f m, ball %.3f m, "
+        "radar %.3f m above a mat %.3f m above the unit",
+        values["tee_m"],
+        values["net_m"],
+        values["ball_height_m"],
+        values["radar_height_m"],
+        values["mat_offset_m"],
+    )
+    try:
+        session_log = get_session_logger()
+        if session_log:
+            session_log.log_config_change(committed, source="kiosk")
+    except Exception:  # pylint: disable=broad-exception-caught
+        # The geometry is already live; a log failure must not hide that.
+        logger.warning("[SERVER] Could not log the geometry change", exc_info=True)
+    socketio.emit("iwr6843_geometry", geometry)
+    return {"ok": True, "geometry": geometry}
+
+
 def apply_club_selection(payload):
     """Set the club used to tag and process future shots."""
     global active_club  # pylint: disable=global-statement
@@ -2450,6 +2660,9 @@ def apply_clear_session(payload=None):
     raw_id = _payload_dict(payload).get("profile_id")
     profile_id = str(raw_id).strip() if raw_id else get_profile_store().get_active().id
     _clear_profile_rows(profile_id)
+    if not _session_shots():
+        # Another profile's retained shots keep the session's geometry.
+        _unlock_iwr6843_geometry()
     socketio.emit(
         "session_cleared",
         {"profile_id": profile_id, "shots": _session_shots()},
@@ -2486,6 +2699,9 @@ def apply_delete_shot(payload):
         socketio.emit("delete_shot_error", {"error": "Shot not found"})
         return {"error": "Shot not found"}, 404
 
+    if not _session_shots():
+        # Without shots there is no session geometry left to protect.
+        _unlock_iwr6843_geometry()
     socketio.emit("session_state", _session_state_payload())
     # Remembered so a phone that is away now hears of it when it reconnects.
     phone_shot_cache.remember_deletion(timestamp)
@@ -2974,6 +3190,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                 if shot.inclinometer and shot.inclinometer.get("applied")
                 else None
             ),
+            geometry=shot.iwr6843_runtime_geometry,
         )
         capture = shot_result.capture
         measurement = shot_result.measurement
@@ -3485,6 +3702,59 @@ def _attach_camera_replay(shot: Shot, camera_capture) -> None:
             context={"stage": "replay_registration"},
             exc=error,
         )
+
+
+def _snapshot_iwr6843_geometry_for_shot(shot: Shot) -> None:
+    """Record the bay measures on the shot and lock them for the session."""
+    global _iwr6843_shots_since_setup  # pylint: disable=global-statement
+    global _iwr6843_geometry_revision  # pylint: disable=global-statement
+    if iwr6843_runtime is None:
+        return
+    with _iwr6843_calibration_lock:
+        try:
+            payload = _iwr6843_geometry_payload()
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Never risk the OPS shot over metadata.
+            logger.warning("[SERVER] Could not read the IWR6843 geometry", exc_info=True)
+            return
+        snapshot = getattr(iwr6843_runtime, "geometry_snapshot", None)
+        if callable(snapshot):
+            shot.iwr6843_runtime_geometry = snapshot()
+        shot.iwr6843_geometry = {
+            key: payload[key]
+            for key in (
+                "tee_m",
+                "net_m",
+                "ball_height_m",
+                "radar_height_m",
+                "mat_offset_m",
+                "camera_height_m",
+                "revision",
+            )
+            if key in payload
+        }
+        _iwr6843_shots_since_setup += 1
+        locked_now = _iwr6843_shots_since_setup == 1
+        if locked_now:
+            _iwr6843_geometry_revision += 1
+            geometry = _iwr6843_geometry_payload()
+    if locked_now:
+        socketio.emit("iwr6843_geometry", geometry)
+
+
+def _unlock_iwr6843_geometry() -> None:
+    """A new session may use new bay measures."""
+    global _iwr6843_shots_since_setup  # pylint: disable=global-statement
+    global _iwr6843_geometry_revision  # pylint: disable=global-statement
+    if iwr6843_runtime is None:
+        return
+    with _iwr6843_calibration_lock:
+        if _iwr6843_shots_since_setup == 0:
+            return
+        _iwr6843_shots_since_setup = 0
+        _iwr6843_geometry_revision += 1
+        geometry = _iwr6843_geometry_payload()
+    socketio.emit("iwr6843_geometry", geometry)
 
 
 def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
@@ -4268,6 +4538,9 @@ def _handle_shot_detected(shot: Shot) -> None:
     active_profile = get_profile_store().get_active()
     shot.profile_id = active_profile.id
     shot.profile_name = active_profile.name
+    # Lock and record the bay measures at admission, before the shot is
+    # published or its enrichment is deferred.
+    _snapshot_iwr6843_geometry_for_shot(shot)
     logger.info("[SERVER] Shot callback: %.1f mph", shot.ball_speed_mph)
 
     if not _has_slow_shot_enrichment(shot):
