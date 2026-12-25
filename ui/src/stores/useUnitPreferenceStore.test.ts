@@ -2,11 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const STORAGE_KEY = 'openflight.unit-system';
 
-function installBrowser(initial: Record<string, string> = {}) {
+function installBrowser(
+  initial: Record<string, string> = {},
+  options: { failReads?: boolean; failWrites?: boolean } = {}
+) {
   const store = { ...initial };
   const localStorage = {
-    getItem: (key: string) => store[key] ?? null,
+    getItem: (key: string) => {
+      if (options.failReads) {
+        throw new Error('storage blocked');
+      }
+      return store[key] ?? null;
+    },
     setItem: (key: string, value: string) => {
+      if (options.failWrites) {
+        throw new Error('quota exceeded');
+      }
       store[key] = value;
     },
   };
@@ -58,5 +69,21 @@ describe('useUnitPreferenceStore', () => {
 
     expect(useUnitPreferenceStore.getState().unitSystem).toBe('mphMeters');
     expect(store[STORAGE_KEY]).toBe('mphMeters');
+  });
+
+  it('still loads, on imperial, when storage cannot be read', async () => {
+    installBrowser({ [STORAGE_KEY]: 'metric' }, { failReads: true });
+    const useUnitPreferenceStore = await loadStore();
+
+    expect(useUnitPreferenceStore.getState().unitSystem).toBe('imperial');
+  });
+
+  it('applies the units for the session when storage rejects the write', async () => {
+    const store = installBrowser({}, { failWrites: true });
+    const useUnitPreferenceStore = await loadStore();
+
+    expect(() => useUnitPreferenceStore.getState().setUnitSystem('metric')).not.toThrow();
+    expect(useUnitPreferenceStore.getState().unitSystem).toBe('metric');
+    expect(store[STORAGE_KEY]).toBeUndefined();
   });
 });

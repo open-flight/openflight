@@ -1,5 +1,5 @@
 import { test } from '@playwright/test';
-import { expect, gotoApp, simulateShot, withControlSocket } from './helpers';
+import { expect, gotoApp, setClub, simulateShot, withControlSocket } from './helpers';
 
 test('first visit shows welcome, not the club picker', async ({ page }) => {
   await gotoApp(page, '/', { onboarded: false });
@@ -9,6 +9,10 @@ test('first visit shows welcome, not the club picker', async ({ page }) => {
 });
 
 test('walks setup and lands on Live with Driver and no picker', async ({ page }) => {
+  // The backend is shared between tests, and the server's club wins on load.
+  await withControlSocket(async (socket) => {
+    await setClub(socket, 'driver');
+  });
   await gotoApp(page, '/', { onboarded: false });
   await page.getByRole('button', { name: 'Get started' }).click();
   await page.getByRole('button', { name: 'Español' }).click();

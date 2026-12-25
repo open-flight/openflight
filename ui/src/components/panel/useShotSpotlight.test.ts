@@ -1,5 +1,46 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSpotlightController, shouldOpenSpotlight } from './useShotSpotlight';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createSpotlightController,
+  isFreshShot,
+  isSpotlightClosed,
+  rememberSpotlightClosed,
+  resetSpotlightMemory,
+  shouldOpenSpotlight,
+} from './useShotSpotlight';
+
+describe('spotlight memory', () => {
+  beforeEach(() => {
+    resetSpotlightMemory();
+  });
+
+  it('remembers the shot whose spotlight was closed', () => {
+    expect(isSpotlightClosed('2026-12-25T10:00:00')).toBe(false);
+    rememberSpotlightClosed('2026-12-25T10:00:00');
+    expect(isSpotlightClosed('2026-12-25T10:00:00')).toBe(true);
+  });
+
+  it('lets a newer shot open its own spotlight', () => {
+    rememberSpotlightClosed('2026-12-25T10:00:00');
+    expect(isSpotlightClosed('2026-12-25T10:00:07')).toBe(false);
+  });
+
+  it('never treats "no shot" as closed, and ignores it when remembering', () => {
+    rememberSpotlightClosed('2026-12-25T10:00:00');
+    rememberSpotlightClosed(null);
+    expect(isSpotlightClosed(null)).toBe(false);
+    expect(isSpotlightClosed('2026-12-25T10:00:00')).toBe(true);
+  });
+
+  it('keeps a closed shot from opening again while it still counts as new', () => {
+    const shotKey = '2026-12-25T10:00:00';
+    const opensOnReturn = () => shouldOpenSpotlight('sticky', isFreshShot(true, shotKey));
+
+    expect(opensOnReturn()).toBe(true);
+    rememberSpotlightClosed(shotKey);
+    expect(opensOnReturn()).toBe(false);
+    expect(isFreshShot(false, '2026-12-25T10:00:07')).toBe(false);
+  });
+});
 
 describe('shouldOpenSpotlight', () => {
   it('never opens for tiles', () => {

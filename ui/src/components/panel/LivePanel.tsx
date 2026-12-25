@@ -65,7 +65,12 @@ export function LivePanel({
     [displayedShot, unitSystem, swingStats, selectedMetricId, locale]
   );
   const selected = metrics[0] ?? null;
-  const { open: spotlightOpen, dismiss } = useShotSpotlight(mode, durationMs, isProfileNewShot);
+  const { open: spotlightOpen, dismiss } = useShotSpotlight(
+    mode,
+    durationMs,
+    isProfileNewShot,
+    displayedShot?.timestamp ?? null
+  );
   const gridRef = useSharedFitFontSize(
     metrics.length > 0,
     metrics.map((metric) => `${metric.value}:${metric.unit ?? ''}`).join('|')
