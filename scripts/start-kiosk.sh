@@ -105,6 +105,10 @@ has_server_arg() {
     return 1
 }
 
+has_camera_arg() {
+    has_server_arg --camera-capture || has_server_arg --camera-shot-analysis
+}
+
 normalize_mock_swing_speed() {
     has_server_arg --mock && has_server_arg --swing-speed || return 0
 
@@ -261,7 +265,7 @@ start_startup_splash() {
     if has_server_arg --mock || has_server_arg --mock-swing-speed; then
         status_options+=(--mock)
     fi
-    has_server_arg --camera-capture && status_options+=(--camera)
+    has_camera_arg && status_options+=(--camera)
     has_server_arg --iwr6843 && status_options+=(--iwr6843)
     has_server_arg --inclinometer && status_options+=(--inclinometer)
     has_server_arg --kld7 && status_options+=(--kld7)
@@ -368,7 +372,18 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 UV_SYNC_ARGS=(--quiet)
-if has_server_arg --camera-capture; then
+if has_camera_arg; then
+    # The camera environment is built from the OS's own Python (for Picamera2),
+    # so the OS must be current: OpenFlight is built for the latest Pi OS.
+    # shellcheck source=require-python.sh
+    source "$SCRIPT_DIR/require-python.sh"
+    if ! openflight_python_meets_min /usr/bin/python3; then
+        openflight_python_install_hint >&2
+        show_startup_failure \
+            "server" \
+            "OpenFlight preparation failed" \
+            "The camera needs Python ${OPENFLIGHT_MIN_PYTHON}+ from Raspberry Pi OS Trixie (found $(openflight_python_version /usr/bin/python3 2>/dev/null || echo none)). Update the OS, then relaunch."
+    fi
     export UV_PYTHON=/usr/bin/python3
     if [ ! -x .venv/bin/python ] || ! .venv/bin/python -c 'import picamera2' >/dev/null 2>&1; then
         uv venv --clear --system-site-packages --python /usr/bin/python3 || show_startup_failure \
@@ -377,6 +392,9 @@ if has_server_arg --camera-capture; then
             "Camera environment preparation failed. Check the terminal log, then relaunch OpenFlight."
     fi
     UV_SYNC_ARGS+=(--extra camera)
+fi
+if has_server_arg --ble; then
+    UV_SYNC_ARGS+=(--extra ble)
 fi
 uv sync "${UV_SYNC_ARGS[@]}" || show_startup_failure \
     "server" \

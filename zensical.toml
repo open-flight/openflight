@@ -11,8 +11,8 @@ site_author = "OpenFlight contributors"
 
 copyright = "Copyright &copy; 2026 OpenFlight contributors &middot; AGPL-3.0"
 
-repo_url = "https://github.com/jewbetcha/openflight"
-repo_name = "jewbetcha/openflight"
+repo_url = "https://github.com/open-flight/openflight"
+repo_name = "open-flight/openflight"
 edit_uri = "edit/main/docs/"
 
 nav = [
@@ -44,6 +44,7 @@ nav = [
     ] },
     "build/inclinometer.md",
     "build/battery.md",
+    "camera/README.md",
     "build/enclosure.md",
   ] },
 
@@ -51,6 +52,7 @@ nav = [
     "setup/index.md",
     "setup/raspberry-pi.md",
     "setup/rolling-buffer.md",
+    "hardware-trigger.md",
     "setup/auto-start.md",
     "setup/splash-screen.md",
     "electron-kiosk-shell.md",
@@ -71,6 +73,7 @@ nav = [
     "using/cloud-sync.md",
     "using/battery.md",
     "using/observability.md",
+    "ios-ble.md",
   ] },
 
   { "How it works" = [
@@ -90,6 +93,8 @@ nav = [
     "reference/constants.md",
     "reference/cloud-uploader-spec.md",
     "reference/datasheets.md",
+    "radar/README.md",
+    "reference/ops243-firmware-history.md",
   ] },
 
   { "Troubleshooting" = [
@@ -98,6 +103,7 @@ nav = [
 
   { "Development" = [
     "development/index.md",
+    "development/help-needed.md",
     "development/firmware.md",
     "development/spin-replay.md",
     "development/camera-yolo.md",
@@ -109,6 +115,7 @@ nav = [
     "legacy/troubleshooting.md",
     "legacy/ball-detection-theory.md",
     "legacy/launch-angle-explained.md",
+    "iwr6843_vs_kld7_comparison.md",
   ] },
 
   { "Archive" = [
@@ -230,7 +237,7 @@ toggle.name = "Switch to system preference"
 
 [[project.extra.social]]
 icon = "fontawesome/brands/github"
-link = "https://github.com/jewbetcha/openflight"
+link = "https://github.com/open-flight/openflight"
 name = "OpenFlight on GitHub"
 
 [[project.extra.social]]

@@ -115,6 +115,9 @@ export const fr: Messages = {
   'profiles.shot': '{count} coup',
   'profiles.namePlaceholder': 'Nom',
   'profiles.closeDialog': 'Fermer',
+  'clubVisibility.title': 'Clubs de {name}',
+  'clubVisibility.selectAll': 'Tout sélectionner',
+  'clubVisibility.save': 'Enregistrer',
   'keyboard.aria': 'Clavier',
   'keyboard.backspace': 'Retour arrière',
   'keyboard.space': 'Espace',
@@ -128,6 +131,7 @@ export const fr: Messages = {
   'menu.renameProfile': 'Renommer le profil',
   'menu.renameProfileNamed': 'Renommer {name}',
   'menu.removeProfile': 'Supprimer {name}',
+  'menu.manageClubsNamed': 'Choisir les clubs pour {name}',
   'menu.add': 'Ajouter',
   'menu.units': 'Unités',
   'menu.displayUnits': 'Unités d’affichage',
@@ -215,6 +219,8 @@ export const fr: Messages = {
   'power.critical': 'Batterie critique',
   'power.lowDetail': 'Branchez OpenFlight sur le secteur bientôt.',
   'power.criticalDetail': 'Branchez OpenFlight sur le secteur maintenant.',
+  'power.coldCharging':
+    'Ne chargez pas les batteries en dessous de 0\u00a0°C (32\u00a0°F). Si OpenFlight est froid, laissez-le se réchauffer avant de le brancher.',
   'power.dismiss': 'Fermer',
 
   'display.tvAria': 'Mode affichage TV',

@@ -17,7 +17,6 @@ from openflight.clubs import ClubType
 from openflight.iwr6843 import Calibration
 from openflight.kld7.types import KLD7Angle
 from openflight.launch_monitor import Shot
-from openflight.ops243 import UART_BAUD_COMMANDS
 from openflight.power import PowerState
 from openflight.server import (
     MockLaunchMonitor,
@@ -29,6 +28,7 @@ from openflight.server import (
     swing_speed_to_dict,
     swing_speed_to_shot_dict,
 )
+from openflight.shot_stream import HEARTBEAT_FRAME, SSE_MIMETYPE, ShotStreamBroker
 from openflight.swing_speed import SwingSpeedEvent
 
 
@@ -513,6 +513,11 @@ class TestIWR6843ShotIntegration:
         """Production capture must always request the firmware-frozen boundary ring immediately."""
         captured = {}
         calibration = Calibration.identity()
+        monkeypatch.setattr(
+            server_module,
+            "PHONE_ORIENTATION_CALIBRATION_PATH",
+            tmp_path / "missing-phone-orientation.json",
+        )
 
         class FakeCaptureMonitor:
             def __init__(self, **kwargs):
@@ -561,6 +566,11 @@ class TestIWR6843ShotIntegration:
         club path relative to boresight instead of the target line.
         """
         calibration = Calibration.identity()
+        monkeypatch.setattr(
+            server_module,
+            "PHONE_ORIENTATION_CALIBRATION_PATH",
+            tmp_path / "missing-phone-orientation.json",
+        )
 
         class FakeCaptureMonitor:
             def __init__(self, **kwargs):
@@ -1236,6 +1246,76 @@ class TestStaticRoutes:
         assert b'<div id="root"></div>' in response.data
 
 
+class TestShotStreamRoute:
+    """Tests for the Server-Sent Events shot endpoint used by the iOS app."""
+
+    @staticmethod
+    def _shot_data(ball_speed=151.4):
+        return {
+            "timestamp": "2026-07-29T19:42:10",
+            "club": "driver",
+            "ball_speed_mph": ball_speed,
+            "club_speed_mph": None,
+            "smash_factor": None,
+            "estimated_carry_yards": 264,
+            "launch_angle_vertical": None,
+            "launch_angle_horizontal": None,
+            "spin_rpm": None,
+            "club_path_deg": None,
+            "spin_axis_deg": None,
+        }
+
+    def test_stream_replays_session_shots_as_sse(self, monkeypatch):
+        """A phone that connects mid-session gets the session's shots immediately."""
+        broker = ShotStreamBroker(heartbeat_interval_s=0.01)
+        monitor = MockLaunchMonitor()
+        monitor._shots.append(
+            Shot(
+                ball_speed_mph=151.4,
+                timestamp=datetime(2026, 7, 29, 19, 42, 10),
+                club=ClubType.DRIVER,
+                shot_number=1,
+            )
+        )
+        monkeypatch.setattr(server_module, "monitor", monitor)
+        monkeypatch.setattr(server_module, "phone_shot_cache", server_module.PhoneShotCache())
+        monkeypatch.setattr(server_module, "shot_stream", broker)
+
+        response = server_module.app.test_client().get("/api/shots/stream")
+        try:
+            assert response.status_code == 200
+            assert response.mimetype == SSE_MIMETYPE
+            assert response.headers["Cache-Control"] == "no-cache"
+
+            frames = response.response
+            assert next(frames).decode("utf-8") == HEARTBEAT_FRAME
+
+            frame = next(frames).decode("utf-8")
+            while not frame.startswith("event: shot\n"):  # state events come first
+                frame = next(frames).decode("utf-8")
+            event = json.loads(frame.split("data: ", 1)[1])
+            assert frame.startswith(f"event: shot\nid: {event['event_id']}\ndata: ")
+            assert event["schema_version"] == 2
+            assert event["ball_speed_mph"] == 151.4
+        finally:
+            response.close()
+
+        assert broker.subscriber_count == 0
+
+    def test_stream_refuses_clients_beyond_the_limit(self, monkeypatch):
+        """The threaded dev server must not be swamped by stream connections."""
+        broker = ShotStreamBroker(heartbeat_interval_s=0.01, max_subscribers=1)
+        monkeypatch.setattr(server_module, "shot_stream", broker)
+        client = server_module.app.test_client()
+
+        first = client.get("/api/shots/stream")
+        try:
+            second = client.get("/api/shots/stream")
+            assert second.status_code == 503
+        finally:
+            first.close()
+
+
 class TestShotToDict:
     """Tests for shot_to_dict conversion."""
 
@@ -1352,10 +1432,75 @@ class TestShotToDict:
             host_timestamp_ns=np.arange(8, dtype=np.int64),
             trigger_host_timestamp_ns=np.int64(3),
         )
+        monkeypatch.setattr(ball_flight, "estimate_horizontal_launch", fake_estimate)
+        monkeypatch.setattr(
+            server_module,
+            "iwr6843_runtime",
+            SimpleNamespace(
+                calibration=SimpleNamespace(
+                    tee_range_m=1.524,
+                    radar_height_m=0.15875,
+                    tee_ball_height_m=0.04,
+                )
+            ),
+        )
+        monkeypatch.setattr(
+            server_module,
+            "camera_capture_config",
+            {
+                "shot_analysis_enabled": True,
+                "mount_height_m": 0.20955,
+                "lateral_offset_m": 0.0762,
+                "horizontal_offset_deg": -0.45,
+                "roll_correction_deg": 2.8,
+                "mirror_horizontal": True,
+                "width": 640,
+                "height": 400,
+            },
+        )
+        shot = Shot(
+            ball_speed_mph=110.0,
+            timestamp=datetime.now(),
+            launch_angle_vertical=32.0,
+            launch_angle_vertical_source="radar",
+            launch_angle_horizontal=17.9,
+            launch_angle_horizontal_confidence=0.8,
+            launch_angle_horizontal_source="radar",
+            iwr6843_horizontal_deg=17.9,
+            iwr6843_horizontal_confidence=0.8,
+            iwr6843_ball_range_evidence=object(),
+        )
+        capture = SimpleNamespace(valid=True, path=tmp_path)
+
+        reference_ball = object()
+        server_module._fuse_camera_ball_flight(shot, capture, reference_ball=reference_ball)
+
+        assert shot.launch_angle_horizontal == 0.6
+        assert shot.launch_angle_horizontal_source == "camera_assisted_experimental"
+        assert shot.experimental_camera_horizontal_status == "camera_assisted_high"
+        assert shot.iwr6843_horizontal_deg == 17.9
+        assert estimate_call["geometry"].horizontal_offset_deg == -0.45
+        assert estimate_call["geometry"].camera_lateral_offset_m == 0.0762
+        assert estimate_call["geometry"].roll_correction_deg == 2.8
+        assert estimate_call["geometry"].horizontal_pixel_sign == -1.0
+        assert estimate_call["reference_ball"] is reference_ball
+        assert estimate_call["vertical_deg"] == 32.0
+        assert estimate_call["vertical_source"] == "radar"
+
+    def test_legacy_camera_fusion_remains_default(self, monkeypatch, tmp_path):
+        from openflight.camera import ball_flight
+
+        estimate_call = {}
+
+        def fake_legacy_estimate(*_args, **kwargs):
+            estimate_call.update(kwargs)
+            return ball_flight.CameraBallEstimate(status="rejected_track_support")
+
+        monkeypatch.setattr(ball_flight, "estimate_camera_ball_flight", fake_legacy_estimate)
         monkeypatch.setattr(
             ball_flight,
-            "estimate_camera_ball_flight",
-            fake_estimate,
+            "estimate_horizontal_launch",
+            lambda *_args, **_kwargs: pytest.fail("opt-in estimator should not run"),
         )
         monkeypatch.setattr(
             server_module,
@@ -1373,43 +1518,33 @@ class TestShotToDict:
             "camera_capture_config",
             {
                 "mount_height_m": 0.20955,
-                "lateral_offset_m": 0.0762,
-                "horizontal_offset_deg": -0.45,
-                "roll_correction_deg": 2.8,
-                "mirror_horizontal": True,
                 "width": 640,
                 "height": 400,
             },
         )
-        ball_flight_tracker = object()
-        monkeypatch.setattr(
-            server_module,
-            "camera_ball_flight_reference_tracker",
-            ball_flight_tracker,
-        )
+        tracker = object()
+        monkeypatch.setattr(server_module, "camera_ball_flight_reference_tracker", tracker)
+        archive = {
+            "frames": np.zeros((8, 4, 4), dtype=np.uint8),
+            "host_timestamp_ns": np.arange(8, dtype=np.int64),
+            "trigger_host_timestamp_ns": np.int64(3),
+        }
+        (tmp_path / "frames.npz").touch()
+        range_evidence = object()
         shot = Shot(
             ball_speed_mph=110.0,
             timestamp=datetime.now(),
-            launch_angle_horizontal=17.9,
-            launch_angle_horizontal_confidence=0.8,
-            launch_angle_horizontal_source="radar",
-            iwr6843_horizontal_deg=17.9,
-            iwr6843_horizontal_confidence=0.8,
-            iwr6843_ball_range_evidence=object(),
+            iwr6843_ball_range_evidence=range_evidence,
         )
-        capture = SimpleNamespace(valid=True, path=tmp_path)
 
-        server_module._fuse_camera_ball_flight(shot, capture)
+        server_module._fuse_camera_ball_flight(
+            shot,
+            SimpleNamespace(valid=True, path=tmp_path),
+            archive,
+        )
 
-        assert shot.launch_angle_horizontal == 0.6
-        assert shot.launch_angle_horizontal_source == "camera_assisted_experimental"
-        assert shot.experimental_camera_horizontal_status == "camera_assisted_high"
-        assert shot.iwr6843_horizontal_deg == 17.9
-        assert estimate_call["geometry"].horizontal_offset_deg == -0.45
-        assert estimate_call["geometry"].camera_lateral_offset_m == 0.0762
-        assert estimate_call["geometry"].roll_correction_deg == 2.8
-        assert estimate_call["geometry"].horizontal_pixel_sign == -1.0
-        assert estimate_call["ball_tracker"] is ball_flight_tracker
+        assert estimate_call["range_evidence"] is range_evidence
+        assert estimate_call["ball_tracker"] is tracker
 
     def test_live_fusion_without_camera_preserves_radar_horizontal(self):
         shot = Shot(
@@ -1433,6 +1568,11 @@ class TestShotToDict:
 
     def test_live_camera_fusion_loads_capture_archive_once(self, monkeypatch, tmp_path):
         """Horizontal and club delivery should share one NPZ decode per shot."""
+        monkeypatch.setattr(
+            server_module,
+            "camera_capture_config",
+            {"shot_analysis_enabled": True},
+        )
         np.savez(
             tmp_path / "frames.npz",
             frames=np.zeros((8, 4, 4), dtype=np.uint8),
@@ -1450,24 +1590,76 @@ class TestShotToDict:
 
         monkeypatch.setattr(np, "load", counted_load)
         fused_archives = []
+        reference_ball = object()
+        monkeypatch.setattr(
+            "openflight.camera.club_motion.detect_impact_reference_ball",
+            lambda *_args, **_kwargs: reference_ball,
+        )
         monkeypatch.setattr(
             server_module,
             "_fuse_camera_ball_flight",
-            lambda _shot, _capture, archive: fused_archives.append(archive),
+            lambda _shot, _capture, archive, *, reference_ball: fused_archives.append(
+                (archive, reference_ball)
+            ),
         )
         monkeypatch.setattr(
             server_module,
             "_fuse_camera_club_delivery",
-            lambda _shot, _capture, archive: fused_archives.append(archive),
+            lambda _shot, _capture, archive, *, reference_ball: fused_archives.append(
+                (archive, reference_ball)
+            ),
         )
         shot = Shot(ball_speed_mph=100.0, timestamp=datetime.now())
 
-        server_module._fuse_camera_measurements(shot, capture)
+        elapsed_ms = server_module._fuse_camera_measurements(shot, capture)
 
         assert loads == [tmp_path / "frames.npz"]
         assert len(fused_archives) == 2
-        assert fused_archives[0] is fused_archives[1]
-        assert fused_archives[0]["frames"].shape == (8, 4, 4)
+        assert fused_archives[0][0] is fused_archives[1][0]
+        assert fused_archives[0][0]["frames"].shape == (8, 4, 4)
+        assert fused_archives[0][1] is reference_ball
+        assert fused_archives[1][1] is reference_ball
+        assert elapsed_ms >= 0.0
+
+    def test_live_camera_fusion_continues_when_impact_anchor_fails(self, monkeypatch):
+        monkeypatch.setattr(
+            server_module,
+            "camera_capture_config",
+            {"shot_analysis_enabled": True},
+        )
+        archive = {
+            "frames": np.zeros((20, 4, 4), dtype=np.uint8),
+            "host_timestamp_ns": np.arange(20, dtype=np.int64),
+            "trigger_host_timestamp_ns": np.int64(10),
+        }
+        monkeypatch.setattr(server_module, "_load_camera_capture_archive", lambda _capture: archive)
+        monkeypatch.setattr(
+            "openflight.camera.club_motion.detect_impact_reference_ball",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("opencv unavailable")),
+        )
+        reference_balls = []
+        monkeypatch.setattr(
+            server_module,
+            "_fuse_camera_ball_flight",
+            lambda _shot, _capture, _archive, *, reference_ball: reference_balls.append(
+                reference_ball
+            ),
+        )
+        monkeypatch.setattr(
+            server_module,
+            "_fuse_camera_club_delivery",
+            lambda _shot, _capture, _archive, *, reference_ball: reference_balls.append(
+                reference_ball
+            ),
+        )
+
+        elapsed_ms = server_module._fuse_camera_measurements(
+            Shot(ball_speed_mph=100.0, timestamp=datetime.now()),
+            SimpleNamespace(valid=True),
+        )
+
+        assert reference_balls == [None, None]
+        assert elapsed_ms >= 0.0
 
     def test_live_camera_fusion_withholds_dark_frames_and_preserves_iwr(self, monkeypatch):
         runtime = SimpleNamespace(camera_analysis_eligible=False)
@@ -1571,38 +1763,109 @@ class TestShotToDict:
         assert result["spin_rejection_reason"] == "SNR too low (2.96, need 3.0)"
 
 
+@pytest.fixture
+def socket_client(monkeypatch):
+    """Connect Socket.IO test clients to the server, as the UI does.
+
+    Flask-SocketIO's test client replaces the server's packet sender and makes
+    its handlers synchronous; monkeypatch puts both back.
+    """
+    sio = server_module.socketio.server
+    monkeypatch.setattr(sio, "_send_packet", sio._send_packet)  # pylint: disable=protected-access
+    monkeypatch.setattr(sio, "async_handlers", sio.async_handlers)
+    monkeypatch.setattr(sio.eio, "async_handlers", sio.eio.async_handlers)
+    clients = []
+
+    def connect():
+        client = server_module.socketio.test_client(server_module.app)
+        clients.append(client)
+        return client
+
+    yield connect
+    for client in clients:
+        if client.is_connected():
+            client.disconnect()
+
+
 class TestSessionStateClub:
     """Connect snapshots must include the active club so a UI reload can restore it."""
 
     @staticmethod
-    def _connect_session_state(monkeypatch, monitor):
-        emitted = []
+    def _connect_session_state(monkeypatch, socket_client, monitor):
         monkeypatch.setattr(server_module, "monitor", monitor)
         monkeypatch.setattr(server_module, "mock_mode", True)
         monkeypatch.setattr(server_module, "debug_mode", False)
         monkeypatch.setattr(server_module, "power_monitor", None)
-        monkeypatch.setattr(server_module, "_emit_sim_snapshot", lambda: None)
+        monkeypatch.setattr(server_module, "sim_connectors", [])
         monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
-        monkeypatch.setattr(
-            server_module.socketio, "emit", lambda *args, **kwargs: emitted.append(args)
-        )
-        server_module.handle_connect()
-        return next(data for name, data in emitted if name == "session_state")
+        received = socket_client().get_received()
+        return next(event["args"][0] for event in received if event["name"] == "session_state")
 
-    def test_connect_session_state_includes_current_club(self, monkeypatch):
+    def test_connect_session_state_includes_current_club(self, monkeypatch, socket_client):
         """Reload/dismiss keeps the server club, not a reset to driver."""
         monitor = MockLaunchMonitor()
         monitor.set_club(ClubType.IRON_7)
 
-        payload = self._connect_session_state(monkeypatch, monitor)
+        payload = self._connect_session_state(monkeypatch, socket_client, monitor)
 
         assert payload["club"] == "7-iron"
 
-    def test_connect_session_state_defaults_to_driver(self, monkeypatch):
+    def test_connect_session_state_defaults_to_driver(self, monkeypatch, socket_client):
         """A fresh monitor with no set_club still reports driver."""
-        payload = self._connect_session_state(monkeypatch, MockLaunchMonitor())
+        payload = self._connect_session_state(monkeypatch, socket_client, MockLaunchMonitor())
 
         assert payload["club"] == "driver"
+
+
+class TestConnectSnapshot:
+    """The connect handler's state has to reach the client that is connecting."""
+
+    @staticmethod
+    def _serve(monkeypatch, *, connectors=(), power=None):
+        monkeypatch.setattr(server_module, "monitor", MockLaunchMonitor())
+        monkeypatch.setattr(server_module, "mock_mode", True)
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "active_club", ClubType.DRIVER)
+        monkeypatch.setattr(server_module, "power_monitor", power)
+        monkeypatch.setattr(server_module, "sim_connectors", list(connectors))
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+
+    def test_a_connecting_client_receives_the_current_state(self, monkeypatch, socket_client):
+        """python-socketio 5.19.1 no longer delivers a broadcast to a client whose
+        connect handler is still running; the UI then never learned it was in mock mode."""
+        connector = SimpleNamespace(
+            name="gspro", state=SimpleNamespace(value="connected"), host="127.0.0.1", port=921
+        )
+        power = SimpleNamespace(status=SimpleNamespace(to_dict=lambda: {"state": "battery"}))
+        self._serve(monkeypatch, connectors=[connector], power=power)
+
+        received = {event["name"]: event["args"][0] for event in socket_client().get_received()}
+
+        assert set(received) == {
+            "sim_status",
+            "profiles",
+            "power_status",
+            "club_changed",
+            "session_state",
+            "trigger_status",
+        }
+        assert received["session_state"]["mock_mode"] is True
+        assert received["session_state"]["debug_mode"] is False
+        assert received["sim_status"]["target"] == "gspro"
+        assert received["power_status"] == {"state": "battery"}
+        assert received["club_changed"] == {"club": "driver"}
+
+    def test_a_connect_sends_nothing_to_the_clients_already_connected(
+        self, monkeypatch, socket_client
+    ):
+        """The state is addressed to the newcomer; the others already have it."""
+        self._serve(monkeypatch)
+        first = socket_client()
+        first.get_received()
+
+        socket_client()
+
+        assert first.get_received() == []
 
 
 class TestSwingSpeedMode:
@@ -2244,6 +2507,25 @@ class TestProfileSocketHandlers:
 
         assert self._last_snapshot(emitted)["profiles"][-1]["name"] == "Range"
 
+    def test_set_profile_clubs_broadcasts_enabled_clubs(self, store, emitted):
+        added = store.add("Range")
+
+        server_module.handle_set_profile_clubs(
+            {"profile_id": added.id, "clubs": ["driver", "7-iron"]}
+        )
+
+        snapshot = self._last_snapshot(emitted)
+        profile_entry = next(p for p in snapshot["profiles"] if p["id"] == added.id)
+        assert profile_entry["settings"]["enabled_clubs"] == ["driver", "7-iron"]
+
+    def test_set_profile_clubs_with_unknown_id_broadcasts_unchanged_snapshot(self, store, emitted):
+        server_module.handle_get_profiles()
+        before = self._last_snapshot(emitted)["profiles"]
+
+        server_module.handle_set_profile_clubs({"profile_id": "ghost", "clubs": ["driver"]})
+
+        assert self._last_snapshot(emitted)["profiles"] == before
+
     def test_remove_profile_deletes_inactive(self, store, emitted):
         doomed = store.add("Doomed")
         store.add("Keeper")
@@ -2326,6 +2608,7 @@ class TestProfileSocketHandlers:
         server_module.handle_set_active_profile(None)
         server_module.handle_add_profile("not a dict")
         server_module.handle_rename_profile(None)
+        server_module.handle_set_profile_clubs(None)
         server_module.handle_remove_profile(None)
 
         assert len(self._last_snapshot(emitted)["profiles"]) == 1
@@ -2914,7 +3197,8 @@ class TestOnShotDetected:
             server_module,
             "_enrich_shot_from_optional_hardware",
             lambda shot: (
-                enrichment_calls.append(shot.timestamp) or server_module._ShotEnrichmentResult()
+                enrichment_calls.append(shot.timestamp)
+                or server_module._ShotEnrichmentResult(camera_analysis_ms=123.45)
             ),
         )
 
@@ -2925,6 +3209,7 @@ class TestOnShotDetected:
 
         assert enrichment_calls == [shot.timestamp]
         self._assert_finalized_once(emitted, session_log)
+        assert session_log.shots[0]["pipeline_ms"]["camera_analysis"] == 123.5
 
     def test_camera_only_enrichment_uses_provisional_then_final_events(self, monkeypatch):
         emitted = []
@@ -4038,6 +4323,100 @@ class TestOnShotDetected:
         assert shot.launch_angle_vertical == pytest.approx(20.5)
         assert shot.launch_angle_horizontal == pytest.approx(0.0)
 
+    def test_ble_publish_survives_websocket_failure(self, monkeypatch):
+        """A broken web client must not suppress the independent BLE transport."""
+        published = []
+        publisher = SimpleNamespace(
+            publish_shot=lambda shot_data, **_kwargs: published.append(shot_data)
+        )
+
+        monkeypatch.setattr(server_module, "monitor", None)
+        monkeypatch.setattr(server_module, "sim_connectors", [])
+        monkeypatch.setattr(server_module, "ble_publisher", publisher)
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+        monkeypatch.setattr(
+            server_module.socketio,
+            "emit",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("socket closed")),
+        )
+
+        shot = Shot(
+            ball_speed_mph=100.0,
+            timestamp=datetime.now(),
+            club=ClubType.IRON_7,
+            mode="mock",
+        )
+
+        on_shot_detected(shot)
+        _wait_for_shot_finalization_idle()
+
+        assert len(published) == 1
+        assert published[0]["ball_speed_mph"] == 100.0
+
+    def test_shot_stream_publish_survives_websocket_failure(self, monkeypatch):
+        """A broken web client must not suppress the independent network transport."""
+        broker = ShotStreamBroker()
+        subscriber = broker.subscribe()
+
+        monkeypatch.setattr(server_module, "monitor", None)
+        monkeypatch.setattr(server_module, "sim_connectors", [])
+        monkeypatch.setattr(server_module, "ble_publisher", None)
+        monkeypatch.setattr(server_module, "shot_stream", broker)
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+        monkeypatch.setattr(
+            server_module.socketio,
+            "emit",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("socket closed")),
+        )
+
+        on_shot_detected(
+            Shot(
+                ball_speed_mph=100.0,
+                timestamp=datetime.now(),
+                club=ClubType.IRON_7,
+                mode="mock",
+            )
+        )
+        _wait_for_shot_finalization_idle()
+
+        streamed = json.loads(subscriber.get_nowait())
+        assert streamed["schema_version"] == 2
+        assert streamed["ball_speed_mph"] == 100.0
+
+    def test_shot_stream_failure_does_not_break_shot_processing(self, monkeypatch):
+        """A raising broker must not escape into the shot pipeline."""
+        forwarded = []
+
+        class BrokenBroker:
+            def publish(self, _shot_data):
+                raise RuntimeError("stream is wedged")
+
+        monkeypatch.setattr(server_module, "monitor", None)
+        monkeypatch.setattr(server_module, "ble_publisher", None)
+        monkeypatch.setattr(server_module, "shot_stream", BrokenBroker())
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "emit", lambda *_a, **_k: None)
+        monkeypatch.setattr(
+            server_module,
+            "_forward_shot_to_simulators",
+            lambda shot: forwarded.append(shot),
+        )
+
+        on_shot_detected(
+            Shot(
+                ball_speed_mph=100.0,
+                timestamp=datetime.now(),
+                club=ClubType.IRON_7,
+                mode="mock",
+            )
+        )
+        _wait_for_shot_finalization_idle()
+
+        assert len(forwarded) == 1
+
     def test_implausible_club_aoa_is_rejected(self, monkeypatch):
         """A +31° club AoA is physically impossible and should be discarded."""
 
@@ -4476,12 +4855,191 @@ class TestOpsBaudValidation:
         # the operator guessing which of five the radar accepts.
         assert "230400" in err and "9600" in err
 
-    @pytest.mark.parametrize("good", [9600, 19200, 57600, 115200, 230400])
-    def test_every_api_supported_baud_is_accepted(self, good):
-        """The guard must admit exactly the rates the radar has a command for --
-        a stricter check would reject a legitimate fallback to 115200, which the
-        flag's own help text tells operators to use."""
-        assert good in UART_BAUD_COMMANDS
+
+class TestHardwareTriggerPlumbing:
+    """Server-side forwarding and validation for the opt-in trigger mode."""
+
+    def test_server_cli_accepts_trigger_speed_alias(self, monkeypatch):
+        """The Pi's --trigger-speed spelling reaches hardware trigger setup."""
+        captured = {}
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "openflight-server",
+                "--mock",
+                "--no-logging",
+                "--trigger",
+                "hardware",
+                "--trigger-speed",
+                "10",
+            ],
+        )
+        monkeypatch.setattr(
+            server_module,
+            "start_monitor",
+            lambda **kwargs: captured.update(kwargs),
+        )
+        monkeypatch.setattr(server_module, "load_sim_config", lambda: [])
+        monkeypatch.setattr(server_module, "build_connectors", lambda *args, **kwargs: [])
+        monkeypatch.setattr(server_module, "init_session_logger", lambda **kwargs: None)
+        monkeypatch.setattr(server_module, "_cleanup_hardware_for_shutdown", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "run", lambda *args, **kwargs: None)
+
+        server_module.main()
+
+        assert captured["trigger_type"] == "hardware"
+        assert captured["trigger_kwargs"]["trigger_threshold_mph"] == 10.0
+
+    def test_server_cli_forwards_hardware_flags_and_preserves_sound_alias(self, monkeypatch):
+        """Argparse selects the new kwargs only for hardware mode."""
+        captured = {}
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "openflight-server",
+                "--mock",
+                "--no-logging",
+                "--trigger",
+                "hardware",
+                "--trigger-threshold",
+                "31",
+                "--trigger-magnitude",
+                "52",
+                "--pre-trigger-segments",
+                "20",
+            ],
+        )
+        monkeypatch.setattr(
+            server_module,
+            "start_monitor",
+            lambda **kwargs: captured.update(kwargs),
+        )
+        monkeypatch.setattr(server_module, "load_sim_config", lambda: [])
+        monkeypatch.setattr(server_module, "build_connectors", lambda *args, **kwargs: [])
+        monkeypatch.setattr(server_module, "init_session_logger", lambda **kwargs: None)
+        monkeypatch.setattr(server_module, "_cleanup_hardware_for_shutdown", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "run", lambda *args, **kwargs: None)
+
+        server_module.main()
+
+        assert captured["trigger_type"] == "hardware"
+        assert captured["sample_rate_ksps"] == 30
+        assert captured["trigger_kwargs"] == {
+            "trigger_threshold_mph": 31.0,
+            "trigger_magnitude": 52,
+            "pre_trigger_segments": 20,
+        }
+
+        captured.clear()
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "openflight-server",
+                "--mock",
+                "--no-logging",
+                "--trigger",
+                "sound",
+                "--sound-pre-trigger",
+                "18",
+            ],
+        )
+        server_module.main()
+
+        assert captured["trigger_type"] == "sound"
+        assert captured["trigger_kwargs"] == {"pre_trigger_segments": 18}
+
+    @pytest.mark.parametrize("trigger", ["speed"])
+    def test_server_cli_does_not_reuse_sound_pre_trigger_for_other_triggers(
+        self, monkeypatch, trigger
+    ):
+        """Non-sound strategies keep their constructor pre-trigger defaults."""
+        captured = {}
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "openflight-server",
+                "--mock",
+                "--no-logging",
+                "--trigger",
+                trigger,
+                "--sound-pre-trigger",
+                "16",
+            ],
+        )
+        monkeypatch.setattr(
+            server_module,
+            "start_monitor",
+            lambda **kwargs: captured.update(kwargs),
+        )
+        monkeypatch.setattr(server_module, "load_sim_config", lambda: [])
+        monkeypatch.setattr(server_module, "build_connectors", lambda *args, **kwargs: [])
+        monkeypatch.setattr(server_module, "init_session_logger", lambda **kwargs: None)
+        monkeypatch.setattr(server_module, "_cleanup_hardware_for_shutdown", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "run", lambda *args, **kwargs: None)
+
+        server_module.main()
+
+        assert captured["trigger_type"] == trigger
+        assert captured["trigger_kwargs"] == {}
+
+    def test_start_monitor_forwards_hardware_trigger_kwargs(self, monkeypatch):
+        """The server passes threshold, magnitude, split, and sample rate through."""
+        captured = {}
+
+        class FakeMonitor:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            def connect(self):
+                captured["connected"] = True
+
+            def start(self, **kwargs):
+                captured["started"] = kwargs
+
+            def stop(self):
+                captured["stopped"] = True
+
+            def disconnect(self):
+                captured["disconnected"] = True
+
+        monkeypatch.setattr("openflight.rolling_buffer.RollingBufferMonitor", FakeMonitor)
+        monkeypatch.setattr(server_module, "monitor", None)
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+
+        server_module.start_monitor(
+            port="/dev/ops",
+            trigger_type="hardware",
+            sample_rate_ksps=30,
+            trigger_kwargs={
+                "trigger_threshold_mph": 25.0,
+                "trigger_magnitude": 40,
+                "pre_trigger_segments": 6,
+            },
+        )
+
+        assert captured["port"] == "/dev/ops"
+        assert captured["trigger_type"] == "hardware"
+        assert captured["sample_rate_ksps"] == 30
+        assert captured["trigger_threshold_mph"] == 25.0
+        assert captured["trigger_magnitude"] == 40
+        assert captured["pre_trigger_segments"] == 6
+        assert captured["connected"] is True
+
+        server_module.stop_monitor()
+
+    def test_start_monitor_rejects_non_30_ksps_hardware_mode(self, monkeypatch):
+        """Hardware mode must not start with an untested sample rate."""
+        monkeypatch.setattr(server_module, "monitor", None)
+
+        with pytest.raises(ValueError, match="30 ksps"):
+            server_module.start_monitor(
+                trigger_type="hardware",
+                sample_rate_ksps=25,
+            )
 
 
 class TestBallisticCarryPrecedence:
@@ -4616,3 +5174,133 @@ class TestBallisticCarryPrecedence:
         resolved = server_module.resolve_shot(forwarded[0], server_module.SimPlayerState())
         assert resolved.carry_yards == pytest.approx(shot.carry_spin_adjusted)
         assert resolved.carry_yards > 135.0
+
+
+class TestFireCloudPush:
+    def test_logs_debug_on_exception(self, monkeypatch, caplog):
+        import logging
+
+        from openflight.server import _fire_cloud_push
+
+        def _bad_load():
+            raise RuntimeError("disk corrupted")
+
+        monkeypatch.setattr("openflight.cloud.config.load_config", _bad_load)
+        with caplog.at_level(logging.DEBUG):
+            _fire_cloud_push(None)
+
+        assert any(
+            "Cloud push trigger failed" in record.message and record.levelno == logging.DEBUG
+            for record in caplog.records
+        )
+
+
+class TestKld7AngleLimitConstant:
+    def test_default_horizontal_angle_limit_constant(self):
+        from openflight.kld7.radc import DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
+        from openflight.kld7.tracker import KLD7Tracker
+
+        assert DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG == 15.0
+        assert (
+            KLD7Tracker.radc_horizontal_angle_limit_deg == DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
+        )
+        assert server_module.DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG == (
+            DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
+        )
+
+
+class _RecordingCamera:
+    made = []
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.settings = kwargs["settings"]
+        _RecordingCamera.made.append(self)
+
+    def start(self):
+        pass
+
+
+def _init_camera(server, tmp_path, monkeypatch, **extra):
+    # init_camera_capture sets module globals; let monkeypatch restore them.
+    for name in ("camera_capture_runtime", "camera_capture_config", "camera_replay_manager",
+                 "camera_reference_ball_tracker", "camera_ball_flight_reference_tracker"):
+        monkeypatch.setattr(server, name, getattr(server, name))
+    return server.init_camera_capture(
+        output_dir=tmp_path, gpio_pin=17, width=640, height=100, fps=600.0, pre_ms=150.0,
+        post_ms=50.0, exposure_us=800, gain=8.0, stream="raw", rotate_180=True,
+        mirror_horizontal=False, roll_correction_deg=0.0, scaler_crop=None,
+        mount_height_m=0.102, lateral_offset_m=0.0, horizontal_offset_deg=0.0,
+        use_gpio_trigger=False, **extra,
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected_core"),
+    [({}, (2, 3)), ({"camera_cpu_core": 2}, 2), ({"camera_cpu_core": None}, None)],
+)
+def test_camera_capture_runs_in_its_own_pinned_process(monkeypatch, tmp_path, extra, expected_core):
+    import openflight.camera.process as process_module
+
+    _RecordingCamera.made.clear()
+    monkeypatch.setattr(process_module, "CameraCaptureProcess", _RecordingCamera)
+    assert _init_camera(server_module, tmp_path, monkeypatch, **extra)
+    (camera,) = _RecordingCamera.made
+    assert camera.kwargs["cpu_core"] == expected_core
+    assert server_module.camera_capture_runtime is camera
+
+
+def test_camera_capture_can_stay_in_process(monkeypatch, tmp_path):
+    import openflight.camera.capture_runtime as runtime_module
+
+    _RecordingCamera.made.clear()
+    monkeypatch.setattr(runtime_module, "CameraCaptureRuntime", _RecordingCamera)
+    assert _init_camera(server_module, tmp_path, monkeypatch, camera_in_process=True)
+    (camera,) = _RecordingCamera.made
+    assert "cpu_core" not in camera.kwargs
+
+
+class _StatusCamera:
+    def __init__(self, status):
+        self._status = status
+
+    def status(self):
+        return self._status
+
+
+def test_camera_startup_reports_ready_only_when_capture_is_running():
+    ready = server_module._camera_startup_report(_StatusCamera({"running": True, "restarts": 0}))
+    assert ready == ("ready", "High-speed camera connected")
+
+
+def test_camera_startup_reports_an_error_while_the_camera_restarts():
+    state, message = server_module._camera_startup_report(
+        _StatusCamera({"running": False, "restarting": True, "last_error": "start failed: no camera"})
+    )
+    assert state == "error"
+    assert "start failed: no camera" in message and "restarting automatically" in message
+
+
+def test_missing_capture_reason_names_a_restarting_camera():
+    restarting = _StatusCamera({"running": False, "restarting": True, "last_error": "exited (-11)"})
+    assert server_module._missing_camera_capture_reason(restarting) == (
+        "camera_process_restarting: exited (-11)"
+    )
+    running = _StatusCamera({"running": True, "restarting": False})
+    assert server_module._missing_camera_capture_reason(running) == "no_matching_camera_capture"
+    in_process = _StatusCamera({"running": True})  # the in-process runtime has no restart state
+    assert server_module._missing_camera_capture_reason(in_process) == "no_matching_camera_capture"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("3", 3),
+        ("2,3", (2, 3)),
+        ("-1", None),
+        ("", None),
+        ("2,-1", None),
+    ],
+)
+def test_camera_cpu_core_flag_accepts_one_or_several_cores(text, expected):
+    assert server_module._parse_cpu_cores(text) == expected

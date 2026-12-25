@@ -6,6 +6,7 @@ import { useThemeStore } from '../../stores/useThemeStore';
 import { useLocaleStore } from '../../stores/useLocaleStore';
 import { isLiveViewDurationMs, useLiveViewStore } from '../../stores/useLiveViewStore';
 import { useUnitPreference } from '../../state/useUnitPreference';
+import { getUnitsLabel, UNIT_SYSTEM_IDS } from '../../utils/units';
 import { SegmentedControl } from '../ui/SegmentedControl';
 
 interface MenuSheetProps {
@@ -39,21 +40,14 @@ export function MenuSheet({ onClose }: MenuSheetProps) {
         role="dialog"
         aria-modal="true"
         aria-label={t('menu.title')}
-        onPointerDown={dragScroll.onPointerDown}
-        onPointerMove={dragScroll.onPointerMove}
-        onPointerUp={dragScroll.onPointerUp}
-        onPointerCancel={dragScroll.onPointerCancel}
-        onClickCapture={dragScroll.onClickCapture}
+        {...dragScroll}
       >
         <section className="menu-sheet__section">
           <span className="menu-sheet__section-title">{t('menu.units')}</span>
           <SegmentedControl
             ariaLabel={t('menu.displayUnits')}
             value={unitSystem}
-            options={[
-              { id: 'imperial', label: 'MPH / YDS' },
-              { id: 'metric', label: 'KMH / M' },
-            ]}
+            options={UNIT_SYSTEM_IDS.map((id) => ({ id, label: getUnitsLabel(id).toUpperCase() }))}
             onChange={setUnitSystem}
           />
         </section>

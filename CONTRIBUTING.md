@@ -6,7 +6,7 @@ Thank you for your interest in contributing to OpenFlight! This document provide
 
 ### Prerequisites
 
-- Python 3.10 or higher
+- Python 3.13 or higher (the Python in the latest Raspberry Pi OS, Trixie)
 - Node.js 22.12 or newer (for UI development; CI uses the version in `.node-version`)
 - Git
 - [uv](https://github.com/astral-sh/uv) package manager (required)
@@ -15,7 +15,7 @@ Thank you for your interest in contributing to OpenFlight! This document provide
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/jewbetcha/openflight.git
+   git clone https://github.com/open-flight/openflight.git
    cd openflight
    ```
 
@@ -105,9 +105,15 @@ uv run pytest tests/ --cov=src/openflight --cov-report=html
 
 ## Submitting Changes
 
+### Finding Something To Work On
+
+Open work is tracked on the [OpenFlight Kanban board](https://github.com/orgs/open-flight/projects/1). Every card is open to pick up. **Ready** cards are confirmed as work the project wants; **Backlog** cards are welcome too, they just are not confirmed yet. Comment on its issue so others know you have it, move it to In progress, and link your pull request to the issue. Unsure where to start or how to approach a card? Ask on [Discord](https://discord.gg/w8hhG4WVMN) or in [Discussions](https://github.com/open-flight/openflight/discussions). All help is good help.
+
+For the work where help matters most right now, most of it testing on real hardware, see [Help Needed](docs/development/help-needed.md).
+
 ### Reporting Issues
 
-Use the [issue templates](https://github.com/jewbetcha/openflight/issues/new/choose) to file bugs, request features, or get help with hardware setup. Check existing issues before creating new ones.
+Use the [issue templates](https://github.com/open-flight/openflight/issues/new/choose) to file bugs, request features, or get help with hardware setup. Check existing issues before creating new ones.
 
 ### Pull Request Requirements
 
@@ -139,8 +145,9 @@ will fail if:
   test changes — add the `no-tests-needed` label (and explain why in the description)
   for the rare PR where tests genuinely don't apply;
 - UI code under `ui/src/` changes but the description contains no images — add
-  screenshots of the change (drag and drop them into the description), or add the
-  `no-screenshots-needed` label (and explain why) if the change has no visible effect;
+  screenshots of the change (drag and drop them into the description), or, if the
+  change has no visible effect, tick the template's "No visible UI change" box (or a
+  maintainer adds the `no-screenshots-needed` label) and explain why;
 - the PR title doesn't follow the conventional format
   `<type>(optional scope): <description>` (allowed types: `feat`, `fix`, `docs`,
   `refactor`, `test`, `chore`, `perf`, `build`, `ci`, `style`, `revert`), e.g.
@@ -169,7 +176,7 @@ will fail if:
 6. **Update documentation** if needed
    - Update README.md for user-facing changes
    - Update relevant docs in `docs/`
-   - Add entry to `docs/CHANGELOG.md` under `[Unreleased]`
+   - Add entry to `docs/changelog.md` under `[Unreleased]`
 
 7. **Submit a pull request** and fill out the PR template — including the automated
    tests, manual testing, and "why it was required" sections
@@ -240,7 +247,7 @@ The `MockLaunchMonitor` class simulates realistic shot data based on TrackMan av
 
 ## Questions?
 
-- Use the [issue templates](https://github.com/jewbetcha/openflight/issues/new/choose) for bugs, features, or hardware help
+- Use the [issue templates](https://github.com/open-flight/openflight/issues/new/choose) for bugs, features, or hardware help
 - Check existing issues before creating new ones
 - Be respectful and constructive in discussions
 

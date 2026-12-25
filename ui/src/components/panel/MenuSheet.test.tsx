@@ -21,6 +21,17 @@ describe('MenuSheet profiles', () => {
   });
 });
 
+describe('MenuSheet units', () => {
+  it('offers imperial, metric, and the mph / m teaching preset', () => {
+    const html = renderMenu();
+
+    expect(html).toContain('aria-label="Display units"');
+    expect(html).toContain('>MPH / YDS</span></button>');
+    expect(html).toContain('>KM/H / M</span></button>');
+    expect(html).toContain('>MPH / M</span></button>');
+  });
+});
+
 describe('MenuSheet language', () => {
   it('offers a language dropdown with the shipped locales', () => {
     const html = renderMenu();

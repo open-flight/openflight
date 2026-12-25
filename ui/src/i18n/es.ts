@@ -115,6 +115,9 @@ export const es: Messages = {
   'profiles.shot': '{count} golpe',
   'profiles.namePlaceholder': 'Nombre',
   'profiles.closeDialog': 'Cerrar',
+  'clubVisibility.title': 'Palos de {name}',
+  'clubVisibility.selectAll': 'Seleccionar todo',
+  'clubVisibility.save': 'Guardar',
   'keyboard.aria': 'Teclado',
   'keyboard.backspace': 'Borrar',
   'keyboard.space': 'Espacio',
@@ -128,6 +131,7 @@ export const es: Messages = {
   'menu.renameProfile': 'Renombrar perfil',
   'menu.renameProfileNamed': 'Renombrar {name}',
   'menu.removeProfile': 'Eliminar {name}',
+  'menu.manageClubsNamed': 'Elegir palos para {name}',
   'menu.add': 'Añadir',
   'menu.units': 'Unidades',
   'menu.displayUnits': 'Unidades de pantalla',
@@ -215,6 +219,8 @@ export const es: Messages = {
   'power.critical': 'Batería crítica',
   'power.lowDetail': 'Conecta OpenFlight a la corriente pronto.',
   'power.criticalDetail': 'Conecta OpenFlight a la corriente ahora.',
+  'power.coldCharging':
+    'No cargues las baterías por debajo de 0\u00a0°C (32\u00a0°F). Si OpenFlight está frío, deja que se caliente antes de conectarlo a la corriente.',
   'power.dismiss': 'Cerrar',
 
   'display.tvAria': 'Modo pantalla TV',

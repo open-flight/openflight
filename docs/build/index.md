@@ -14,9 +14,10 @@ it is done and verified.
     Solder R17, wire `GATE` → `HOST_INT`. Everything downstream depends on this
     trigger path.
 
-- :material-numeric-2-circle-outline: **[OPS243 → GPIO UART](ops243-uart.md)**
+- :material-numeric-2-circle-outline: **[Connecting the OPS243 to the Pi](ops243-uart.md)**
 
-    Move the OPS243 off USB. Required before the IWR6843, which needs the bus.
+    The OPS243 on the Pi's GPIO UART. Still on USB? Switch it over: the
+    IWR6843 needs the USB port.
 
 - :material-numeric-3-circle-outline: **[IWR6843 angle radar](../iwr6843/index.md)**
 
@@ -30,9 +31,15 @@ it is done and verified.
 
     *Optional.* Geekworm X1202/X1206 UPS with native telemetry.
 
-- :material-cube-outline: **[Enclosure & case](enclosure.md)**
+- :material-camera-outline: **[High-speed camera](../camera/README.md)**
 
-    *Optional.* The printed IARC v3 case.
+    *Optional, experimental.* OV9281 global-shutter capture and slow-motion
+    shot replay.
+
+- :material-cube-outline: **[Enclosure & case](https://github.com/open-flight/openflight-enclosure)**
+
+    The printed case, in its own repository. The older
+    [IARC v3 case](enclosure.md) is kept for existing builds only.
 
 </div>
 

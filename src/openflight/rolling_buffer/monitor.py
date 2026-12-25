@@ -18,7 +18,7 @@ from ..ops243 import OPS243Radar, SpeedReading
 from ..session_logger import get_session_logger, log_session_error
 from .processor import RollingBufferProcessor
 from .trigger import create_trigger
-from .types import ProcessedCapture, SpeedTimeline
+from .types import IQCapture, ProcessedCapture, SpeedTimeline
 
 logger = logging.getLogger("openflight.rolling_buffer.monitor")
 
@@ -138,7 +138,7 @@ def estimate_carry_with_spin(
     if club_speed_mph and club_speed_mph > 0:
         smash = ball_speed_mph / club_speed_mph
 
-        target_smash = get_club_physics(club).carry_smash_reference
+        target_smash = get_club_physics(club).optimal_smash
         smash_delta = target_smash - smash
 
         if smash_delta > 0:
@@ -225,16 +225,30 @@ class RollingBufferMonitor:
         """
         Connect to radar and configure based on trigger type.
 
-        Sound uses the persisted rolling-buffer configuration. Speed handles
-        its own mode transition when a qualifying speed is detected.
+        Sound uses the persisted rolling-buffer configuration. The opt-in
+        hardware trigger configures the OPS243 internal speed trigger. Speed
+        handles its own mode transition when a qualifying speed is detected.
 
         Returns:
             True if successful
         """
         self.radar.connect()
 
+        if self.trigger_type == "hardware":
+            self.radar.configure_for_internal_speed_trigger(
+                trigger_threshold_mph=self.trigger.trigger_threshold_mph,
+                pre_trigger_segments=self.trigger.pre_trigger_segments,
+                trigger_magnitude=self.trigger.trigger_magnitude,
+                sample_rate_ksps=self.sample_rate_ksps,
+            )
+            logger.info(
+                "[MONITOR] Internal hardware trigger configured (threshold %.1f, S#%d, SM%d)",
+                self.trigger.trigger_threshold_mph,
+                self.trigger.pre_trigger_segments,
+                self.trigger.trigger_magnitude,
+            )
         # Speed trigger handles its own configuration (starts in speed mode).
-        if self.trigger_type != "speed":
+        elif self.trigger_type != "speed":
             pre_trigger_segments = getattr(self.trigger, "pre_trigger_segments", 12)
             self.radar.prepare_persisted_rolling_buffer(
                 pre_trigger_segments=pre_trigger_segments,
@@ -274,8 +288,18 @@ class RollingBufferMonitor:
         release the serial port via radar.disconnect(), and the next
         start-kiosk.sh starts cleanly because no mode transition is
         required.
+
+        It does send "PI" (idle), a power state rather than a mode: the
+        radar stops sampling and powers its RF down while OpenFlight is not
+        running, and stays in rolling-buffer mode for the next start's
+        PI → GC → PA sequence. Idling is best effort; the port is released
+        either way.
         """
         self.stop()
+        try:
+            self.radar.idle()
+        except Exception as error:  # noqa: BLE001 - shutdown must still release the port
+            logger.warning("[MONITOR] Could not idle the radar: %s", error)
         self.radar.disconnect()
 
     def get_radar_info(self) -> dict:
@@ -327,7 +351,52 @@ class RollingBufferMonitor:
                 logger.warning("[MONITOR] Capture thread still active during shutdown")
             else:
                 self._capture_thread = None
+        # A post-shot clock sync + re-arm may still be talking to the radar;
+        # let it finish before the caller closes the serial port.
+        try:
+            if not self.trigger.finish_housekeeping(timeout_s=5.0):
+                logger.warning("[MONITOR] Post-shot radar re-arm still running at shutdown")
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("[MONITOR] Post-shot radar re-arm failed at shutdown", exc_info=True)
         logger.info("[MONITOR] Rolling buffer monitor stopped")
+
+    def reinitialize_radar(self) -> None:
+        """Manually restore persisted OPS rolling-buffer settings without a power cycle.
+
+        Never write to the serial port while the capture thread may be reading
+        or writing.  In particular, a timed-out join is NOT a safe handoff.
+        """
+        if self.trigger_type != "sound":
+            raise RuntimeError("Manual reinitialisation supports sound-trigger mode only")
+        if not self._running:
+            raise RuntimeError("Capture monitor is not running")
+
+        callbacks = (
+            self._shot_callback,
+            self._live_callback,
+            self._diagnostic_callback,
+            self._processing_callback,
+        )
+        self.stop()
+        if self._capture_thread is not None and self._capture_thread.is_alive():
+            raise RuntimeError("Capture thread did not stop; radar was not reconfigured")
+
+        # The firmware's HOST_INT mode can break if switched via GS/GC.
+        # Use only the same volatile preparation that sound-mode startup uses.
+        pre_trigger_segments = getattr(self.trigger, "pre_trigger_segments", 16)
+        logger.warning("[MONITOR] Manual OPS reinitialisation: preparing persisted rolling buffer")
+        self.radar.prepare_persisted_rolling_buffer(
+            pre_trigger_segments=pre_trigger_segments,
+            sample_rate_ksps=self.sample_rate_ksps,
+        )
+        self.trigger.reset()
+        self.start(
+            shot_callback=callbacks[0],
+            live_callback=callbacks[1],
+            diagnostic_callback=callbacks[2],
+            processing_callback=callbacks[3],
+        )
+        logger.warning("[MONITOR] Manual OPS reinitialisation commands completed; trigger not yet verified")
 
     def _notify_processing(self, state: str) -> None:
         """Report shot-processing lifecycle without letting UI errors break capture."""
@@ -407,10 +476,13 @@ class RollingBufferMonitor:
             latency = diag.pop("trigger_latency_ms", None) or wall_clock_ms
             diag["latency_ms"] = latency
 
+            capture = diag.pop("capture", None)
             if diag["accepted"]:
                 accepted_diagnostic = diag
                 continue
 
+            if capture is not None:
+                self._log_rejected_capture(diag, capture)
             self._record_trigger_event(
                 diag,
                 accepted=False,
@@ -418,6 +490,24 @@ class RollingBufferMonitor:
             )
 
         return accepted_diagnostic
+
+    def _log_rejected_capture(self, diagnostic: dict, capture: IQCapture):
+        """Keep a rejected trigger's I/Q for offline analysis (never raises)."""
+        try:
+            session_logger = get_session_logger()
+            if session_logger:
+                session_logger.log_rejected_capture(
+                    trigger_type=self.trigger_type,
+                    reason=diagnostic.get("reason", ""),
+                    sample_time=capture.sample_time,
+                    trigger_time=capture.trigger_time,
+                    i_samples=capture.i_samples,
+                    q_samples=capture.q_samples,
+                    peak_outbound_mph=diagnostic.get("peak_outbound_mph", 0.0),
+                    response_bytes=diagnostic.get("response_bytes", 0),
+                )
+        except Exception:
+            logger.warning("[MONITOR] Rejected capture logging failed", exc_info=True)
 
     def _capture_loop(self):
         """Main capture loop - wait for trigger, process, emit shot."""
