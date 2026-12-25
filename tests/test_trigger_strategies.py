@@ -7,11 +7,8 @@ import pytest
 
 from openflight.rolling_buffer import (
     IQCapture,
-    ManualTrigger,
-    PollingTrigger,
     SpeedReading,
     SpeedTimeline,
-    ThresholdTrigger,
 )
 from openflight.rolling_buffer.trigger import (
     SoundTrigger,
@@ -62,17 +59,17 @@ def _make_processor_mock(capture=None, timeline=None):
 
 
 # ---------------------------------------------------------------------------
-# TriggerStrategy base (tested via ManualTrigger)
+# TriggerStrategy base (tested via SpeedTriggeredCapture)
 # ---------------------------------------------------------------------------
 
 
 class TestDrainDiagnostics:
     def test_returns_empty_list_when_no_diagnostics(self):
-        trigger = ManualTrigger()
+        trigger = SpeedTriggeredCapture()
         assert trigger.drain_diagnostics() == []
 
     def test_returns_and_clears_diagnostics(self):
-        trigger = ManualTrigger()
+        trigger = SpeedTriggeredCapture()
         trigger._append_diagnostic(accepted=True, reason="accepted")
         diags = trigger.drain_diagnostics()
         assert len(diags) == 1
@@ -82,7 +79,7 @@ class TestDrainDiagnostics:
         assert trigger.drain_diagnostics() == []
 
     def test_append_diagnostic_includes_all_fields(self):
-        trigger = ManualTrigger()
+        trigger = SpeedTriggeredCapture()
         trigger._append_diagnostic(
             accepted=False,
             reason="no_response",
@@ -105,233 +102,17 @@ class TestDrainDiagnostics:
         assert diag["trigger_latency_ms"] == 12.5
 
     def test_append_diagnostic_omits_latency_when_none(self):
-        trigger = ManualTrigger()
+        trigger = SpeedTriggeredCapture()
         trigger._append_diagnostic(accepted=True, reason="accepted", trigger_latency_ms=None)
         diag = trigger.drain_diagnostics()[0]
         assert "trigger_latency_ms" not in diag
 
     def test_all_outbound_speeds_defaults_to_empty_list(self):
-        trigger = ManualTrigger()
+        trigger = SpeedTriggeredCapture()
         trigger._append_diagnostic(accepted=False, reason="test")
         diag = trigger.drain_diagnostics()[0]
         assert diag["all_outbound_speeds"] == []
         assert diag["all_inbound_speeds"] == []
-
-
-# ---------------------------------------------------------------------------
-# ManualTrigger
-# ---------------------------------------------------------------------------
-
-
-class TestManualTrigger:
-    def test_request_trigger_sets_flag(self):
-        trigger = ManualTrigger()
-        assert not trigger._trigger_requested
-        trigger.request_trigger()
-        assert trigger._trigger_requested
-
-    def test_reset_clears_flag(self):
-        trigger = ManualTrigger()
-        trigger.request_trigger()
-        trigger.reset()
-        assert not trigger._trigger_requested
-
-    def test_wait_for_trigger_fires_immediately_when_pre_requested(self):
-        trigger = ManualTrigger()
-        capture = _make_capture()
-        radar = _make_radar_mock()
-        processor = _make_processor_mock(capture=capture)
-
-        trigger.request_trigger()
-        result = trigger.wait_for_trigger(radar, processor, timeout=5.0)
-
-        assert result is capture
-        radar.trigger_capture.assert_called_once()
-        radar.rearm_rolling_buffer.assert_called_once_with(12)
-
-    def test_wait_for_trigger_returns_none_on_timeout(self):
-        trigger = ManualTrigger()
-        radar = _make_radar_mock()
-        processor = _make_processor_mock()
-
-        result = trigger.wait_for_trigger(radar, processor, timeout=0.05)
-
-        assert result is None
-
-    def test_wait_for_trigger_clears_flag_after_fire(self):
-        trigger = ManualTrigger()
-        radar = _make_radar_mock()
-        processor = _make_processor_mock()
-
-        trigger.request_trigger()
-        trigger.wait_for_trigger(radar, processor, timeout=1.0)
-
-        assert not trigger._trigger_requested
-
-    def test_custom_pre_trigger_segments(self):
-        trigger = ManualTrigger(pre_trigger_segments=20)
-        capture = _make_capture()
-        radar = _make_radar_mock()
-        processor = _make_processor_mock(capture=capture)
-
-        trigger.request_trigger()
-        trigger.wait_for_trigger(radar, processor, timeout=1.0)
-
-        radar.rearm_rolling_buffer.assert_called_once_with(20)
-
-
-# ---------------------------------------------------------------------------
-# PollingTrigger
-# ---------------------------------------------------------------------------
-
-
-class TestPollingTrigger:
-    def test_default_params(self):
-        trigger = PollingTrigger()
-        assert trigger.poll_interval == 0.3
-        assert trigger.min_readings == 1
-        assert trigger.min_speed_mph == 15
-
-    def test_custom_params(self):
-        trigger = PollingTrigger(poll_interval=0.1, min_readings=2, min_speed_mph=30)
-        assert trigger.poll_interval == 0.1
-        assert trigger.min_readings == 2
-        assert trigger.min_speed_mph == 30
-
-    def test_reset_is_noop(self):
-        trigger = PollingTrigger()
-        trigger.reset()  # should not raise
-
-    def test_wait_for_trigger_returns_capture_with_activity(self):
-        trigger = PollingTrigger(poll_interval=0.0)
-        capture = _make_capture()
-        radar = _make_radar_mock()
-        processor = _make_processor_mock(
-            capture=capture,
-            timeline=_make_timeline(speed_mph=130.0, direction="outbound"),
-        )
-
-        result = trigger.wait_for_trigger(radar, processor, timeout=5.0)
-
-        assert result is capture
-
-    def test_wait_for_trigger_skips_slow_captures(self):
-        trigger = PollingTrigger(poll_interval=0.0, min_speed_mph=50)
-        capture = _make_capture()
-        radar = _make_radar_mock()
-
-        # First call returns slow speed, second returns fast
-        slow_timeline = _make_timeline(speed_mph=20.0, direction="outbound")
-        fast_timeline = _make_timeline(speed_mph=130.0, direction="outbound")
-        processor = MagicMock()
-        processor.parse_capture.return_value = capture
-        processor.process_standard.side_effect = [slow_timeline, fast_timeline]
-
-        result = trigger.wait_for_trigger(radar, processor, timeout=5.0)
-
-        assert result is capture
-        assert processor.process_standard.call_count == 2
-
-    def test_wait_for_trigger_returns_none_on_timeout(self):
-        trigger = PollingTrigger(poll_interval=0.0, min_speed_mph=200)
-        radar = _make_radar_mock()
-        processor = _make_processor_mock(
-            timeline=_make_timeline(speed_mph=10.0, direction="outbound")
-        )
-
-        result = trigger.wait_for_trigger(radar, processor, timeout=0.05)
-
-        assert result is None
-
-    def test_wait_for_trigger_handles_none_capture(self):
-        trigger = PollingTrigger(poll_interval=0.0)
-        radar = _make_radar_mock()
-        processor = MagicMock()
-        processor.parse_capture.return_value = None
-
-        result = trigger.wait_for_trigger(radar, processor, timeout=0.05)
-
-        assert result is None
-
-    def test_wait_for_trigger_handles_radar_exception(self):
-        trigger = PollingTrigger(poll_interval=0.0)
-        radar = MagicMock()
-        radar.trigger_capture.side_effect = [Exception("serial error"), Exception("serial error")]
-        processor = _make_processor_mock()
-
-        result = trigger.wait_for_trigger(radar, processor, timeout=0.05)
-
-        assert result is None
-
-
-# ---------------------------------------------------------------------------
-# ThresholdTrigger
-# ---------------------------------------------------------------------------
-
-
-class TestThresholdTrigger:
-    def test_default_params(self):
-        trigger = ThresholdTrigger()
-        assert trigger.speed_threshold_mph == 50
-        assert trigger.check_interval == 0.1
-        assert trigger.settling_time == 0.05
-
-    def test_reset_clears_triggered_state(self):
-        trigger = ThresholdTrigger()
-        trigger._triggered = True
-        trigger.reset()
-        assert not trigger._triggered
-
-    def test_wait_for_trigger_returns_capture_above_threshold(self):
-        trigger = ThresholdTrigger(speed_threshold_mph=50, settling_time=0.0)
-        capture = _make_capture()
-        radar = _make_radar_mock()
-        processor = _make_processor_mock(
-            capture=capture,
-            timeline=_make_timeline(speed_mph=130.0, direction="outbound"),
-        )
-
-        result = trigger.wait_for_trigger(radar, processor, timeout=5.0)
-
-        assert result is capture
-        assert trigger._triggered
-
-    def test_wait_for_trigger_ignores_inbound_readings(self):
-        trigger = ThresholdTrigger(speed_threshold_mph=50, settling_time=0.0)
-        capture = _make_capture()
-        radar = _make_radar_mock()
-
-        # First call inbound, second outbound
-        inbound = _make_timeline(speed_mph=130.0, direction="inbound")
-        outbound = _make_timeline(speed_mph=130.0, direction="outbound")
-        processor = MagicMock()
-        processor.parse_capture.return_value = capture
-        processor.process_standard.side_effect = [inbound, outbound]
-
-        result = trigger.wait_for_trigger(radar, processor, timeout=5.0)
-
-        assert result is capture
-
-    def test_wait_for_trigger_returns_none_on_timeout(self):
-        trigger = ThresholdTrigger(speed_threshold_mph=200, check_interval=0.0)
-        radar = _make_radar_mock()
-        processor = _make_processor_mock(
-            timeline=_make_timeline(speed_mph=50.0, direction="outbound")
-        )
-
-        result = trigger.wait_for_trigger(radar, processor, timeout=0.05)
-
-        assert result is None
-
-    def test_wait_for_trigger_handles_exception(self):
-        trigger = ThresholdTrigger(check_interval=0.0)
-        radar = MagicMock()
-        radar.trigger_capture.side_effect = Exception("error")
-        processor = _make_processor_mock()
-
-        result = trigger.wait_for_trigger(radar, processor, timeout=0.05)
-
-        assert result is None
 
 
 # ---------------------------------------------------------------------------
