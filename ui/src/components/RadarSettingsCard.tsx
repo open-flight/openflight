@@ -72,10 +72,7 @@ export function RadarSettingsCard({ radars }: { radars: RadarSettings | null | u
             />
             <Setting label="Min magnitude" value={known(ops?.min_magnitude) ? String(ops.min_magnitude) : null} />
             <Setting label="Buffer split" value={opsBufferSplit(ops)} />
-            <Setting
-              label="Sample rate"
-              value={known(ops?.sample_rate_ksps) ? `${ops.sample_rate_ksps} kS/s` : null}
-            />
+            <Setting label="Sample rate" value={known(ops?.sample_rate_ksps) ? `${ops.sample_rate_ksps} kS/s` : null} />
           </dl>
         </section>
         <section className="radar-settings__radar" aria-label={IWR6843_NAME}>

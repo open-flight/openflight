@@ -106,10 +106,7 @@ describe('ShotDiagnosticsCard', () => {
   it('treats an unknown state as not known and a bare row as dashes', () => {
     const odd = [{ key: 'new_row', label: '', state: 'purple', summary: undefined, detail: undefined }];
     const html = renderToStaticMarkup(
-      <ShotDiagnosticsCard
-        log={shotLog({ diagnostics: { rows: odd as unknown as ShotDiagnosticRow[] } })}
-        recording
-      />
+      <ShotDiagnosticsCard log={shotLog({ diagnostics: { rows: odd as unknown as ShotDiagnosticRow[] } })} recording />
     );
 
     const row = rowHtml(html, 'new_row');

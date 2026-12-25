@@ -503,8 +503,8 @@ export function DebugPanel({
             )}
             {isRollingBuffer && !mockMode && (
               <p className="debug-panel__hint">
-                A change is sent while the rolling buffer is armed, and the buffer is not re-armed afterwards. Change
-                a setting between shots; if triggers stop, use {OPS243_SHORT_NAME} recovery under Status.
+                A change is sent while the rolling buffer is armed, and the buffer is not re-armed afterwards. Change a
+                setting between shots; if triggers stop, use {OPS243_SHORT_NAME} recovery under Status.
               </p>
             )}
             <p className="debug-panel__hint">
