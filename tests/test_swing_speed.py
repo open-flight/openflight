@@ -1,6 +1,6 @@
 """Tests for swing speed training mode."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from openflight.ops243 import Direction, SpeedReading
 from openflight.swing_speed import SwingSpeedEvent, SwingSpeedMonitor
@@ -187,3 +187,119 @@ def test_select_swing_reading_rejects_speeds_above_configured_max():
     selected = monitor._select_swing_reading(readings)  # pylint: disable=protected-access
 
     assert selected is readings[1]
+
+
+def _make_event(number: int, profile_id: str = "") -> SwingSpeedEvent:
+    """A deterministic swing rep for session-list mutation tests."""
+    return SwingSpeedEvent(
+        peak_speed_mph=95.0 + number,
+        timestamp=datetime(2026, 1, 1, 12, 0, 0) + timedelta(seconds=number),
+        duration_ms=300.0,
+        reading_count=5,
+        trigger_speed_mph=35.0,
+        profile_id=profile_id,
+    )
+
+
+def test_delete_shot_removes_only_matching_rep():
+    """Deleting a swing-speed UI row removes exactly the matching event."""
+    monitor = SwingSpeedMonitor()
+    first = _make_event(0)
+    second = _make_event(1)
+    monitor._record_event(first)  # pylint: disable=protected-access
+    monitor._record_event(second)  # pylint: disable=protected-access
+
+    assert monitor.delete_shot(first.timestamp.isoformat()) is True
+    assert monitor.delete_shot("2020-01-01T00:00:00") is False
+    assert monitor.get_events() == [second]
+
+
+def test_clear_profile_rows_returns_removed_and_keeps_others():
+    """Profile-scoped clear removes only the stamped reps and returns them."""
+    monitor = SwingSpeedMonitor()
+    doomed = _make_event(0, profile_id="doomed")
+    keeper = _make_event(1, profile_id="keeper")
+    monitor._record_event(doomed)  # pylint: disable=protected-access
+    monitor._record_event(keeper)  # pylint: disable=protected-access
+
+    removed = monitor.clear_profile_rows("doomed")
+
+    assert removed == [doomed]
+    assert monitor.get_events() == [keeper]
+
+
+def test_concurrent_record_and_profile_clear_lose_no_reps():
+    """Regression guard for the unlocked read-modify-write clear.
+
+    The capture thread appends reps while a UI handler clears one profile;
+    no appended rep may be lost and no exception may escape. The producer
+    signals only after the first append, so the clearer cannot run a clear
+    before any append exists. The clearer must overlap the append work
+    itself: the producer waits for the clearer's first clear after every
+    append, so a clear lands while appends are still in progress
+    (asserted), and the producer stays alive so the clearer's loop
+    condition holds.
+    """
+    import threading
+    import time
+
+    monitor = SwingSpeedMonitor()
+    errors = []
+    appending = threading.Event()
+    first_clear = threading.Event()
+    clear_stop = threading.Event()
+    clears = [0]
+    appends_before_first_clear = [None]
+
+    def append_work():
+        try:
+            for number in range(300):
+                monitor._record_event(  # pylint: disable=protected-access
+                    _make_event(number, profile_id="keeper" if number % 2 else "doomed")
+                )
+                if number == 0:
+                    # Signal only after the first append: the clearer cannot
+                    # run a clear before any append exists.
+                    appending.set()
+                # Wait for the clearer's first clear after every append
+                # (a no-op once it has landed), guaranteeing a clear overlaps
+                # the append work; if it never comes, stop the clearer and
+                # let the assertions fail.
+                if first_clear.wait(timeout=5.0):
+                    if appends_before_first_clear[0] is None:
+                        appends_before_first_clear[0] = number + 1
+                else:
+                    clear_stop.set()
+                    break
+        except Exception as exc:  # pylint: disable=broad-except
+            errors.append(exc)
+
+    def clear_work():
+        if not appending.wait(timeout=5.0):
+            return
+        try:
+            while append_thread.is_alive() and not clear_stop.is_set():
+                monitor.clear_profile_rows("doomed")
+                clears[0] += 1
+                first_clear.set()
+                time.sleep(0.001)
+        except Exception as exc:  # pylint: disable=broad-except
+            errors.append(exc)
+
+    append_thread = threading.Thread(target=append_work)
+    clear_thread = threading.Thread(target=clear_work)
+    clear_thread.start()
+    append_thread.start()
+    append_thread.join(timeout=10.0)
+    clear_thread.join(timeout=10.0)
+
+    assert errors == []
+    assert appends_before_first_clear[0] is not None, "the clearer never cleared"
+    assert appends_before_first_clear[0] < 300, (
+        "the first clear landed only after the appends finished"
+    )
+    assert clears[0] > 0, "the clearer never overlapped with appends"
+    monitor.clear_profile_rows("doomed")
+    remaining = monitor.get_events()
+    assert len(remaining) == 150
+    assert all(event.profile_id == "keeper" for event in remaining)

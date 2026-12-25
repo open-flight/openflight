@@ -14,10 +14,17 @@ uploads after the session itself, so a pushed session may still have dumps
 waiting. Keeping that queue in the marker means the (large) session file is
 never re-read just to find its dumps.
 
-Originals are never moved or modified.
+Originals are never moved or modified. One exception: retention. Once a
+session is fully uploaded (server accepted it, ``.pushed`` marker present, and
+its raw capture queue drained), ``prune_pushed`` deletes the local copy after
+``PUSHED_RETENTION_DAYS`` (30) so the spool stays bounded. Default filtered
+uploads do not store the excluded raw entries in the cloud — back those up
+before the retention window expires if you still need them.
 """
 
+import contextlib
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +43,62 @@ MAX_ATTEMPTS = 20
 # How long to defer a session after a quota (402) rejection — retry daily
 # rather than every timer tick.
 QUOTA_COOLDOWN_S = 24 * 60 * 60
+
+# Local copies of sessions the server already accepted are pruned after this
+# long. Unattended kiosks would otherwise grow the spool forever until ENOSPC
+# breaks shot recording itself. Parked/pending sessions are never pruned (the
+# server may not have them), and a pushed session whose raw capture queue is
+# not drained is kept until those uploads finish.
+PUSHED_RETENTION_DAYS = 30
+PUSHED_RETENTION_S = PUSHED_RETENTION_DAYS * 24 * 60 * 60
+
+# Cross-process lock guarding every spool mutation (see ``spool_lock``).
+SPOOL_LOCK_NAME = ".spool.lock"
+
+
+@contextlib.contextmanager
+def spool_lock(log_dir: Path):
+    """Cross-process exclusion for the spool's read-modify-write sequences.
+
+    Pushes run as separate processes (CLI, server push thread, systemd timer)
+    and can overlap. A retry clears markers and re-queues a session's capture
+    queue while a concurrent prune pass deletes old sessions; without one
+    shared exclusion a prune can delete a marker the retry just wrote — and
+    the session file it points at — stranding the queued captures.
+
+    Callers must hold the lock across their whole sequence (``cmd_push``
+    does); the inner helpers (``mark_pushed``, ``save_capture_queue``,
+    ``prune_pushed``) assume it is already held and never take it themselves.
+    A crashed or killed process releases the lock when its handle closes, so
+    no stale lock state can block later pushes.
+    """
+    log_dir = Path(log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with open(log_dir / SPOOL_LOCK_NAME, "a+b") as handle:
+        if os.name == "nt":  # pragma: no cover - Windows-only branch
+            import msvcrt  # pylint: disable=import-outside-toplevel,import-error
+
+            # LK_LOCK gives up after ~10 s; keep retrying so overlapping
+            # pushes serialize instead of one of them failing.
+            while True:
+                try:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+        else:
+            import fcntl  # pylint: disable=import-outside-toplevel
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":  # pragma: no cover - Windows-only branch
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _sidecar(path: Path, suffix: str) -> Path:
@@ -137,16 +200,34 @@ def mark_pushed(
     session_id: str,
     shot_count: Optional[int],
     captures: Optional[List[Dict[str, Any]]] = None,
+    file_size: Optional[int] = None,
+    file_mtime: Optional[float] = None,
 ) -> None:
     """Mark a session as successfully uploaded and clear retry state.
 
     ``captures`` (raw mode) queues the session's capture files for upload.
+
+    ``file_size``/``file_mtime`` record the version of the session file the
+    accepted upload covered, so ``prune_pushed`` retains a session whose
+    contents grew after upload (a mid-session push, then more shots appended)
+    instead of deleting the un-uploaded results. Callers that upload through
+    ``cmd_push`` pass the version captured before the read; when omitted the
+    file is stat'ed now (best effort for any other caller).
     """
+    if file_size is None or file_mtime is None:
+        try:
+            stat = path.stat()
+            file_size, file_mtime = stat.st_size, stat.st_mtime
+        except OSError:
+            file_size = file_mtime = None
     marker: Dict[str, Any] = {
         "session_id": session_id,
         "shot_count": shot_count,
         "pushed_at": _now(),
     }
+    if file_size is not None and file_mtime is not None:
+        marker["file_size"] = file_size
+        marker["file_mtime"] = file_mtime
     if captures:
         marker["captures_pending"] = [dict(c, attempts=0) for c in captures]
         marker["captures_parked"] = []
@@ -213,6 +294,81 @@ def save_capture_queue(
     marker["captures_pending"] = pending
     marker["captures_parked"] = list(marker.get("captures_parked") or []) + newly_parked
     _write_json(_sidecar(path, PUSHED_SUFFIX), marker)
+
+
+def _marker_age_s(marker: Dict[str, Any], now: float) -> Optional[float]:
+    """Seconds between a ``.pushed`` marker's ``pushed_at`` and ``now``.
+
+    None when the timestamp is missing or unusable (then the session is kept).
+    """
+    pushed_at = marker.get("pushed_at")
+    if not isinstance(pushed_at, str):
+        return None
+    try:
+        return now - datetime.fromisoformat(pushed_at).timestamp()
+    except ValueError:
+        return None
+
+
+def _upload_covers_file(path: Path, marker: Dict[str, Any]) -> bool:
+    """True when the marker's recorded file version matches the file on disk.
+
+    False when the marker records no version (coverage cannot be established)
+    or the file changed since the accepted upload (size or mtime differs);
+    ``prune_pushed`` retains both, so a session that grew after upload is never
+    deleted with un-uploaded results still in it.
+    """
+    size = marker.get("file_size")
+    mtime = marker.get("file_mtime")
+    if size is None or mtime is None:
+        return False
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    return stat.st_size == size and stat.st_mtime == mtime
+
+
+def prune_pushed(
+    log_dir: Path,
+    retention_s: float = PUSHED_RETENTION_S,
+    now: Optional[float] = None,
+) -> List[str]:
+    """Delete local copies of old, fully uploaded sessions. Returns removed names.
+
+    A session is pruned only when the server accepted it (``.pushed``), its raw
+    capture queue is drained, ``pushed_at`` is older than ``retention_s``, and
+    the accepted upload provably covered the file as it stands now. Pending,
+    parked, timestamp-unreadable, version-missing, and changed-since-upload
+    sessions are never touched, so the server-side record stays the source of
+    truth for anything not yet safely uploaded.
+    """
+    now = time.time() if now is None else now
+    deleted: List[str] = []
+    for path in session_files(log_dir):
+        if not is_pushed(path):
+            continue
+        marker = read_pushed(path)
+        # Parked captures are only reconstructable from this marker plus the
+        # session JSONL; pruning the session would strand a targeted retry
+        # that just un-parked them.
+        if marker.get("captures_pending") or marker.get("captures_parked"):
+            continue
+        age_s = _marker_age_s(marker, now)
+        if age_s is None or age_s < retention_s:
+            continue
+        # Only prune when the upload covered the file exactly as it is now: a
+        # session that grew after upload (mid-session push, then more shots
+        # appended), or a marker that predates version recording, is retained.
+        if not _upload_covers_file(path, marker):
+            continue
+        for suffix in (PUSHED_SUFFIX, PARKED_SUFFIX, STATE_SUFFIX):
+            sidecar = _sidecar(path, suffix)
+            if sidecar.exists():
+                sidecar.unlink()
+        path.unlink(missing_ok=True)
+        deleted.append(path.name)
+    return deleted
 
 
 def summarize(log_dir: Path) -> Dict[str, int]:

@@ -123,7 +123,7 @@ function ValidationEditor({
 export function ShotsPanel({ shots, profileId, profileName, clubLabel, onDeleteShot, onReplayShot }: ShotsPanelProps) {
   const { t } = useI18n();
   const { unitSystem } = useUnitPreference();
-  const { entries, updateEntry, removeEntry } = useValidationStore();
+  const { entries, persistenceError, updateEntry, removeEntry, retryPersistence } = useValidationStore();
   const [expanded, setExpanded] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const dragScroll = useDragScroll(listRef);
@@ -182,10 +182,27 @@ export function ShotsPanel({ shots, profileId, profileName, clubLabel, onDeleteS
     />
   );
 
+  // Shared by both render paths: a persistence failure must stay visible —
+  // with its retry control — even when the panel is empty (e.g. the last
+  // shot was deleted but its validation entry could not be removed).
+  const persistenceAlert = persistenceError ? (
+    <div className="shots-panel__persistence" role="alert">
+      <span>{t('shots.persistenceWarning', { error: persistenceError })}</span>
+      <button
+        type="button"
+        className="shots-panel__persistence-retry"
+        onClick={retryPersistence}
+      >
+        {t('shots.persistenceRetry')}
+      </button>
+    </div>
+  ) : null;
+
   if (profileShots.length === 0) {
     return (
       <div className="panel shots-panel">
         {header}
+        {persistenceAlert}
         <div className="panel__body panel__body--empty">
           <span className="panel__empty-title">{t('shots.noShots')}</span>
           <span className="panel__empty-detail">{t('shots.noShotsDetail')}</span>
@@ -197,6 +214,7 @@ export function ShotsPanel({ shots, profileId, profileName, clubLabel, onDeleteS
   return (
     <div className="panel shots-panel">
       {header}
+      {persistenceAlert}
       <div className="shots-panel__columns" role="presentation">
         <span>{t('shots.colShot')}</span>
         <span>{t('shots.colProfile')}</span>

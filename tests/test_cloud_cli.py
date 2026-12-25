@@ -35,8 +35,18 @@ class TestDispatch:
     def test_push_passes_dry_run_flag(self, monkeypatch, tmp_path):
         captured = {}
 
-        def fake_push(config, log_dir, client, dry_run=False, retry=False, session=None, out=print):
+        def fake_push(
+            config,
+            log_dir,
+            client,
+            dry_run=False,
+            retry=False,
+            session=None,
+            config_path=None,
+            out=print,
+        ):
             captured["dry_run"] = dry_run
+            captured["config_path"] = config_path
             return {"needs_relink": False}
 
         monkeypatch.setattr(cli.commands, "cmd_push", fake_push)
@@ -44,11 +54,23 @@ class TestDispatch:
             ["push", "--dry-run", "--log-dir", str(tmp_path), "--config", str(tmp_path / "c.json")]
         )
         assert captured["dry_run"] is True
+        # The config path reaches cmd_push: a queued push re-reads the raw
+        # policy under the spool lock instead of filtering with a stale one.
+        assert captured["config_path"] == tmp_path / "c.json"
 
     def test_push_retry_all(self, monkeypatch, tmp_path):
         captured = {}
 
-        def fake_push(config, log_dir, client, dry_run=False, retry=False, session=None, out=print):
+        def fake_push(
+            config,
+            log_dir,
+            client,
+            dry_run=False,
+            retry=False,
+            session=None,
+            config_path=None,
+            out=print,
+        ):
             captured.update(retry=retry, session=session)
             return {"needs_relink": False}
 
@@ -61,7 +83,16 @@ class TestDispatch:
     def test_push_retry_named_session(self, monkeypatch, tmp_path):
         captured = {}
 
-        def fake_push(config, log_dir, client, dry_run=False, retry=False, session=None, out=print):
+        def fake_push(
+            config,
+            log_dir,
+            client,
+            dry_run=False,
+            retry=False,
+            session=None,
+            config_path=None,
+            out=print,
+        ):
             captured.update(retry=retry, session=session)
             return {"needs_relink": False}
 
@@ -82,7 +113,16 @@ class TestDispatch:
     def test_push_no_retry_by_default(self, monkeypatch, tmp_path):
         captured = {}
 
-        def fake_push(config, log_dir, client, dry_run=False, retry=False, session=None, out=print):
+        def fake_push(
+            config,
+            log_dir,
+            client,
+            dry_run=False,
+            retry=False,
+            session=None,
+            config_path=None,
+            out=print,
+        ):
             captured.update(retry=retry, session=session)
             return {"needs_relink": False}
 
@@ -118,7 +158,16 @@ class TestSharedOptions:
         def fake_load_config(path):
             captured["config"] = path
 
-        def fake_push(config, log_dir, client, dry_run=False, retry=False, session=None, out=print):
+        def fake_push(
+            config,
+            log_dir,
+            client,
+            dry_run=False,
+            retry=False,
+            session=None,
+            config_path=None,
+            out=print,
+        ):
             captured["log_dir"] = log_dir
             return {"needs_relink": False}
 
