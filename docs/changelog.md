@@ -125,6 +125,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Electron Kiosk Shell](electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 ### Fixed
+- **Calculated spin is labeled estimated in simulator output.** Spin produced by
+  `--calculated-spin` keeps its RPM value but no longer appears measured in the
+  simulator badges or session-log provenance, including derived backspin and sidespin.
 - **Camera analysis handles flickering lights.** Club analysis removes frame-to-frame
   lighting flicker first, by frame or by row, and the startup lighting check uses
   the brightest phase across several frames instead of one random frame.
