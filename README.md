@@ -90,7 +90,10 @@ instead; see the operator guide's Option B.
 
 ### 3. Set up the Pi
 
-Flash Raspberry Pi OS (64-bit), plug in the radars, then run the interactive setup:
+Flash the latest Raspberry Pi OS (64-bit), plug in the radars, then run the interactive setup:
+
+> **Keep your OS updated.** OpenFlight is built for the latest Raspberry Pi OS (today Trixie,
+> with Python 3.13, the version OpenFlight requires).
 
 ```bash
 git clone https://github.com/open-flight/openflight.git

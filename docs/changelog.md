@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Per-profile club visibility.** Each profile can now hide clubs it doesn't
+  carry from the club picker, via a new clubs button (🏌) on its card in the
+  Profiles panel. Pick which clubs show and save; the picker filters down to
+  just those clubs for that profile, and empty club-family tabs are hidden.
+  Existing profiles are unaffected until customized (all clubs remain
+  visible by default). Backed by a new `enabled_clubs` key in the profile's
+  existing open `settings` dict and a new `set_profile_clubs` socket event.
+- **The OPS243 idles while OpenFlight is not running.** OpenFlight sends
+  `PI` when it shuts down, so the radar stops sampling and powers its RF down
+  (about 0.6 W instead of 1.5 W) instead of running until power is removed.
+  `scripts/setup/install_ops_idle_service.sh` adds an optional boot service
+  that idles it from power-up until OpenFlight first starts, and
+  `scripts/setup/setup.sh` offers to install it. See
+  [Idle While OpenFlight Is Not Running](setup/rolling-buffer.md#idle-while-openflight-is-not-running).
+- **Session log keeps the OPS I/Q of rejected triggers.** A sound or OPS
+  hardware trigger rejected as not a shot (no outbound speed) used to leave
+  only its `trigger_event`; its samples now go to a `rejected_capture` entry,
+  at most 200 per session (~10 MB), so false triggers and missed shots can be
+  replayed. Cloud sync uploads them only in raw mode.
 - **Docs: the IWR6843 firmware tunables table.** Constants → IWR6843
   firmware tunables lists all 52 constants a replay may override, with the
   firmware's default, the sweep range and what each does, generated from the
@@ -916,6 +935,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [OPS243 internal trigger and firmware updates](reference/ops243-firmware-history.md).
 
 ### Changed
+- **OpenFlight requires Python 3.13 and the latest Raspberry Pi OS (Trixie).**
+  Keep your OS updated. Setup and the kiosk's camera start stop on an older one.
+- **Camera capture runs in its own process.** At high frame rates its per-frame
+  callbacks no longer compete with the radar math for the Python GIL. The process
+  is pinned with `--camera-cpu-core` (default `2,3`), restarts automatically after
+  a crash, hang or failed start, and `--camera-in-process` keeps the old behavior.
 - **Geekworm X120x setup uses Raspberry Pi's own overlay and taskbar.** On
   kernel 6.18.65 or later, `scripts/battery/geekworm/setup.sh` writes
   `dtoverlay=geekworm-x120x`, which also reports Charging/Discharging, and
@@ -985,6 +1010,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replayed an older host detector on the computed tee bin while the board ran
   the firmware detector on the bin ball-detect observed. It now runs the same
   C detector, armed as the board was, over the frozen ring.
+- **Camera analysis handles flickering lights.** Club analysis removes frame-to-frame
+  lighting flicker first, by frame or by row, and the startup lighting check uses
+  the brightest phase across several frames instead of one random frame.
+- **The UI gets the current state when it connects, with python-socketio
+  5.19.1 too.** The server broadcast that state from its connect handler, and
+  that release no longer delivers a broadcast to a client whose connect handler
+  is still running. On a fresh install the UI then got no simulator or battery
+  status until the next update of each, and was not told that the server runs
+  in mock or debug mode. The state is now addressed to the connecting client.
 - **GSPro no longer shows unmeasured club fields as zero.** Shots send club speed,
   plus club path only when it was measured, instead of the full club schema with
   zero defaults.
