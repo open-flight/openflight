@@ -20,5 +20,19 @@ export function useSocket() {
     }
   }, []);
 
-  return { shutdown, sleepScreen };
+  const fetchSleepAvailable = useCallback(async () => {
+    try {
+      const response = await fetch('/api/screen/status');
+      if (!response.ok) {
+        return false;
+      }
+      const status = (await response.json()) as { sleep_available?: boolean };
+      return status.sleep_available === true;
+    } catch {
+      // No answer means we cannot know the screen can be woken again, so don't offer sleep.
+      return false;
+    }
+  }, []);
+
+  return { shutdown, sleepScreen, fetchSleepAvailable };
 }

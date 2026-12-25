@@ -4,13 +4,24 @@ Hardware components for building the OpenFlight golf launch monitor.
 
 > **Ordering shortcut:** A shared **[OpenFlight Mouser project](https://www.mouser.com/en/Tools/Project/Share?AccessID=4c97a00bbc)** is available for the parts Mouser stocks. Check it against the tables below before you order: anything Mouser does not carry has a direct vendor link here.
 
+> **Before you order:** Prices here are estimates and change. Check the linked product page for the current price and availability.
+
 > **Next step after gathering parts:** See the [Raspberry Pi Setup Guide](../setup/raspberry-pi.md) for assembly and software installation.
+
+## Tools You Need
+
+Most builders own both already, so neither is in the cost summary.
+
+| Tool | What it is for |
+|------|----------------|
+| **Soldering iron** | Two jobs: pressing the heat-set inserts into the printed case, and the one solder joint in the build, the `R17` resistor on the sound detector ([Sound Trigger](#sound-trigger-for-rolling-buffer-mode)). Every other connection is a plug-in cable |
+| **Long driver or hex key** | The case screws sit deep in the shell, so the driver that matches the screw heads you buy needs about 90 mm of reach ([Enclosure Hardware](#enclosure-hardware-inserts-and-screws)) |
 
 ## Core Components
 
 | Part | Description | Link | ~Price |
 |------|-------------|------|--------|
-| **OPS243 Radar** | Doppler radar for ball/club speed detection | [OmniPreSense](https://omnipresense.com/product/ops243-doppler-radar-sensor/) | $249 |
+| **OPS243 Radar** | Doppler radar for ball/club speed detection. Order code `OPS243-A-CW-RP`, the standard USB and UART board (see the WiFi note below) | [OmniPreSense](https://omnipresense.com/product/ops243-doppler-radar-sensor/) | $249 |
 | **Raspberry Pi 5** | Main compute unit (4GB+ recommended) | [Adafruit](https://www.adafruit.com/product/5812) | $130 |
 | **Raspberry Pi Touch Display 2 (7")** | The display. Portrait IPS panel with five-finger capacitive touch, on the Pi's DSI ribbon port, powered from the Pi's GPIO header. Print the [`Screen-RPI-Display-2.stl`](https://github.com/open-flight/openflight-enclosure/blob/main/stls/screen/v1/Screen-RPI-Display-2.stl) screen front for it. In the box: the GPIO power cable, two short ribbons (standard–standard and standard–mini), and eight M2.5 screws. You also need the two rows below | [Raspberry Pi](https://www.raspberrypi.com/products/touch-display-2/) | $60 |
 | **Raspberry Pi Display Cable, Standard–Mini, 200 mm (SC1131)** | Display 2 accessory: the 22-way (Pi 5 "mini") to 15-way (display "standard") DSI ribbon. Buy **200 mm**. The ~100 mm ribbon in the Display 2 box does not reach the Pi in the v3 case, because the case mounts the Pi and UPS to the shell rather than to the back of the screen ([Cable lengths](#cable-lengths-enclosure-v3)). 300 and 500 mm fit but leave a loop to stow | [Raspberry Pi](https://www.raspberrypi.com/products/display-cable/) / [Mouser](https://www.mouser.com/ProductDetail/Raspberry-Pi/SC1131?qs=HoCaDK9Nz5eSyEpyddOkmQ%3D%3D) / [Amazon](https://www.amazon.com/dp/B0GX33S2C6) (Raspberry Pi's own listing; pick 200 mm) | ~$2 |
@@ -49,7 +60,7 @@ The sound trigger detects club impact to precisely time radar captures. Essentia
 | Part | Description | Link | ~Price |
 |------|-------------|------|--------|
 | **SparkFun SEN-14262** | Sound Detector with envelope/gate outputs | [SparkFun](https://www.sparkfun.com/products/14262) | $12 |
-| **Through-hole resistor** | For R17 pad on SEN-14262 to reduce sensitivity (see note) | Any electronics supplier | $1 |
+| **Through-hole resistor** | For R17 pad on SEN-14262 to reduce sensitivity (see note). A resistor kit saves ordering single values and leaves spares for trying another one; SparkFun COM-10969 is the kit in the shared Mouser project | Any electronics supplier, or the [kit at Mouser](https://www.mouser.com/c/?q=COM-10969) | $1 loose, ~$10 as a kit |
 | **Jumper wires (female/female, 300 mm)** | 8 wires out of one pack: the detector's `GATE` → `HOST_INT`, `VCC` and `GND`; the OPS243 → Pi ground run; the OPS243 `TxD`/`RxD`/5V of Layout A; and `GATE` → Pi BCM17 for the angle radar. Female both ends — every header they meet is male pins. Buy **300 mm**, not 150, so the camera strip lifts off with the detector still wired ([Cable lengths](#cable-lengths-enclosure-v3)). SparkFun PRT-09389, 10 wires, $4.95; Mouser's 474-PRT-09389 is unverified, and the 150 mm PRT-12796 pack covers only the OPS243 ↔ Pi runs | [Mouser](https://www.mouser.com/c/?q=PRT-09389) / [SparkFun](https://www.sparkfun.com/jumper-wires-premium-12-f-f-pack-of-10.html) | $5 |
 
 > **R17 resistor:** The SEN-14262 is rated for 5V but runs at 3.3V in this setup, which can cause the GATE output to stick high. Soldering a resistor into the R17 through-hole position (in parallel with the onboard 100kΩ R3) reduces preamp gain and fixes this. Start with 47kΩ; use a lower value (e.g. 33kΩ) if the sensor is still too sensitive for your environment.
@@ -187,7 +198,9 @@ One unit is mounted vertically (launch angle), one horizontally (club path / aim
 ## Optional
 
 > The UPS HATs, the DC adapter, the panel jack and the power button are in
-> **[Powering OpenFlight](power.md)**.
+> **[Powering OpenFlight](power.md)**. Decide on battery power before you
+> assemble the unit: the UPS HAT mounts behind the Pi, so adding one later
+> means taking the build apart again.
 
 | Part | Description | Link | ~Price |
 |------|-------------|------|--------|
