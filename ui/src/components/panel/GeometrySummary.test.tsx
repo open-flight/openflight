@@ -38,7 +38,7 @@ describe('GeometrySummary', () => {
       <GeometrySummary geometry={{ available: true, tee_m: 1.556, net_m: 6.535, locked: true }} onEdit={noop} />
     );
 
-    expect(html).toContain('Clear the session to change the measures.');
+    expect(html).toContain('To change the measures, use Clear session on the Stats tab.');
     expect(html).not.toContain('Edit setup');
   });
 });

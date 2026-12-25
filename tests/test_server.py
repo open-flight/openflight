@@ -209,6 +209,28 @@ class TestIwr6843Geometry:
         server_module.apply_clear_session({"profile_id": "owner"})
         assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["ok"]
 
+    def test_deleting_the_last_shot_unlocks_the_geometry(self, monkeypatch):
+        _runtime, _config, emitted, _changes = self._install_runtime(monkeypatch)
+        monkeypatch.setattr(server_module, "_publish_phone_event", lambda _event: None)
+        shots = [
+            Shot(ball_speed_mph=120.0, timestamp=datetime(2026, 1, 1, 12, minute))
+            for minute in (0, 1)
+        ]
+        monitor = SimpleNamespace(_shots=shots, get_shots=lambda: list(shots))
+        monkeypatch.setattr(server_module, "monitor", monitor)
+        monkeypatch.setattr(server_module, "_session_state_payload", lambda: {})
+        for shot in shots:
+            server_module._snapshot_iwr6843_geometry_for_shot(shot)
+        first, last = (shot.timestamp.isoformat() for shot in shots)
+
+        server_module.apply_delete_shot({"timestamp": first})
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["error"] == "locked"
+
+        server_module.apply_delete_shot({"timestamp": last})
+        geometry = [payload for event, payload in emitted if event == "iwr6843_geometry"][-1]
+        assert geometry["locked"] is False
+        assert server_module.handle_set_iwr6843_geometry({"net_m": 7.0})["ok"]
+
     def test_untouched_start_up_value_may_be_outside_the_live_limits(self, monkeypatch):
         self._install_runtime(monkeypatch, net_m=60.0)
 

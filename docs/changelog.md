@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them into `tee-m`, `net-m` and `ball-height-m`, and the mat height moves the
   antenna and camera heights to the mat. The first shot locks them for the
   session, so every shot of a session shares one geometry; **Clear session**
-  unlocks them once no shots remain, and the menu's **Radar setup** block shows them and offers
+  or deleting the last shot unlocks them once no profile has shots left, and the menu's **Radar setup** block shows them and offers
   **Edit setup** while they are unlocked. Each shot records the measures it
   used (`iwr6843_geometry` in the shot record and session log). The server
   takes only the changed values with the Socket.IO event

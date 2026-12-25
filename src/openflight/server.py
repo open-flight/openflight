@@ -2699,6 +2699,9 @@ def apply_delete_shot(payload):
         socketio.emit("delete_shot_error", {"error": "Shot not found"})
         return {"error": "Shot not found"}, 404
 
+    if not _session_shots():
+        # Without shots there is no session geometry left to protect.
+        _unlock_iwr6843_geometry()
     socketio.emit("session_state", _session_state_payload())
     # Remembered so a phone that is away now hears of it when it reconnects.
     phone_shot_cache.remember_deletion(timestamp)
