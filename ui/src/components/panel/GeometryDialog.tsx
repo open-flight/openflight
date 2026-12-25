@@ -288,12 +288,7 @@ function GeometryHelp({ onBack }: { onBack: () => void }) {
                 <span className="geometry-modal__hint">
                   {t(spec.hint)}
                   {spec.maxShortcut ? (
-                    <>
-                      {' · '}
-                      <span className="geometry-modal__nowrap">
-                        {t(spec.maxShortcut, { max: spec.format(spec.max) })}
-                      </span>
-                    </>
+                    <span className="geometry-modal__tip">{t(spec.maxShortcut, { max: spec.format(spec.max) })}</span>
                   ) : null}
                 </span>
               </span>

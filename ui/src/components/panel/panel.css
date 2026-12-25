@@ -1854,8 +1854,9 @@
   cursor: pointer;
 }
 
-.geometry-modal__nowrap {
-  white-space: nowrap;
+/* The open-range advice in the diagram view, on its own line. */
+.geometry-modal__tip {
+  display: block;
 }
 
 /* The text is small; the tap target is not. It stays clear of the steppers. */

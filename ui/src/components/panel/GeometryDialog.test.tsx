@@ -256,7 +256,7 @@ describe('the open-range shortcut on the net', () => {
       <GeometryDialog geometry={ON_THE_MAT} initialHelpOpen onClose={noop} onApply={answer} />
     ).replace(/<!-- -->/g, '');
 
-    expect(html).toContain('to the net · <span class="geometry-modal__nowrap">No net: 45.0 m</span>');
+    expect(html).toContain('to the net<span class="geometry-modal__tip">No net: 45.0 m</span>');
     expect(html).not.toContain('geometry-modal__shortcut');
   });
 });
