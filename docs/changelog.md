@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Debug panel: the last shot's diagnostics and each radar's settings.** With
+  debug recording on, the Status tab lists for the last shot whether the
+  trigger was on time or early against the OPS243-A's impact, which rule
+  fired the IWR6843, whether the IWR6843 saw the ball, where the launch angle
+  came from, the board's verdict, the share of clipped OPS243-A samples and a
+  warning when the smash is not believable. A second block lists the settings
+  in force per radar (OPS243-A TX power, min magnitude and buffer split;
+  IWR6843 firmware, self-trigger SNR, range bin and tee distance), read-only.
+  Radar labels in the debug panel, the status menu and the capture overlay
+  now name the radar they belong to.
 - **Per-profile club visibility.** Each profile can now hide clubs it doesn't
   carry from the club picker, via a new clubs button (🏌) on its card in the
   Profiles panel. Pick which clubs show and save; the picker filters down to

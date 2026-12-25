@@ -241,6 +241,11 @@ class OPS243Radar:
         self._unit = "mph"
         self._json_mode = False
         self._magnitude_enabled = False
+        # The power level and minimum-magnitude filter last sent this run, for
+        # the debug panel. None until one is sent: the radar then keeps what it
+        # had, which is not read back.
+        self.transmit_power_level: Optional[int] = None
+        self.min_magnitude_filter: Optional[int] = None
         self._speed_read_buffer = ""
         self._internal_speed_trigger_config = None
         self._hardware_trigger_recovery_required = False
@@ -936,6 +941,7 @@ class OPS243Radar:
         """
         if min_mag > 0:
             self._send_command(f"M>{min_mag}")
+            self.min_magnitude_filter = int(min_mag)
         if max_mag > 0:
             self._send_command(f"M<{max_mag}")
 
@@ -991,6 +997,7 @@ class OPS243Radar:
         if level < 0 or level > 7:
             raise ValueError("Power level must be 0-7")
         self._send_command(f"P{level}")
+        self.transmit_power_level = int(level)
 
     def enable_peak_averaging(self, enabled: bool = True):
         """

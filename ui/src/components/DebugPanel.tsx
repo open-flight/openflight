@@ -1,6 +1,9 @@
 import { memo, useState } from 'react';
 import type { DebugReading, RadarConfig, DebugShotLog } from '../types/socket';
 import type { TriggerDiagnostic, TriggerStatus } from '../types/shot';
+import { RadarSettingsCard } from './RadarSettingsCard';
+import { ShotDiagnosticsCard } from './ShotDiagnosticsCard';
+import { IWR6843_SHORT_NAME, OPS243_NAME, OPS243_SHORT_NAME, TRIGGER_SOURCE_LABELS } from './radarNames';
 import './DebugPanel.css';
 
 interface DebugPanelProps {
@@ -14,7 +17,11 @@ interface DebugPanelProps {
   onReinitializeRadar: () => Promise<{ ok: boolean; message: string }>;
   triggerDiagnostics: TriggerDiagnostic[];
   triggerStatus: TriggerStatus;
+  /** The tab shown first; "status" unless a caller (a test) asks otherwise. */
+  initialTab?: DebugTab;
 }
+
+type DebugTab = 'status' | 'history' | 'tuning';
 
 const REASON_DISPLAY: Record<string, string> = {
   accepted: 'Shot detected',
@@ -144,7 +151,7 @@ const TriggerRow = memo(function TriggerRow({ diag }: TriggerRowProps) {
         )}
         {diag.iwr6843 && (
           <span className={`trigger-row__iwr trigger-row__iwr--${diag.iwr6843.state}`}>
-            TI {diag.iwr6843.state.replace('_', ' ').toUpperCase()}
+            {IWR6843_SHORT_NAME} {diag.iwr6843.state.replace('_', ' ').toUpperCase()}
             {diag.iwr6843.angle_deg !== undefined
               ? ` ${diag.iwr6843.angle_deg.toFixed(1)}°`
               : `: ${formatReason(diag.iwr6843.reason)}`}
@@ -156,6 +163,9 @@ const TriggerRow = memo(function TriggerRow({ diag }: TriggerRowProps) {
 });
 
 function SystemStatus({ status }: { status: TriggerStatus }) {
+  // The trigger type stays "sound" when the IWR6843 fires the buffer: name the source.
+  const triggerSource = status.radars?.ops243?.trigger_source;
+  const triggerLabel = (triggerSource && TRIGGER_SOURCE_LABELS[triggerSource]) || status.trigger_type;
   return (
     <div className="debug-panel__section">
       <h4>System Status</h4>
@@ -167,11 +177,11 @@ function SystemStatus({ status }: { status: TriggerStatus }) {
         {status.trigger_type && (
           <div className="system-status__item">
             <span className="system-status__label">Trigger</span>
-            <span className="system-status__value">{status.trigger_type}</span>
+            <span className="system-status__value">{triggerLabel}</span>
           </div>
         )}
         <div className="system-status__item">
-          <span className="system-status__label">Radar</span>
+          <span className="system-status__label">{OPS243_SHORT_NAME} radar</span>
           <span
             className={`system-status__value ${status.radar_connected ? 'system-status__value--success' : 'system-status__value--error'}`}
           >
@@ -179,7 +189,7 @@ function SystemStatus({ status }: { status: TriggerStatus }) {
           </span>
         </div>
         <div className="system-status__item">
-          <span className="system-status__label">Triggers</span>
+          <span className="system-status__label">{OPS243_SHORT_NAME} triggers</span>
           <span className="system-status__value">
             <span className="system-status__counter">{status.triggers_total}</span>
             {status.triggers_total > 0 && (
@@ -197,11 +207,13 @@ function SystemStatus({ status }: { status: TriggerStatus }) {
   );
 }
 
+const LAST_TRIGGER_HEADING = `Last trigger (${OPS243_SHORT_NAME})`;
+
 function LastTriggerCard({ diag }: { diag: TriggerDiagnostic | null }) {
   if (!diag) {
     return (
       <div className="debug-panel__section">
-        <h4>Last Trigger</h4>
+        <h4>{LAST_TRIGGER_HEADING}</h4>
         <p className="debug-panel__empty">Waiting for trigger...</p>
       </div>
     );
@@ -209,7 +221,7 @@ function LastTriggerCard({ diag }: { diag: TriggerDiagnostic | null }) {
 
   return (
     <div className="debug-panel__section">
-      <h4>Last Trigger</h4>
+      <h4>{LAST_TRIGGER_HEADING}</h4>
       <div className={`last-trigger ${diag.accepted ? 'last-trigger--accepted' : 'last-trigger--rejected'}`}>
         <div className="last-trigger__header">
           <span
@@ -224,7 +236,9 @@ function LastTriggerCard({ diag }: { diag: TriggerDiagnostic | null }) {
 
         {diag.iwr6843 && (
           <div className={`last-trigger__iwr last-trigger__iwr--${diag.iwr6843.state}`}>
-            <strong>TI radar: {diag.iwr6843.state.replace('_', ' ')}</strong>
+            <strong>
+              {IWR6843_SHORT_NAME}: {diag.iwr6843.state.replace('_', ' ')}
+            </strong>
             {diag.iwr6843.angle_deg !== undefined
               ? ` at ${diag.iwr6843.angle_deg.toFixed(1)}°`
               : ` — ${formatReason(diag.iwr6843.reason)}`}
@@ -299,17 +313,18 @@ function LastTriggerCard({ diag }: { diag: TriggerDiagnostic | null }) {
   );
 }
 
-type DebugTab = 'status' | 'history' | 'tuning';
-
 export function DebugPanel({
+  enabled,
+  shotLogs,
   radarConfig,
   mockMode,
   onUpdateConfig,
   onReinitializeRadar,
   triggerDiagnostics,
   triggerStatus,
+  initialTab = 'status',
 }: DebugPanelProps) {
-  const [activeTab, setActiveTab] = useState<DebugTab>('status');
+  const [activeTab, setActiveTab] = useState<DebugTab>(initialTab);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryResult, setRecoveryResult] = useState<{ ok: boolean; message: string } | null>(null);
   const requestRecovery = async () => {
@@ -328,6 +343,10 @@ export function DebugPanel({
   const isSwingSpeed = triggerStatus.mode === 'swing-speed';
   const tuningDisabled = mockMode && !isSwingSpeed;
   const lastDiag = triggerDiagnostics.length > 0 ? triggerDiagnostics[triggerDiagnostics.length - 1] : null;
+  const lastShotLog = shotLogs.length > 0 ? shotLogs[shotLogs.length - 1] : null;
+  // With the sound trigger (the IWR6843 self-trigger included) shots come
+  // from the raw I/Q buffer, not from the radar's speed reports.
+  const shotsFromRawBuffer = isRollingBuffer && triggerStatus.trigger_type === 'sound';
 
   // Show last 20 triggers, newest first
   const recentTriggers = [...triggerDiagnostics].reverse().slice(0, 20);
@@ -365,15 +384,17 @@ export function DebugPanel({
         {activeTab === 'status' && (
           <>
             <SystemStatus status={triggerStatus} />
+            {!isSwingSpeed && <ShotDiagnosticsCard log={lastShotLog} recording={enabled} />}
+            <RadarSettingsCard radars={triggerStatus.radars} />
             {isRollingBuffer && !mockMode && (
               <div className="debug-panel__section">
-                <h4>Radar Recovery</h4>
+                <h4>{OPS243_SHORT_NAME} recovery</h4>
                 <p className="debug-panel__hint">
-                  If sound triggering stops responding, reapply the OPS rolling-buffer settings without restarting
-                  OpenFlight. Do not use during a shot.
+                  If sound triggering stops responding, reapply the {OPS243_SHORT_NAME} rolling-buffer settings without
+                  restarting OpenFlight. Do not use during a shot.
                 </p>
                 <button type="button" disabled={recoveryBusy} onClick={requestRecovery}>
-                  {recoveryBusy ? 'Reinitialising radar…' : 'Reinitialise Radar'}
+                  {recoveryBusy ? `Reinitialising ${OPS243_SHORT_NAME}…` : `Reinitialise ${OPS243_SHORT_NAME}`}
                 </button>
                 {recoveryResult && (
                   <p role="status" className="debug-panel__hint">
@@ -396,7 +417,7 @@ export function DebugPanel({
 
         {activeTab === 'history' && isRollingBuffer && (
           <div className="debug-panel__section debug-panel__section--history">
-            <h4>Trigger History</h4>
+            <h4>Trigger history ({OPS243_SHORT_NAME})</h4>
             <div className="trigger-history">
               {recentTriggers.length === 0 ? (
                 <p className="debug-panel__empty">No triggers yet...</p>
@@ -409,8 +430,10 @@ export function DebugPanel({
 
         {activeTab === 'tuning' && (
           <div className="debug-panel__section">
-            <h4>Radar Tuning</h4>
-            {tuningDisabled && <p className="debug-panel__mock-warning">Radar tuning disabled in mock mode</p>}
+            <h4>{OPS243_NAME} tuning</h4>
+            {tuningDisabled && (
+              <p className="debug-panel__mock-warning">{OPS243_SHORT_NAME} tuning disabled in mock mode</p>
+            )}
             {mockMode && isSwingSpeed && (
               <p className="debug-panel__mock-warning">Mock swing speed sliders shape simulated reps only</p>
             )}
@@ -418,7 +441,7 @@ export function DebugPanel({
               {isSwingSpeed ? (
                 <>
                   <SliderControl
-                    label="Lower Speed"
+                    label={`${OPS243_SHORT_NAME} lower speed`}
                     value={radarConfig.min_speed}
                     min={30}
                     max={100}
@@ -427,7 +450,7 @@ export function DebugPanel({
                     onChange={(v) => onUpdateConfig({ min_speed: v })}
                   />
                   <SliderControl
-                    label="Upper Speed"
+                    label={`${OPS243_SHORT_NAME} upper speed`}
                     value={radarConfig.max_speed}
                     min={90}
                     max={170}
@@ -439,7 +462,7 @@ export function DebugPanel({
               ) : (
                 <>
                   <SliderControl
-                    label="Min Speed"
+                    label={`${OPS243_SHORT_NAME} min speed`}
                     value={radarConfig.min_speed}
                     min={0}
                     max={50}
@@ -448,7 +471,7 @@ export function DebugPanel({
                     onChange={(v) => onUpdateConfig({ min_speed: v })}
                   />
                   <SliderControl
-                    label="Min Magnitude"
+                    label={`${OPS243_SHORT_NAME} min magnitude`}
                     value={radarConfig.min_magnitude}
                     min={0}
                     max={2000}
@@ -459,7 +482,7 @@ export function DebugPanel({
                 </>
               )}
               <SliderControl
-                label="TX Power"
+                label={`${OPS243_SHORT_NAME} TX power`}
                 value={radarConfig.transmit_power}
                 min={0}
                 max={7}
@@ -469,8 +492,24 @@ export function DebugPanel({
             </div>
             <p className="debug-panel__hint">
               {isSwingSpeed
-                ? 'Lower speed updates the OPS filter; upper speed rejects implausible high swing-speed outliers.'
-                : 'TX Power: 0 = max range, 7 = min range'}
+                ? `Lower speed updates the ${OPS243_SHORT_NAME} filter; upper speed rejects implausible high swing-speed outliers.`
+                : `${OPS243_SHORT_NAME} TX power: 0 = strongest (most sensitive), 7 = weakest. The rolling buffer starts at 3 to avoid clipping.`}
+            </p>
+            {shotsFromRawBuffer && (
+              <p className="debug-panel__hint">
+                With this trigger, shots are read from the {OPS243_SHORT_NAME}&apos;s raw I/Q buffer. Min speed and min
+                magnitude filter only the radar&apos;s own speed reports, which this mode does not read.
+              </p>
+            )}
+            {isRollingBuffer && !mockMode && (
+              <p className="debug-panel__hint">
+                A change is sent while the rolling buffer is armed, and the buffer is not re-armed afterwards. Change
+                a setting between shots; if triggers stop, use {OPS243_SHORT_NAME} recovery under Status.
+              </p>
+            )}
+            <p className="debug-panel__hint">
+              The {IWR6843_SHORT_NAME} has no controls here: its settings come from the start command and are listed
+              under Status.
             </p>
           </div>
         )}

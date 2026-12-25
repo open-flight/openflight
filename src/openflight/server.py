@@ -44,6 +44,7 @@ from .clubs.physics import (
     get_club_physics,
     get_club_simulation_profile,
 )
+from .debug_diagnostics import build_radar_settings, build_shot_diagnostics
 from .environment import STANDARD_ENVIRONMENT, Environment
 from .kld7.radc import DEFAULT_RADC_HORIZONTAL_ANGLE_LIMIT_DEG
 from .launch_monitor import SPIN_CONFIDENCE_HIGH, SPIN_CONFIDENCE_RELIABLE, Shot, summarize_shots
@@ -2488,14 +2489,32 @@ def _get_trigger_status() -> dict:
         if hasattr(monitor, "radar") and hasattr(monitor.radar, "port"):
             radar_port = monitor.radar.port
 
+    radar_connected = monitor is not None and not mock_mode
+    ops_radar = getattr(monitor, "radar", None)
+    ops_trigger = getattr(monitor, "trigger", None) if is_rolling_buffer else None
     return {
         "mode": mode,
         "trigger_type": trigger_type,
-        "radar_connected": monitor is not None and not mock_mode,
+        "radar_connected": radar_connected,
         "radar_port": radar_port,
         "triggers_total": stats.get("triggers_total", 0),
         "triggers_accepted": stats.get("triggers_accepted", 0),
         "triggers_rejected": stats.get("triggers_rejected", 0),
+        # Per radar, the sensitivity settings in force (debug panel).
+        "radars": build_radar_settings(
+            ops={
+                "connected": radar_connected,
+                "port": radar_port,
+                "transmit_power": getattr(ops_radar, "transmit_power_level", None),
+                "min_magnitude": getattr(ops_radar, "min_magnitude_filter", None),
+                "pre_trigger_segments": getattr(ops_trigger, "pre_trigger_segments", None),
+                "sample_rate_ksps": (
+                    getattr(monitor, "sample_rate_ksps", None) if is_rolling_buffer else None
+                ),
+                "trigger_source": getattr(ops_trigger, "source", None),
+            },
+            iwr=iwr6843_runtime_config,
+        ),
     }
 
 
@@ -3043,6 +3062,8 @@ def handle_set_radar_config(data):
             debug_log_file.write(json.dumps(entry) + "\n")
             debug_log_file.flush()
 
+        # The debug panel's per-radar settings block reads them from here.
+        socketio.emit("trigger_status", _get_trigger_status())
         socketio.emit("radar_config", radar_config)
 
     except Exception as e:
@@ -3795,6 +3816,18 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             shot.iwr6843_ball_range_evidence = getattr(measurement, "range_evidence", None)
         if club_path is not None:
             shot.iwr6843_club_range_evidence = getattr(club_path, "range_evidence", None)
+        fire_record = getattr(capture, "fire_record", None)
+        # Before the board fills a missing club speed (see _shot_no_ball).
+        no_ball = _shot_no_ball(shot, capture)
+        shot.iwr6843_capture_debug = {
+            "fire_record": fire_record,
+            "no_ball": no_ball,
+            # The host estimator's result, as its to_dict names it.
+            "measurement": {
+                "status": getattr(measurement, "status", None),
+                "launch_angle_deg": getattr(measurement, "angle_deg", None),
+            },
+        }
         session_log = get_session_logger()
         if session_log:
             session_log.log_iwr6843_capture(
@@ -3815,12 +3848,10 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                 temperature_report=(
                     getattr(capture, "temperature_report", None) if capture is not None else None
                 ),
-                fire_record=getattr(capture, "fire_record", None),
+                fire_record=fire_record,
                 trigger_aim=_shot_trigger_aim(capture),
-                no_ball=_shot_no_ball(shot, capture),
+                no_ball=no_ball,
             )
-        else:
-            _shot_no_ball(shot, capture)
 
         _check_self_trigger_latency(shot, capture)
         if capture is None:
@@ -4707,6 +4738,12 @@ def _finalize_shot_detected(
                     "peak_magnitude": shot_data["peak_magnitude"],
                 },
                 "club": shot_data["club"],
+                # The debug panel's "Last shot" block.
+                "diagnostics": build_shot_diagnostics(
+                    shot_data,
+                    ops=shot.ops_capture_debug,
+                    iwr=shot.iwr6843_capture_debug,
+                ),
             }
 
             if debug_log_file:
@@ -5254,6 +5291,12 @@ def start_monitor(
 
     monitor.connect()
     _reset_shot_sequence()
+
+    # Connecting sets the OPS243-A's power level (3 for the rolling buffer):
+    # the debug panel's slider must start from the level in force, not 0.
+    power_level = getattr(getattr(monitor, "radar", None), "transmit_power_level", None)
+    if isinstance(power_level, int) and not isinstance(power_level, bool):
+        radar_config = {**radar_config, "transmit_power": power_level}
 
     if swing_speed_mode:
         swing_config = swing_speed_kwargs or {}

@@ -45,6 +45,24 @@ export interface RadarConfig {
   transmit_power: number;
 }
 
+export type ShotDiagnosticState = 'ok' | 'warn' | 'bad' | 'unknown';
+
+/** One row of the debug panel's "Last shot" block (debug_diagnostics.py). */
+export interface ShotDiagnosticRow {
+  key: string;
+  label: string;
+  state: ShotDiagnosticState;
+  /** The row's verdict in a word or two; null when nothing is known. */
+  summary: string | null;
+  detail: string | null;
+}
+
+export interface ShotDiagnostics {
+  rows: ShotDiagnosticRow[];
+  /** The raw numbers behind the rows, for the debug log. */
+  values?: Record<string, number | string | boolean | null>;
+}
+
 export interface DebugShotLog {
   type: 'shot';
   timestamp: string;
@@ -62,4 +80,6 @@ export interface DebugShotLog {
     launch_detected: boolean;
   } | null;
   club: string;
+  /** Absent from a server older than the "Last shot" block. */
+  diagnostics?: ShotDiagnostics | null;
 }

@@ -428,6 +428,128 @@
   font-size: 0.85rem;
 }
 
+/* Last shot diagnostics: label | state | summary, the detail on its own line */
+.shot-diagnostics__caption {
+  margin: 0 0 var(--space-sm);
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  font-family: var(--font-body);
+}
+
+.shot-diagnostics {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.shot-diagnostics__row {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 11rem) 4.5rem 1fr;
+  column-gap: var(--space-sm);
+  align-items: baseline;
+  padding: var(--space-xs) var(--space-sm);
+  border-left: 3px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.shot-diagnostics__label {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+
+.shot-diagnostics__state {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+
+.shot-diagnostics__summary {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.shot-diagnostics__detail {
+  grid-column: 2 / -1;
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+}
+
+.shot-diagnostics__row--ok {
+  border-left-color: var(--color-success);
+}
+
+.shot-diagnostics__row--ok .shot-diagnostics__state {
+  color: var(--color-success);
+}
+
+.shot-diagnostics__row--warn {
+  border-left-color: var(--color-warning);
+}
+
+.shot-diagnostics__row--warn .shot-diagnostics__state {
+  color: var(--color-warning);
+}
+
+.shot-diagnostics__row--bad {
+  border-left-color: var(--color-danger);
+}
+
+.shot-diagnostics__row--bad .shot-diagnostics__state {
+  color: var(--color-danger);
+}
+
+.shot-diagnostics__row--unknown .shot-diagnostics__summary {
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+/* Radar settings in force, one column per radar */
+.radar-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-md);
+}
+
+.radar-settings__name {
+  margin: 0 0 var(--space-xs);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.radar-settings__list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.radar-settings__item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.radar-settings__label {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.radar-settings__value {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-text);
+  text-align: right;
+}
+
 /* Slider Controls */
 .debug-panel__controls {
   display: flex;

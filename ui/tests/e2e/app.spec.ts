@@ -40,7 +40,7 @@ test('stays usable when websocket upgrade fails and socket.io falls back to poll
   const statusMenu = page.getByRole('dialog', { name: 'System status' });
   await expect(statusMenu).toBeVisible();
   await expect(statusMenu.getByText('Server', { exact: true })).toBeVisible();
-  await expect(statusMenu.getByText('Radar', { exact: true })).toBeVisible();
+  await expect(statusMenu.getByText('OPS243-A radar', { exact: true })).toBeVisible();
   await expect(statusMenu.getByText('Connected', { exact: true }).first()).toBeVisible();
 
   await page.getByLabel('Close status').click();

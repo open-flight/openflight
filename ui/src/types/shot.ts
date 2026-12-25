@@ -203,14 +203,54 @@ export interface TriggerDiagnosticUpdate {
   iwr6843: IWR6843Diagnostic;
 }
 
+/** OPS243-A (speed radar) settings in force. Null: the kiosk does not know it. */
+export interface Ops243Settings {
+  connected: boolean;
+  port: string | null;
+  /** Power level last sent, 0 (strongest) to 7 (weakest). */
+  transmit_power: number | null;
+  /** Minimum-magnitude filter last sent this run. */
+  min_magnitude: number | null;
+  /** Rolling buffer split: S#n segments kept from before the trigger. */
+  pre_trigger_segments: number | null;
+  pre_trigger_ms: number | null;
+  sample_rate_ksps: number | null;
+  /** What fires the buffer: "sound" or "iwr6843". */
+  trigger_source: string | null;
+}
+
+/** IWR6843 (TI angle radar) settings in force. Set by the start command. */
+export interface Iwr6843Settings {
+  enabled: boolean;
+  firmware: string | null;
+  self_trigger: boolean | null;
+  /** Range bin the self-trigger watches. */
+  self_trigger_bin: number | null;
+  /** Self-trigger threshold, times the board's noise floor. */
+  self_trigger_snr: number | null;
+  /** Tee distance from the enclosure front, as configured. */
+  tee_m: number | null;
+  /** Ball tracker threshold; null with the IWR enabled means the firmware default. */
+  ball_snr: number | null;
+  error: string | null;
+}
+
+export interface RadarSettings {
+  ops243?: Ops243Settings | null;
+  iwr6843?: Iwr6843Settings | null;
+}
+
 export interface TriggerStatus {
   mode: 'rolling-buffer' | 'mock' | 'swing-speed';
   trigger_type: string | null;
+  /** The OPS243-A's link. */
   radar_connected: boolean;
   radar_port: string | null;
   triggers_total: number;
   triggers_accepted: number;
   triggers_rejected: number;
+  /** Per-radar settings; absent from a server older than the block. */
+  radars?: RadarSettings | null;
 }
 
 export interface SwingSpeedStats {

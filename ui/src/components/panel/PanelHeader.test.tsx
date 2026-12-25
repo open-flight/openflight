@@ -42,7 +42,7 @@ describe('PanelHeader', () => {
     expect(html).toContain('panel-scrim');
     expect(html).toContain('aria-label="System status"');
     expect(html).toContain('>Server<');
-    expect(html).toContain('>Radar<');
+    expect(html).toContain('>OPS243-A radar<');
     expect(html).toContain('>Connected<');
   });
 
