@@ -60,7 +60,7 @@ function getEnabledClubIds(profile: Profile | null): string[] | undefined {
 
 function AppContent() {
   const { t } = useI18n();
-  const { shutdown, sleepScreen } = useSocket();
+  const { shutdown, sleepScreen, fetchSleepAvailable } = useSocket();
   const { connected, mockMode, debugMode, latestSimShots, serverClub } = useSystemStore(
     useShallow((state) => ({
       connected: state.connected,
@@ -129,6 +129,7 @@ function AppContent() {
   const [selectedTrainingImplement, setSelectedTrainingImplement] = useState('driver');
   const [menuOpen, setMenuOpen] = useState(false);
   const [shutdownState, setShutdownState] = useState<ShutdownState>('confirm');
+  const [sleepAvailable, setSleepAvailable] = useState(false);
   // Open on later launches after onboarding so the club is confirmed before
   // the first shot; first-run starts closed because the wizard replaces the
   // shell. The /display route returns early below, so this never appears in
@@ -170,6 +171,24 @@ function AppContent() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- shotVersion triggers the effect; isNewShot is only a guard
   }, [shotVersion, isLaunchDaddyMode, triggerExplosion]);
+
+  // Ask the server each time the shutdown dialog opens: the wake service can be
+  // installed or stopped while the kiosk runs. Sleep stays hidden until it answers,
+  // and closing the dialog hides it again (closeShutdown, handleSleepScreen).
+  useEffect(() => {
+    if (!shutdownDialogOpen) {
+      return;
+    }
+    let cancelled = false;
+    void fetchSleepAvailable().then((available) => {
+      if (!cancelled) {
+        setSleepAvailable(available);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [shutdownDialogOpen, fetchSleepAvailable]);
 
   useEffect(() => {
     const unlock = () => unlockAudioCue();
@@ -241,6 +260,7 @@ function AppContent() {
 
   const handleSleepScreen = async () => {
     useSystemStore.getState().closeShutdownDialog();
+    setSleepAvailable(false);
 
     try {
       await sleepScreen();
@@ -261,6 +281,7 @@ function AppContent() {
 
   const closeShutdown = () => {
     useSystemStore.getState().closeShutdownDialog();
+    setSleepAvailable(false);
     setShutdownState('confirm');
   };
 
@@ -334,6 +355,7 @@ function AppContent() {
           onConfirm={handleShutdown}
           onCancel={closeShutdown}
           onSleep={handleSleepScreen}
+          sleepAvailable={sleepAvailable}
         />
       ) : null}
 
