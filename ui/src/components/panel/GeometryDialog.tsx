@@ -91,6 +91,19 @@ export function GeometryDialog({
     };
   }, []);
 
+  // On the document: focus leaves the dialog when its focused button is
+  // removed (back from the diagram) or disabled (while saving).
+  useEffect(() => {
+    const onEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      // Back from the diagram first. At start the measures must be confirmed.
+      if (helpOpen) setHelpOpen(false);
+      else if (!startup) onClose();
+    };
+    document.addEventListener('keydown', onEscape);
+    return () => document.removeEventListener('keydown', onEscape);
+  }, [helpOpen, startup, onClose]);
+
   const current = measuresFromGeometry(geometry);
   const measures = editedMeasures(edits, current);
   const problem = measuresProblem(measures, geometry);
@@ -122,14 +135,6 @@ export function GeometryDialog({
     }
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    trapTab(event);
-    if (event.key !== 'Escape') return;
-    // Back from the diagram first. At start the measures must be confirmed.
-    if (helpOpen) setHelpOpen(false);
-    else if (!startup) onClose();
-  };
-
   const title = t(startup ? 'geometry.startTitle' : 'geometry.title');
 
   return (
@@ -138,7 +143,7 @@ export function GeometryDialog({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onKeyDown={onKeyDown}
+      onKeyDown={trapTab}
     >
       <div className="profile-name-modal__header">
         <span className="profile-name-modal__title">{title}</span>
