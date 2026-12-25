@@ -204,7 +204,6 @@ One unit is mounted vertically (launch angle), one horizontally (club path / aim
 |------|-------------|------|--------|
 | **InnoMaker OV9281 global-shutter camera** | High-speed monochrome camera for experimental vision work. Camera software is not enabled in the production kiosk path | [Amazon](https://www.amazon.com/dp/B09WTP5GZH?th=1) | ~$30 |
 | **Raspberry Pi RTC Battery (rechargeable)** | Keeps the clock running while unplugged, so logs have the correct time without Wi-Fi or the phone app. Plugs into `J5` (BAT); [enable charging](../setup/raspberry-pi.md#rtc-backup-battery). **Rechargeable only — never a CR2032** | [Mouser](https://www2.mouser.com/en/ProductDetail/Raspberry-Pi/SC1163?qs=HoCaDK9Nz5cYgJBx%2FEW8VQ%3D%3D) | ~$5 |
-| **Panel-mount Ethernet extension cable** | Brings the Pi's Ethernet port out to the case's rear Ethernet opening, for wired networking or PoE. A panel jack on a short lead with a plug for the Pi, so there is nothing to crimp. **Fit in the v3 shell is not confirmed:** Adafruit gives its flange holes as slightly closer together than the shell's, on ears it describes as flexible, so check it against the [Ethernet opening](https://github.com/open-flight/openflight-enclosure/blob/main/docs/parts/shell.md#rear-io-openings) before ordering | [Mouser](https://www.mouser.com/c/?q=485-909) / [Adafruit 909](https://www.adafruit.com/product/909) | $5 |
 
 See the [OV9281 high-speed camera guide](../camera/README.md) and
 [Camera and YOLO Experiments](../development/camera-yolo.md) before buying the
