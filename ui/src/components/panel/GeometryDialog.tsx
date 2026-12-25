@@ -208,7 +208,19 @@ export function GeometryDialog({
                     >
                       −{smallLabel}
                     </button>
-                    <output className="geometry-modal__value">{spec.format(measures[spec.field])}</output>
+                    <span className="geometry-modal__reading">
+                      <output className="geometry-modal__value">{spec.format(measures[spec.field])}</output>
+                      {spec.maxShortcut ? (
+                        <button
+                          type="button"
+                          className="geometry-modal__shortcut"
+                          disabled={saving || measures[spec.field] === spec.max}
+                          onClick={() => setEdits((previous) => editMeasure(previous, spec.field, spec.max, current))}
+                        >
+                          {t(spec.maxShortcut, { max: spec.format(spec.max) })}
+                        </button>
+                      ) : null}
+                    </span>
                     <button
                       type="button"
                       className="geometry-modal__step"
@@ -273,7 +285,17 @@ function GeometryHelp({ onBack }: { onBack: () => void }) {
               </span>
               <span className="geometry-modal__text">
                 <span className="geometry-modal__label">{t(spec.label)}</span>
-                <span className="geometry-modal__hint">{t(spec.hint)}</span>
+                <span className="geometry-modal__hint">
+                  {t(spec.hint)}
+                  {spec.maxShortcut ? (
+                    <>
+                      {' · '}
+                      <span className="geometry-modal__nowrap">
+                        {t(spec.maxShortcut, { max: spec.format(spec.max) })}
+                      </span>
+                    </>
+                  ) : null}
+                </span>
               </span>
             </li>
           ))}

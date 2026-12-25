@@ -225,6 +225,42 @@ describe('GeometryDialog', () => {
   });
 });
 
+describe('the open-range shortcut on the net', () => {
+  const net = GEOMETRY_FIELDS.find((spec) => spec.field === 'netGap')!;
+
+  it('is offered on the net row only, with the distance it sets', () => {
+    expect(GEOMETRY_FIELDS.filter((spec) => spec.maxShortcut).map((spec) => spec.field)).toEqual(['netGap']);
+
+    const html = renderDialog(ON_THE_MAT).replace(/<!-- -->/g, '');
+    expect(html).toContain('class="geometry-modal__shortcut">No net: 45.0 m</button>');
+    expect(html.match(/geometry-modal__shortcut/g)).toHaveLength(1);
+  });
+
+  it('is switched off once the net is already at the maximum', () => {
+    const farNet = geometryFromMeasures({ ...measuresFromGeometry(ON_THE_MAT), netGap: net.max }, ON_THE_MAT);
+    const html = renderDialog({ ...ON_THE_MAT, ...farNet }).replace(/<!-- -->/g, '');
+
+    expect(html).toContain('>45.0 m</output>');
+    expect(html).toContain('class="geometry-modal__shortcut" disabled="">No net: 45.0 m</button>');
+  });
+
+  it('sets a net the server accepts', () => {
+    const measures = { ...measuresFromGeometry(ON_THE_MAT), netGap: net.max };
+
+    expect(measuresProblem(measures, ON_THE_MAT)).toBeNull();
+    expect(geometryUpdate(measures, ON_THE_MAT)).toEqual({ net_m: 45.035 });
+  });
+
+  it('is explained next to measure 4 in the diagram view', () => {
+    const html = renderToString(
+      <GeometryDialog geometry={ON_THE_MAT} initialHelpOpen onClose={noop} onApply={answer} />
+    ).replace(/<!-- -->/g, '');
+
+    expect(html).toContain('to the net · <span class="geometry-modal__nowrap">No net: 45.0 m</span>');
+    expect(html).not.toContain('geometry-modal__shortcut');
+  });
+});
+
 describe('GeometryDiagram', () => {
   it('numbers each measure as the dialog rows do', () => {
     expect(GEOMETRY_FIELDS.map((spec) => geometryMarker(spec.field))).toEqual([1, 2, 3, 4]);

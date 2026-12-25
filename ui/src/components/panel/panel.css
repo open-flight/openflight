@@ -1803,6 +1803,14 @@
   gap: 16px;
 }
 
+/* A short window (a phone held sideways): keep the last row off the note. */
+@media (max-height: 420px) {
+  .geometry-modal__fields {
+    gap: 4px;
+    padding: 4px 18px;
+  }
+}
+
 .geometry-modal__text {
   flex: 1;
   min-width: 0;
@@ -1820,6 +1828,47 @@
 .geometry-modal__hint {
   font-size: 0.75rem;
   color: var(--color-text-muted);
+}
+
+/* The value, with the open-range shortcut under it on the net row. */
+.geometry-modal__reading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.geometry-modal__shortcut {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 0.6875rem;
+  line-height: 1.1;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.geometry-modal__nowrap {
+  white-space: nowrap;
+}
+
+/* The text is small; the tap target is not. It stays clear of the steppers. */
+.geometry-modal__shortcut::after {
+  content: '';
+  position: absolute;
+  inset: -16px 0;
+}
+
+.geometry-modal__shortcut:disabled {
+  color: var(--color-text-muted);
+  text-decoration: none;
+  cursor: default;
 }
 
 .geometry-modal__stepper {

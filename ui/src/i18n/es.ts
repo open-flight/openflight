@@ -156,6 +156,7 @@ export const es: Messages = {
   'geometry.teeHeightHint': 'Cuánto sobresale el tee de la alfombra; 0 con la bola en la alfombra',
   'geometry.net': 'Frente del radar → red',
   'geometry.netHint': 'Del borde inferior del frente del radar a la red',
+  'geometry.noNet': 'Sin red: {max}',
   'geometry.radarBelowMat': 'Con esta altura de alfombra el radar o la cámara quedarían por debajo.',
   'geometry.note': 'Se usa en todos los golpes de esta sesión. Para cambiarla después: Estadísticas, Borrar sesión.',
   'geometry.netTooClose': 'La red debe estar más lejos que la bola.',

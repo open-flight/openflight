@@ -92,7 +92,10 @@ the CAD puts the antenna center:
     from the bottom edge of the radar front to the near side of the ball and
     to the net, the mat's height above the surface the unit stands on, and
     the tee height above the mat. The **i** button in that dialog shows a
-    diagram of where each measure is taped. It works out `tee-m`, `net-m` and
+    diagram of where each measure is taped. On an open range, tap **No net**
+    under the net's value: it sets the furthest distance. The net only tells
+    the radar where to stop following the ball, which it does for about the
+    first 5.5 m, so any net further than 6 m gives the same result. It works out `tee-m`, `net-m` and
     `ball-height-m` from them, taking the antenna center as 35 mm behind that
     edge (the 27 mm above plus the front's 10° lean), and lowers the radar
     and camera heights by the mat height. Give `--iwr6843-radar-height-m` and

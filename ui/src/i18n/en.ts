@@ -154,6 +154,7 @@ export const en = {
   'geometry.teeHeightHint': 'How far the tee sticks out of the mat; 0 for a ball on the mat',
   'geometry.net': 'Radar front → net',
   'geometry.netHint': 'Bottom edge of the radar front to the net',
+  'geometry.noNet': 'No net: {max}',
   'geometry.radarBelowMat': 'With this mat height the radar or camera would be below the mat.',
   'geometry.note': 'Used for every shot of this session. To change it later: Stats tab, Clear session.',
   'geometry.netTooClose': 'The net must be farther away than the ball.',

@@ -156,6 +156,7 @@ export const fr: Messages = {
   'geometry.teeHeightHint': 'Ce qui dépasse du tapis ; 0 pour une balle posée sur le tapis',
   'geometry.net': 'Façade radar → filet',
   'geometry.netHint': 'Du bord inférieur de la façade radar au filet',
+  'geometry.noNet': 'Sans filet : {max}',
   'geometry.radarBelowMat': 'Avec cette hauteur de tapis, le radar ou la caméra serait sous le tapis.',
   'geometry.note': 'Utilisé pour tous les coups de cette session. Pour le changer ensuite : Stats, Effacer la session.',
   'geometry.netTooClose': 'Le filet doit être plus loin que la balle.',

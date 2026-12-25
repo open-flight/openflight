@@ -156,6 +156,7 @@ export const pt: Messages = {
   'geometry.teeHeightHint': 'Quanto o tee sobressai do tapete; 0 com a bola no tapete',
   'geometry.net': 'Frente do radar → rede',
   'geometry.netHint': 'Da borda inferior da frente do radar à rede',
+  'geometry.noNet': 'Sem rede: {max}',
   'geometry.radarBelowMat': 'Com esta altura de tapete o radar ou a câmara ficariam abaixo dele.',
   'geometry.note': 'Usado em todas as tacadas desta sessão. Para mudar depois: Estatísticas, Limpar sessão.',
   'geometry.netTooClose': 'A rede deve estar mais longe do que a bola.',

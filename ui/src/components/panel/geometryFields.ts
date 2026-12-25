@@ -37,6 +37,12 @@ export interface FieldSpec {
   steps: readonly [number, number];
   stepLabels: readonly [string, string];
   format: (metres: number) => string;
+  /**
+   * Offers one tap to the maximum, for a bay without this limit. The text
+   * takes `{max}`. Used for the net: on an open range nothing stops the ball,
+   * and a net far beyond its first metres of flight is the same as no net.
+   */
+  maxShortcut?: MessageKey;
 }
 
 const cm = (m: number) => `${Math.round(m * 100)} cm`;
@@ -82,6 +88,7 @@ export const GEOMETRY_FIELDS: readonly FieldSpec[] = [
     steps: [0.1, 1],
     stepLabels: ['10 cm', '1 m'],
     format: (m) => `${m.toFixed(1)} m`,
+    maxShortcut: 'geometry.noNet',
   },
 ];
 
