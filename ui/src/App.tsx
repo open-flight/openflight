@@ -7,6 +7,7 @@ import { useCameraStore } from './stores/useCameraStore';
 import { useDebugStore } from './stores/useDebugStore';
 import { useProfileStore } from './stores/useProfileStore';
 import { useHeroMetricStore } from './stores/useHeroMetricStore';
+import { selectSoundHintVisible, useSoundStore } from './stores/useSoundStore';
 import { useCameraReplayController } from './hooks/useCameraReplayController';
 import { socketService } from './services/socketService';
 import { DebugPanel } from './components/DebugPanel';
@@ -42,7 +43,8 @@ import { filterShotsByProfile } from './types/shot';
 import type { Profile } from './types/profile';
 import { getClubName } from './data/clubs';
 import { getTrainingImplementLabel } from './data/trainingImplements';
-import { unlockAudioCue } from './utils/audioCue';
+import { prepareAudioCue, unlockAudioCue } from './utils/audioCue';
+import { SoundHint } from './components/SoundHint';
 import { useLaunchDaddy, LaunchDaddyOverlay, LaunchDaddyBrand } from './components/LaunchDaddy';
 
 import { useI18n } from './i18n/useI18n';
@@ -60,14 +62,15 @@ function getEnabledClubIds(profile: Profile | null): string[] | undefined {
 
 function AppContent() {
   const { t } = useI18n();
-  const { shutdown, sleepScreen } = useSocket();
-  const { connected, mockMode, debugMode, latestSimShots, serverClub, iwrSetup } = useSystemStore(
+  const { shutdown, sleepScreen, fetchSleepAvailable } = useSocket();
+  const { connected, mockMode, debugMode, latestSimShots, serverClub, clubSelections, iwrSetup } = useSystemStore(
     useShallow((state) => ({
       connected: state.connected,
       mockMode: state.mockMode,
       debugMode: state.debugMode,
       latestSimShots: state.latestSimShots,
       serverClub: state.serverClub,
+      clubSelections: state.clubSelections,
       iwrSetup: state.iwrSetup,
     }))
   );
@@ -99,6 +102,7 @@ function AppContent() {
   const { heroMetricId, setHeroMetricId } = useHeroMetricStore(
     useShallow((state) => ({ heroMetricId: state.heroMetricId, setHeroMetricId: state.setHeroMetricId }))
   );
+  const soundHintVisible = useSoundStore(selectSoundHintVisible);
   const {
     debugReadings,
     debugShotLogs,
@@ -125,6 +129,7 @@ function AppContent() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [showShutdown, setShowShutdown] = useState(false);
   const [shutdownState, setShutdownState] = useState<ShutdownState>('confirm');
+  const [sleepAvailable, setSleepAvailable] = useState(false);
   // Open on every app load so the user confirms their club before the first
   // shot; dismissing keeps the default. The /display route returns early below,
   // so this never appears in the passive TV view.
@@ -147,6 +152,21 @@ function AppContent() {
   const { isLaunchDaddyMode, isExploding, triggerExplosion } = useLaunchDaddy();
   const isDisplayRoute = typeof window !== 'undefined' && window.location.pathname.replace(/\/$/, '') === '/display';
   const isSwingSpeedMode = triggerStatus.mode === 'swing-speed';
+
+  // A club chosen anywhere (another screen, a phone, the simulator) is chosen
+  // for this screen too: close its club picker instead of leaving it over the
+  // Live view until someone taps it here (#473). Done during render, like the
+  // club above. The snapshot a client gets on connect is not a choice and is
+  // not counted, so the picker still opens on every load. In swing-speed mode
+  // the picker holds training implements, which a club choice leaves alone.
+  const [seenClubSelections, setSeenClubSelections] = useState(clubSelections);
+  if (clubSelections !== seenClubSelections) {
+    setSeenClubSelections(clubSelections);
+    if (!isSwingSpeedMode) {
+      setPickerOpen(false);
+    }
+  }
+
   const activeImplementLabel = isSwingSpeedMode
     ? getTrainingImplementLabel(selectedTrainingImplement)
     : getClubName(selectedClub);
@@ -166,14 +186,36 @@ function AppContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- shotVersion triggers the effect; isNewShot is only a guard
   }, [shotVersion, isLaunchDaddyMode, triggerExplosion]);
 
+  // Ask the server each time the shutdown dialog opens: the wake service can be
+  // installed or stopped while the kiosk runs. Sleep stays hidden until it answers,
+  // and closing the dialog hides it again (closeShutdown, handleSleepScreen).
   useEffect(() => {
+    if (!showShutdown) {
+      return;
+    }
+    let cancelled = false;
+    void fetchSleepAvailable().then((available) => {
+      if (!cancelled) {
+        setSleepAvailable(available);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showShutdown, fetchSleepAvailable]);
+
+  // A browser holds audio back until the page is tapped or clicked. Look at the
+  // audio state now, so SoundHint can say so before a tone is missed, and try
+  // to unlock on every press: a touch counts only when the finger lifts
+  // (pointerup), and audio can be suspended again later.
+  useEffect(() => {
+    prepareAudioCue();
     const unlock = () => unlockAudioCue();
-    window.addEventListener('pointerdown', unlock, { once: true });
-    window.addEventListener('keydown', unlock, { once: true });
+    const events = ['pointerdown', 'pointerup', 'keydown'] as const;
+    events.forEach((event) => window.addEventListener(event, unlock));
 
     return () => {
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
+      events.forEach((event) => window.removeEventListener(event, unlock));
     };
   }, []);
 
@@ -236,6 +278,7 @@ function AppContent() {
 
   const handleSleepScreen = async () => {
     setShowShutdown(false);
+    setSleepAvailable(false);
 
     try {
       await sleepScreen();
@@ -256,6 +299,7 @@ function AppContent() {
 
   const closeShutdown = () => {
     setShowShutdown(false);
+    setSleepAvailable(false);
     setShutdownState('confirm');
   };
 
@@ -267,7 +311,10 @@ function AppContent() {
 
   if (isDisplayRoute) {
     return (
-      <DisplayMode connected={connected} captureSettings={captureSettings} latestShot={latestShot} shots={shots} />
+      <>
+        <SoundHint visible={soundHintVisible} />
+        <DisplayMode connected={connected} captureSettings={captureSettings} latestShot={latestShot} shots={shots} />
+      </>
     );
   }
 
@@ -306,6 +353,7 @@ function AppContent() {
   return (
     <div className={`panel-app ${isLaunchDaddyMode ? 'app--launch-daddy' : ''} ${isExploding ? 'app--exploding' : ''}`}>
       <LaunchDaddyOverlay />
+      <SoundHint visible={soundHintVisible} />
 
       {iwr6843Alert && (
         <div className="iwr-alert" role="alert">
@@ -327,6 +375,7 @@ function AppContent() {
           onConfirm={handleShutdown}
           onCancel={closeShutdown}
           onSleep={handleSleepScreen}
+          sleepAvailable={sleepAvailable}
         />
       ) : null}
 

@@ -11,6 +11,7 @@ import os
 import queue
 import random
 import statistics
+import subprocess
 import sys
 import threading
 import time
@@ -1248,7 +1249,11 @@ def current_club_selection(_payload=None):
 
 def _broadcast_club_selection(club: ClubType) -> None:
     """Fan one authoritative club update out over every active transport."""
-    club_data = {"club": club.value}
+    # "selected" marks a club chosen just now, on a screen, a phone or the
+    # simulator. The snapshot a UI client gets on connect has no such mark, so
+    # a client closes its club picker on a choice made elsewhere and keeps it
+    # open on a snapshot, also when both name the same club (#473).
+    club_data = {"club": club.value, "selected": True}
     try:
         socketio.emit("club_changed", club_data)
     except Exception:  # pylint: disable=broad-exception-caught
@@ -1340,14 +1345,62 @@ def find_backlight(root: Optional[Path] = None) -> Optional[Path]:
     return (panels or candidates or [None])[0]
 
 
+SCREEN_WAKE_SERVICE = "openflight-screen-wake.service"
+
+
+def screen_wake_active() -> bool:
+    """Whether the double-tap wake service is running, as systemd reports it.
+
+    Without it a sleeping screen cannot be woken by touch, so sleep must not be
+    offered. OPENFLIGHT_SCREEN_WAKE_SERVICE names the unit if it was installed
+    under another name. No systemctl (a laptop running --mock) counts as not running.
+    """
+    unit = os.environ.get("OPENFLIGHT_SCREEN_WAKE_SERVICE", SCREEN_WAKE_SERVICE)
+    try:
+        result = subprocess.run(
+            ["systemctl", "is-active", "--quiet", unit],
+            check=False,
+            capture_output=True,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def screen_sleep_blocker() -> Optional[str]:
+    """Why the screen cannot be put to sleep safely, or None when it can."""
+    backlight = find_backlight()
+    if backlight is None or not backlight.exists():
+        return "backlight_not_found"
+    if not screen_wake_active():
+        return "wake_service_not_running"
+    return None
+
+
+@app.route("/api/screen/status", methods=["GET"])
+def api_screen_status():
+    """Whether the kiosk may offer Sleep Screen."""
+    blocker = screen_sleep_blocker()
+    return jsonify({"sleep_available": blocker is None, "reason": blocker}), 200
+
+
 @app.route("/api/screen/sleep", methods=["POST"])
 def api_screen_sleep():
-    """Switch off the display without stopping OpenFlight."""
+    """Switch off the display without stopping OpenFlight.
+
+    Refused while the wake service is not running, since nothing could switch
+    the display back on by touch.
+    """
     backlight = find_backlight()
 
     try:
         if backlight is None or not backlight.exists():
             return jsonify({"error": "Display backlight not found"}), 404
+
+        if not screen_wake_active():
+            logger.warning("[SERVER] Screen sleep refused: wake service is not running")
+            return jsonify({"error": "Screen wake service is not running"}), 409
 
         backlight.write_text("0\n")
         logger.info("[SERVER] Screen backlight switched off")
@@ -1793,6 +1846,7 @@ def init_iwr6843(
                 if camera_capture_runtime is not None
                 else None
             ),
+            ready_observers=[on_iwr6843_ready],
             self_trigger=self_trigger,
             tee_range_m=tee_range_m,
             tee_band_bins=tee_band_bins,
@@ -3092,6 +3146,22 @@ def on_shot_processing(state: str) -> None:
         _publish_phone_event(build_shot_processing_event(state))
     except ValueError:
         logger.warning("[SERVER] Ignoring invalid shot processing state %r", state)
+
+
+def on_iwr6843_ready(capture) -> None:
+    """Tell the UI the TI radar is armed again after a readback (#474).
+
+    The UI plays its "ready" tone on this. Only after a capture whose ring was
+    read back: that takes seconds (7-9 for a full ``--debug`` dump) in which
+    the board sees no swing, for a rejected trigger as much as for a shot.
+    Without the readback, or with it vetoed, the board is armed again before
+    the shot is on the screen, and a tone would only talk over the shot's.
+    """
+    if capture.onboard_only or capture.vetoed:
+        return
+    busy_s = round(time.time() - capture.trigger_timestamp, 2)
+    logger.info("[SERVER] IWR6843 armed again %.1f s after trigger #%d", busy_s, capture.sequence)
+    socketio.emit("radar_ready", {"source": "iwr6843", "busy_s": busy_s})
 
 
 def _forward_shot_to_simulators(shot: Shot) -> None:

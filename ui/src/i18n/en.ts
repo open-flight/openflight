@@ -133,6 +133,10 @@ export const en = {
   'menu.theme': 'Theme',
   'menu.themeDark': 'Dark',
   'menu.themeLight': 'Light',
+  'menu.sounds': 'Sounds',
+  'menu.soundsLabel': 'Shot and ready sounds',
+  'menu.soundsOn': 'On',
+  'menu.soundsOff': 'Off',
   'menu.language': 'Language',
   'menu.system': 'System',
   'menu.battery': 'Battery',
@@ -145,6 +149,8 @@ export const en = {
   'menu.disable': 'Disable',
   'menu.enable': 'Enable',
   'menu.shutdown': 'Shut down',
+
+  'sound.locked': 'Tap or click anywhere to turn on sound',
 
   'app.changeImplement': 'Change implement',
   'app.changeClub': 'Change club',

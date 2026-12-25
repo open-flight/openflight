@@ -6,6 +6,7 @@ import json
 import math
 import sys
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -487,6 +488,59 @@ def test_shot_processing_status_is_forwarded_to_ui(monkeypatch):
     assert emitted == [("shot_processing", {"state": "capturing"})]
 
 
+def _iwr_capture(**overrides):
+    """A capture whose ring was read back 8 s ago (a --debug dump), unless overridden."""
+    from openflight.iwr6843.monitor import IWR6843Capture
+
+    now = time.time()
+    fields = {
+        "sequence": 3,
+        "trigger_timestamp": now - 8.0,
+        "completed_timestamp": now,
+        "dump_duration_s": 7.9,
+        "raw": b"dump",
+        "path": None,
+    }
+    return IWR6843Capture(**{**fields, **overrides})
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{}, {"raw": None, "error": "short IWR6843 dump: 18 bytes"}],
+    ids=["a dump", "a failed readback"],
+)
+def test_iwr6843_ready_after_a_readback_is_forwarded_to_ui(monkeypatch, overrides):
+    """#474: the UI plays its ready tone on this, for a rejected trigger too."""
+    emitted = []
+    monkeypatch.setattr(
+        server_module.socketio,
+        "emit",
+        lambda event, payload: emitted.append((event, payload)),
+    )
+
+    server_module.on_iwr6843_ready(_iwr_capture(**overrides))
+
+    assert [event for event, _payload in emitted] == ["radar_ready"]
+    payload = emitted[0][1]
+    assert payload["source"] == "iwr6843"
+    assert payload["busy_s"] == pytest.approx(8.0, abs=0.5)
+
+
+@pytest.mark.parametrize("skipped", ["onboard_only", "vetoed"])
+def test_iwr6843_ready_without_a_readback_is_not_announced(monkeypatch, skipped):
+    """Armed again before the shot is on the screen: a tone would talk over the shot's."""
+    emitted = []
+    monkeypatch.setattr(
+        server_module.socketio,
+        "emit",
+        lambda event, payload: emitted.append((event, payload)),
+    )
+
+    server_module.on_iwr6843_ready(_iwr_capture(raw=None, **{skipped: True}))
+
+    assert emitted == []
+
+
 def test_power_status_is_forwarded_to_ui_and_session_log(monkeypatch):
     emitted = []
     logged = []
@@ -641,6 +695,8 @@ class TestIWR6843ShotIntegration:
         # antenna: the tape reading is from the enclosure face, the array 27 mm behind it.
         assert captured["tee_range_m"] == pytest.approx(1.602)
         assert captured["armed"] is False
+        # The UI hears when the board is armed again after a capture (#474).
+        assert captured["ready_observers"] == [server_module.on_iwr6843_ready]
         assert server_module.iwr6843_runtime.tdm_sign_policy == "positive"
         assert server_module.iwr6843_runtime_config["tdm_sign_policy"] == "positive"
         server_module.iwr6843_runtime = None
@@ -2803,6 +2859,28 @@ class TestConnectSnapshot:
         socket_client()
 
         assert first.get_received() == []
+
+    def test_a_club_chosen_on_one_screen_reaches_every_screen_as_a_choice(
+        self, monkeypatch, socket_client
+    ):
+        """#473: the kiosk kept its club picker open when the club was chosen on a
+        laptop. A choice is marked ``selected`` and the connect snapshot is not, so a
+        screen closes its picker on the first and keeps it open on the second, also
+        when both name the club it already shows (Driver, the default)."""
+        self._serve(monkeypatch)
+        quiet_stream = SimpleNamespace(publish_club=lambda _club: None)
+        monkeypatch.setattr(server_module, "shot_stream", quiet_stream)
+        monkeypatch.setattr(server_module, "ble_publisher", None)
+        kiosk, laptop = socket_client(), socket_client()
+        for screen in (kiosk, laptop):
+            snapshot = [e["args"][0] for e in screen.get_received() if e["name"] == "club_changed"]
+            assert snapshot == [{"club": "driver"}]
+
+        laptop.emit("set_club", {"club": "driver"})
+
+        for screen in (kiosk, laptop):
+            chosen = [e["args"][0] for e in screen.get_received() if e["name"] == "club_changed"]
+            assert chosen == [{"club": "driver", "selected": True}]
 
 
 class TestSwingSpeedMode:

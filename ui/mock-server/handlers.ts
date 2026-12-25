@@ -69,7 +69,9 @@ export function registerHandlers(io: Server, session: MockSession): void {
 
     socket.on('set_club', (data: { club?: string }) => {
       const club = session.setClub(data?.club ?? 'driver');
-      io.emit('club_changed', { club });
+      // `selected`: a choice made just now, as the Flask server marks it. Every
+      // connected UI closes its club picker on it.
+      io.emit('club_changed', { club, selected: true });
     });
 
     socket.on('set_training_implement', (data: { implement?: string }) => {

@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   IWR6843 firmware, self-trigger SNR, range bin and tee distance), read-only.
   Radar labels in the debug panel, the status menu and the capture overlay
   now name the radar they belong to.
+- **A tone when the radar is ready for the next shot (#474).** With `--debug`
+  the IWR6843 reads each capture back for 7-9 seconds and sees no swing until
+  it is armed again. The UI now plays two low pips at that moment, after a
+  shot and after a trigger rejected as not a shot, next to the unchanged
+  rising chirp for a shot. The server sends a new `radar_ready` socket event
+  when the board is armed again after a readback. Menu → Sounds turns both
+  tones off for that device, and a browser that holds audio back until the
+  page is tapped says so.
 - **Per-profile club visibility.** Each profile can now hide clubs it doesn't
   carry from the club picker, via a new clubs button (🏌) on its card in the
   Profiles panel. Pick which clubs show and save; the picker filters down to
@@ -254,6 +262,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **The club picker closes on every screen once the club is chosen (#473).**
+  With the UI open on the kiosk and in a browser, choosing the club on one
+  left the opening picker over the Live view on the other until it was tapped
+  there. A `club_changed` event for a club chosen just now (on a screen, a
+  phone or the simulator) carries `selected: true`, and every connected screen
+  closes its club picker on it. The club a screen is sent on connect is not a
+  choice, so the picker still opens on every load.
 - **Dump viewer: each capture replays at its own settings.** Opening a
   capture saved its session's settings as the user's, so every later capture
   replayed at the first one's tee, trigger snr, tilt and heights (a Studio
@@ -968,6 +983,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The interactive setup can configure an OPS243 on the Pi GPIO UART.**
   Pass `--ops-port /dev/ttyAMA0` to `scripts/setup/setup.sh`; the selected
   device is used for both rolling-buffer setup and post-power-cycle verification.
+- **Parts list: tools and a resistor kit.** A new "Tools You Need" section
+  names the soldering iron (heat-set inserts and the one `R17` joint) and the
+  long driver the case screws need. The `R17` row links a resistor kit, the
+  OPS243 row gives its order code, and the battery note says to decide before
+  assembling.
 - **Parts list: the Raspberry Pi Touch Display 2 is the core display.** Its
   200 mm DSI ribbon and the female/male header jumpers are listed with it. The
   cheaper Hosyond 7" DSI panel is the alternative, with the screen front to print

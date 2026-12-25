@@ -645,6 +645,7 @@ class IWR6843CaptureMonitor:
         match_tolerance_s: float = 0.75,
         save_dumps: bool = False,
         trigger_observers: list[Callable[[float], None]] | None = None,
+        ready_observers: list[Callable[[IWR6843Capture], None]] | None = None,
         slice_planner: SlicePlanner | None = None,
         self_trigger: SelfTriggerConfig | None = None,
         onboard_tracking: bool = False,
@@ -744,6 +745,10 @@ class IWR6843CaptureMonitor:
         self._config_lines: list[str] | None = None
         self._onboard_track_config: str | None = None
         self._restart_hooks: list[Callable[[IWR6843Radar], None]] = []
+        # Called on the worker with each capture once the board is armed again
+        # after it, readback or not, good or failed (#474): the board sees no
+        # swing between a trigger and this.
+        self._ready_observers = list(ready_observers or [])
         # Read once at start; None when the image predates ``stats version``.
         self.firmware_version: FirmwareVersion | None = None
 
@@ -1092,6 +1097,21 @@ class IWR6843CaptureMonitor:
     def add_trigger_observer(self, observer: Callable[[float], None]) -> None:
         """Notify one more listener when a trigger is accepted."""
         self._trigger_observers.append(observer)
+
+    def _notify_ready(self, capture: IWR6843Capture) -> None:
+        """Tell the ready observers the board takes the next swing.
+
+        Not while stopping: _ensure_armed also returns when the monitor stops
+        before the board ran again. A failing observer is logged: the worker
+        goes back to listening either way.
+        """
+        if not self._running:
+            return
+        for observer in self._ready_observers:
+            try:
+                observer(capture)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.warning("[IWR6843] Ready observer failed", exc_info=True)
 
     def submit(self, name: str, job: Callable[[IWR6843Radar], None]) -> bool:
         """Queue serial work behind any capture. False when not running.
@@ -1461,6 +1481,7 @@ class IWR6843CaptureMonitor:
         # Always, success or not: a readback that failed can leave the ring
         # frozen or the capture stopped, and then nothing fires again.
         self._ensure_armed()
+        self._notify_ready(capture)
 
     def capture_for_shot(
         self,
