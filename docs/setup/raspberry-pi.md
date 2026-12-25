@@ -9,7 +9,7 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
 **Required:**
 - Raspberry Pi 5 (4GB+ recommended)
 - Raspberry Pi Touch Display 2 (or the cheaper Hosyond 7" DSI display; see the [parts list](../get-started/parts.md#core-components))
-- MicroSD Card (32GB+)
+- MicroSD Card (32GB+; see [how much storage recordings take](#how-much-storage-recordings-take) before picking a size)
 - 27W USB-C Power Supply (official Pi 5 PSU recommended)
 - OPS243-A Doppler Radar + USB cable
 - SparkFun SEN-14262 sound detector (wired per the [Sound Trigger Wiring Guide](../build/sound-trigger.md))
@@ -277,6 +277,51 @@ sudo systemctl restart openflight
 ```
 
 </details>
+
+## How much storage recordings take
+
+OpenFlight records every trigger, including false ones, so count triggers
+rather than shots. Measured on a Pi 5 during one studio session on
+2026-11-01 (127 triggers, 41 of them false):
+
+| Recording | Size per trigger | Written when |
+| --- | --- | --- |
+| Camera clip (OV9281, 320×200, 91 frames, `npz_uncompressed`) | 5.83 MB | `--camera-capture` |
+| IWR6843 full readback (`.l3dump`) | 0.73 MB | `--debug`, or while [raw uploads](../using/cloud-sync.md#raw-uploads-radar-testing) are on |
+| Session JSONL and kiosk log | about 0.04 MB | always |
+| **Camera and `--debug` together** | **about 6.6 MB** | |
+
+That session took about 0.83 GB. Without the camera, `--debug` and raw
+uploads, only the session logs are written, and storage is rarely a concern.
+
+Camera clips are saved uncompressed, so their size grows with the resolution
+and the number of frames. The clip above used 320×200 and 91 frames. With the
+`--camera-capture` defaults (640×400 at 300 FPS, 150 ms before and 50 ms after
+the trigger, so 60 frames), a clip is about 15.4 MB, and a trigger with the
+camera and `--debug` is about 16.1 MB.
+
+| Card | Free after Raspberry Pi OS and OpenFlight | Triggers, camera at 320×200 and `--debug` | Triggers, camera defaults and `--debug` |
+| --- | --- | --- | --- |
+| 32 GB | about 16 GB | about 2,400 (about 19 sessions like the one above) | about 1,000 |
+| 64 GB | about 48 GB | about 7,000 | about 3,000 |
+
+A 32 GB card is enough for radar-only use. If you record camera clips or
+run with `--debug` often, use 64 GB or more, or copy sessions off the Pi
+regularly.
+
+By default, recordings are written under `~/openflight_sessions/` (camera
+clips in `<location>/camera/`, IWR6843 dumps in `iwr6843/`). `--log-dir`
+moves both, and `--iwr6843-output-dir` moves the IWR6843 dumps on their own.
+To see how much space is left and what the recordings use with the default
+paths:
+
+```bash
+df -h ~
+du -sh ~/openflight_sessions
+```
+
+If you set either option, run `df -h` and `du -sh` on each directory you set,
+since it may be on another disk.
 
 ## Running OpenFlight
 
