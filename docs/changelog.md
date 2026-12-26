@@ -17,7 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in force per radar (OPS243-A TX power, min magnitude and buffer split;
   IWR6843 firmware, self-trigger SNR, range bin and tee distance), read-only.
   Radar labels in the debug panel, the status menu and the capture overlay
-  now name the radar they belong to.
+  now name the radar they belong to. Each row and each radar has an "i"
+  button: it opens how to read it and what the documentation says about it,
+  with the documentation's own diagrams (bundled from `docs/assets`; a UI
+  test fails when a quoted sentence or figure leaves the docs).
 - **A tone when the radar is ready for the next shot (#474).** With `--debug`
   the IWR6843 reads each capture back for 7-9 seconds and sees no swing until
   it is armed again. The UI now plays two low pips at that moment, after a

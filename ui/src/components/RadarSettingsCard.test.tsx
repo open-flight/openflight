@@ -125,4 +125,17 @@ describe('RadarSettingsCard', () => {
 
     expect(html).toContain('a lower OPS243-A TX power level number, a lower IWR6843 trigger SNR');
   });
+
+  it('has an info button beside each radar, also when the server sent no settings', () => {
+    for (const radars of [selfTriggered, null]) {
+      const html = renderToStaticMarkup(<RadarSettingsCard radars={radars} />);
+
+      expect(radarHtml(html, 'OPS243-A (speed radar)')).toContain(
+        'aria-label="How it works: OPS243-A (speed radar) settings"'
+      );
+      expect(radarHtml(html, 'IWR6843 (TI angle radar)')).toContain(
+        'aria-label="How it works: IWR6843 (TI angle radar) settings"'
+      );
+    }
+  });
 });

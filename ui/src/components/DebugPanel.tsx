@@ -1,7 +1,9 @@
 import { memo, useState } from 'react';
 import type { DebugReading, RadarConfig, DebugShotLog } from '../types/socket';
 import type { TriggerDiagnostic, TriggerStatus } from '../types/shot';
+import { InfoButton } from './InfoButton';
 import { RadarSettingsCard } from './RadarSettingsCard';
+import { OPS243_SETTINGS_TOPIC } from './debugInfoTopics';
 import { ShotDiagnosticsCard } from './ShotDiagnosticsCard';
 import { IWR6843_SHORT_NAME, OPS243_NAME, OPS243_SHORT_NAME, TRIGGER_SOURCE_LABELS } from './radarNames';
 import './DebugPanel.css';
@@ -430,7 +432,10 @@ export function DebugPanel({
 
         {activeTab === 'tuning' && (
           <div className="debug-panel__section">
-            <h4>{OPS243_NAME} tuning</h4>
+            <div className="debug-panel__section-header">
+              <h4>{OPS243_NAME} tuning</h4>
+              <InfoButton topic={OPS243_SETTINGS_TOPIC} />
+            </div>
             {tuningDisabled && (
               <p className="debug-panel__mock-warning">{OPS243_SHORT_NAME} tuning disabled in mock mode</p>
             )}

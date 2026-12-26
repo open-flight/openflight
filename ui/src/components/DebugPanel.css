@@ -447,7 +447,7 @@
 
 .shot-diagnostics__row {
   display: grid;
-  grid-template-columns: minmax(7.5rem, 11rem) 4.5rem 1fr;
+  grid-template-columns: minmax(7.5rem, 11rem) 4.5rem 1fr auto;
   column-gap: var(--space-sm);
   align-items: baseline;
   padding: var(--space-xs) var(--space-sm);
@@ -475,9 +475,17 @@
 }
 
 .shot-diagnostics__detail {
-  grid-column: 2 / -1;
+  grid-column: 2 / 4;
   font-size: 0.6875rem;
   color: var(--color-text-muted);
+}
+
+/* The row's "i" button, at the right edge beside the verdict and its detail */
+.shot-diagnostics__info {
+  grid-column: 4;
+  grid-row: 1 / span 2;
+  align-self: center;
+  display: flex;
 }
 
 .shot-diagnostics__row--ok {
@@ -516,8 +524,25 @@
   gap: var(--space-md);
 }
 
+.radar-settings__header,
+.debug-panel__section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-xs);
+}
+
+.debug-panel__section-header {
+  margin-bottom: var(--space-sm);
+}
+
+.debug-panel__section-header h4 {
+  margin: 0;
+}
+
 .radar-settings__name {
-  margin: 0 0 var(--space-xs);
+  margin: 0;
   font-size: 0.8125rem;
   font-weight: 700;
   color: var(--color-text);
@@ -548,6 +573,200 @@
   font-weight: 600;
   color: var(--color-text);
   text-align: right;
+}
+
+/* "i" buttons and the dialog they open: what the documentation says, with its diagrams */
+.info-button {
+  flex-shrink: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 0.9375rem;
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: all var(--transition-fast);
+}
+
+.info-button:active {
+  transform: scale(0.92);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.info-button:focus-visible,
+.info-dialog__close:focus-visible,
+.info-dialog__figure-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.info-dialog {
+  width: min(64rem, calc(100vw - 1.5rem));
+  max-width: none;
+  max-height: calc(100vh - 1.5rem);
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  /* The dialog sits inside the row or heading it explains: take none of its text styles. */
+  font-family: var(--font-body);
+  font-size: 1rem;
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+  overflow: hidden;
+}
+
+.info-dialog::backdrop {
+  background: rgba(6, 7, 8, 0.7);
+}
+
+.info-dialog__panel {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 1.5rem);
+}
+
+.info-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: 1px solid var(--color-border-soft);
+  flex-shrink: 0;
+}
+
+.info-dialog .info-dialog__title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--color-text);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.info-dialog__close {
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 1rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.info-dialog__body {
+  padding: var(--space-md);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.info-dialog__heading {
+  margin: 0 0 var(--space-xs);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.info-dialog__reading {
+  margin: 0 0 var(--space-lg);
+  padding-left: 1.1rem;
+  list-style: disc;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.info-dialog__excerpt {
+  margin-bottom: var(--space-lg);
+}
+
+.info-dialog__excerpt:last-child {
+  margin-bottom: 0;
+}
+
+.info-dialog__figure {
+  margin: 0 0 var(--space-sm);
+}
+
+/* The docs figures are drawn on white; they keep it in both themes. */
+.info-dialog__figure-scroll {
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: #ffffff;
+}
+
+.info-dialog__figure-button {
+  display: block;
+  width: 100%;
+  padding: var(--space-xs);
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  touch-action: manipulation;
+}
+
+.info-dialog__figure-button--enlarged {
+  width: 200%;
+  cursor: zoom-out;
+}
+
+.info-dialog__figure-button img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.info-dialog__figure figcaption {
+  margin-top: var(--space-xs);
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+}
+
+.info-dialog__quote {
+  margin: 0 0 var(--space-sm);
+  padding-left: var(--space-sm);
+  border-left: 3px solid var(--color-border);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.info-dialog__source {
+  margin: 0;
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+}
+
+.info-dialog__path {
+  white-space: nowrap;
 }
 
 /* Slider Controls */

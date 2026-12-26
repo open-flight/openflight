@@ -115,6 +115,21 @@ describe('ShotDiagnosticsCard', () => {
     expect(row).toContain('<span class="shot-diagnostics__summary">—</span>');
   });
 
+  it('puts an info button on every row it can explain, and none on a row it cannot', () => {
+    const extra = [...rows, { key: 'new_row', label: 'New row', state: 'ok', summary: 'fine', detail: null }];
+    const html = renderToStaticMarkup(
+      <ShotDiagnosticsCard log={shotLog({ diagnostics: { rows: extra as ShotDiagnosticRow[] } })} recording />
+    );
+
+    for (const row of rows) {
+      expect(rowHtml(html, row.key)).toContain(`aria-label="How it works: ${row.label}"`);
+    }
+    expect(rowHtml(html, 'new_row')).not.toContain('info-button');
+    // Nothing is loaded until a button is pressed.
+    expect(html).not.toContain('<dialog');
+    expect(html).not.toContain('<img');
+  });
+
   it('tolerates a shot log with no radar block or timestamp', () => {
     const bare = { type: 'shot', club: '', diagnostics: { rows } } as unknown as DebugShotLog;
     const html = renderToStaticMarkup(<ShotDiagnosticsCard log={bare} recording />);

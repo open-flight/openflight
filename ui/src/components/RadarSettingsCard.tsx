@@ -1,4 +1,6 @@
 import type { Iwr6843Settings, Ops243Settings, RadarSettings } from '../types/shot';
+import { InfoButton } from './InfoButton';
+import { IWR6843_SETTINGS_TOPIC, OPS243_SETTINGS_TOPIC } from './debugInfoTopics';
 import { IWR6843_NAME, OPS243_NAME, TRIGGER_SOURCE_LABELS } from './radarNames';
 
 const DASH = '—';
@@ -59,7 +61,10 @@ export function RadarSettingsCard({ radars }: { radars: RadarSettings | null | u
       <h4>Radar settings in force</h4>
       <div className="radar-settings">
         <section className="radar-settings__radar" aria-label={OPS243_NAME}>
-          <h5 className="radar-settings__name">{OPS243_NAME}</h5>
+          <div className="radar-settings__header">
+            <h5 className="radar-settings__name">{OPS243_NAME}</h5>
+            <InfoButton topic={OPS243_SETTINGS_TOPIC} />
+          </div>
           <dl className="radar-settings__list">
             <Setting label="Link" value={opsLink(ops)} />
             <Setting
@@ -76,7 +81,10 @@ export function RadarSettingsCard({ radars }: { radars: RadarSettings | null | u
           </dl>
         </section>
         <section className="radar-settings__radar" aria-label={IWR6843_NAME}>
-          <h5 className="radar-settings__name">{IWR6843_NAME}</h5>
+          <div className="radar-settings__header">
+            <h5 className="radar-settings__name">{IWR6843_NAME}</h5>
+            <InfoButton topic={IWR6843_SETTINGS_TOPIC} />
+          </div>
           <dl className="radar-settings__list">
             <Setting label="State" value={iwrState(iwr)} />
             <Setting label="Firmware" value={iwr?.firmware || null} />

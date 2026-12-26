@@ -1,4 +1,6 @@
 import type { DebugShotLog, ShotDiagnosticRow, ShotDiagnosticState } from '../types/socket';
+import { InfoButton } from './InfoButton';
+import { SHOT_ROW_TOPICS } from './debugInfoTopics';
 
 const DASH = '—';
 
@@ -39,6 +41,8 @@ function shotCaption(log: DebugShotLog): string {
 function DiagnosticRow({ row }: { row: ShotDiagnosticRow }) {
   const state = rowState(row);
   const mark = STATE_MARKS[state];
+  // A row this UI has no explanation for (a newer server) gets no button.
+  const topic = Object.hasOwn(SHOT_ROW_TOPICS, row.key) ? SHOT_ROW_TOPICS[row.key] : null;
   return (
     <li className={`shot-diagnostics__row shot-diagnostics__row--${state}`} data-row={row.key} data-state={state}>
       <span className="shot-diagnostics__label">{row.label || row.key}</span>
@@ -47,6 +51,11 @@ function DiagnosticRow({ row }: { row: ShotDiagnosticRow }) {
       </span>
       <span className="shot-diagnostics__summary">{row.summary || DASH}</span>
       {row.detail ? <span className="shot-diagnostics__detail">{row.detail}</span> : null}
+      {topic ? (
+        <span className="shot-diagnostics__info">
+          <InfoButton topic={topic} />
+        </span>
+      ) : null}
     </li>
   );
 }
