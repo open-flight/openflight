@@ -10,7 +10,7 @@ import pytest
 from openflight import session_logger as session_logger_module
 from openflight.clubs import ClubType
 from openflight.launch_monitor import Shot
-from openflight.session_logger import SessionLogger, log_session_error
+from openflight.session_logger import SessionLogger, init_session_logger, log_session_error
 
 
 class TestLogError:
@@ -570,6 +570,251 @@ class TestSessionIdentity:
         first = self._start_entry(tmp_path / "a")
         second = self._start_entry(tmp_path / "b")
         assert first["session_uuid"] != second["session_uuid"]
+
+
+def _start(tmp_path, **kwargs):
+    logger = SessionLogger(log_dir=tmp_path, enabled=True)
+    logger.start_session(mode="rolling-buffer", trigger_type="sound", **kwargs)
+    return logger
+
+
+def _last_entry(logger):
+    lines = logger.session_path.read_text().strip().split("\n")
+    return json.loads(lines[-1])
+
+
+class TestLogConnection:
+    def test_writes_device_port_baud(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_connection(device="ops243", port="/dev/ttyACM0", baud=115200)
+        entry = _last_entry(logger)
+        assert entry["type"] == "connection"
+        assert entry["device"] == "ops243"
+        assert entry["port"] == "/dev/ttyACM0"
+        assert entry["baud"] == 115200
+
+    def test_includes_firmware_when_provided(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_connection(device="ops243", port="/dev/ttyACM0", firmware="OPS243-A v2.1.0")
+        entry = _last_entry(logger)
+        assert entry["firmware"] == "OPS243-A v2.1.0"
+
+    def test_omits_firmware_when_not_provided(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_connection(device="ops243", port="/dev/ttyACM0")
+        entry = _last_entry(logger)
+        assert "firmware" not in entry
+
+    def test_includes_radc_available_when_provided(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_connection(device="ops243", port="/dev/ttyACM0", radc_available=True)
+        entry = _last_entry(logger)
+        assert entry["radc_available"] is True
+
+    def test_omits_radc_available_when_none(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_connection(device="ops243", port="/dev/ttyACM0", radc_available=None)
+        entry = _last_entry(logger)
+        assert "radc_available" not in entry
+
+    def test_skipped_when_disabled(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=False)
+        logger.log_connection(device="ops243", port="/dev/ttyACM0")
+        assert logger.session_path is None
+
+
+class TestLogConfigChange:
+    def test_writes_config_entry_with_default_source(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_config_change({"min_speed": 35, "dc_mask": 15})
+        entry = _last_entry(logger)
+        assert entry["type"] == "config_change"
+        assert entry["config"]["min_speed"] == 35
+        assert entry["source"] == "user"
+
+    def test_writes_custom_source(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_config_change({"mode": "rolling-buffer"}, source="setup_script")
+        entry = _last_entry(logger)
+        assert entry["source"] == "setup_script"
+
+    def test_skipped_when_disabled(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=False)
+        logger.log_config_change({"min_speed": 35})
+        assert logger.session_path is None
+
+
+class TestLogSimSend:
+    def test_writes_sim_send_entry(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_sim_send(
+            target="gspro",
+            shot_number=3,
+            provenance={"ball_speed": "measured", "spin": "estimated"},
+            values={"ball_speed": 130.0, "carry": 220.0},
+        )
+        entry = _last_entry(logger)
+        assert entry["type"] == "sim_send"
+        assert entry["target"] == "gspro"
+        assert entry["shot_number"] == 3
+        assert entry["provenance"]["spin"] == "estimated"
+        assert entry["values"]["carry"] == 220.0
+
+    def test_values_defaults_to_empty_dict_when_none(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_sim_send(
+            target="gspro",
+            shot_number=1,
+            provenance={},
+            values=None,
+        )
+        entry = _last_entry(logger)
+        assert entry["values"] == {}
+
+    def test_skipped_when_disabled(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=False)
+        logger.log_sim_send(target="gspro", shot_number=1, provenance={})
+        assert logger.session_path is None
+
+
+class TestLogSimStatus:
+    def test_writes_sim_status_entry(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_sim_status(
+            target="gspro",
+            state="connected",
+            host="192.168.1.60",
+            port=921,
+            message="ready",
+            attempt=1,
+            next_retry_in_s=0.0,
+        )
+        entry = _last_entry(logger)
+        assert entry["type"] == "sim_status"
+        assert entry["target"] == "gspro"
+        assert entry["state"] == "connected"
+        assert entry["host"] == "192.168.1.60"
+        assert entry["port"] == 921
+        assert entry["message"] == "ready"
+        assert entry["attempt"] == 1
+        assert entry["next_retry_in_s"] == 0.0
+
+    def test_writes_retry_state(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_sim_status(
+            target="gspro",
+            state="retrying",
+            attempt=3,
+            next_retry_in_s=5.0,
+        )
+        entry = _last_entry(logger)
+        assert entry["state"] == "retrying"
+        assert entry["attempt"] == 3
+        assert entry["next_retry_in_s"] == 5.0
+
+    def test_skipped_when_disabled(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=False)
+        logger.log_sim_status(target="gspro", state="connected")
+        assert logger.session_path is None
+
+
+class TestLogSimPlayer:
+    def test_writes_sim_player_entry(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_sim_player(target="gspro", handed="right", club="7-iron")
+        entry = _last_entry(logger)
+        assert entry["type"] == "sim_player"
+        assert entry["target"] == "gspro"
+        assert entry["handed"] == "right"
+        assert entry["club"] == "7-iron"
+
+    def test_skipped_when_disabled(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=False)
+        logger.log_sim_player(target="gspro", handed="right", club="driver")
+        assert logger.session_path is None
+
+
+class TestLogTriggerEventBasics:
+    def test_writes_accepted_trigger_event(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_trigger_event(
+            trigger_type="sound-gpio",
+            accepted=True,
+            peak_outbound_mph=145.0,
+            total_readings=12,
+            latency_ms=8.5,
+        )
+        entry = _last_entry(logger)
+        assert entry["type"] == "trigger_event"
+        assert entry["trigger_type"] == "sound-gpio"
+        assert entry["accepted"] is True
+        assert entry["peak_outbound_mph"] == 145.0
+        assert entry["total_readings"] == 12
+        assert entry["latency_ms"] == 8.5
+
+    def test_writes_rejected_trigger_event(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_trigger_event(
+            trigger_type="sound-gpio",
+            accepted=False,
+            reason="no_outbound_speed",
+        )
+        entry = _last_entry(logger)
+        assert entry["accepted"] is False
+        assert entry["reason"] == "no_outbound_speed"
+
+    def test_increments_stats(self, tmp_path):
+        logger = _start(tmp_path)
+        logger.log_trigger_event(trigger_type="sound-gpio", accepted=True)
+        logger.log_trigger_event(trigger_type="sound-gpio", accepted=False)
+        logger.log_trigger_event(trigger_type="sound-gpio", accepted=False)
+        assert logger.stats["triggers_total"] == 3
+        assert logger.stats["triggers_accepted"] == 1
+        assert logger.stats["triggers_rejected"] == 2
+
+    def test_skipped_when_disabled(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=False)
+        logger.log_trigger_event(trigger_type="sound-gpio", accepted=True)
+        assert logger.session_path is None
+
+
+class TestProperties:
+    def test_session_id_returns_timestamp_string(self, tmp_path):
+        logger = _start(tmp_path)
+        sid = logger.session_id
+        assert sid is not None
+        assert len(sid) == 15  # YYYYMMDD_HHMMSS
+
+    def test_session_id_none_before_start(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=True)
+        assert logger.session_id is None
+
+    def test_raw_path_points_to_log_file(self, tmp_path):
+        logger = _start(tmp_path)
+        assert logger.raw_path is not None
+        assert logger.raw_path.suffix == ".log"
+        assert "radar_raw" in logger.raw_path.name
+
+    def test_raw_path_none_before_start(self, tmp_path):
+        logger = SessionLogger(log_dir=tmp_path, enabled=True)
+        assert logger.raw_path is None
+
+
+class TestInitSessionLogger:
+    def test_returns_session_logger_instance(self, tmp_path):
+        logger = init_session_logger(log_dir=tmp_path, location="test", enabled=True)
+        assert isinstance(logger, SessionLogger)
+
+    def test_sets_global_logger(self, tmp_path):
+        from openflight.session_logger import get_session_logger
+
+        logger = init_session_logger(log_dir=tmp_path, enabled=True)
+        assert get_session_logger() is logger
+
+    def test_disabled_logger_creates_instance(self, tmp_path):
+        logger = init_session_logger(log_dir=tmp_path, enabled=False)
+        assert isinstance(logger, SessionLogger)
+        assert not logger.enabled
 
 
 class _ConcurrencyProbeStream:
