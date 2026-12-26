@@ -5,6 +5,7 @@ import { InfoButton } from './InfoButton';
 import { RadarSettingsCard } from './RadarSettingsCard';
 import { OPS243_SETTINGS_TOPIC } from './debugInfoTopics';
 import { ShotDiagnosticsCard } from './ShotDiagnosticsCard';
+import { ShotViewCard } from './ShotViewCard';
 import { IWR6843_SHORT_NAME, OPS243_NAME, OPS243_SHORT_NAME, TRIGGER_SOURCE_LABELS } from './radarNames';
 import './DebugPanel.css';
 
@@ -387,6 +388,7 @@ export function DebugPanel({
           <>
             <SystemStatus status={triggerStatus} />
             {!isSwingSpeed && <ShotDiagnosticsCard log={lastShotLog} recording={enabled} />}
+            {!isSwingSpeed && <ShotViewCard log={lastShotLog} />}
             <RadarSettingsCard radars={triggerStatus.radars} />
             {isRollingBuffer && !mockMode && (
               <div className="debug-panel__section">

@@ -108,6 +108,121 @@ class TestDebugShotEvent:
             assert rows[key]["state"] == "unknown"
             assert rows[key]["summary"] is None
 
+    def test_a_shot_with_a_saved_dump_announces_its_picture_and_builds_it_after(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(server_module, "debug_mode", True)
+        dump = tmp_path / "shot.l3dump"
+        tasks = []
+        monkeypatch.setattr(
+            server_module.socketio,
+            "start_background_task",
+            lambda target, *args: tasks.append((target, args)),
+        )
+        shot = self._shot(iwr6843_capture_debug={"dump_path": str(dump)})
+
+        server_module._finalize_shot_detected(shot, emit_event="shot")
+
+        (entry,) = self._debug_shots()
+        assert entry["shot_view"] == {"state": "pending"}
+        # Built on its own task, after the shot and its debug_shot are out.
+        assert tasks == [(server_module._emit_debug_shot_view, (entry["timestamp"], str(dump)))]
+        assert not [event for event, _ in self.emitted if event == "debug_shot_view"]
+
+    def test_a_shot_without_a_dump_says_there_is_no_picture(self, monkeypatch):
+        monkeypatch.setattr(server_module, "debug_mode", True)
+        monkeypatch.setattr(
+            server_module.socketio,
+            "start_background_task",
+            lambda *_args: pytest.fail("no picture to build"),
+        )
+
+        server_module._finalize_shot_detected(
+            self._shot(iwr6843_capture_debug={"dump_path": None}), emit_event="shot"
+        )
+        server_module._finalize_shot_detected(self._shot(), emit_event="shot")
+
+        assert [entry["shot_view"] for entry in self._debug_shots()] == [{"state": "none"}] * 2
+
+    def test_a_mock_shot_draws_the_recording_it_was_given(self, monkeypatch, tmp_path):
+        mock_shot = self._shot(iwr6843_capture_debug={"dump_path": "ignored"})
+        mock_shot.mode = "mock"
+        monkeypatch.setattr(server_module, "mock_iwr6843_dump", None)
+        assert server_module._debug_shot_dump_path(mock_shot) is None
+
+        recording = tmp_path / "recorded.l3dump"
+        monkeypatch.setattr(server_module, "mock_iwr6843_dump", recording)
+        assert server_module._debug_shot_dump_path(mock_shot) == str(recording)
+        # A real shot never draws the mock recording.
+        assert server_module._debug_shot_dump_path(self._shot()) is None
+
+    def test_the_picture_is_sent_with_its_shots_timestamp(self, monkeypatch, tmp_path):
+        from openflight.iwr6843 import shot_view
+
+        dump = tmp_path / "shot.l3dump"
+        dump.write_bytes(b"dump bytes")
+        seen = {}
+
+        def build(raw, **kwargs):
+            seen["raw"], seen["kwargs"] = raw, kwargs
+            return {"n_frames": 24}
+
+        monkeypatch.setattr(shot_view, "build_shot_view", build)
+        monkeypatch.setattr(server_module, "mock_mode", False)
+        monkeypatch.setattr(
+            server_module, "iwr6843_runtime_config", {"self_trigger": "triggerCfg 42 1 1"}
+        )
+
+        server_module._emit_debug_shot_view("2026-12-25T11:02:03", str(dump))
+
+        assert self.emitted == [
+            (
+                "debug_shot_view",
+                {"timestamp": "2026-12-25T11:02:03", "state": "ready", "view": {"n_frames": 24}},
+            )
+        ]
+        assert seen["raw"] == b"dump bytes"
+        assert seen["kwargs"] == {"iwr_config": {"self_trigger": "triggerCfg 42 1 1"}}
+
+    def test_a_mock_picture_names_its_recording(self, monkeypatch, tmp_path):
+        from openflight.iwr6843 import shot_view
+        from openflight.iwr6843.dump_viewer import ViewerOptions
+
+        dump = tmp_path / "recorded.l3dump"
+        dump.write_bytes(b"dump bytes")
+        seen = {}
+
+        def build(_raw, **kwargs):
+            seen.update(kwargs)
+            return {"n_frames": 24}
+
+        monkeypatch.setattr(shot_view, "build_shot_view", build)
+        monkeypatch.setattr(server_module, "mock_mode", True)
+
+        server_module._emit_debug_shot_view("2026-12-25T11:02:03", str(dump))
+
+        ((_event, payload),) = self.emitted
+        # The UI labels it: the picture is a recording, not the simulated shot.
+        assert payload["recording"] == "recorded.l3dump"
+        assert payload["state"] == "ready"
+        # Replayed with the recording's own settings, never this kiosk's.
+        assert set(seen) == {"options"}
+        assert isinstance(seen["options"], ViewerOptions)
+
+    def test_a_picture_that_cannot_be_built_is_sent_as_an_error(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(server_module, "mock_mode", False)
+
+        server_module._emit_debug_shot_view("2026-12-25T11:02:03", str(tmp_path / "gone.l3dump"))
+        bad = tmp_path / "bad.l3dump"
+        bad.write_bytes(b"not a dump")
+        server_module._emit_debug_shot_view("2026-12-25T11:02:09", str(bad))
+
+        missing, broken = (payload for _event, payload in self.emitted)
+        assert missing["state"] == broken["state"] == "error"
+        assert missing["error"].startswith("FileNotFoundError")
+        assert "view" not in missing and "view" not in broken
+        assert broken["timestamp"] == "2026-12-25T11:02:09"
+
     def test_no_debug_shot_outside_debug_mode(self, monkeypatch):
         monkeypatch.setattr(server_module, "debug_mode", False)
 

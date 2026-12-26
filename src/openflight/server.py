@@ -112,6 +112,9 @@ debug_mode: bool = False
 mock_swing_speed_mode: bool = False
 debug_log_file = None
 debug_log_path: Optional[Path] = None
+# With --mock: a recorded .l3dump shown as every shot's radar picture in the
+# debug panel (--mock-iwr6843-dump), so the picture can be tried without a radar.
+mock_iwr6843_dump: Optional[Path] = None
 # Created lazily so importing the server (in tests, in tooling) never writes
 # to the real config directory.
 profile_store: Optional[ProfileStore] = None
@@ -3892,6 +3895,8 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
         shot.iwr6843_capture_debug = {
             "fire_record": fire_record,
             "no_ball": no_ball,
+            # The saved dump (--debug), for the debug panel's picture of the shot.
+            "dump_path": str(capture.path) if capture is not None and capture.path else None,
             # The host estimator's result, as its to_dict names it.
             "measurement": {
                 "status": getattr(measurement, "status", None),
@@ -4815,14 +4820,70 @@ def _finalize_shot_detected(
                     iwr=shot.iwr6843_capture_debug,
                 ),
             }
+            # The debug panel's picture of the shot follows on debug_shot_view,
+            # built from the saved dump once the shot is out.
+            dump_path = _debug_shot_dump_path(shot)
+            debug_log_entry["shot_view"] = {"state": "pending" if dump_path else "none"}
 
             if debug_log_file:
                 debug_log_file.write(json.dumps(debug_log_entry) + "\n")
                 debug_log_file.flush()
 
             socketio.emit("debug_shot", debug_log_entry)
+            if dump_path:
+                socketio.start_background_task(
+                    _emit_debug_shot_view, debug_log_entry["timestamp"], dump_path
+                )
         except Exception as e:
             print(f"[WARN] Debug logging error: {e}")
+
+
+def _debug_shot_dump_path(shot: Shot) -> str | None:
+    """The IWR6843 dump the debug panel can draw for this shot, None without one.
+
+    A real shot has one only when the ring was read back and saved (--debug);
+    a mock shot when --mock-iwr6843-dump names a recording.
+    """
+    if shot.mode == "mock":
+        return str(mock_iwr6843_dump) if mock_iwr6843_dump is not None else None
+    return (shot.iwr6843_capture_debug or {}).get("dump_path")
+
+
+def _emit_debug_shot_view(shot_timestamp: str, dump_path: str) -> None:
+    """Build the debug panel's picture of a shot from its dump and send it.
+
+    Runs on its own task after the shot is out, so the firmware replay (a few
+    hundred ms on a Pi, and a C compile the first time) never delays a shot.
+    ``shot_timestamp`` is the debug_shot entry's, which is how the UI matches
+    the picture to its shot. A failure is sent as one, never raised.
+    """
+    payload: dict = {"timestamp": shot_timestamp}
+    try:
+        from .iwr6843.shot_view import (  # pylint: disable=import-outside-toplevel
+            build_shot_view,
+        )
+
+        raw = Path(dump_path).read_bytes()
+        if mock_mode:
+            # A recording is replayed as the dump viewer opens it: with its
+            # folder manifest's settings, not this kiosk's.
+            from .iwr6843.dump_viewer import (  # pylint: disable=import-outside-toplevel
+                ViewerOptions,
+                manifest_options,
+            )
+
+            recorded = ViewerOptions.for_recording(manifest_options(Path(dump_path)))
+            payload["view"] = build_shot_view(raw, options=recorded)
+            # The UI says so: this is not the simulated shot's own radar data.
+            payload["recording"] = Path(dump_path).name
+        else:
+            payload["view"] = build_shot_view(raw, iwr_config=iwr6843_runtime_config)
+        payload["state"] = "ready"
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        logger.warning("[SERVER] Debug shot view failed for %s: %s", dump_path, exc)
+        payload["state"] = "error"
+        payload["error"] = f"{type(exc).__name__}: {exc}"
+    socketio.emit("debug_shot_view", payload)
 
 
 def _finish_shot_detected(
@@ -5304,6 +5365,7 @@ def start_monitor(
     swing_speed_kwargs: Optional[dict] = None,
     ops_baud: Optional[int] = None,
     mock_enrichment_ms: float = 0.0,
+    mock_iwr6843_dump_path: Optional[str] = None,
 ):
     """
     Start the monitor in launch monitor or swing speed mode.
@@ -5316,8 +5378,13 @@ def start_monitor(
         ops_baud: Target UART baud when the OPS243 is on the GPIO header
         mock_enrichment_ms: In mock mode, simulate optional hardware taking this
             long, so shots go provisional then final (0 disables)
+        mock_iwr6843_dump_path: In mock mode, a recorded .l3dump the debug
+            panel draws as every shot's radar picture
     """
     global monitor, mock_mode, mock_swing_speed_mode, debug_mode, radar_config
+    global mock_iwr6843_dump  # pylint: disable=global-statement
+
+    mock_iwr6843_dump = Path(mock_iwr6843_dump_path) if mock and mock_iwr6843_dump_path else None
 
     if trigger_type == "hardware" and sample_rate_ksps != 30:
         raise ValueError("Hardware trigger mode requires a 30 ksps sample rate")
@@ -6074,6 +6141,15 @@ def main():
             "shots arrive provisional, then final with direction data (default: off)"
         ),
     )
+    parser.add_argument(
+        "--mock-iwr6843-dump",
+        default=None,
+        metavar="PATH",
+        help=(
+            "With --mock, draw this recorded IWR6843 .l3dump as every shot's radar "
+            "picture in the debug panel (e.g. one from tests/radar/recordings)"
+        ),
+    )
     parser.add_argument("--host", default="0.0.0.0", help="Host to bind to (default: 0.0.0.0)")
     parser.add_argument(
         "--web-port", type=int, default=8080, help="Web server port (default: 8080)"
@@ -6663,6 +6739,11 @@ def main():
         parser.error("--mock-enrichment-ms must not be negative")
     if args.mock_enrichment_ms > 0 and (not args.mock or args.mock_swing_speed):
         parser.error("--mock-enrichment-ms requires --mock (launch monitor mode)")
+    if args.mock_iwr6843_dump is not None:
+        if not args.mock or args.mock_swing_speed:
+            parser.error("--mock-iwr6843-dump requires --mock (launch monitor mode)")
+        if not Path(args.mock_iwr6843_dump).is_file():
+            parser.error(f"--mock-iwr6843-dump: no such file: {args.mock_iwr6843_dump}")
     if args.mock_swing_speed:
         args.mock = True
         args.swing_speed = True
@@ -7087,6 +7168,7 @@ def main():
             swing_speed_kwargs=swing_speed_kwargs,
             ops_baud=args.ops_baud,
             mock_enrichment_ms=args.mock_enrichment_ms,
+            mock_iwr6843_dump_path=args.mock_iwr6843_dump,
         )
     except Exception:
         monitor_recovery = (

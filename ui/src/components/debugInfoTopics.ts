@@ -5,7 +5,7 @@
  * `reading` is this panel's own wording and follows debug_diagnostics.py.
  * `docs` is the documentation: every quote is a sentence taken word for word
  * from the page and section it names, and every figure is the SVG that
- * section embeds, bundled straight from docs/assets. debugInfoTopics.test.ts
+ * section embeds (SVG, or a screenshot), bundled straight from docs/assets. debugInfoTopics.test.ts
  * fails when a page, heading, quote or figure is no longer in the docs, so
  * the panel cannot drift from them unnoticed.
  */
@@ -13,6 +13,7 @@ import angledPointsNeeded from '../../../docs/assets/angle-points-needed.svg';
 import ballTrackerVsLine from '../../../docs/assets/ball-tracker-vs-line.svg';
 import captureModesTimeline from '../../../docs/assets/capture-modes-timeline.svg';
 import distanceTradeoffs from '../../../docs/assets/distance-tradeoffs.svg';
+import dumpViewerGoodReplay from '../../../docs/assets/dump-viewer-label-good.png';
 import realSwingRangeTime from '../../../docs/assets/real-swing-range-time.svg';
 import selfTriggerPipeline from '../../../docs/assets/self-trigger-pipeline.svg';
 import selfTriggerRangeLayout from '../../../docs/assets/self-trigger-range-layout.svg';
@@ -20,7 +21,7 @@ import selfTriggerRules from '../../../docs/assets/self-trigger-rules.svg';
 import shotMetricSources from '../../../docs/assets/shot-metric-sources.svg';
 import triggerChains from '../../../docs/assets/trigger-chains.svg';
 import triggerTimingBudget from '../../../docs/assets/trigger-timing-budget.svg';
-import { IWR6843_NAME, OPS243_NAME } from './radarNames';
+import { IWR6843_NAME, IWR6843_SHORT_NAME, OPS243_NAME } from './radarNames';
 
 export interface DocFigure {
   /** The bundled image's URL. */
@@ -58,6 +59,7 @@ const ROLLING_BUFFER_PAGE = {
   path: 'docs/how-it-works/rolling-buffer.md',
 };
 const OVERVIEW_PAGE = { page: 'Overview', path: 'docs/get-started/overview.md' };
+const DUMP_VIEWER_PAGE = { page: 'Dump Viewer and Labelling', path: 'docs/iwr6843/dump-viewer.md' };
 
 const SHOT_METRIC_SOURCES: DocFigure = {
   src: shotMetricSources,
@@ -246,6 +248,41 @@ export const SHOT_ROW_TOPICS: Record<string, InfoTopic> = {
       },
     ],
   },
+};
+
+/** The "Last shot on the IWR6843" picture. */
+export const SHOT_VIEW_TOPIC: InfoTopic = {
+  title: `Last shot on the ${IWR6843_SHORT_NAME}`,
+  reading: [
+    'The dump viewer’s main view for the last shot: range across, time up, and the colour is how much moved in that range bin in that frame. Things that stand still cancel.',
+    'Grey rings are the targets the firmware picked out. The green line is what it took for the club, the blue line what it took for the ball.',
+    'Those are the firmware’s C code run again on this shot’s dump, on the Pi, after the shot is out. Red diamonds are different: they are the club points the board itself kept when it fired.',
+    'It is drawn only when the shot’s dump was read back and saved, which needs --debug.',
+  ],
+  docs: [
+    {
+      ...DUMP_VIEWER_PAGE,
+      heading: 'What It Shows',
+      quotes: [
+        'The club (green) comes in to the tee (dashed line), then follows through past it, slower: a steeper line.',
+        'The ball (blue) leaves as a long, flat diagonal, out to 4 m in 70 ms.',
+        'Red horizontal line: where the replay fired. Yellow: where the board froze its ring.',
+      ],
+      figures: [
+        {
+          src: dumpViewerGoodReplay,
+          file: 'dump-viewer-label-good.png',
+          alt: 'A good replay with its labels on the range × time map',
+        },
+      ],
+    },
+    {
+      ...DUMP_VIEWER_PAGE,
+      heading: 'Read the State Lanes',
+      quotes: ['The replay starts cold at the first frame, so it can fire on a different frame from the board.'],
+      figures: [],
+    },
+  ],
 };
 
 export const OPS243_SETTINGS_TOPIC: InfoTopic = {

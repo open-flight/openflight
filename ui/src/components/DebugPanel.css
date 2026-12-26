@@ -575,6 +575,89 @@
   text-align: right;
 }
 
+/* The last shot on the IWR6843: the dump viewer's range x time map */
+.shot-view__chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  /* Short enough that the whole map shows at once in the panel's scroll area. */
+  max-height: 52vh;
+}
+
+.shot-view__axis line {
+  stroke: var(--color-border);
+}
+
+.shot-view__axis text {
+  fill: var(--color-text-muted);
+  font-family: var(--font-body);
+}
+
+.shot-view__legend {
+  list-style: none;
+  margin: var(--space-sm) 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-md);
+  font-size: 0.75rem;
+  color: var(--color-text);
+}
+
+.shot-view__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  white-space: nowrap;
+}
+
+.shot-view__swatch {
+  width: 1.375rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+}
+
+.shot-view__scale {
+  display: inline-block;
+  width: 3rem;
+  height: 0.625rem;
+  border-radius: 2px;
+}
+
+.shot-view__count {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.shot-view__status {
+  margin-top: var(--space-sm);
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+}
+
+.shot-view__status summary {
+  cursor: pointer;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+}
+
+.shot-view__status dl {
+  margin: 0;
+}
+
+.shot-view__status dt {
+  margin-top: var(--space-xs);
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.shot-view__status dd {
+  margin: 0;
+  font-family: ui-monospace, 'Cascadia Mono', Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
 /* "i" buttons and the dialog they open: what the documentation says, with its diagrams */
 .info-button {
   flex-shrink: 0;

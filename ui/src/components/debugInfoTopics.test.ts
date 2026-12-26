@@ -3,7 +3,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { IWR6843_SETTINGS_TOPIC, OPS243_SETTINGS_TOPIC, SHOT_ROW_TOPICS, type InfoTopic } from './debugInfoTopics';
+import {
+  IWR6843_SETTINGS_TOPIC,
+  OPS243_SETTINGS_TOPIC,
+  SHOT_ROW_TOPICS,
+  SHOT_VIEW_TOPIC,
+  type InfoTopic,
+} from './debugInfoTopics';
 
 const REPO = join(__dirname, '..', '..', '..');
 
@@ -20,6 +26,7 @@ const SHOT_ROW_KEYS = [
 
 const TOPICS: [string, InfoTopic][] = [
   ...Object.entries(SHOT_ROW_TOPICS),
+  ['shot_view', SHOT_VIEW_TOPIC],
   ['ops243_settings', OPS243_SETTINGS_TOPIC],
   ['iwr6843_settings', IWR6843_SETTINGS_TOPIC],
 ];
@@ -88,7 +95,7 @@ describe('debug panel info topics', () => {
           expect(markdown, `${excerpt.path} embeds ${figure.file}`).toContain(
             `![${figure.alt}](../assets/${figure.file})`
           );
-          expect(figure.src, figure.file).toContain(figure.file.replace(/\.svg$/, ''));
+          expect(figure.src, figure.file).toContain(figure.file.replace(/\.(svg|png)$/, ''));
         }
       }
     });
