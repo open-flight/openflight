@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { useDebugStore } from './useDebugStore';
 import type { TriggerDiagnostic } from '../types/shot';
+import type { DebugShotLog, ShotView } from '../types/socket';
 
 const diagnostic: TriggerDiagnostic = {
   timestamp: '2026-08-15T10:00:00.000',
@@ -84,5 +85,55 @@ describe('useDebugStore IWR6843 diagnostics', () => {
     expect(state.triggerDiagnostics[0].iwr6843?.state).toBe('no_onboard');
     expect(state.iwr6843Alert).toBeNull();
     expect(state.iwr6843ErrorActive).toBe(false);
+  });
+});
+
+describe('useDebugStore shot pictures', () => {
+  const shotLog = (timestamp: string): DebugShotLog => ({
+    type: 'shot',
+    timestamp,
+    radar: { ball_speed_mph: 96, club_speed_mph: null, smash_factor: null, peak_magnitude: 0 },
+    camera: null,
+    club: '7-iron',
+    shot_view: { state: 'pending' },
+  });
+  const view = { n_frames: 24 } as ShotView;
+
+  beforeEach(() => {
+    useDebugStore.setState({ debugShotLogs: [] });
+  });
+
+  it('puts a picture on the shot it was built for, and on no other', () => {
+    const store = useDebugStore.getState();
+    store.addDebugShotLog(shotLog('2026-12-25T11:02:03'));
+    store.addDebugShotLog(shotLog('2026-12-25T11:02:12'));
+
+    store.attachShotView({ timestamp: '2026-12-25T11:02:03', state: 'ready', view, recording: 'a.l3dump' });
+
+    const [first, second] = useDebugStore.getState().debugShotLogs;
+    expect(first.shot_view).toEqual({ state: 'ready', view, recording: 'a.l3dump' });
+    expect(second.shot_view).toEqual({ state: 'pending' });
+  });
+
+  it('keeps the reason when the picture could not be built', () => {
+    const store = useDebugStore.getState();
+    store.addDebugShotLog(shotLog('2026-12-25T11:02:03'));
+
+    store.attachShotView({ timestamp: '2026-12-25T11:02:03', state: 'error', error: 'ValueError: not a dump' });
+
+    expect(useDebugStore.getState().debugShotLogs[0].shot_view).toMatchObject({
+      state: 'error',
+      error: 'ValueError: not a dump',
+    });
+  });
+
+  it('drops a picture whose shot is no longer listed', () => {
+    const store = useDebugStore.getState();
+    store.addDebugShotLog(shotLog('2026-12-25T11:02:03'));
+    const before = useDebugStore.getState().debugShotLogs;
+
+    store.attachShotView({ timestamp: '2026-12-25T10:00:00', state: 'ready', view });
+
+    expect(useDebugStore.getState().debugShotLogs).toBe(before);
   });
 });

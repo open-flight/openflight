@@ -45,6 +45,24 @@ export interface RadarConfig {
   transmit_power: number;
 }
 
+export type ShotDiagnosticState = 'ok' | 'warn' | 'bad' | 'unknown';
+
+/** One row of the debug panel's "Last shot" block (debug_diagnostics.py). */
+export interface ShotDiagnosticRow {
+  key: string;
+  label: string;
+  state: ShotDiagnosticState;
+  /** The row's verdict in a word or two; null when nothing is known. */
+  summary: string | null;
+  detail: string | null;
+}
+
+export interface ShotDiagnostics {
+  rows: ShotDiagnosticRow[];
+  /** The raw numbers behind the rows, for the debug log. */
+  values?: Record<string, number | string | boolean | null>;
+}
+
 export interface DebugShotLog {
   type: 'shot';
   timestamp: string;
@@ -62,4 +80,79 @@ export interface DebugShotLog {
     launch_detected: boolean;
   } | null;
   club: string;
+  /** Absent from a server older than the "Last shot" block. */
+  diagnostics?: ShotDiagnostics | null;
+  /**
+   * The radar's picture of the shot. `debug_shot` says only whether one is
+   * coming (pending) or not (none); `debug_shot_view` then fills it in.
+   */
+  shot_view?: ShotViewStatus | null;
+}
+
+/** A point on the range x time map: when, and at which (fractional) range bin. */
+export interface ShotViewPoint {
+  t_ms: number;
+  range_bin: number;
+}
+
+/** What the board itself recorded about its fire (the dump's fire record). */
+export interface ShotViewBoard {
+  source: string | null;
+  cause: string | null;
+  dest_bin: number | null;
+  tee_bin: number | null;
+  band: [number, number] | null;
+  /** The dump frame the board fired on. */
+  fire_frame: number | null;
+  impact_ms: number | null;
+  /** The club points the board tracked before the fire, by dump frame. */
+  points: { frame: number; range_bin: number }[];
+}
+
+/** The firmware's C code run again over the dump, as the dump viewer does. */
+export interface ShotViewReplay {
+  ok: boolean;
+  /** Why it could not run (no C compiler, no firmware folder). */
+  error?: string;
+  targets?: ShotViewPoint[];
+  club_points?: ShotViewPoint[];
+  ball_points?: ShotViewPoint[];
+  ball_dropped?: ShotViewPoint[];
+  fired_ms?: number | null;
+  impact_ms?: number | null;
+  band?: [number, number] | null;
+  aim_bin?: number | null;
+  /** The firmware's own one-line verdicts at the end of the replay. */
+  status?: Record<string, string>;
+}
+
+/** One capture as the debug panel draws it (iwr6843/shot_view.py). */
+export interface ShotView {
+  n_frames: number;
+  /** Each frame's time, one per map row. */
+  timestamps_ms: number[];
+  /** The global range bin of every row's first column. */
+  bin0: number;
+  bin_width_m: number;
+  /** Moving energy in dB, [frame][bin]; null where nothing was stored. */
+  mti_db: (number | null)[][];
+  db_range: [number, number] | null;
+  /** The frame the board froze its ring on. */
+  freeze_frame: number | null;
+  tee_bin: number | null;
+  board: ShotViewBoard | null;
+  replay: ShotViewReplay;
+}
+
+export interface ShotViewStatus {
+  state: 'pending' | 'none' | 'ready' | 'error';
+  view?: ShotView;
+  error?: string;
+  /** Mock mode only: the recorded dump drawn in place of the simulated shot. */
+  recording?: string;
+}
+
+/** `debug_shot_view`: the picture for the `debug_shot` with this timestamp. */
+export interface DebugShotViewMessage extends ShotViewStatus {
+  timestamp: string;
 }

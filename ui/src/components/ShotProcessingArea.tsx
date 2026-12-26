@@ -36,7 +36,7 @@ export function ShotProcessingArea({ phase, children }: ShotProcessingAreaProps)
             <ProgressIndicator
               variant="dialog"
               title={phase === 'capturing' ? 'Impact detected' : 'Shot captured'}
-              detail={phase === 'capturing' ? 'Capturing radar data…' : 'Calculating metrics…'}
+              detail={phase === 'capturing' ? 'Capturing OPS243-A radar data…' : 'Calculating metrics…'}
             />
           </div>
         </div>

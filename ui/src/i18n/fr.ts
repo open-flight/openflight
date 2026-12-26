@@ -15,7 +15,7 @@ export const fr: Messages = {
   'header.statusMenu': 'État du système',
   'header.closeStatus': 'Fermer l’état',
   'header.server': 'Serveur',
-  'header.radar': 'Radar',
+  'header.radar': 'Radar OPS243-A',
   'header.connected': 'Connecté',
   'header.disconnected': 'Déconnecté',
 
