@@ -89,3 +89,4 @@ ui/test-results/
 .crossnote/head.html
 .crossnote/parser.js
 .crossnote/style.less
+*.patch
