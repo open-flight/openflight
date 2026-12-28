@@ -138,7 +138,7 @@ export const SHOT_ROW_TOPICS: Record<string, InfoTopic> = {
         ...IWR_PAGE,
         heading: 'How the self-trigger decides, on real data',
         quotes: [
-          "The club (orange) approaches the ball; the firmware fits the club's line in range and fires when it crosses the ball's range. If the club track misses, the ball-leave detector fires when the ball moves off the tee.",
+          "The club (orange) approaches the ball; the firmware fits the club's line in range and fires when it crosses the ball's range, once the line has four club points. If the club track misses, the ball-leave detector fires when the ball moves off the tee and is seen again further out on the frames after.",
         ],
         figures: [
           { src: realSwingRangeTime, file: 'real-swing-range-time.svg', alt: 'A labelled swing: range over time' },
