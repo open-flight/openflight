@@ -2187,7 +2187,8 @@ def test_ball_fit_heights_on_firmware_before_1_0_5_warn_and_start_continues(tmp_
         monitor.stop()
 
 
-# --- the required firmware: fire records and fitGeom (1.0.5, #387), the aim (1.0.6, #386) -
+# --- the required firmware: fire records and fitGeom (1.0.5, #387), the aim (1.0.6, #386),
+# --- the trigger rules (1.0.7, #426) ---------------------------------------------------
 
 
 def _version(text):
@@ -2220,37 +2221,47 @@ def test_the_required_firmware_is_the_release_firmware_version_names():
 @pytest.mark.parametrize("version", ["1.0.5", "1.0.4", "1.0.2", "0.9.9"])
 def test_firmware_before_1_0_6_is_told_to_flash(tmp_path, caplog, version):
     (message,) = _firmware_warnings(tmp_path, caplog, version)
-    assert version in message and "openflight_iwr6843_v1.0.6.bin" in message
+    assert version in message and "openflight_iwr6843_v1.0.7.bin" in message
     assert "no follow lead and no aim in the fire record" in message
+
+
+def test_firmware_1_0_6_is_told_about_the_trigger_rules_only(tmp_path, caplog):
+    """1.0.6 runs, with the rules that fired in the backswing and early (#426)."""
+    (message,) = _firmware_warnings(tmp_path, caplog, "1.0.6")
+    assert "1.0.6" in message and "openflight_iwr6843_v1.0.7.bin" in message
+    assert "fires on three club points and on a ball it has not seen again" in message
+    assert "follow lead" not in message
 
 
 def test_the_required_firmware_is_the_release_in_the_repo():
     """REQUIRED_FIRMWARE moves with firmware/VERSION and its shipped image."""
     root = Path(__file__).parents[1] / "firmware"
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
-    assert str(iwr_monitor.REQUIRED_FIRMWARE) == version == "1.0.6"
+    assert str(iwr_monitor.REQUIRED_FIRMWARE) == version == "1.0.7"
     assert (root / "releases" / f"openflight_iwr6843_v{version}.bin").is_file()
 
 
 def test_a_feature_past_the_required_firmware_is_not_asked_for(tmp_path, caplog, monkeypatch):
     """A feature listed for a later version is not named until REQUIRED_FIRMWARE says it."""
-    monkeypatch.setattr(iwr_monitor, "REQUIRED_FIRMWARE", iwr_monitor.FIRMWARE_FEATURES[-2][0])
+    monkeypatch.setattr(iwr_monitor, "REQUIRED_FIRMWARE", iwr_monitor.FIRMWARE_FEATURES[-3][0])
     (message,) = _firmware_warnings(tmp_path, caplog, "1.0.4")
-    assert "follow lead" not in message
+    assert "follow lead" not in message and "three club points" not in message
 
 
 def test_the_warning_names_every_feature_up_to_the_required_one(tmp_path, caplog):
-    """With REQUIRED_FIRMWARE at 1.0.6, a 1.0.5 board is told about the aim only."""
+    """With REQUIRED_FIRMWARE at 1.0.7, a 1.0.5 board is told about the aim and
+    the trigger rules, not about what it already has."""
     assert iwr_monitor.REQUIRED_FIRMWARE == iwr_monitor.FIRMWARE_FEATURES[-1][0]
     (message,) = _firmware_warnings(tmp_path, caplog, "1.0.5")
-    assert "openflight_iwr6843_v1.0.6.bin" in message
+    assert "openflight_iwr6843_v1.0.7.bin" in message
     assert "no follow lead and no aim in the fire record" in message
+    assert "three club points" in message
     assert "fitGeom" not in message
     (older,) = _firmware_warnings(tmp_path, caplog, "1.0.4")
     assert "no fire record in the dumps" in older and "no follow lead" in older
 
 
-@pytest.mark.parametrize("version", ["1.0.6", "1.0.7", "1.2.3", "2.0.0", "dev-build"])
+@pytest.mark.parametrize("version", ["1.0.7", "1.0.8", "1.2.3", "2.0.0", "dev-build"])
 def test_the_required_firmware_or_later_or_unparseable_is_not_told_to_flash(
     tmp_path, caplog, version
 ):

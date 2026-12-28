@@ -790,13 +790,30 @@ def test_defaults_carry_the_direction_fit_constants(lib):
 # The fallback (l3_leave.c) fires about two frames after launch, having seen
 # the ball step outward at a ball's speed. By the first post frame the ball is
 # 4-6 bins out and too smeared (confidence 0.0-0.17) for the tracker to start
-# on it, so its own two points start the flight instead.
+# on it, so its own points start the flight instead: the start and the step,
+# and the returns it was confirmed on (#426).
 
 
-def seed(ball, first, second) -> int:
-    return ball.lib.l3_ball_track_seed(
-        ctypes.byref(ball.track), ctypes.byref(first), ctypes.byref(second)
-    )
+def seed(ball, *points) -> int:
+    array = (fw.TargetObs * max(1, len(points)))(*points)
+    return ball.lib.l3_ball_track_seed(ctypes.byref(ball.track), array, len(points))
+
+
+def test_a_flight_seeded_from_four_points_holds_all_four(lib):
+    ball = Ball(lib)
+    ball.arm()
+    points = [target(7 + i, 50.0 + 2.8 * i, confidence=0.0) for i in range(4)]
+    assert seed(ball, *points) == 1
+    assert ball.track.confirmed == 1 and ball.track.core.count == 4
+    assert ball.update(11, [target(11, 61.2, confidence=0.0)])
+    assert ball.track.core.count == 5
+
+
+def test_one_point_does_not_seed_a_flight(lib):
+    ball = Ball(lib)
+    ball.arm()
+    assert seed(ball, target(7, 50.0)) == 0
+    assert ball.track.core.count == 0 and ball.track.confirmed == 0
 
 
 def test_a_seeded_flight_is_confirmed_and_tracking_carries_on_at_any_confidence(lib):

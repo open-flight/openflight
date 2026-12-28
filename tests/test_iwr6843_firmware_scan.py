@@ -116,6 +116,45 @@ def test_a_band_short_of_the_region_leaves_no_region(lib):
     assert region == (28, 0)
 
 
+# --- the fallback's stretch follows a waiting candidate (#426) -----------------
+#
+# The fallback fires once the ball is seen again on the frames after its step
+# (l3_leave.h). From the band's edge the ten bins hold a 7-iron's ball for two
+# of those frames and a driver's for none, so the stretch moves with the
+# candidate's line. It stays ten bins: the frame's cost does not change.
+
+
+def follow(lib, b: fw.Band, expected: float, window=WINDOW, start=(46, 10)) -> tuple[int, int]:
+    leave = fw.Span(*start)
+    lib.l3_scan_leave_follow(
+        ctypes.byref(cfg(lib)), window[0], window[1], ctypes.byref(b), expected, ctypes.byref(leave)
+    )
+    return span(leave)
+
+
+def test_the_fallbacks_stretch_follows_a_candidate_three_bins_behind_its_line(lib):
+    assert follow(lib, band(40.0, 45.0), 55.3) == (52, 10)
+
+
+def test_the_followed_stretch_never_reads_into_the_band(lib):
+    assert follow(lib, band(40.0, 45.0), 47.5) == (46, 10)
+
+
+def test_the_followed_stretch_stays_whole_at_the_window_end(lib):
+    """The window is bins 20..72: the last whole stretch starts at 63."""
+    assert follow(lib, band(40.0, 45.0), 70.0) == (63, 10)
+    assert follow(lib, band(40.0, 45.0), 95.0) == (63, 10)
+
+
+def test_a_frame_that_follows_a_candidate_still_scores_27_bins(lib):
+    region, club, _leave = pre(lib, band(40.0, 45.0))
+    assert count(lib, region, club, follow(lib, band(40.0, 45.0), 58.0)) == 27
+
+
+def test_without_a_band_the_stretch_is_left_as_it_is(lib):
+    assert follow(lib, band(0.0, 0.0, valid=False), 55.0, start=(0, 0)) == (0, 0)
+
+
 def test_count_is_the_distinct_bins_the_union_covers(lib):
     assert count(lib, (10, 5), (12, 5)) == 7
     assert count(lib, (10, 5), (20, 5)) == 10

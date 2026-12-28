@@ -202,6 +202,21 @@ A test fails when this table and the firmware disagree. Regenerate it with
 | `fit.ballMinMps` | 15 | 5–30, step 2.5 | Impact fit: slowest ball-out line accepted. |
 | `fit.clutterSigmas` | 0 | 0–8, step 0.5 | Before impact, drop a club target that does not beat its bin's clutter by this many spreads. 0: off. |
 
+### Range rules (`l3_impact`)
+
+| Constant | Default | Sweep | What it does |
+| --- | --- | --- | --- |
+| `impact.minPoints` | 4 | 3–6, step 1 | Range rules (crossing and end): club points the club-in line needs before either may fire. The board takes it at runtime (`trackCfg impact`). |
+
+### Leave rule (`l3_leave`)
+
+| Constant | Default | Sweep | What it does |
+| --- | --- | --- | --- |
+| `leave.confirmFrames` | 3 | 0–6, step 1 | Leave rule: frames after the ball's first step in which it must be seen again on its line. 0: fire on the step. |
+| `leave.confirmHits` | 2 | 0–2, step 1 | ... in this many of them. |
+| `leave.confirmBins` | 1.5 | 0.5–3, step 0.25 | ... within this many bins of the line. |
+| `leave.confirmSnr` | 4 | 2–8, step 0.5 | Leave rule: on those frames a return counts at this many times the median beyond the band (6 for the first two). |
+
 ### Post-impact scan (`l3_scan`)
 
 | Constant | Default | Sweep | What it does |

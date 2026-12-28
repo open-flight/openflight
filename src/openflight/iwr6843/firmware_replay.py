@@ -1190,6 +1190,7 @@ def replay_dump(
 
     impact_cfg = fw.ImpactCfg()
     lib.l3_impact_cfg_defaults(ctypes.byref(impact_cfg))
+    tunables.apply_overrides(config.overrides, "impact", impact_cfg)
     # The range-only impact: the self-trigger (l3_impact_update_range).
     impact = fw.Impact()
     lib.l3_impact_init(ctypes.byref(impact), ctypes.byref(impact_cfg))
@@ -1197,6 +1198,7 @@ def replay_dump(
     leave_cfg = fw.LeaveCfg()
     lib.l3_leave_cfg_defaults(ctypes.byref(leave_cfg))
     leave_cfg.binWidthM = RANGE_SPAN_M / config.fft_size
+    tunables.apply_overrides(config.overrides, "leave", leave_cfg)
     leave = fw.Leave()
     lib.l3_leave_init(ctypes.byref(leave), ctypes.byref(leave_cfg))
     # destination: where the ball is (band, ball position, fit, ball track);
@@ -1636,14 +1638,12 @@ def replay_dump(
                 ball_position,
                 shot_in.impactTimestampUs,
             )
-        if fired and left and ball_track.armed:
+        seed_points = lib.l3_leave_seed_points(ctypes.byref(leave)) if fired else 0
+        if seed_points and ball_track.armed:
             # l3_considerSelfTrigger: the fallback's late fire (the club's rule
-            # may have fired too) seeds the flight with the ball's two points.
-            if lib.l3_ball_track_seed(
-                ctypes.byref(ball_track),
-                ctypes.byref(leave.startTarget),
-                ctypes.byref(leave.stepTarget),
-            ):
+            # may have fired too), or its candidate still waiting when the
+            # club's rule fired, seeds the flight with the ball's points.
+            if lib.l3_ball_track_seed(ctypes.byref(ball_track), leave.point, seed_points):
                 for index in range(ball_track.core.count):
                     point = fw.TrackPoint()
                     lib.l3_track_point(ctypes.byref(ball_track.core), index, ctypes.byref(point))
@@ -1836,7 +1836,7 @@ def _banded_window_targets(  # pylint: disable=too-many-arguments
     if leave is not None and band.valid:
         leaving = (fw.TargetObs * fw.OBS_MAX_TARGETS)()
         n_leaving = lib.l3_leave_targets(
-            ctypes.byref(leave.cfg),
+            ctypes.byref(leave),
             ctypes.byref(params),
             obs,
             window_start,
@@ -1934,6 +1934,17 @@ def _scan_pre_impact(  # pylint: disable=too-many-arguments,too-many-locals
         ctypes.byref(club),
         ctypes.byref(leave_span),
     )
+    # A ball the fallback waits to see again: its stretch follows the candidate.
+    expected_bin = ctypes.c_float()
+    if lib.l3_leave_expected(ctypes.byref(leave), timestamp_us, ctypes.byref(expected_bin)):
+        lib.l3_scan_leave_follow(
+            ctypes.byref(scan_cfg),
+            window_start,
+            window_count,
+            ctypes.byref(band),
+            expected_bin,
+            ctypes.byref(leave_span),
+        )
     chunk = fw.Span()
     if idle:
         lib.l3_scan_map_chunk(
@@ -1958,7 +1969,7 @@ def _scan_pre_impact(  # pylint: disable=too-many-arguments,too-many-locals
     if band.valid and leave_span.count > 0:
         leaving = (fw.TargetObs * fw.OBS_MAX_TARGETS)()
         n_leaving = lib.l3_leave_targets(
-            ctypes.byref(leave.cfg),
+            ctypes.byref(leave),
             ctypes.byref(params),
             _span_obs(window_obs, window_start, leave_span),
             leave_span.first,

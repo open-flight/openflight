@@ -27,6 +27,16 @@
  * leaving (l3_leave.h) fires instead, 2 frames after launch on 7 of the 9
  * labelled swings the release fired, and 1 of the 9 goes unfired.
  *
+ * Neither rule fires on a club-in line fitted from fewer than minPoints
+ * points (#426). Three points make a line of a backswing or a waggle as
+ * readily as of a downswing. Over the shared sets (698 captures, replayed
+ * with the rule at three and at four) asking for four cut the fires on
+ * captures without a ball from 121 to 66 and kept 266 of 280 on captures with
+ * one; a live capture ends on the board's own fire, so the fourth point a
+ * frame later is not in it and the 14 are an upper bound. The fit itself
+ * still takes three (l3_impact_fit_cfg_t.minPoints): the shot's refined
+ * impact and the club's speed are not the trigger.
+ *
  * A geometric detector once sat beside it, judging the club's 3D line against
  * the ball's position; it was removed on 2026-09-30 with the range gate: the
  * kiosk never armed it and it never fired on the recorded swings. Pure C, no
@@ -44,10 +54,12 @@ typedef struct {
     float endM;           /* fire when the approach ends within this of the ball; 0 = off */
     float endMinMps;      /* ... at this club-in speed or faster; 0 = any usable */
     uint8_t endOnRelease; /* 1: a release ends the approach too; 0 (default): it disarms it */
+    uint32_t minPoints;   /* club-in points either rule needs; under 3 the fit's own 3 holds */
 } l3_impact_cfg_t;
 
 #define L3_IMPACT_END_MAX_M 2.0F     /* "trackCfg impact"'s limit for endM */
 #define L3_IMPACT_END_MAX_MPS 70.0F  /* ... and for endMinMps (l3_impact_fit clubMaxMps) */
+#define L3_IMPACT_MAX_POINTS 8U      /* ... and for minPoints (L3_FIT_MAX_POINTS) */
 
 /* The club track this frame, as the approach-end rule sees it. */
 typedef struct {
@@ -67,7 +79,7 @@ enum {
 
 enum {
     L3_IMPACT_WHY_NONE = 0,
-    L3_IMPACT_WHY_NO_DELIVERY,   /* no usable club-in estimate */
+    L3_IMPACT_WHY_NO_DELIVERY,   /* no usable club-in estimate, or one from under minPoints */
     L3_IMPACT_WHY_PENDING,       /* crossing still beyond the horizon */
     L3_IMPACT_WHY_PASSED,        /* crossing more than a horizon ago: missed */
     L3_IMPACT_WHY_FIRED,
@@ -95,8 +107,9 @@ const char *l3_impact_cause_name(uint8_t cause);
 /* Fire on the club-in estimate when its crossing of the ball's range is
  * within the horizon of nowUs, the current frame's time, or (club not NULL)
  * on the first frame without a point after an approach point at least
- * endMinMps, short of the ball by at most endM. A missing or rejected estimate is nodelivery. Returns 1 on the
- * update that fires; later updates are ignored until l3_impact_rearm. */
+ * endMinMps, short of the ball by at most endM. A missing or rejected
+ * estimate, or one fitted from under minPoints points, is nodelivery. Returns
+ * 1 on the update that fires; later updates are ignored until l3_impact_rearm. */
 int32_t l3_impact_update_range(l3_impact_t *impact, const l3_fit_estimate_t *clubIn,
                                const l3_impact_club_t *club, uint32_t nowUs);
 /* "impact fired=1 why=fired cause=end offsetms=-3.00 t=24000 pending=1 passed=0

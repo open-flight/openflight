@@ -55,6 +55,14 @@ void l3_scan_cfg_defaults(l3_scan_cfg_t *cfg);
 void l3_scan_pre(const l3_scan_cfg_t *cfg, uint32_t windowFirst, uint32_t windowCount,
                  uint32_t regionFirst, uint32_t regionCount, const l3_band_t *band,
                  l3_span_t *region, l3_span_t *club, l3_span_t *leave);
+/* Before impact, while the ball-leave fallback has a candidate waiting to be
+ * seen again (l3_leave_expected): its stretch moves with the candidate, the
+ * same leaveBins from postBehindBins short of expectedBin, never into the
+ * band and kept whole inside the window. From the band's edge the stretch
+ * holds a 7-iron's ball for two frames after the step and a driver's for
+ * none. Without a valid band *leave is left as it is. */
+void l3_scan_leave_follow(const l3_scan_cfg_t *cfg, uint32_t windowFirst, uint32_t windowCount,
+                          const l3_band_t *band, float expectedBin, l3_span_t *leave);
 /* An idle frame's chunk of the band's interior (floor(loBin) + 1 through
  * floor(hiBin)), from *cursor, which advances and wraps. Empty without a band. */
 void l3_scan_map_chunk(const l3_scan_cfg_t *cfg, uint32_t windowFirst, uint32_t windowCount,

@@ -19,7 +19,7 @@ from openflight.iwr6843 import firmware_host as fw
 class Tunable:
     """One overridable constant and the box a sweep may search."""
 
-    root: str  # "trig", "club", "fit", "ball" or "scan": which config it lives in
+    root: str  # "trig", "club", "fit", "impact", "leave", "ball" or "scan": its config
     path: str  # dotted field path inside that config
     kind: str  # "int" or "float"
     low: float
@@ -162,6 +162,20 @@ TUNABLES: tuple[Tunable, ...] = (
     _t("fit", "clutterSigmas", "float", 0.0, 8.0, 0.5,
        "Before impact, drop a club target that does not beat its bin's clutter by this many "
        "spreads. 0: off."),
+    # #426: what the two fire rules need before they fire.
+    _t("impact", "minPoints", "int", 3, 6, 1,
+       "Range rules (crossing and end): club points the club-in line needs before either may "
+       "fire. The board takes it at runtime (`trackCfg impact`)."),
+    _t("leave", "confirmFrames", "int", 0, 6, 1,
+       "Leave rule: frames after the ball's first step in which it must be seen again on its "
+       "line. 0: fire on the step."),
+    _t("leave", "confirmHits", "int", 0, 2, 1,
+       "... in this many of them."),
+    _t("leave", "confirmBins", "float", 0.5, 3.0, 0.25,
+       "... within this many bins of the line."),
+    _t("leave", "confirmSnr", "float", 2.0, 8.0, 0.5,
+       "Leave rule: on those frames a return counts at this many times the median beyond the "
+       "band (6 for the first two)."),
     # The scan plan with the tee band on (l3_scan.h): the bins a post-impact
     # frame scores. Each bin costs R4F time (~73 us on 2026-09-30's triggerLog).
     _t("scan", "postBins", "int", 4, 48, 2,
@@ -178,6 +192,8 @@ _DEFAULTS_FN = {
     "trig": ("l3_trig_cfg_defaults", fw.TrigCfg),
     "club": ("l3_track_cfg_defaults", fw.TrackCfg),
     "fit": ("l3_impact_fit_cfg_defaults", fw.ImpactFitCfg),
+    "impact": ("l3_impact_cfg_defaults", fw.ImpactCfg),
+    "leave": ("l3_leave_cfg_defaults", fw.LeaveCfg),
     "ball": ("l3_ball_track_cfg_defaults", fw.BallTrackCfg),
     "scan": ("l3_scan_cfg_defaults", fw.ScanCfg),
 }
@@ -234,6 +250,8 @@ _ROOT_TITLES = {
     "club": "Club track (`l3_club_track`)",
     "ball": "Ball track, hypotheses and fit (`l3_ball_track`, `l3_ball_hyp`, `l3_ball_fit`)",
     "fit": "Impact fit (`l3_impact_fit`)",
+    "impact": "Range rules (`l3_impact`)",
+    "leave": "Leave rule (`l3_leave`)",
     "scan": "Post-impact scan (`l3_scan`)",
 }
 

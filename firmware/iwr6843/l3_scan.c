@@ -108,6 +108,23 @@ static l3_span_t l3_scan_whole(int32_t first, uint32_t bins, uint32_t windowFirs
     return l3_scan_clip(first, first + (int32_t)bins - 1, windowFirst, windowCount);
 }
 
+void l3_scan_leave_follow(const l3_scan_cfg_t *cfg, uint32_t windowFirst, uint32_t windowCount,
+                          const l3_band_t *band, float expectedBin, l3_span_t *leave)
+{
+    int32_t start;
+    int32_t first;
+
+    if (band == NULL || !band->valid) {
+        return;
+    }
+    start = l3_scan_floor(band->hiBin) + 1;
+    first = l3_scan_floor(expectedBin) - (int32_t)cfg->postBehindBins;
+    if (first < start) {
+        first = start;
+    }
+    *leave = l3_scan_whole(first, cfg->leaveBins, windowFirst, windowCount);
+}
+
 void l3_scan_post(const l3_scan_cfg_t *cfg, uint32_t windowFirst, uint32_t windowCount,
                   const l3_band_t *band, uint8_t ballTracking, float ballPredicted,
                   float ballSearchFrom, uint8_t clubTracking, float clubPredicted,

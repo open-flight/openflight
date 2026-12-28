@@ -7,6 +7,11 @@ stepping outward at ball speed on the next frame, is the ball: on every
 labelled swing the ball goes first and the club follows 1-10 frames later.
 Impact is dated by running that line back to the ball's rest bin.
 
+The step alone fired on returns that were not the ball (#426), so it starts
+a candidate, and the rule fires once the candidate is seen again going on:
+see "seen again" below. The step's own tests run with that turned off
+(``step_rule``).
+
 The returns it watches are its own (l3_leave_targets): the trigger's floor is
 learned where the club swings through, and the leaving ball stands at only
 0.4-1.2 times it, so the rule reads the bins beyond the band against their
@@ -44,6 +49,11 @@ def leave(lib, **overrides) -> fw.Leave:
     out = fw.Leave()
     lib.l3_leave_init(ctypes.byref(out), ctypes.byref(cfg))
     return out
+
+
+def step_rule(lib, **overrides) -> fw.Leave:
+    """The rule firing on the step itself, as before #426 (confirmFrames 0)."""
+    return leave(lib, confirmFrames=0, **overrides)
 
 
 def frame(lib, state, frame_index: int, *bins: float, club: bool = True) -> int:
@@ -95,7 +105,7 @@ def peak_params(snr: float = 1.0) -> fw.ObsParams:
 def leave_targets(lib, state, obs, *, first: int = 30, edge: float = EDGE, params=None):
     out = (fw.TargetObs * fw.OBS_MAX_TARGETS)()
     n = lib.l3_leave_targets(
-        ctypes.byref(state.cfg),
+        ctypes.byref(state),
         ctypes.byref(params or peak_params()),
         obs,
         first,
@@ -148,8 +158,8 @@ def test_too_few_bins_beyond_the_edge_give_no_targets(lib):
     assert leave_targets(lib, state, window({49: 50.0}, first=20, count=32), first=20) == []
 
 
-def test_a_ball_leaving_fires_on_its_second_frame_dated_back_to_its_rest_bin(lib):
-    state = leave(lib)
+def test_a_step_at_a_balls_speed_fires_on_its_frame_dated_back_to_the_rest_bin(lib):
+    state = step_rule(lib)
     assert frame(lib, state, 10, 47.0) == 0
     assert state.why == WHY["started"]
     assert frame(lib, state, 11, 49.8) == 1
@@ -161,14 +171,14 @@ def test_a_ball_leaving_fires_on_its_second_frame_dated_back_to_its_rest_bin(lib
 
 def test_the_nearest_return_beyond_the_edge_starts_it_and_any_return_at_ball_speed_fires(lib):
     """The club, still short of the band, and far clutter do not matter."""
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 10, 38.0, 47.0, 70.0)
     assert state.startBin == pytest.approx(47.0)
     assert frame(lib, state, 11, 39.0, 70.0, 50.0) == 1
 
 
 def test_a_first_return_far_beyond_the_edge_does_not_start(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     assert frame(lib, state, 10, EDGE + 4.5) == 0
     assert state.why == WHY["far"]
     assert frame(lib, state, 11, EDGE + 4.5 + 2.8) == 0
@@ -178,28 +188,28 @@ def test_a_first_return_far_beyond_the_edge_does_not_start(lib):
 @pytest.mark.parametrize("mps", [0.0, 5.0, 18.0])
 def test_a_standing_or_slow_return_does_not_fire(lib, mps):
     """A standing return beyond the ball, a walker, the club's slow follow-through."""
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 10, 47.0)
     assert frame(lib, state, 11, 47.0 + bins_per_frame(mps)) == 0
     assert state.fired == 0 and state.why == WHY["slow"]
 
 
 def test_a_return_moving_inward_does_not_fire(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 10, 48.0)
     assert frame(lib, state, 11, 46.5) == 0
     assert state.fired == 0
 
 
 def test_a_step_faster_than_any_ball_does_not_fire(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 10, 47.0)
     assert frame(lib, state, 11, 47.0 + bins_per_frame(95.0)) == 0
     assert state.fired == 0
 
 
 def test_a_slow_step_restarts_from_the_newest_return(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 10, 47.0)
     frame(lib, state, 11, 47.2)  # slow: restarts at 47.2
     assert state.startBin == pytest.approx(47.2)
@@ -207,7 +217,7 @@ def test_a_slow_step_restarts_from_the_newest_return(lib):
 
 
 def test_a_frame_with_nothing_beyond_the_edge_forgets_the_start(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 10, 47.0)
     assert frame(lib, state, 11, 40.0) == 0
     assert state.why == WHY["idle"] and state.started == 0
@@ -215,13 +225,13 @@ def test_a_frame_with_nothing_beyond_the_edge_forgets_the_start(lib):
 
 
 def test_nothing_on_the_band_edge_or_short_of_it_counts(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 10, EDGE)
     assert state.why == WHY["idle"]
 
 
 def test_fires_once_until_rearmed_and_rearm_keeps_counters_and_config(lib):
-    state = leave(lib, startBins=3.0)
+    state = step_rule(lib, startBins=3.0)
     frame(lib, state, 10, 47.0)
     assert frame(lib, state, 11, 49.8) == 1
     assert frame(lib, state, 12, 52.6) == 0, "fired: later frames are ignored"
@@ -241,15 +251,20 @@ def test_why_names_and_format(lib):
         "started",
         "slow",
         "fired",
+        "confirming",
+        "unconfirmed",
     )
     for index, name in enumerate(fw.LEAVE_WHY_NAMES):
         assert lib.l3_leave_why_name(index).decode() == name
     assert lib.l3_leave_why_name(99).decode() == "?"
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 10, 47.0)
     frame(lib, state, 11, 49.8)
     text = fw.c_text(lib.l3_leave_format, ctypes.byref(state), cap=240)
-    assert text == "leave fired=1 why=fired start=47.00 speed=43.75 t=25714 fired_n=1"
+    assert text == (
+        "leave fired=1 why=fired start=47.00 speed=43.75 t=25714 fired_n=1 points=2 "
+        "unconfirmed_n=0"
+    )
 
 
 # --- only after a swing ------------------------------------------------------
@@ -261,14 +276,14 @@ def test_why_names_and_format(lib):
 
 
 def test_nothing_fires_without_a_club_approach(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     assert frame(lib, state, 10, 47.0, club=False) == 0
     assert state.why == WHY["noclub"] and state.started == 0
     assert frame(lib, state, 11, 49.8, club=False) == 0
 
 
 def test_a_club_approach_holds_the_rule_armed_for_clubHoldFrames(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 1, club=True)  # the club, approaching; nothing beyond the edge
     frame(lib, state, 9, 47.0, club=False)  # 8 frames on: still held
     assert state.why == WHY["started"]
@@ -276,7 +291,7 @@ def test_a_club_approach_holds_the_rule_armed_for_clubHoldFrames(lib):
 
 
 def test_the_hold_runs_out(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 1, club=True)
     for index in range(2, 12):
         frame(lib, state, index, club=False)
@@ -286,7 +301,7 @@ def test_the_hold_runs_out(lib):
 
 
 def test_rearm_forgets_the_club(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 1, club=True)
     lib.l3_leave_rearm(ctypes.byref(state))
     frame(lib, state, 2, 47.0, club=False)
@@ -347,7 +362,7 @@ def test_the_default_new_distance(lib):
 
 def test_a_return_that_stood_near_itself_on_the_last_frame_does_not_start(lib):
     """The frame before is remembered even while the rule is not armed."""
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 8, 47.0, club=False)
     assert state.why == WHY["noclub"]
     frame(lib, state, 9, 47.3)
@@ -357,14 +372,14 @@ def test_a_return_that_stood_near_itself_on_the_last_frame_does_not_start(lib):
 
 
 def test_a_return_clear_of_everything_on_the_last_frame_starts(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 8, 47.0, club=False)
     frame(lib, state, 9, 48.2)
     assert state.why == WHY["started"]
 
 
 def test_a_ball_leaving_the_ridge_is_new_and_fires(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 9, 44.0)  # the ridge, inside the band
     frame(lib, state, 10, 46.8)  # just beyond the edge, nothing near it before
     assert state.why == WHY["started"]
@@ -377,20 +392,227 @@ def test_a_ball_leaving_the_ridge_is_new_and_fires(lib):
 def test_a_fire_keeps_its_two_targets_for_the_ball_tracker(lib):
     """l3_ball_track_seed starts the flight from them (the tracker cannot start
     on the ball 4-6 bins out after this late fire)."""
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 10, 38.0, 47.0)
     assert frame(lib, state, 11, 39.0, 49.8) == 1
-    first, second = state.startTarget, state.stepTarget
+    assert state.points == 2
+    first, second = state.point[0], state.point[1]
     assert (first.rangeBin, first.timestampUs) == (pytest.approx(47.0), 30_000)
     assert (second.rangeBin, second.timestampUs) == (pytest.approx(49.8), 33_000)
+    assert lib.l3_leave_seed_points(ctypes.byref(state)) == 2
 
 
 def test_a_restart_keeps_the_newest_start_target(lib):
-    state = leave(lib)
+    state = step_rule(lib)
     frame(lib, state, 10, 47.0)
     frame(lib, state, 11, 47.2)
-    assert state.startTarget.rangeBin == pytest.approx(47.2)
-    assert state.startTarget.timestampUs == 33_000
+    assert state.points == 1
+    assert state.point[0].rangeBin == pytest.approx(47.2)
+    assert state.point[0].timestampUs == 33_000
+    assert lib.l3_leave_seed_points(ctypes.byref(state)) == 0, "a start is not a ball yet"
+
+
+# --- seen again (#426) ---------------------------------------------------------
+#
+# The step alone fired 43 wrong or rejected triggers on firmware 1.0.5 and 1.0.6
+# (23-69 ms early, and in the backswing): a ridge beside the band and a noise peak make
+# a step at a ball's speed. A ball keeps going. So the step starts a candidate
+# and the rule fires when confirmHits of the next confirmFrames frames hold a
+# return that carries it on.
+
+
+def test_the_confirmation_defaults(lib):
+    cfg = leave(lib).cfg
+    assert (cfg.confirmFrames, cfg.confirmHits) == (3, 2)
+    assert cfg.confirmBins == pytest.approx(1.5)
+    # The ball two to four frames out stood at 3.7-7.3 times the median.
+    assert cfg.confirmSnr == pytest.approx(4.0)
+
+
+def test_a_ball_seen_on_the_two_frames_after_its_step_fires_on_the_second(lib):
+    state = leave(lib)
+    assert frame(lib, state, 10, 47.0) == 0
+    assert frame(lib, state, 11, 49.8) == 0
+    assert state.why == WHY["confirming"] and state.confirming == 1
+    assert frame(lib, state, 12, 52.6) == 0
+    assert state.why == WHY["confirming"]
+    assert frame(lib, state, 13, 55.4) == 1
+    assert state.why == WHY["fired"] and state.fired == 1 and state.confirming == 0
+    assert state.speedMps == pytest.approx(2.8 * BIN_M / (FRAME_US * 1e-6), rel=1e-4)
+    # The line through the flight points reaches 43.0 6.8/2.8 frames before frame 11.
+    assert state.impactTimestampUs == pytest.approx(33_000 - 6.8 / 2.8 * FRAME_US, abs=1)
+
+
+def test_the_four_points_it_was_confirmed_on_are_kept_for_the_ball_tracker(lib):
+    state = leave(lib)
+    for index, value in enumerate((47.0, 49.8, 52.6, 55.4), start=10):
+        frame(lib, state, index, 38.0, value)
+    assert lib.l3_leave_seed_points(ctypes.byref(state)) == 4
+    assert [state.point[i].rangeBin for i in range(4)] == pytest.approx([47.0, 49.8, 52.6, 55.4])
+    assert [state.point[i].timestampUs for i in range(4)] == [30_000, 33_000, 36_000, 39_000]
+
+
+def test_a_step_that_is_not_seen_again_is_dropped(lib):
+    state = leave(lib)
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 49.8)
+    assert frame(lib, state, 12) == 0
+    assert state.why == WHY["confirming"], "one frame without it is allowed"
+    assert frame(lib, state, 13) == 0
+    assert state.why == WHY["unconfirmed"]
+    assert state.fired == 0 and state.confirming == 0 and state.started == 0
+    assert state.counters[WHY["unconfirmed"]] == 1
+    assert lib.l3_leave_seed_points(ctypes.byref(state)) == 0
+
+
+def test_one_frame_without_the_ball_does_not_drop_it(lib):
+    state = leave(lib)
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 49.8)
+    frame(lib, state, 12)
+    assert frame(lib, state, 13, 55.4) == 0
+    assert frame(lib, state, 14, 58.2) == 1
+
+
+def test_a_return_that_stays_where_the_step_was_does_not_carry_it_on(lib):
+    """The ridge again, a bin on: the 2026-12-25 early fires."""
+    state = leave(lib)
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 49.8)
+    frame(lib, state, 12, 49.9)
+    assert frame(lib, state, 13, 50.3) == 0
+    assert state.why == WHY["unconfirmed"]
+
+
+def test_a_slow_line_is_not_kept_by_a_return_creeping_out(lib):
+    """At 2 ms frames a 22 m/s line moves under a bin a frame: within
+    confirmBins of it is not enough, the return must go on by at least half
+    of what the line says."""
+    state = leave(lib)
+    step = bins_per_frame(23.0)  # ~1.5 bins
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 47.0 + step)
+    frame(lib, state, 12, 47.0 + step + 0.4 * step)
+    assert frame(lib, state, 13, 47.0 + step + 0.8 * step) == 0
+    assert state.why == WHY["unconfirmed"]
+
+
+def test_the_first_return_after_the_step_may_be_ahead_of_the_line(lib):
+    """The start is the ball at rest for part of its frame, or its ridge past
+    the band's edge: start to step read 1.9 bins a frame on a ball that then
+    flew 3.4 (20260809_114048). Its line is then the flight points'."""
+    state = leave(lib)
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 48.9)
+    assert frame(lib, state, 12, 52.3) == 0
+    assert state.why == WHY["confirming"] and state.confirmHit == 1
+    assert state.speedMps == pytest.approx(3.4 * BIN_M / (FRAME_US * 1e-6), rel=1e-4)
+    assert frame(lib, state, 13, 55.7) == 1
+    assert state.impactTimestampUs == pytest.approx(33_000 - 5.9 / 3.4 * FRAME_US, abs=1)
+
+
+def test_a_return_behind_the_line_does_not_carry_it_on(lib):
+    """A ball does not slow by more than confirmBins in a frame."""
+    state = leave(lib)
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 50.5)  # 3.5 bins a frame: the line is at 54.0 on frame 12
+    frame(lib, state, 12, 52.3)  # went on by 1.8, over half of 3.5, but 1.7 behind
+    assert state.confirmHit == 0
+    assert frame(lib, state, 13) == 0
+    assert state.why == WHY["unconfirmed"]
+
+
+def test_once_the_line_is_the_flights_a_return_ahead_of_it_does_not_count(lib):
+    state = leave(lib)
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 49.8)
+    frame(lib, state, 12, 52.6)  # joins: the line is 2.8 bins a frame from 49.8
+    assert frame(lib, state, 13, 57.2) == 0, "1.8 ahead of 55.4"
+    assert state.why == WHY["confirming"] and state.confirmHit == 1
+    assert frame(lib, state, 14, 58.2) == 1
+
+
+def test_a_return_faster_than_any_ball_from_the_newest_point_does_not_count(lib):
+    state = leave(lib)
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 49.8)
+    frame(lib, state, 12, 49.8 + bins_per_frame(95.0))
+    assert state.confirmHit == 0
+
+
+def test_the_return_nearest_the_line_joins(lib):
+    state = leave(lib)
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 49.8)
+    frame(lib, state, 12, 51.5, 52.5, 54.9)
+    assert state.point[2].rangeBin == pytest.approx(52.5)
+
+
+def test_a_candidate_is_seen_through_after_the_club_hold_runs_out(lib):
+    state = leave(lib, clubHoldFrames=3)
+    frame(lib, state, 1, club=True)
+    frame(lib, state, 10, 47.0, club=False)
+    frame(lib, state, 11, 49.8, club=False)
+    assert state.clubHold == 1
+    assert frame(lib, state, 12, 52.6, club=False) == 0
+    assert state.clubHold == 0 and state.why == WHY["confirming"]
+    assert frame(lib, state, 13, 55.4, club=False) == 1
+
+
+def test_where_the_candidate_is_expected_is_reported_while_it_waits(lib):
+    """The board aims the stretch it reads at it (l3_scan_leave_follow)."""
+    state = leave(lib)
+    expected = ctypes.c_float(-1.0)
+    frame(lib, state, 10, 47.0)
+    assert lib.l3_leave_expected(ctypes.byref(state), 33_000, ctypes.byref(expected)) == 0
+    assert expected.value == pytest.approx(-1.0), "untouched"
+    frame(lib, state, 11, 48.9)
+    assert lib.l3_leave_expected(ctypes.byref(state), 36_000, ctypes.byref(expected)) == 1
+    assert expected.value == pytest.approx(47.0 + 2 * 1.9, abs=1e-3)
+    frame(lib, state, 12, 52.3)  # the line now runs from the step
+    assert lib.l3_leave_expected(ctypes.byref(state), 39_000, ctypes.byref(expected)) == 1
+    assert expected.value == pytest.approx(48.9 + 2 * 3.4, abs=1e-3)
+    frame(lib, state, 13, 55.7)
+    assert state.fired == 1
+    assert lib.l3_leave_expected(ctypes.byref(state), 42_000, ctypes.byref(expected)) == 0
+
+
+def test_a_waiting_candidate_reads_weaker_returns(lib):
+    """Beside a line a return at confirmSnr is the ball; from nothing it takes snr."""
+    state = leave(lib)
+    weak = window({52: 4.5})
+    assert leave_targets(lib, state, weak) == []
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 49.8)
+    assert [t.peakBin for t in leave_targets(lib, state, weak)] == [52]
+    assert leave_targets(lib, state, window({52: 3.5})) == []
+
+
+def test_a_waiting_candidate_starts_the_flight_when_a_club_rule_fires_first(lib):
+    """The club rule's fire ends the frames it would have been seen again on:
+    its start and step are offered as the ball (three labelled swings lost
+    their ball without)."""
+    state = leave(lib)
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 49.8)
+    assert state.fired == 0
+    assert lib.l3_leave_seed_points(ctypes.byref(state)) == 2
+
+
+def test_rearm_forgets_a_waiting_candidate(lib):
+    state = leave(lib)
+    frame(lib, state, 10, 47.0)
+    frame(lib, state, 11, 49.8)
+    lib.l3_leave_rearm(ctypes.byref(state))
+    assert state.confirming == 0 and state.points == 0
+    assert lib.l3_leave_seed_points(ctypes.byref(state)) == 0
+
+
+def test_the_confirmation_is_held_to_what_the_state_can_keep(lib):
+    cfg = leave(lib, confirmFrames=20, confirmHits=5).cfg
+    assert (cfg.confirmFrames, cfg.confirmHits) == (fw.LEAVE_MAX_CONFIRM_FRAMES, 2)
+    assert leave(lib, confirmFrames=1, confirmHits=2).cfg.confirmHits == 1
+    assert step_rule(lib).cfg.confirmHits == 0
 
 
 # --- the floor, for after impact -------------------------------------------------
@@ -406,7 +628,7 @@ def test_the_median_beyond_the_band_is_reported_as_the_floor(lib):
     out = (fw.TargetObs * fw.OBS_MAX_TARGETS)()
     obs = window({50: 10.0}, noise=2.0)
     lib.l3_leave_targets(
-        ctypes.byref(state.cfg),
+        ctypes.byref(state),
         ctypes.byref(peak_params()),
         obs,
         30,
@@ -427,7 +649,7 @@ def test_too_few_bins_leave_the_floor_untouched(lib):
     out = (fw.TargetObs * fw.OBS_MAX_TARGETS)()
     obs = window({}, first=20, count=32)
     lib.l3_leave_targets(
-        ctypes.byref(state.cfg),
+        ctypes.byref(state),
         ctypes.byref(peak_params()),
         obs,
         20,

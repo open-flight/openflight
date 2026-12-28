@@ -60,11 +60,15 @@ RESULT_WAIT_FALLBACK_S = 0.5
 FIRMWARE_FEATURES = (
     (SemVer(1, 0, 5), "no fire record in the dumps and no trackCfg fitGeom"),  # #387
     (SemVer(1, 0, 6), "no follow lead and no aim in the fire record"),  # #386
+    (
+        SemVer(1, 0, 7),
+        "the self-trigger fires on three club points and on a ball it has not seen again",
+    ),  # #426
 )
 # The oldest firmware the kiosk is built for: the release firmware/VERSION
 # names and firmware/releases/ ships. A feature past it is not asked for yet
-# (1.0.6 until its image is built and VERSION bumped with it).
-REQUIRED_FIRMWARE = SemVer(1, 0, 6)
+# (1.0.7 until its image is built and VERSION bumped with it).
+REQUIRED_FIRMWARE = SemVer(1, 0, 7)
 # Between ``triggerLog result`` reads while the tail lands (a read is ~1 kB
 # at 1 Mbaud, about 10 ms on the wire).
 _RESULT_POLL_S = 0.005

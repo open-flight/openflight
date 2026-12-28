@@ -1337,17 +1337,43 @@ def test_the_self_trigger_fires_around_impact_on_the_2026_08_24_recordings(lib):
             early.append((path.name, lead))
         elif lead < -1:
             late.append((path.name, lead))
-    assert len(missed) <= 1, missed
+    # The two no club rule fires on (_LEAVE_ONLY) fired on the ball's one step
+    # out; that step alone no longer fires (#426).
+    assert set(missed) == _LEAVE_ONLY, missed
     assert len(early) <= 1, early
-    # 20260824_120707 fires on the ball leaving, 3 frames late (_KNOWN_SHORT).
-    assert {name for name, _ in late} == _KNOWN_SHORT, late
+    assert not late, late
+
+
+# At the kiosk's tee bin of that day the band ends short of these two balls,
+# and at 3 ms frames each shows past it on one frame: there is no second
+# return to confirm it on.
+_LEAVE_ONLY = frozenset(
+    {
+        "iwr6843_20260824_120707_478_005.l3dump",
+        "iwr6843_20260824_121024_299_013.l3dump",
+    }
+)
+
+
+def test_the_step_alone_still_fires_the_two_swings_no_club_rule_fires(lib):
+    """leave.confirmFrames 0 is the rule before #426: the ball's one step out
+    fires, 3 frames after the freeze and on it."""
+    step_alone = ReplayConfig(**_KIOSK_TRIGGER, overrides={"leave.confirmFrames": 0})
+    leads = {}
+    for path in _kiosk_recordings():
+        if path.name not in _LEAVE_ONLY:
+            continue
+        raw = path.read_bytes()
+        result = replay_dump(raw, step_alone, lib=lib)
+        assert result.fired_frame == result.leave_frame, path.name
+        leads[path.name] = fr.freeze_frame(parse_dump(raw)[0]) - result.fired_frame
+    assert sorted(leads.values()) == [-3, 0]
 
 
 def test_the_self_trigger_is_the_range_only_impact_unless_the_geometry_is_armed(lib):
     """The board freezes on the range-only impact, or on the ball leaving
-    when the club's rule never fires (a release no longer ends the approach:
-    20260824_120707 fires on the ball), and the shot machine records the
-    range source for both."""
+    when the club's rule never fires, and the shot machine records the range
+    source for both."""
     fired = 0
     for path in _kiosk_recordings():
         result = replay_dump(path.read_bytes(), ReplayConfig(**_KIOSK_TRIGGER), lib=lib)

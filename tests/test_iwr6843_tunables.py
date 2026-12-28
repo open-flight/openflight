@@ -42,6 +42,8 @@ _STRUCT_FOR_ROOT = {
     "trig": fw.TrigCfg,
     "club": fw.TrackCfg,
     "fit": fw.ImpactFitCfg,
+    "impact": fw.ImpactCfg,
+    "leave": fw.LeaveCfg,
     "ball": fw.BallTrackCfg,
     "scan": fw.ScanCfg,
 }
@@ -154,11 +156,11 @@ def test_the_docs_table_renders_every_tunable_once_by_config():
     rows = [line for line in table.splitlines() if line.startswith("| `")]
     assert [row.split("`")[1] for row in rows] == [
         t.name
-        for root in ("trig", "club", "ball", "fit", "scan")
+        for root in ("trig", "club", "ball", "fit", "impact", "leave", "scan")
         for t in tn.TUNABLES
         if t.root == root
     ]
-    assert table.count("### ") == 5
+    assert table.count("### ") == 7
 
 
 def test_the_docs_table_formats_ints_floats_and_radians():

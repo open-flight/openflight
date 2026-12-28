@@ -168,24 +168,21 @@ static int32_t l3_ball_track_confirm(l3_ball_track_t *track)
     return l3_ball_track_note(track, L3_BALL_TRACK_WHY_CONFIRMED, 1);
 }
 
-int32_t l3_ball_track_seed(l3_ball_track_t *track, const l3_target_obs_t *first,
-                           const l3_target_obs_t *second)
+int32_t l3_ball_track_seed(l3_ball_track_t *track, const l3_target_obs_t *points,
+                           uint32_t count)
 {
-    const l3_target_obs_t *pair[2];
     float gateBins = track->core.cfg.gateBins;
     uint32_t k;
 
-    if (!track->armed || track->done || track->confirmed) {
+    if (!track->armed || track->done || track->confirmed || count < 2U) {
         return 0;
     }
-    pair[0] = first;
-    pair[1] = second;
     l3_track_reset(&track->core);
     /* Known to be the ball: neither the frame-counted gate nor the
-     * acquisition's confidence may refuse the pair (as l3_ball_track_adopt). */
+     * acquisition's confidence may refuse the points (as l3_ball_track_adopt). */
     track->core.cfg.gateBins = 1.0e9F;
-    for (k = 0U; k < 2U; k++) {
-        l3_target_obs_t point = *pair[k];
+    for (k = 0U; k < count; k++) {
+        l3_target_obs_t point = points[k];
 
         point.confidence = 1.0F;
         if (!l3_track_update(&track->core, &point, 1U, point.frame, point.timestampUs)) {

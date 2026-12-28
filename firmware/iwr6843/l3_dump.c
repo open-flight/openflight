@@ -3958,7 +3958,7 @@ static uint32_t l3_preImpactClubTargets(const l3_trig_obs_t *obs, uint32_t windo
     uint32_t found;
 
     if (gBand.valid && leave->count > 0U) {
-        uint32_t leaving = l3_leave_targets(&gLeave.cfg, params, &obs[leave->first - windowFirst],
+        uint32_t leaving = l3_leave_targets(&gLeave, params, &obs[leave->first - windowFirst],
                                             leave->first, leave->count, frameIndex, frameUs,
                                             gBand.hiBin, targets, L3_OBS_MAX_TARGETS,
                                             &gLeaveFloor);
@@ -4135,6 +4135,16 @@ static void l3_considerSelfTrigger(uint32_t slot)
         }
         l3_scan_pre(&gScanCfg, frame.binStart, windowCount, frame.binStart + first, count,
                     &gBand, &region, &club, &leave);
+        {
+            /* A ball the fallback waits to see again: read where it will be. */
+            float expectedBin;
+
+            if (l3_leave_expected(&gLeave, gPreFramesCaptured * (uint32_t)gFramePeriodUs,
+                                  &expectedBin)) {
+                l3_scan_leave_follow(&gScanCfg, frame.binStart, windowCount, &gBand,
+                                     expectedBin, &leave);
+            }
+        }
         if (!gClubTrack.active && !gDetectBehind) {
             l3_scan_map_chunk(&gScanCfg, frame.binStart, windowCount, &gBand, &gMapCursor,
                               &chunk);
@@ -4313,11 +4323,12 @@ static void l3_considerSelfTrigger(uint32_t slot)
         l3_fire_record_set_aim(&gFireRecord, &gTrigDest, noticeUs);
     }
     l3_shotObserve(placedBin, fired, impactUs);
-    if (left && gBallTrack.armed) {
-        /* The fallback fired (the club's rule may have too, as late): the
-         * ball is already too smeared to acquire, so its two points start
+    if (fired && gBallTrack.armed && l3_leave_seed_points(&gLeave) > 0U) {
+        /* The fallback fired (the club's rule may have too, as late), or it
+         * had a ball waiting to be seen again when the club's rule fired:
+         * the ball is already too smeared to acquire, so its points start
          * the flight. */
-        (void)l3_ball_track_seed(&gBallTrack, &gLeave.startTarget, &gLeave.stepTarget);
+        (void)l3_ball_track_seed(&gBallTrack, gLeave.point, l3_leave_seed_points(&gLeave));
     }
     if (!fired) {
         l3_noteTrigger(gClubTrack.active ? 7U : 5U, gTrig.floor);
@@ -4812,26 +4823,30 @@ static int32_t l3_cli_trackCfgElem(int32_t argc, char *argv[])
     return 0;
 }
 
-/* "trackCfg impact <horizonS> [endM [endMinMps [endOnRelease]]]": the
- * range-only impact fires when the club's crossing of the ball's range is
+/* "trackCfg impact <horizonS> [endM [endMinMps [endOnRelease [minPoints]]]]":
+ * the range-only impact fires when the club's crossing of the ball's range is
  * within horizonS of the frame's time, or when an approach at least
  * endMinMps, last seen within endM short of the ball, ends (endM 0 turns that
  * off; endMinMps 0 lets any usable approach arm it; endOnRelease 1 lets a
- * release end it too; left out keeps them). The geometric detector's
- * tolerance, speed, confidence and armed values went with it (2026-09-30),
- * so the old five-value line is refused. */
+ * release end it too; left out keeps them). minPoints is how many club points
+ * either rule needs (3: the rule before #426). The geometric detector's
+ * tolerance, speed, confidence and armed values went with it (2026-09-30):
+ * its five-value line carried a confidence where endOnRelease is and an armed
+ * flag where minPoints is, so it is still refused. */
 static int32_t l3_cli_trackCfgImpact(int32_t argc, char *argv[])
 {
-    float values[4];
+    float values[5];
     uint32_t count = (argc >= 4) ? (uint32_t)(argc - 2) : 1U;
 
-    if (count > 4U || l3_parseFloats(argc, argv, 2, count, values) != 0 ||
+    if (count > 5U || l3_parseFloats(argc, argv, 2, count, values) != 0 ||
         values[0] <= 0.0F ||
         (count >= 2U && (values[1] < 0.0F || values[1] > L3_IMPACT_END_MAX_M)) ||
         (count >= 3U && (values[2] < 0.0F || values[2] > L3_IMPACT_END_MAX_MPS)) ||
-        (count == 4U && values[3] != 0.0F && values[3] != 1.0F)) {
+        (count >= 4U && values[3] != 0.0F && values[3] != 1.0F) ||
+        (count == 5U && (values[4] < 3.0F || values[4] > (float)L3_IMPACT_MAX_POINTS ||
+                         values[4] != (float)(uint32_t)values[4]))) {
         CLI_write("Error: trackCfg impact <horizonS> [endM 0..2 [endMinMps 0..70 "
-                  "[endOnRelease 0|1]]]\n");
+                  "[endOnRelease 0|1 [minPoints 3..8]]]]\n");
         return -1;
     }
     l3_ensureRadarCal();  /* also fills the impact cfg's defaults once */
@@ -4842,8 +4857,11 @@ static int32_t l3_cli_trackCfgImpact(int32_t argc, char *argv[])
     if (count >= 3U) {
         gImpactCfg.endMinMps = values[2];
     }
-    if (count == 4U) {
+    if (count >= 4U) {
         gImpactCfg.endOnRelease = (values[3] != 0.0F) ? 1U : 0U;
+    }
+    if (count == 5U) {
+        gImpactCfg.minPoints = (uint32_t)values[4];
     }
     l3_impact_init(&gRangeImpact, &gImpactCfg);
     CLI_write("Done\n");

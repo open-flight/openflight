@@ -19,6 +19,7 @@ void l3_impact_cfg_defaults(l3_impact_cfg_t *cfg)
     cfg->endM = 0.40F;           /* ~8.5 bins: the labelled club-to-ball gaps, median 7.4 */
     cfg->endMinMps = 20.0F;      /* over a backswing's ~17 m/s, under the labelled 20.6-62 */
     cfg->endOnRelease = 0U;      /* the top of the backswing releases the track too */
+    cfg->minPoints = 4U;         /* three made every backswing and early range fire (#426) */
 }
 
 void l3_impact_init(l3_impact_t *impact, const l3_impact_cfg_t *cfg)
@@ -75,7 +76,8 @@ int32_t l3_impact_update_range(l3_impact_t *impact, const l3_fit_estimate_t *clu
     if (impact->fired) {
         return 0;
     }
-    usable = (clubIn != NULL && clubIn->why == L3_FIT_WHY_OK) ? 1U : 0U;
+    usable = (clubIn != NULL && clubIn->why == L3_FIT_WHY_OK &&
+              clubIn->points >= impact->cfg.minPoints) ? 1U : 0U;
     if (club != NULL) {
         if (!club->appended) {
             if (club->released && !impact->cfg.endOnRelease) {

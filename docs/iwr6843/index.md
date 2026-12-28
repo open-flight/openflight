@@ -37,7 +37,7 @@ Flash one configurable firmware image, then select a runtime profile:
 
 | Component | Current file or value |
 |---|---|
-| Firmware | `firmware/releases/openflight_iwr6843_v1.0.6.bin` (version 1.0.6, `firmware/VERSION`) |
+| Firmware | `firmware/releases/openflight_iwr6843_v1.0.7.bin` (version 1.0.7, `firmware/VERSION`) |
 | Default config | `config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg` (wide IQ16, 2 ms frames, Hann range window; the self-trigger was proven on it at the rig, 2026-10-01) |
 | Wide 3 ms config (fallback) | `config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg` |
 | Dense/advanced config | `config/iwr6843_l3dump_dense_45f2ms_53bin_iq8.cfg` |
@@ -129,7 +129,7 @@ the mirrored sign and collapse the vertical two8 channel.
 On the Pi, verify the checked-in image with:
 
 ```bash
-sha256sum firmware/releases/openflight_iwr6843_v1.0.6.bin
+sha256sum firmware/releases/openflight_iwr6843_v1.0.7.bin
 ```
 
 ## What Calibration Does

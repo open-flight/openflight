@@ -40,9 +40,12 @@ def range_impact(lib, **overrides) -> fw.Impact:
     return impact
 
 
-def club_in_estimate(time_us: float, why: str = "ok", speed_mps: float = 30.0) -> fw.FitEstimate:
+def club_in_estimate(
+    time_us: float, why: str = "ok", speed_mps: float = 30.0, points: int = 4
+) -> fw.FitEstimate:
     e = fw.FitEstimate()
-    e.why, e.timeUs, e.sigmaUs, e.speedMps, e.points = FIT_WHY[why], time_us, 300.0, speed_mps, 4
+    e.why, e.timeUs, e.sigmaUs, e.speedMps = FIT_WHY[why], time_us, 300.0, speed_mps
+    e.points = points
     return e
 
 
@@ -73,7 +76,43 @@ def test_the_settings_are_the_horizon_the_end_distance_speed_and_release():
         "endM",
         "endMinMps",
         "endOnRelease",
+        "minPoints",
     ]
+
+
+# --- four club points (#426) ---------------------------------------------------
+#
+# The club-in line is fitted from three points up, and three points on a
+# backswing or a waggle make a line as readily as a downswing does: the
+# 2026-12-25 session's backswing and early range fires all came from one. The
+# fit still takes three (the result's impact time may use them); the rules
+# that fire the trigger wait for the fourth.
+
+
+def test_the_rules_need_four_club_points_by_default(lib):
+    assert range_impact(lib).cfg.minPoints == 4
+
+
+def test_a_crossing_from_three_club_points_does_not_fire(lib):
+    impact = range_impact(lib)
+    assert update(lib, impact, club_in_estimate(30_000, points=3), 29_000) == 0
+    assert impact.why == WHY["nodelivery"] and impact.fired == 0
+    assert update(lib, impact, club_in_estimate(30_000, points=4), 29_000) == 1
+    assert impact.cause == CAUSE["crossing"]
+
+
+def test_an_approach_from_three_club_points_does_not_arm_the_end(lib):
+    impact = range_impact(lib)
+    three = club_in_estimate(90_000, points=3)
+    update(lib, impact, three, 20_000, club_state(True, gap_m=0.2, time_us=20_000))
+    assert impact.endArmed == 0
+    assert update(lib, impact, three, 23_000, club_state(False)) == 0
+    assert impact.fired == 0
+
+
+def test_min_points_three_is_the_rule_as_it_was(lib):
+    impact = range_impact(lib, minPoints=3)
+    assert update(lib, impact, club_in_estimate(30_000, points=3), 29_000) == 1
 
 
 def test_a_release_does_not_end_the_approach_by_default(lib):
