@@ -17,7 +17,9 @@ repos:
 
       - id: eslint
         name: eslint
-        entry: npm run lint
+        # npm run lint must run inside ui/ (the package root); pre-commit
+        # executes hooks from the repo top level.
+        entry: sh -c "cd ui && npm run lint"
         language: system
         files: ^ui/src/.*\.(ts|tsx)$
         pass_filenames: false

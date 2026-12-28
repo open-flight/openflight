@@ -96,6 +96,13 @@ _OPS243_FIRMWARE_RE = re.compile(r"(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+
 # Only rolling-buffer dumps carry a Q array, so one arriving before a capture
 # marker is the tail of a dump that lost its head.
 _ORPHANED_DUMP_MARKER = b'{"Q"'
+# The first lines of a rolling-buffer dump: a capture marker's presence means
+# a fresh capture is (or was) streaming.
+_CAPTURE_MARKERS = (b'{"sample_time"', b'{"trigger_time"')
+# Bytes of pre-marker slack kept while scanning a stream: longer than the
+# longest capture marker, so a marker split across serial reads is still
+# recognized.
+_CARRYOVER_SCAN_SLACK = 32
 
 
 def _parse_ops_clock(response: str) -> Optional[float]:
@@ -244,6 +251,21 @@ class OPS243Radar:
         self._speed_read_buffer = ""
         self._internal_speed_trigger_config = None
         self._hardware_trigger_recovery_required = False
+        # Set when a rolling-buffer re-arm write timed out: the board may sit
+        # idle (HOST_INT pulses ignored) until the next trigger cycle re-arms
+        # it. See rearm_rolling_buffer() and SoundTrigger._recover_pending_rearm.
+        self._rolling_buffer_rearm_pending = False
+        # Head of a fresh capture detected during a re-arm (a swing that
+        # landed mid-re-arm). The re-arm is deferred so the capture survives:
+        # the next wait_for_hardware_trigger delivers it before anything
+        # else touches the serial buffer. See rearm_rolling_buffer().
+        self._rearm_carryover: Optional[bytes] = None
+        self._rearm_carryover_first_byte: Optional[float] = None
+        # Trailing marker-prefix fragment left by a scan that ended while a
+        # capture was still starting (a marker split across the scan
+        # boundary). The next wait seeds its read stream with it so the
+        # in-flight tail completes the capture. See _scan_rearm_window().
+        self._rearm_scan_fragment: Optional[bytes] = None
         self.last_hardware_trigger_first_byte_timestamp: Optional[float] = None
         # Most recent OPS-clock -> host-epoch sync (see read_clock_sync).
         self.last_clock_sync: Optional[dict] = None
@@ -656,8 +678,7 @@ class OPS243Radar:
                 # mid-dump). Abandon the sync; the caller falls back to
                 # first-byte timing. Retrying writes would only re-block.
                 logger.warning(
-                    "[OPS] Clock sync C? write timed out — port jammed, "
-                    "abandoning clock sync"
+                    "[OPS] Clock sync C? write timed out — port jammed, abandoning clock sync"
                 )
                 return False
             buf = ""
@@ -1324,6 +1345,13 @@ class OPS243Radar:
         # to ensure stable state before accepting triggers
         time.sleep(0.3)
 
+        self._rolling_buffer_rearm_pending = False
+        # Session start: drop any carryover from a previous run (stale
+        # timestamps; the board is freshly armed from here).
+        self._rearm_carryover = None
+        self._rearm_carryover_first_byte = None
+        self._rearm_scan_fragment = None
+
         print(
             f"[RADAR] Rolling buffer mode ACTIVE (S#{pre_trigger_segments}, {sample_rate_ksps}ksps)"
         )
@@ -1436,6 +1464,12 @@ class OPS243Radar:
         """
         if not self.serial or not self.serial.is_open:
             raise ConnectionError("Not connected to radar")
+
+        # Session start: a carryover from a previous run is stale — its
+        # timestamps belong to an earlier session.
+        self._rearm_carryover = None
+        self._rearm_carryover_first_byte = None
+        self._rearm_scan_fragment = None
 
         self.set_units(SpeedUnit.MPH)
         logger.info("[OPS] Units: MPH")
@@ -1556,6 +1590,11 @@ class OPS243Radar:
         for data to appear on serial — triggered externally via J3 pin 3
         (HOST_INT). Used with SoundTrigger (SparkFun SEN-14262).
 
+        A capture stashed as ``rearm_carryover`` during the previous re-arm
+        (a swing that landed mid-re-arm) is delivered here: its head is
+        prepended to the response, the input buffer is NOT reset (the dump
+        tail is still in flight), and a complete carryover returns at once.
+
         Args:
             timeout: Maximum time to wait for the trigger to fire
             dump_grace: Extra time allowed for the dump to finish once the
@@ -1566,10 +1605,12 @@ class OPS243Radar:
             cancel_event: Stops an idle wait promptly during shutdown. Once a
                 dump has started, it is allowed to finish normally.
             on_first_byte: Called once when a hardware-triggered dump begins.
-            discard_pending_input: Clear the input buffer before waiting. The
-                internal trigger passes False: the board may already be
-                dumping when the wait starts, and pre-marker output is skipped
-                below anyway.
+            discard_pending_input: Scan and drain pending input before
+                waiting (bounded, capture-aware: a fresh head is stashed as
+                carryover, a marker prefix as a fragment). No blind flush —
+                reset_input_buffer races incoming data. The internal trigger
+                passes False: the board may already be dumping when the wait
+                starts, and pre-marker output is skipped below anyway.
             detect_orphaned_dump: Return early, with
                 ``last_hardware_trigger_orphaned_dump`` set, when a ``Q`` array
                 arrives before any capture marker. That is the tail of a dump
@@ -1584,13 +1625,74 @@ class OPS243Radar:
         if dump_grace is None:
             dump_grace = self.transfer_budget_s(floor=8.0)
 
+        # A marker-prefix fragment carried from the re-arm window scan: a
+        # capture that began during the re-arm and split across the scan
+        # boundary. Seeding the read stream with it lets the tail that is
+        # still arriving complete the marker, and no reset may touch the
+        # buffer while it streams in.
+        scan_fragment = getattr(self, "_rearm_scan_fragment", None)
+        if scan_fragment:
+            self._rearm_scan_fragment = None
+
+        # A swing during the re-arm-to-wait handoff can leave a fresh
+        # capture head in the buffer; a blind reset would destroy it and
+        # leave a markerless tail the read loop below rejects. When bytes
+        # are pending, scan them first (bounded, split-marker safe): a
+        # fresh capture is stashed as carryover and delivered below.
+        if (
+            discard_pending_input
+            and not scan_fragment
+            and not getattr(self, "_rearm_carryover", None)
+        ):
+            if self.serial.in_waiting:
+                pending = self._scan_rearm_window(quiet_s=0.05, budget_s=0.25)
+                if pending and self._earliest_capture_marker(pending) >= 0:
+                    self._stash_rearm_carryover(pending, time.time())
+                    logger.info(
+                        "[OPS] Wait start: pending bytes hold a fresh capture "
+                        "(%d bytes); stashing as carryover for delivery",
+                        len(pending),
+                    )
+                elif pending:
+                    # Marker prefix only: a capture began while the scan
+                    # ran. Carry the fragment into the read stream so the
+                    # tail that lands later completes the marker.
+                    scan_fragment = pending
+                    logger.info(
+                        "[OPS] Wait start: pending bytes hold a marker prefix "
+                        "(%r); carrying into the read stream",
+                        pending,
+                    )
+
+        # A swing that landed during the last re-arm is preserved as
+        # ``rearm_carryover``: its head is prepended here and the dump tail
+        # is read from the live buffer. Resetting the input buffer now would
+        # destroy that tail and reject the capture as a markerless orphan.
+        carryover = getattr(self, "_rearm_carryover", None)
+        carryover_first_byte = getattr(self, "_rearm_carryover_first_byte", None)
+        if carryover:
+            self._rearm_carryover = None
+            self._rearm_carryover_first_byte = None
+            logger.info(
+                "[OPS] Delivering %d-byte carryover capture stashed during re-arm",
+                len(carryover),
+            )
+
         self.last_hardware_trigger_orphaned_dump = False
-        if discard_pending_input:
-            self.serial.reset_input_buffer()
+        # No reset here: the pending scan above already drained the buffer
+        # (carrying a fresh head as carryover or a marker prefix as a
+        # fragment), and reset_input_buffer races incoming data — a capture
+        # starting between an in_waiting check and the flush would lose its
+        # head, and no later scan recovers discarded bytes. Anything landing
+        # now is read by the loop below like any mid-wait arrival: a capture
+        # head starts a capture (split-marker safe), noise is trimmed.
 
         response_lines = []
         idle_bytes = bytearray()
-        capture_markers = (b'{"sample_time"', b'{"trigger_time"')
+        if scan_fragment:
+            # Pre-capture bytes from the scan: they complete the split
+            # marker once the tail arrives.
+            idle_bytes.extend(scan_fragment)
         start_time = time.time()
         deadline = start_time + timeout
         last_data_time = None
@@ -1599,19 +1701,45 @@ class OPS243Radar:
         recovery_required = bool(getattr(self, "_hardware_trigger_recovery_required", False))
         capture_started = False
         orphan_last_data_time = None
+        if carryover:
+            response_lines.append(carryover.decode("ascii", errors="ignore"))
+            bytes_received += len(carryover)
+            capture_started = True
+            # The idle timer starts at the handoff, NOT at the carryover's
+            # first byte: the drain/window scan may have been receiving for
+            # seconds before the handoff, and counting that span as idle
+            # would let the quiet-branch break below fire before the dump
+            # tail arrives (returning an incomplete capture). The first-byte
+            # timestamp stays separate: it feeds the dump-grace deadline
+            # below and impact timing, not the idle timer.
+            last_data_time = time.time()
+            self.last_hardware_trigger_first_byte_timestamp = carryover_first_byte
+            if on_first_byte is not None:
+                try:
+                    on_first_byte()
+                except Exception:
+                    logger.warning("[OPS] First-byte callback failed", exc_info=True)
+            deadline = max(deadline, (carryover_first_byte or start_time) + dump_grace)
+            if recovery_required:
+                # The carryover starts at a capture marker: it IS the fresh
+                # boundary the recovery was waiting for.
+                self._hardware_trigger_recovery_required = False
+                recovery_required = False
+                logger.info("[OPS] Re-arm recovery: carryover capture provides a fresh boundary")
+        carryover_complete = bool(carryover) and self._dump_complete(response_lines)
         if recovery_required:
             logger.info(
                 "[OPS] Re-arm recovery: discarding trailing output until a fresh capture starts"
             )
 
-        while time.time() < deadline:
+        while not carryover_complete and time.time() < deadline:
             waiting = self.serial.in_waiting
             if waiting:
                 chunk = self.serial.read(waiting)
                 first_byte_timestamp = None
                 if not capture_started:
                     idle_bytes.extend(chunk)
-                    marker_offsets = [idle_bytes.find(marker) for marker in capture_markers]
+                    marker_offsets = [idle_bytes.find(marker) for marker in _CAPTURE_MARKERS]
                     marker_offsets = [offset for offset in marker_offsets if offset >= 0]
                     if not marker_offsets:
                         if detect_orphaned_dump and (
@@ -1620,7 +1748,7 @@ class OPS243Radar:
                             orphan_last_data_time = time.time()
                         # Preserve enough trailing bytes to recognize a marker split
                         # across reads, while discarding unsolicited CLI/clock noise.
-                        max_marker = max(len(marker) for marker in capture_markers)
+                        max_marker = max(len(marker) for marker in _CAPTURE_MARKERS)
                         if len(idle_bytes) > max_marker:
                             del idle_bytes[:-max_marker]
                         time.sleep(0.01)
@@ -1655,15 +1783,8 @@ class OPS243Radar:
                     last_data_time = time.time()
 
                 # Check if we have complete I/Q data
-                full_response = "".join(response_lines)
-                if '"Q"' in full_response:
-                    q_idx = full_response.rfind('"Q"')
-                    remaining = full_response[q_idx:]
-                    if "]}" in remaining or (
-                        remaining.rstrip().endswith("]")
-                        and remaining.count("[") == remaining.count("]")
-                    ):
-                        break
+                if self._dump_complete(response_lines):
+                    break
 
                 time.sleep(0.01)
             else:
@@ -1700,7 +1821,119 @@ class OPS243Radar:
 
         return full_response
 
-    def rearm_rolling_buffer(self, pre_trigger_segments: int = 16):
+    @property
+    def rolling_buffer_rearm_pending(self) -> bool:
+        """Whether the last rolling-buffer re-arm failed and the board may be idle."""
+        return self._rolling_buffer_rearm_pending
+
+    @property
+    def rearm_carryover(self) -> Optional[bytes]:
+        """Head of a fresh capture stashed during re-arm, awaiting delivery.
+
+        ``wait_for_hardware_trigger`` prepends it to its first read and skips
+        the input-buffer reset so the in-flight dump tail survives. A non-empty
+        carryover means the last re-arm was deferred: ``SoundTrigger`` must not
+        re-arm over it (that would drain the tail and lose the shot).
+        """
+        return getattr(self, "_rearm_carryover", None)
+
+    @staticmethod
+    def _dump_complete(response_lines: List[str]) -> bool:
+        """True when the joined response ends a closed Q array."""
+        full_response = "".join(response_lines)
+        if '"Q"' not in full_response:
+            return False
+        remaining = full_response[full_response.rfind('"Q"') :]
+        return "]}" in remaining or (
+            remaining.rstrip().endswith("]") and remaining.count("[") == remaining.count("]")
+        )
+
+    @staticmethod
+    def _earliest_capture_marker(data: bytes) -> int:
+        """Offset of the earliest capture marker in ``data``, or -1."""
+        positions = [data.find(marker) for marker in _CAPTURE_MARKERS]
+        found = [position for position in positions if position >= 0]
+        return min(found) if found else -1
+
+    @staticmethod
+    def _marker_prefix_suffix(data: bytes) -> bytes:
+        """Longest suffix of ``data`` that is a strict prefix of a marker.
+
+        These are the bytes a capture split across a scan boundary left
+        behind. Carrying them into the read stream lets the tail that is
+        still arriving complete the marker; discarding them orphans the
+        capture (the main wait recognizes ``trigger_time`` but the parser
+        rejects the response without the ``sample_time`` head).
+        """
+        longest = max(len(marker) - 1 for marker in _CAPTURE_MARKERS)
+        for size in range(min(len(data), longest), 0, -1):
+            candidate = bytes(data[-size:])
+            if any(marker.startswith(candidate) for marker in _CAPTURE_MARKERS):
+                return candidate
+        return b""
+
+    def _read_available(self) -> bytes:
+        """Non-blocking read of everything currently in the serial buffer."""
+        waiting = self.serial.in_waiting
+        return self.serial.read(waiting) if waiting else b""
+
+    def _scan_rearm_window(self, quiet_s: float = 0.05, budget_s: float = 0.5) -> bytes:
+        """Bounded multi-read scan of serial bytes for a capture marker.
+
+        A single non-blocking read catches only what is buffered at that
+        instant: a dump that just started may contribute a bare marker
+        prefix, and a marker split across two reads is invisible to it.
+        Keep reading until ``quiet_s`` pass with no new bytes (hard cap
+        ``budget_s``), retaining the last ``_CARRYOVER_SCAN_SLACK`` bytes
+        when discarding so a split marker is still recognized. One final
+        read at the exit catches bytes landing in the gap just before the
+        caller acts on the result.
+
+        Returns the bytes from the earliest capture marker onward when a
+        complete marker appeared; otherwise the longest trailing marker
+        prefix (possibly ``b""``) — the fragment a capture split across the
+        scan boundary left behind. Callers must carry that fragment into
+        the read stream instead of discarding it: a capture whose tail is
+        still arriving would otherwise be recognized (``trigger_time``) but
+        rejected by the parser without its ``sample_time`` head.
+        """
+        scan = bytearray()
+        started = time.monotonic()
+        last_data = started
+        while time.monotonic() - started <= budget_s:
+            chunk = self._read_available()
+            if chunk:
+                scan.extend(chunk)
+                last_data = time.monotonic()
+                marker_at = self._earliest_capture_marker(bytes(scan))
+                if marker_at >= 0:
+                    return bytes(scan[marker_at:])
+                if len(scan) > _CARRYOVER_SCAN_SLACK:
+                    del scan[:-_CARRYOVER_SCAN_SLACK]
+            elif time.monotonic() - last_data >= quiet_s:
+                break
+            else:
+                time.sleep(0.01)
+        final = self._read_available()
+        if final:
+            scan.extend(final)
+            marker_at = self._earliest_capture_marker(bytes(scan))
+            if marker_at >= 0:
+                return bytes(scan[marker_at:])
+        return self._marker_prefix_suffix(bytes(scan))
+
+    def _stash_rearm_carryover(self, head: bytes, first_byte_time: float) -> None:
+        """Preserve a fresh capture's head for the next wait to deliver."""
+        previous = getattr(self, "_rearm_carryover", None)
+        if previous:
+            logger.warning(
+                "[OPS] Replacing an undelivered carryover capture (%d bytes) with a fresher one",
+                len(previous),
+            )
+        self._rearm_carryover = head
+        self._rearm_carryover_first_byte = first_byte_time
+
+    def rearm_rolling_buffer(self, pre_trigger_segments: int = 16) -> bool:
         """
         Re-arm rolling buffer for next capture.
 
@@ -1711,12 +1944,34 @@ class OPS243Radar:
         We also re-send S#n to ensure the pre/post trigger split is
         correct, then PA again to activate with the new setting.
 
+        A swing during the re-arm is a capture, not noise: the first PA
+        re-arms the board, so a fresh dump can start while we drain or
+        write. Destroying it would leave a markerless tail that the next
+        wait rejects, losing the shot AND leaving the board idle until
+        timeout recovery. Instead, a fresh capture found in the drained
+        bytes or the write window is stashed as ``rearm_carryover`` for
+        the next wait to deliver, the re-arm is deferred
+        (``rolling_buffer_rearm_pending``), and we return False.
+
         Args:
             pre_trigger_segments: Number of pre-trigger segments (0-32).
                 Each segment = 128 samples = ~4.27ms at 30ksps.
+
+        Returns:
+            True if the board was re-armed. False if the re-arm was deferred
+            — either a write timed out or a fresh capture is waiting in
+            ``rearm_carryover``. ``rolling_buffer_rearm_pending`` is set in
+            both cases: the next trigger cycle delivers the carryover and
+            re-arms before waiting (the board would otherwise sit idle,
+            silently losing every later swing).
         """
         if not self.serial or not self.serial.is_open:
             raise ConnectionError("Not connected to radar")
+
+        # A fragment left by an earlier re-arm belongs to a stream this
+        # re-arm supersedes (no wait ran in between to consume it); drop it
+        # so the next wait cannot splice stale bytes onto fresh traffic.
+        self._rearm_scan_fragment = None
 
         # Drain the serial buffer until no new bytes arrive for 200ms.
         # A full I/Q dump is ~41KB at 57600 baud (~7s). If the previous
@@ -1734,12 +1989,26 @@ class OPS243Radar:
         total_drained = 0
         drain_tail = b""
         drain_timed_out = False
+        # Incremental capture-marker scan: a swing during the drain started
+        # a fresh dump that must be preserved, not discarded.
+        scan = bytearray()
+        fresh_capture = False
+        fresh_capture_time = None
         while True:
             waiting = self.serial.in_waiting
             if waiting:
                 chunk = self.serial.read(waiting)
                 total_drained += len(chunk)
                 drain_tail = (drain_tail + chunk)[-200:]
+                scan.extend(chunk)
+                if not fresh_capture:
+                    marker_at = self._earliest_capture_marker(bytes(scan))
+                    if marker_at >= 0:
+                        del scan[:marker_at]
+                        fresh_capture = True
+                        fresh_capture_time = time.time()
+                    elif len(scan) > _CARRYOVER_SCAN_SLACK:
+                        del scan[:-_CARRYOVER_SCAN_SLACK]
             time.sleep(0.2)
             if self.serial.in_waiting == 0:
                 break
@@ -1759,6 +2028,19 @@ class OPS243Radar:
                 "[OPS] Re-arm drain: %d bytes in %.1fs", total_drained, time.time() - drain_start
             )
 
+        if fresh_capture:
+            # The board was mid-dump, not idle: writing or resetting now
+            # would destroy the capture. Defer and hand the head to the
+            # next wait.
+            self._stash_rearm_carryover(scan, fresh_capture_time or time.time())
+            self._rolling_buffer_rearm_pending = True
+            logger.warning(
+                "[OPS] Re-arm deferred: a fresh capture arrived during the drain; "
+                "its head (%d bytes) is carried over to the next wait",
+                len(scan),
+            )
+            return False
+
         pre_trigger_segments = max(0, min(32, pre_trigger_segments))
         try:
             # Restart sampling
@@ -1777,17 +2059,54 @@ class OPS243Radar:
             time.sleep(0.15)
         except serial.SerialTimeoutException:
             # Radar not servicing commands (likely mid-dump from an
-            # immediate re-trigger). Don't hang the capture thread — the
-            # next wait cycle reads out whatever the radar is sending and
-            # re-arms again.
+            # immediate re-trigger). Don't hang the capture thread — but
+            # the board is NOT re-armed: record that so the next trigger
+            # cycle re-arms before waiting instead of blocking on a
+            # hardware trigger the idle board can never deliver.
+            self._rolling_buffer_rearm_pending = True
             logger.warning(
                 "[OPS] Re-arm write timed out — radar busy (mid-dump?); "
-                "re-arm will be retried after the next capture cycle"
+                "board may be idle, the next trigger cycle will re-arm it"
             )
-            return
+            return False
 
-        self.serial.reset_input_buffer()
+        # The first PA above re-armed the board: a swing during the write
+        # window starts a fresh dump whose head reset_input_buffer would
+        # destroy — the next wait would see a markerless tail and reject it.
+        # A single read would miss a dump that just started (a bare marker
+        # prefix) or a marker split across reads, so scan in a bounded loop.
+        window_tail = self._scan_rearm_window()
+        if window_tail and self._earliest_capture_marker(window_tail) >= 0:
+            self._stash_rearm_carryover(window_tail, time.time())
+            self._rolling_buffer_rearm_pending = True
+            logger.warning(
+                "[OPS] Re-arm deferred: a fresh capture started during the "
+                "re-arm window; its head (%d bytes) is carried over to the "
+                "next wait",
+                len(window_tail),
+            )
+            return False
+
+        if window_tail:
+            # Marker prefix only — a capture that began during the write
+            # window and split across the scan boundary. Carry the fragment
+            # to the next wait (it seeds its read stream with it). The board
+            # stays armed — the re-arm itself worked.
+            self._rearm_scan_fragment = window_tail
+            logger.info(
+                "[OPS] Re-arm window ended on a marker prefix (%r); carried to the next wait",
+                window_tail,
+            )
+        # No reset: the window scan above drained the buffer, and
+        # reset_input_buffer races incoming data — a capture head arriving
+        # between an in_waiting check and the flush would be lost, and no
+        # later scan recovers discarded bytes. Bytes landing now survive
+        # for the next wait's pending scan to stash (or its read loop to
+        # deliver).
+
+        self._rolling_buffer_rearm_pending = False
         logger.info("[OPS] Rolling buffer re-armed (S#%d)", pre_trigger_segments)
+        return True
 
     def _drain_rearm_serial(self, quiet_period: float = 0.2):
         """Drain any tail bytes before changing the board mode.

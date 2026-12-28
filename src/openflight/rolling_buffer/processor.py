@@ -1786,9 +1786,10 @@ class RollingBufferProcessor:
             # No repeated speeds — fall back to max
             return max(speeds)
 
-        # Among bins with meaningful repetition, pick the fastest.
-        # The ball is always the fastest real signal; club is slower.
-        frequent.sort(key=lambda x: x[0], reverse=True)
+        # Among bins with meaningful repetition, the densest cluster wins; the
+        # ball repeats across many windows while a noise spike (or a harmonic
+        # of it) repeats only 1-2 times, so count leads and speed breaks ties.
+        frequent.sort(key=lambda item: (-item[1], -item[0]))
         ball_bin = frequent[0][0]
 
         # Log if max speed differs significantly from mode (outlier rejected)
@@ -1921,36 +1922,52 @@ class RollingBufferProcessor:
                 from .club_speed_diagnostics import diagnose_club_speed
 
                 diagnostic = diagnose_club_speed(
-                    self, timeline, ball_speed_mph, ball_timestamp_ms,
-                    capture, club_type, current_mph=club_speed_mph, impact=impact,
+                    self,
+                    timeline,
+                    ball_speed_mph,
+                    ball_timestamp_ms,
+                    capture,
+                    club_type,
+                    current_mph=club_speed_mph,
+                    impact=impact,
                 )
                 logger.info(
                     "[CLUB-SHADOW] status=%s agreement=%s three_way=%s "
                     "spread=%s current=%s legacy=%s tracker=%s transition=%s "
                     "review=%s ball_trigger_delay_ms=%s points=%d",
-                    diagnostic.status, diagnostic.agreement,
-                    diagnostic.three_way_agreement, diagnostic.three_way_spread_mph,
-                    diagnostic.current_mph, diagnostic.legacy_mph,
-                    diagnostic.tracker_mph, diagnostic.impact_transition_mph,
+                    diagnostic.status,
+                    diagnostic.agreement,
+                    diagnostic.three_way_agreement,
+                    diagnostic.three_way_spread_mph,
+                    diagnostic.current_mph,
+                    diagnostic.legacy_mph,
+                    diagnostic.tracker_mph,
+                    diagnostic.impact_transition_mph,
                     diagnostic.review_candidate_mph,
-                    diagnostic.ball_trigger_delay_ms, diagnostic.tracker_points,
+                    diagnostic.ball_trigger_delay_ms,
+                    diagnostic.tracker_points,
                 )
                 from .club_speed_stage4 import classify as classify_recovery
 
-                decision = classify_recovery({
-                    "current_mph": diagnostic.current_mph,
-                    "measured_ball_mph": ball_speed_mph,
-                    "legacy_mph": diagnostic.legacy_mph,
-                    "tracker_mph": diagnostic.tracker_mph,
-                    "transition_mph": diagnostic.impact_transition_mph,
-                    "ball_trigger_delay_ms": diagnostic.ball_trigger_delay_ms,
-                })
+                decision = classify_recovery(
+                    {
+                        "current_mph": diagnostic.current_mph,
+                        "measured_ball_mph": ball_speed_mph,
+                        "legacy_mph": diagnostic.legacy_mph,
+                        "tracker_mph": diagnostic.tracker_mph,
+                        "transition_mph": diagnostic.impact_transition_mph,
+                        "ball_trigger_delay_ms": diagnostic.ball_trigger_delay_ms,
+                    }
+                )
                 logger.info(
                     "[CLUB-STAGE4] classification=%s evidence=%s candidate=%s "
                     "terminal=%s delta=%s three_way=%s (advisory only)",
-                    decision.classification, decision.evidence,
-                    decision.candidate_mph, decision.terminal_agreement,
-                    decision.terminal_difference_mph, decision.three_way_agreement,
+                    decision.classification,
+                    decision.evidence,
+                    decision.candidate_mph,
+                    decision.terminal_agreement,
+                    decision.terminal_difference_mph,
+                    decision.three_way_agreement,
                 )
             except Exception:
                 logger.exception("[CLUB-SHADOW] diagnostic failed; original speed unchanged")

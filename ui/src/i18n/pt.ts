@@ -105,6 +105,8 @@ export const pt: Messages = {
   'shots.diff': 'Dif.',
   'shots.notes': 'Notas',
   'shots.notesPlaceholder': 'notas…',
+  'shots.persistenceWarning': 'Não foi possível salvar as alterações de validação neste dispositivo: {error}. Elas valem apenas para esta sessão — libere espaço e tente de novo.',
+  'shots.persistenceRetry': 'Tentar salvar de novo',
 
   'profiles.rosterAria': 'Perfis',
   'profiles.shots': '{count} tacadas',

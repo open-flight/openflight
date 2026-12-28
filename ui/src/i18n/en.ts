@@ -103,6 +103,8 @@ export const en = {
   'shots.diff': 'Diff',
   'shots.notes': 'Notes',
   'shots.notesPlaceholder': 'notes…',
+  'shots.persistenceWarning': 'Validation changes could not be saved to this device: {error}. They apply for this session only — free up storage, then retry.',
+  'shots.persistenceRetry': 'Retry save',
 
   'profiles.rosterAria': 'Profiles',
   'profiles.shots': '{count} shots',

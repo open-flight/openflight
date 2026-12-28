@@ -8,21 +8,20 @@ same session's TrackMan export via ``compare_trackman``, and asserts per-club
 speed RMSE. Speeds are raw radial speeds, before the server's cosine
 correction.
 
-Measured on the 22 shots that pair within the tool's 5 mph tolerance (mph)::
+Measured on the 23 shots that pair within the tool's 5 mph tolerance (mph)::
 
                      ball speed        club speed
     club            rmse    bias      rmse    bias
     driver          2.99   -2.98      2.43   -1.97
-    7-iron          2.71   -2.64      3.90   -3.64
+    7-iron          2.73   -2.67      4.03   -3.78
     pw              2.62   -2.47      8.41   -1.27
-    overall         2.77   -2.69      5.47   -2.36
+    overall         2.78   -2.70      5.45   -2.47
 
-Unpaired: shot 13 (driver) reads 65.0 against 162.2 because ball-speed
-selection picks the club approach over a 158.7 mph ball track; shot 9 (7-iron)
-reads 122.8 against 117.3. PW club speed is dominated by shot 19 (96.3 against
-81.9; its club/ball ratio of 0.94 sits just under the 0.95 contamination guard)
-and shot 21 (65.2 against 80.5, a TrackMan mishit); without them it is 3.2 mph
-RMSE.
+Unpaired: shot 13 (driver) reads 51.4 against 162.2 because ball-speed
+selection picks the club approach over a 158.7 mph ball track. PW club speed is
+dominated by shot 19 (96.3 against 81.9; its club/ball ratio of 0.94 sits just
+under the 0.95 contamination guard) and shot 21 (65.2 against 80.5, a TrackMan
+mishit); without them it is 3.2 mph RMSE.
 
 Budgets sit just above the measured RMSE: lower them when the processor
 improves. If a fix brings an unpaired shot back, re-derive them with it
@@ -60,7 +59,7 @@ SESSION_LOG = _REPO_ROOT / "session_logs" / "session_20260506_152406_range.jsonl
 TRACKMAN_CSV = _REPO_ROOT / "session_logs" / "OpenFlight-Test.Normalized.csv"
 
 EXPECTED_CAPTURE_COUNT = 24
-EXPECTED_UNPAIRED_SHOTS = {9, 13}
+EXPECTED_UNPAIRED_SHOTS = {13}
 
 RMSE_BUDGET_MPH = {
     "ball_speed_mph": {"driver": 3.25, "7-iron": 3.0, "pw": 3.0, "overall": 3.0},

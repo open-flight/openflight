@@ -847,23 +847,31 @@ def estimate_camera_ball_flight(
     if len(frame_indices) < 4:
         return CameraBallEstimate("rejected_insufficient_post_trigger_frames")
     background = np.median(frames[: min(20, len(frames))], axis=0).astype(np.uint8)
+    # The detector sweep runs twice when the IWR-range pass is withheld (the
+    # camera-size fallback). Candidate detection depends only on the
+    # thresholds, so cache nodes per combo instead of redoing the cv2 work.
+    nodes_by_thresholds: dict[tuple[int, int, int], list[list[BallCandidate]]] = {}
 
     def collect(depth_evidence) -> list[_PathEstimate]:
         found: list[_PathEstimate] = []
         for bright in (100, 115, 130):
             for difference in (12, 18, 24):
                 for min_area in (5, 10, 20):
-                    nodes = [
-                        _candidates(
-                            frames[frame],
-                            background,
-                            anchor,
-                            bright_threshold=bright,
-                            difference_threshold=difference,
-                            min_area=min_area,
-                        )
-                        for frame in frame_indices
-                    ]
+                    thresholds = (bright, difference, min_area)
+                    nodes = nodes_by_thresholds.get(thresholds)
+                    if nodes is None:
+                        nodes = [
+                            _candidates(
+                                frames[frame],
+                                background,
+                                anchor,
+                                bright_threshold=bright,
+                                difference_threshold=difference,
+                                min_area=min_area,
+                            )
+                            for frame in frame_indices
+                        ]
+                        nodes_by_thresholds[thresholds] = nodes
                     options = [
                         result
                         for path in _pixel_paths(nodes, anchor)
@@ -878,7 +886,7 @@ def estimate_camera_ball_flight(
                                 iwr_vertical_deg=iwr_vertical_deg,
                                 model=model,
                                 geometry=geometry,
-                                thresholds=(bright, difference, min_area),
+                                thresholds=thresholds,
                             )
                         )
                         is not None

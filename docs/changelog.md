@@ -125,6 +125,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Electron Kiosk Shell](electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 ### Fixed
+- **A lost radar re-arm no longer costs every later swing.** The
+  rolling-buffer re-arm is recorded when it times out, retried before the
+  next capture wait, and retried again after idle timeouts — a single
+  failed re-arm used to silence every later swing until a power cycle.
+  The same review pass hardened shot-list locking, the debug-handler
+  lifecycle, and eight more high-severity findings.
 - **Camera analysis handles flickering lights.** Club analysis removes frame-to-frame
   lighting flicker first, by frame or by row, and the startup lighting check uses
   the brightest phase across several frames instead of one random frame.

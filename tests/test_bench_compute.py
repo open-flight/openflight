@@ -1,6 +1,7 @@
 """Tests for the compute timing tool."""
 
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -103,3 +104,18 @@ def test_main_fails_when_no_captures_match(tmp_path, capsys):
 def test_main_rejects_zero_iterations():
     with pytest.raises(SystemExit):
         bc.main(["-n", "0"])
+
+
+def test_main_restores_the_logging_threshold():
+    """main() quiets logging for the run; the state must not leak to importers.
+
+    A leftover ``logging.disable(WARNING)`` silently swallows every record
+    below WARNING process-wide — e.g. the radar debug-file assertions in
+    test_server.py when the suite runs in one process.
+    """
+    logging.disable(logging.CRITICAL)  # sentinel: prove main() touches the threshold
+    try:
+        assert bc.main(["--captures", CAPTURES, "-n", "1", "--warmup", "0"]) == 0
+        assert logging.getLogger().manager.disable < logging.WARNING
+    finally:
+        logging.disable(logging.NOTSET)

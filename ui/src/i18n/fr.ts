@@ -105,6 +105,8 @@ export const fr: Messages = {
   'shots.diff': 'Écart',
   'shots.notes': 'Notes',
   'shots.notesPlaceholder': 'notes…',
+  'shots.persistenceWarning': 'Les modifications de validation n’ont pas pu être enregistrées sur cet appareil : {error}. Elles ne s’appliquent qu’à cette session — libérez de l’espace, puis réessayez.',
+  'shots.persistenceRetry': 'Réessayer l’enregistrement',
 
   'profiles.rosterAria': 'Profils',
   'profiles.shots': '{count} coups',

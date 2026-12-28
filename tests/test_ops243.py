@@ -190,10 +190,7 @@ class TestReadSpeedNonblocking:
         """When several lines arrive together, the newest valid reading wins."""
         radar = OPS243Radar.__new__(OPS243Radar)
         radar.serial = _ChunkedSpeedSerial(
-            [
-                '{"magnitude":21.0, "speed":-21.22}\n'
-                '{"magnitude":90.0, "speed":-44.07}\n'
-            ]
+            ['{"magnitude":21.0, "speed":-21.22}\n{"magnitude":90.0, "speed":-44.07}\n']
         )
         radar._json_mode = True
         radar._unit = "mph"
@@ -210,10 +207,7 @@ class TestReadSpeedNonblocking:
         """Multi-object JSON should expose all speed candidates."""
         radar = OPS243Radar.__new__(OPS243Radar)
         radar.serial = _ChunkedSpeedSerial(
-            [
-                '{"magnitude":[900.0, 120.0, 80.0], '
-                '"speed":[-55.0, -101.0, 42.0]}\n'
-            ]
+            ['{"magnitude":[900.0, 120.0, 80.0], "speed":[-55.0, -101.0, 42.0]}\n']
         )
         radar._json_mode = True
         radar._unit = "mph"
@@ -241,13 +235,21 @@ class TestPreparePersistedRollingBuffer:
         radar = OPS243Radar.__new__(OPS243Radar)
         radar.serial = FakeSerial()
 
-        monkeypatch.setattr(radar, "set_units", lambda unit: calls.append(("set_units", unit.value)))
-        monkeypatch.setattr(radar, "set_transmit_power", lambda value: calls.append(("set_transmit_power", value)))
-        monkeypatch.setattr(radar, "set_sample_rate", lambda value: calls.append(("set_sample_rate", value)))
+        monkeypatch.setattr(
+            radar, "set_units", lambda unit: calls.append(("set_units", unit.value))
+        )
+        monkeypatch.setattr(
+            radar, "set_transmit_power", lambda value: calls.append(("set_transmit_power", value))
+        )
+        monkeypatch.setattr(
+            radar, "set_sample_rate", lambda value: calls.append(("set_sample_rate", value))
+        )
         monkeypatch.setattr(
             radar,
             "rearm_rolling_buffer",
-            lambda pre_trigger_segments: calls.append(("rearm_rolling_buffer", pre_trigger_segments)),
+            lambda pre_trigger_segments: calls.append(
+                ("rearm_rolling_buffer", pre_trigger_segments)
+            ),
         )
         monkeypatch.setattr(
             radar,
@@ -283,8 +285,12 @@ class TestPreparePersistedRollingBuffer:
         radar = OPS243Radar.__new__(OPS243Radar)
         radar.serial = FakeSerial()
 
-        monkeypatch.setattr(radar, "set_units", lambda unit: calls.append(("set_units", unit.value)))
-        monkeypatch.setattr(radar, "set_transmit_power", lambda value: calls.append(("set_transmit_power", value)))
+        monkeypatch.setattr(
+            radar, "set_units", lambda unit: calls.append(("set_units", unit.value))
+        )
+        monkeypatch.setattr(
+            radar, "set_transmit_power", lambda value: calls.append(("set_transmit_power", value))
+        )
         monkeypatch.setattr(
             radar,
             "enter_rolling_buffer_mode",
@@ -544,6 +550,36 @@ class _StaggeredDrainSerial:
         pass
 
 
+class _CarryoverSerial:
+    """Quiet serial that tracks resets and releases a dump tail on schedule.
+
+    Models the state after a re-arm was deferred: the capture head is
+    carried over in userspace and the dump tail is still streaming.
+    """
+
+    def __init__(self, tail_at: float, tail: bytes):
+        self.is_open = True
+        self.resets = 0
+        self._tail_at = tail_at
+        self._tail = tail
+        self._t0 = time.time()
+        self._consumed = 0
+
+    def reset_input_buffer(self):
+        self.resets += 1
+
+    @property
+    def in_waiting(self):
+        if time.time() - self._t0 < self._tail_at:
+            return 0
+        return len(self._tail) - self._consumed
+
+    def read(self, n):
+        chunk = self._tail[self._consumed : self._consumed + n]
+        self._consumed += len(chunk)
+        return chunk
+
+
 class TestSerialDrain:
     """Startup must wait through a short USB pause inside an active dump."""
 
@@ -700,6 +736,80 @@ class TestWaitForHardwareTrigger:
 
         assert response == b"".join(self._DUMP).decode("ascii")
         assert events == ["first-byte"]
+
+    def _carryover_radar(self, serial_obj, head: bytes):
+        radar = self._radar(serial_obj)
+        radar._rearm_carryover = head
+        radar._rearm_carryover_first_byte = time.time()
+        return radar
+
+    def test_carryover_head_joins_the_dump_tail_still_streaming(self):
+        """A capture stashed during re-arm is completed by the live tail.
+
+        The wait must NOT reset the input buffer: the tail is still in
+        flight, and resetting would reject the capture as an orphan.
+        """
+        head = b"".join(self._DUMP[:2])
+        tail = self._DUMP[2]
+        serial = _CarryoverSerial(0.05, tail)
+        radar = self._carryover_radar(serial, head)
+
+        response = radar.wait_for_hardware_trigger(timeout=1.0, dump_grace=1.0)
+
+        assert response == b"".join(self._DUMP).decode("ascii")
+        assert serial.resets == 0
+
+    def test_complete_carryover_returns_immediately(self):
+        """A carryover that already holds a full dump must not wait it out."""
+        head = b"".join(self._DUMP)
+        radar = self._carryover_radar(_ScheduledSerial([]), head)
+        start = time.time()
+
+        response = radar.wait_for_hardware_trigger(timeout=2.0)
+
+        assert response == head.decode("ascii")
+        assert time.time() - start < 1.0
+
+    def test_carryover_is_delivered_once(self):
+        """The stash is consumed: a later wait sees no carryover."""
+        head = b"".join(self._DUMP)
+        radar = self._carryover_radar(_ScheduledSerial([]), head)
+
+        first = radar.wait_for_hardware_trigger(timeout=0.3)
+        second = radar.wait_for_hardware_trigger(timeout=0.1)
+
+        assert first == head.decode("ascii")
+        assert second == ""
+        assert radar.rearm_carryover is None
+
+    def test_carryover_fires_first_byte_callback_and_timestamp(self):
+        """Carried captures keep the clock-sync bookkeeping of live ones."""
+        head = b"".join(self._DUMP[:2])
+        tail = self._DUMP[2]
+        first_byte = time.time()
+        radar = self._carryover_radar(_CarryoverSerial(0.05, tail), head)
+        radar._rearm_carryover_first_byte = first_byte
+        events = []
+
+        response = radar.wait_for_hardware_trigger(
+            timeout=1.0,
+            dump_grace=1.0,
+            on_first_byte=lambda: events.append("capture"),
+        )
+
+        assert response == b"".join(self._DUMP).decode("ascii")
+        assert events == ["capture"]
+        assert radar.last_hardware_trigger_first_byte_timestamp == first_byte
+
+    def test_partial_carryover_without_tail_is_returned_for_diagnostics(self):
+        """A head with no Q array is still returned: upstream parse diagnostics
+        and the follow-up re-arm need to see it, not an empty timeout."""
+        head = b"".join(self._DUMP[:2])
+        radar = self._carryover_radar(_ScheduledSerial([]), head)
+
+        response = radar.wait_for_hardware_trigger(timeout=0.25)
+
+        assert response == head.decode("ascii")
 
 
 class _InternalTriggerSerial:

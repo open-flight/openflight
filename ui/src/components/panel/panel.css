@@ -851,6 +851,31 @@
   background: var(--color-surface);
 }
 
+.shots-panel__persistence {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 26px;
+  border-bottom: 1px solid var(--color-danger);
+  color: var(--color-danger);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+
+.shots-panel__persistence-retry {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  border: 1px solid var(--color-danger);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-danger);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .shots-panel__columns,
 .shots-panel__row-main {
   display: grid;

@@ -8,8 +8,13 @@ function readStoredUnitSystem(): UnitSystem {
     return 'imperial';
   }
 
-  const storedValue = window.localStorage.getItem(STORAGE_KEY);
-  return isUnitSystem(storedValue) ? storedValue : 'imperial';
+  try {
+    const storedValue = window.localStorage.getItem(STORAGE_KEY);
+    return isUnitSystem(storedValue) ? storedValue : 'imperial';
+  } catch {
+    // Storage can be unavailable (private mode, quota); the default still applies.
+    return 'imperial';
+  }
 }
 
 interface UnitPreferenceState {
@@ -21,7 +26,11 @@ export const useUnitPreferenceStore = create<UnitPreferenceState>((set) => ({
   unitSystem: readStoredUnitSystem(),
   setUnitSystem: (unitSystem) => {
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(STORAGE_KEY, unitSystem);
+      try {
+        window.localStorage.setItem(STORAGE_KEY, unitSystem);
+      } catch {
+        // Storage can be unavailable; the preference still applies this session.
+      }
     }
 
     set({ unitSystem });

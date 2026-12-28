@@ -63,6 +63,9 @@ class SwingSpeedMonitor:
         self._thread: Optional[threading.Thread] = None
         self._event_callback: Optional[Callable[[SwingSpeedEvent], None]] = None
         self._live_callback: Optional[Callable[[SpeedReading], None]] = None
+        # Guards _events: the capture thread appends while SocketIO handler
+        # threads delete/clear rows.
+        self._lock = threading.Lock()
         self._events: List[SwingSpeedEvent] = []
         self.training_implement = "driver"
         self.training_implement_label = "Driver"
@@ -124,15 +127,48 @@ class SwingSpeedMonitor:
 
     def get_events(self) -> List[SwingSpeedEvent]:
         """Return a copy of recorded swing speed events."""
-        return list(self._events)
+        with self._lock:
+            return list(self._events)
 
     def get_shots(self) -> list:
         """Return no launch-monitor shots for compatibility with server handlers."""
         return []
 
+    def _record_event(self, event: SwingSpeedEvent) -> None:
+        """Append one detected rep to the session list (capture-thread path)."""
+        with self._lock:
+            self._events.append(event)
+
+    def delete_shot(self, timestamp: str) -> bool:
+        """Delete the swing-speed rep with the given ISO timestamp.
+
+        Returns:
+            True if an event was removed, False if no event matched.
+        """
+        with self._lock:
+            for row_index, event in enumerate(self._events):
+                if event.timestamp.isoformat() == timestamp:
+                    del self._events[row_index]
+                    return True
+            return False
+
+    def clear_profile_rows(self, profile_id: str) -> List[SwingSpeedEvent]:
+        """Remove the reps stamped with one profile id and return them."""
+        with self._lock:
+            removed = [
+                event
+                for event in self._events
+                if getattr(event, "profile_id", "") == profile_id
+            ]
+            self._events = [
+                event for event in self._events if getattr(event, "profile_id", "") != profile_id
+            ]
+        return removed
+
     def clear_session(self):
         """Clear recorded swing speed events."""
-        self._events.clear()
+        with self._lock:
+            self._events.clear()
 
     def set_club(self, _club):
         """Ignore club selection changes in club-only training mode."""
@@ -145,7 +181,9 @@ class SwingSpeedMonitor:
 
     def get_session_stats(self) -> dict:
         """Get summary statistics for the current swing speed session."""
-        if not self._events:
+        with self._lock:
+            events = list(self._events)
+        if not events:
             return {
                 "swing_count": 0,
                 "best_speed_mph": 0,
@@ -153,9 +191,9 @@ class SwingSpeedMonitor:
                 "last_speed_mph": 0,
             }
 
-        speeds = [event.peak_speed_mph for event in self._events]
+        speeds = [event.peak_speed_mph for event in events]
         return {
-            "swing_count": len(self._events),
+            "swing_count": len(events),
             "best_speed_mph": round(max(speeds), 1),
             "avg_speed_mph": round(statistics.mean(speeds), 1),
             "last_speed_mph": round(speeds[-1], 1),
@@ -218,7 +256,7 @@ class SwingSpeedMonitor:
                         swing_start=swing_start,
                         swing_end=last_active,
                     )
-                    self._events.append(event)
+                    self._record_event(event)
                     logger.info(
                         "[SWING_SPEED] Swing detected: peak=%.1f mph, readings=%d",
                         event.peak_speed_mph,
