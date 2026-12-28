@@ -30,9 +30,10 @@ from off-the-shelf parts.
 
 ### Goals
 
-- **Works indoors and outdoors.** Outdoors should in theory give better
-  readings: the ball flies farther before it stops, so the radar can collect
-  more data on it. Indoors, the net or screen cuts that short.
+- **Works indoors and outdoors.** Indoors has a physical limitation: the
+  net or screen stops the ball, so the radar can't watch it for as long as on
+  an outdoor range. More flight means more data, so outdoors should in theory
+  read better.
 - **Works with normal range balls.** Nobody should need special
   radar-reflective balls.
 - **Shares how golf radars work.** We document what we learn along the way,
