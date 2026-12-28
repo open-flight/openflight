@@ -792,7 +792,21 @@ MSS spent blocked on the DSS; the frame total excludes both `dspwait` and
 `reconstruct`) from
 `l3_profile.c` and the R4F cycle counter. That
 is the evidence for moving a stage to the HWA or DSP; nothing is moved until
-the numbers say which. `captureCfg adaptive 1 <approachBins> <marginBins>`
+the numbers say which.
+
+`scripts/hardware-test/iwr6843_frame_budget.py` takes those numbers in one
+run (#488): for the ball detector off, on and following it restarts the
+sensor, arms the self-trigger, runs `--seconds` (60) while you swing, then
+reads `triggerLog perf`, `triggerLog timing` and `stats` and prints the three
+modes side by side: the stages' mean total against the frame interval, each
+stage's mean and maximum, both deadlines, the frames dropped, stale or
+missed, and which core scored the bins. Its last line says whether frames
+are late or lost only with the ball detector running (#428). An empty bay is
+not enough: the club track and the fire rules only work when something
+moves. `--config` times another profile, `--save DIR` keeps the raw replies.
+It has not been run on a board.
+
+`captureCfg adaptive 1 <approachBins> <marginBins>`
 lets `l3_adaptive.c` move the plan's windows to the locked ball between
 shots (at rearm, before the HWA restarts): pre starts `approachBins` short of
 the ball, impact and post `marginBins` short, late half a window further

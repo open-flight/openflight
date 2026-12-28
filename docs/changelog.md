@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843: one command times the frame with the ball detector off, on and
+  following (#488).** `scripts/hardware-test/iwr6843_frame_budget.py` runs the
+  three modes with the self-trigger armed while you swing, reads `triggerLog
+  perf`, `triggerLog timing` and `stats` after each, and prints them side by
+  side: what the stages take of the frame, both deadlines, the frames lost
+  and which core scored the bins. Its last line answers #428: whether frames
+  are late or lost only with the ball detector running. The table also names
+  the stage to move to the DSP next (#489). Not run on a board.
 - **IWR6843 firmware 1.0.7: a near-miss log for the swings the trigger did
   not fire on (#427).** A missed shot used to leave nothing: no capture and
   no fire record. The board now keeps, for the last three swings it did not
