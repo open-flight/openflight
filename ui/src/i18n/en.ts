@@ -13,7 +13,7 @@ export const en = {
   'header.statusMenu': 'System status',
   'header.closeStatus': 'Close status',
   'header.server': 'Server',
-  'header.radar': 'Radar',
+  'header.radar': 'OPS243-A radar',
   'header.connected': 'Connected',
   'header.disconnected': 'Disconnected',
 

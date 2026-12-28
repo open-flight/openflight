@@ -20,6 +20,29 @@ class MultitaperEstimate:
     fade_hz: float
 
 
+def _clipped_mask(i_values: np.ndarray, q_values: np.ndarray, margin: int) -> np.ndarray:
+    """Samples with I or Q within ``margin`` counts of a 12-bit ADC rail."""
+    return (
+        (i_values <= margin)
+        | (i_values >= 4095 - margin)
+        | (q_values <= margin)
+        | (q_values >= 4095 - margin)
+    )
+
+
+def clipped_iq_fraction(i_samples, q_samples, *, margin: int = 10) -> float | None:
+    """Share of a capture's samples ``repair_clipped_iq`` treats as clipped.
+
+    For the debug panel: it is known for every capture, whichever spin
+    estimator runs. None for an empty or uneven capture.
+    """
+    i_values = np.asarray(i_samples, dtype=np.float64)
+    q_values = np.asarray(q_samples, dtype=np.float64)
+    if i_values.size == 0 or i_values.shape != q_values.shape:
+        return None
+    return float(np.mean(_clipped_mask(i_values, q_values, margin)))
+
+
 def repair_clipped_iq(
     i_samples: np.ndarray,
     q_samples: np.ndarray,
@@ -29,12 +52,7 @@ def repair_clipped_iq(
     """Interpolate near-rail samples using the evaluated offline treatment."""
     i_values = np.asarray(i_samples, dtype=np.float64)
     q_values = np.asarray(q_samples, dtype=np.float64)
-    clipped = (
-        (i_values <= margin)
-        | (i_values >= 4095 - margin)
-        | (q_values <= margin)
-        | (q_values >= 4095 - margin)
-    )
+    clipped = _clipped_mask(i_values, q_values, margin)
     repaired_i = i_values.copy()
     repaired_q = q_values.copy()
     valid = np.flatnonzero(~clipped)

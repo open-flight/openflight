@@ -215,6 +215,34 @@ def _grid(rows: list[np.ndarray], starts: list[int], bin0: int, width: int) -> l
     return out
 
 
+def _frame_windows(meta: dict, ranged: np.ndarray) -> list[tuple[int, int]]:
+    """Each frame's (first global bin, bin count) as the maps lay it out."""
+    n_frames = ranged.shape[0]
+    if not is_range_snapshot(meta):
+        # A raw-ADC dump range-FFTs to every bin of every frame.
+        return [(0, ranged.shape[-1] // 2) for _ in range(n_frames)]
+    return [fr.frame_window(meta, frame) for frame in range(n_frames)]
+
+
+def mti_map(meta: dict, cube: np.ndarray) -> dict:
+    """``frame_maps``' ``mti_db`` alone, on the same global-bin axis.
+
+    The cheap part of the page (no static, velocity or range-Doppler maps),
+    for the kiosk's picture of the last shot (``shot_view``).
+    """
+    ranged = range_data(meta, cube)
+    n_tx = int(meta["n_tx"])
+    windows = _frame_windows(meta, ranged)
+    bin0 = min(start for start, _ in windows)
+    width = max(start + count for start, count in windows)
+    rows = [
+        _db(fr.bin_observation_table(ranged, frame, 0, count, n_tx)["energy"].astype(float))
+        for frame, (_, count) in enumerate(windows)
+    ]
+    starts = [start for start, _ in windows]
+    return {"bin0": bin0, "width": width, "mti_db": _grid(rows, starts, bin0, width)}
+
+
 def frame_maps(meta: dict, cube: np.ndarray) -> dict:
     """Range x time maps on a global-bin axis, plus each frame's range-Doppler map.
 
@@ -226,14 +254,11 @@ def frame_maps(meta: dict, cube: np.ndarray) -> dict:
     residual, summed over the vertical channels.
     """
     ranged = range_data(meta, cube)
-    n_frames, chirps, n_rx, _ = ranged.shape
+    _, chirps, n_rx, _ = ranged.shape
     n_tx = int(meta["n_tx"])
     loops = chirps // n_tx
     loop_period_s = same_tx_loop_period_s(n_tx)
-    windows = [fr.frame_window(meta, frame) for frame in range(n_frames)]
-    if not is_range_snapshot(meta):
-        # A raw-ADC dump range-FFTs to every bin of every frame.
-        windows = [(0, ranged.shape[-1] // 2) for _ in range(n_frames)]
+    windows = _frame_windows(meta, ranged)
     bin0 = min(start for start, _ in windows)
     width = max(start + count for start, count in windows)
     tx = list(fr.vertical_tx_indices(n_tx))
@@ -658,6 +683,34 @@ def parse_trigger_cfg(text: str | None) -> dict:
     return {"tee_bin": int(match.group(1)), "snr": float(match.group(2))}
 
 
+def kiosk_config_options(iwr: dict) -> dict:
+    """Viewer options from the kiosk's IWR6843 settings: the session log's
+    ``config.iwr6843`` at the start, which is the server's runtime config.
+
+    The trigger's bin and SNR (``triggerCfg``), the tee tape and array depth,
+    the tilt the board's fit ran, the rig's heights and the ball tracker's SNR;
+    only the keys the settings give.
+    """
+    options = parse_trigger_cfg(iwr.get("self_trigger"))
+    if iwr.get("tee_slant_range_m") is not None:
+        options["tee_range_m"] = float(iwr["tee_slant_range_m"])
+    if iwr.get("array_depth_m") is not None:
+        options["array_depth_m"] = float(iwr["array_depth_m"])
+    # The tilt the board's fit ran: tilt_deg plus the enclosure's pitch
+    # when an inclinometer was read at startup (board_tilt_deg).
+    tilt = iwr.get("board_tilt_deg")
+    if tilt is None:
+        tilt = iwr.get("tilt_deg")
+    if tilt is not None:
+        options["pitch_deg"] = float(tilt)
+    for key in ("radar_height_m", "ball_height_m"):  # the rig's mount (#431)
+        if iwr.get(key) is not None:
+            options[key] = float(iwr[key])
+    if iwr.get("ball_snr") is not None:
+        options["ball_snr"] = float(iwr["ball_snr"])
+    return options
+
+
 def _read_jsonl(path: Path) -> list[dict]:
     rows = []
     with path.open(encoding="utf-8") as handle:
@@ -750,21 +803,8 @@ def _session_entry(dump_path: Path, search_dirs: list[Path] | None) -> dict | No
                 continue
             start = next((r for r in rows if r.get("type") == "session_start"), {})
             iwr = (start.get("config") or {}).get("iwr6843") or {}
-            defaults = parse_trigger_cfg(iwr.get("self_trigger"))
-            if iwr.get("tee_slant_range_m") is not None:
-                defaults["tee_range_m"] = float(iwr["tee_slant_range_m"])
-            if iwr.get("array_depth_m") is not None:
-                defaults["array_depth_m"] = float(iwr["array_depth_m"])
-            # The tilt the board's fit ran: tilt_deg plus the enclosure's pitch
-            # when an inclinometer was read at startup (board_tilt_deg).
-            tilt = iwr.get("board_tilt_deg")
-            if tilt is None:
-                tilt = iwr.get("tilt_deg")
-            if tilt is not None:
-                defaults["pitch_deg"] = float(tilt)
-            for key in ("radar_height_m", "ball_height_m"):  # the rig's mount (#431)
-                if iwr.get(key) is not None:
-                    defaults[key] = float(iwr[key])
+            defaults = kiosk_config_options(iwr)
+            defaults.pop("ball_snr", None)  # the menu may have changed it since the start
             ball_snr = _ball_snr_at_capture(iwr.get("ball_snr"), rows, capture)
             if ball_snr is not None:
                 defaults["ball_snr"] = ball_snr
@@ -806,7 +846,10 @@ __all__ = [
     "heights_used",
     "firmware_section",
     "frame_maps",
+    "kiosk_config_options",
+    "mti_map",
     "parse_trigger_cfg",
+    "replay_config",
     "session_context",
     "tee_bin_for",
 ]
