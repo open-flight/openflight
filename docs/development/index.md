@@ -48,6 +48,12 @@ you are on it in the issue and move it to In progress. Unsure where to start, or
 [Discussions](https://github.com/open-flight/openflight/discussions). All help
 is good help.
 
+The board also follows pull requests by itself, within about ten minutes. A
+draft pull request goes to **In progress** and takes the issues it names with
+it. A pull request that is ready goes to **In review**, together with the
+issues it closes (`Fixes #123`). Sub-issues follow their parent when its card
+moves. A card you move by hand stays where you put it.
+
 !!! info "Help needed"
 
     Testing the IWR6843 self-trigger, TrackMan 4 comparison sessions, cheaper
