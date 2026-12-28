@@ -33,8 +33,8 @@ from off-the-shelf parts.
 - **Works indoors and outdoors.** Outdoors should in theory give better
   readings: the ball flies farther before it stops, so the radar can collect
   more data on it. Indoors, the net or screen cuts that short.
-- **Works with normal range balls.** Nobody should need special balls, such as
-  Titleist RCT balls with their radar-reflective layer.
+- **Works with normal range balls.** Nobody should need special
+  radar-reflective balls.
 - **Shares how golf radars work.** We document what we learn along the way,
   including [how the measurements are made](docs/how-it-works/index.md) and
   [where they fall short](#limitations).
