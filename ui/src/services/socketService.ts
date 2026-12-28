@@ -11,7 +11,14 @@ import {
   type TriggerStatus,
   type IWRSetupStatus,
 } from '../types/shot';
-import type { DebugReading, RadarConfig, DebugShotLog, SimShotInfo, SimStatus } from '../types/socket';
+import type {
+  DebugReading,
+  RadarConfig,
+  DebugShotLog,
+  DebugShotViewMessage,
+  SimShotInfo,
+  SimStatus,
+} from '../types/socket';
 import type { PowerStatus } from '../types/power';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { playReadyCue } from '../utils/audioCue';
@@ -145,6 +152,10 @@ class SocketService {
 
     this.socket.on('debug_shot', (data: DebugShotLog) => {
       useDebugStore.getState().addDebugShotLog(data);
+    });
+
+    this.socket.on('debug_shot_view', (data: DebugShotViewMessage) => {
+      useDebugStore.getState().attachShotView(data);
     });
 
     this.socket.on('debug_reading', (data: DebugReading) => {

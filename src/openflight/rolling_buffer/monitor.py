@@ -16,6 +16,7 @@ from ..clubs.physics import get_club_physics
 from ..launch_monitor import Shot, estimate_carry_distance, summarize_shots
 from ..ops243 import OPS243Radar, SpeedReading
 from ..session_logger import get_session_logger, log_session_error
+from .multitaper import clipped_iq_fraction
 from .processor import RollingBufferProcessor
 from .trigger import create_trigger
 from .types import IQCapture, ProcessedCapture, SpeedTimeline
@@ -942,9 +943,35 @@ class RollingBufferMonitor:
             spin_phase_confirmed=spin.phase_confirmed if spin else False,
             spin_rejection_reason=spin_rejection_reason,
             mode="rolling-buffer",
+            ops_capture_debug=self._ops_capture_debug(processed),
         )
 
         return shot
+
+    @staticmethod
+    def _ops_capture_debug(processed: ProcessedCapture) -> dict:
+        """What the debug panel shows of this capture (debug_diagnostics).
+
+        ``impact_offset_from_trigger_ms`` is the session log's value of the
+        same name: the impact estimate against the trigger that froze the
+        buffer, positive when the impact came after it.
+        """
+        capture = processed.capture
+        impact_ms = processed.impact_timestamp_ms
+        return {
+            "impact_offset_from_trigger_ms": (
+                impact_ms - capture.trigger_offset_ms
+                if capture is not None and impact_ms is not None
+                else None
+            ),
+            "impact_source": processed.impact_source,
+            "impact_reason": processed.impact.reason if processed.impact is not None else None,
+            "clipped_fraction": (
+                clipped_iq_fraction(capture.i_samples, capture.q_samples)
+                if capture is not None
+                else None
+            ),
+        }
 
     @staticmethod
     def _impact_epoch_from_processed(processed: ProcessedCapture) -> Optional[float]:

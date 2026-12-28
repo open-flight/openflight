@@ -25,6 +25,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   crossing outside the horizon; 24 also a ball candidate not seen again) and 9
   never had a club track of two points. The log is 224 B of HS-RAM (3.4 KB
   left); DATA_RAM is unchanged. Not run on a board.
+- **Debug panel: the last shot's diagnostics and each radar's settings.** With
+  debug recording on, the Status tab lists for the last shot whether the
+  trigger was on time or early against the OPS243-A's impact, which rule
+  fired the IWR6843, whether the IWR6843 saw the ball, where the launch angle
+  came from, the board's verdict, the share of clipped OPS243-A samples and a
+  warning when the smash is not believable. A second block lists the settings
+  in force per radar (OPS243-A TX power, min magnitude and buffer split;
+  IWR6843 firmware, self-trigger SNR, range bin and tee distance), read-only.
+  Radar labels in the debug panel, the status menu and the capture overlay
+  now name the radar they belong to. Each row and each radar has an "i"
+  button: it opens how to read it and what the documentation says about it,
+  with the documentation's own diagrams (bundled from `docs/assets`; a UI
+  test fails when a quoted sentence or figure leaves the docs).
+- **Debug panel: the last shot as the dump viewer draws it.** With `--debug`
+  the Status tab draws the IWR6843's range × time map of the last shot, built
+  from the dump the readback saved: the moving energy, and over it the
+  targets, the club track and the ball track from the firmware's C code
+  replayed on the Pi, with where it fired and where it put impact. The club
+  points the board itself kept when it fired (the dump's fire record) are
+  drawn as their own marks, and the firmware's status lines are listed under
+  the map. Because the replay starts cold on the few frames the dump kept, a
+  check line says for each shot how many of the board's own club points the
+  replay's club track goes through, and each acquisition of the club track
+  is drawn as its own line. The server sends the picture on a new `debug_shot_view` socket
+  event once the shot is out, so the shot is not held up. The replay needs a
+  C compiler and the `firmware/` folder; without them the map and the
+  board's record are still drawn. `--mock-iwr6843-dump PATH` draws a recorded
+  dump for every mock shot.
 - **A tone when the radar is ready for the next shot (#474).** With `--debug`
   the IWR6843 reads each capture back for 7-9 seconds and sees no swing until
   it is armed again. The UI now plays two low pips at that moment, after a
