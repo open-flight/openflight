@@ -8,9 +8,11 @@ interface ShutdownDialogProps {
   onConfirm: () => void;
   onCancel: () => void;
   onSleep: () => void;
+  /** Only true when the server says a sleeping screen can be woken by touch. */
+  sleepAvailable: boolean;
 }
 
-export function ShutdownDialog({ state, onConfirm, onCancel, onSleep }: ShutdownDialogProps) {
+export function ShutdownDialog({ state, onConfirm, onCancel, onSleep, sleepAvailable }: ShutdownDialogProps) {
   const { t } = useI18n();
 
   if (state === 'pending') {
@@ -38,9 +40,11 @@ export function ShutdownDialog({ state, onConfirm, onCancel, onSleep }: Shutdown
         {hasError ? <span className="shutdown-dialog__error">{t('shutdown.errorDetail')}</span> : null}
 
         <div className="shutdown-dialog__buttons">
-          <button type="button" className="shutdown-dialog__cancel" onClick={onSleep} disabled={hasError}>
-            Sleep Screen
-          </button>
+          {sleepAvailable ? (
+            <button type="button" className="shutdown-dialog__cancel" onClick={onSleep} disabled={hasError}>
+              Sleep Screen
+            </button>
+          ) : null}
 
           <button className="shutdown-dialog__confirm" onClick={onConfirm} autoFocus>
             {hasError ? t('shutdown.tryAgain') : t('shutdown.shutDown')}
