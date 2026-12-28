@@ -50,6 +50,12 @@ class FakeIWRRuntime:
             tee_ball_height_m=0.04,
         )
         self.late_window_requests: list[dict] = []
+        self.near_miss_requests: list[Callable] = []
+
+    def read_near_misses(self, on_read):
+        """Record the request; tests call ``on_read`` themselves."""
+        self.near_miss_requests.append(on_read)
+        return True
 
     def process_shot(
         self,

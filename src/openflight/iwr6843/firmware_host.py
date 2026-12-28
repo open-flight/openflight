@@ -65,6 +65,7 @@ HOST_SOURCES = (
     "l3_timing.c",
     "l3_window.c",
     "l3_fire.c",
+    "l3_nearmiss.c",
     "l3_notice.c",
 )
 
@@ -111,6 +112,11 @@ LEAVE_WHY_NAMES = (
     "confirming",
     "unconfirmed",
 )
+# l3_nearmiss.h
+NEARMISS_KEEP = 3  # L3_NEARMISS_KEEP
+NEARMISS_RANGE_NAMES = ("none", "no_approach", "no_line", "few_points", "passed", "pending")
+NEARMISS_LEAVE_NAMES = ("none", "unconfirmed", "confirming")
+NEARMISS_RULE_NAMES = ("none", "range", "leave")
 LEAVE_POINTS = 4  # L3_LEAVE_POINTS
 LEAVE_MAX_CONFIRM_FRAMES = 8  # L3_LEAVE_MAX_CONFIRM_FRAMES
 
@@ -1320,6 +1326,53 @@ class FitEstimate(ctypes.Structure):
     ]
 
 
+class NearMissCfg(ctypes.Structure):
+    """``l3_nearmiss_cfg_t``."""
+
+    _fields_ = [("idleFrames", ctypes.c_uint32)]
+
+
+class NearMissRec(ctypes.Structure):
+    """``l3_nearmiss_rec_t``: how far each rule got on one swing that did not fire."""
+
+    _fields_ = [
+        ("tick", ctypes.c_uint32),
+        ("rangeWhy", ctypes.c_uint8),
+        ("fitWhy", ctypes.c_uint8),
+        ("clubPoints", ctypes.c_uint8),
+        ("leaveWhy", ctypes.c_uint8),
+        ("ballPoints", ctypes.c_uint8),
+        ("ballHits", ctypes.c_uint8),
+        ("clubBin", ctypes.c_float),
+        ("clubSnr", ctypes.c_float),
+        ("clubNeed", ctypes.c_float),
+        ("clubMps", ctypes.c_float),
+        ("offsetS", ctypes.c_float),
+        ("ballBin", ctypes.c_float),
+        ("ballSnr", ctypes.c_float),
+        ("ballNeed", ctypes.c_float),
+        ("ballMps", ctypes.c_float),
+    ]
+
+
+class NearMiss(ctypes.Structure):
+    """``l3_nearmiss_t``: the swing going on and the last recorded ones (#427)."""
+
+    _fields_ = [
+        ("cfg", NearMissCfg),
+        ("open", ctypes.c_uint8),
+        ("clubRun", ctypes.c_uint8),
+        ("ticks", ctypes.c_uint32),
+        ("lastTick", ctypes.c_uint32),
+        ("count", ctypes.c_uint32),
+        ("kept", ctypes.c_uint32),
+        ("clubBin", ctypes.c_float),
+        ("clubSnr", ctypes.c_float),
+        ("cur", NearMissRec),
+        ("rec", NearMissRec * NEARMISS_KEEP),
+    ]
+
+
 class ImpactFit(ctypes.Structure):
     """``l3_impact_fit_t``: the three estimates, fused."""
 
@@ -2159,6 +2212,25 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_fire_record_set_aim": ([_P(FireRecord), _P(TrigDest), _U32], None),
     "l3_fire_record_format_aim": ([_P(FireRecord), *_TEXT], ctypes.c_int32),
     "l3_fire_record_size": ([], _U32),
+    # l3_nearmiss.h
+    "l3_nearmiss_cfg_defaults": ([_P(NearMissCfg)], None),
+    "l3_nearmiss_init": ([_P(NearMiss), _P(NearMissCfg)], None),
+    "l3_nearmiss_range_name": ([ctypes.c_uint8], ctypes.c_char_p),
+    "l3_nearmiss_leave_name": ([ctypes.c_uint8], ctypes.c_char_p),
+    "l3_nearmiss_rule_name": ([ctypes.c_uint8], ctypes.c_char_p),
+    "l3_nearmiss_rule": ([_P(NearMissRec)], ctypes.c_uint8),
+    "l3_nearmiss_club_point": ([_P(NearMiss), _F32, _F32, _U32], None),
+    "l3_nearmiss_observe": (
+        [_P(NearMiss), _P(FitEstimate), _P(Impact), _P(Leave), _F32],
+        None,
+    ),
+    "l3_nearmiss_fired": ([_P(NearMiss)], None),
+    "l3_nearmiss_records": ([_P(NearMiss)], _U32),
+    "l3_nearmiss_record": ([_P(NearMiss), _U32], _P(NearMissRec)),
+    "l3_nearmiss_format": ([_P(NearMiss), *_TEXT], ctypes.c_int32),
+    "l3_nearmiss_format_record": ([_P(NearMiss), _U32, _U32, *_TEXT], ctypes.c_int32),
+    "l3_nearmiss_format_range": ([_P(NearMiss), _U32, *_TEXT], ctypes.c_int32),
+    "l3_nearmiss_format_leave": ([_P(NearMiss), _U32, *_TEXT], ctypes.c_int32),
     "l3_notice_init": ([_P(NoticeQueue)], None),
     "l3_notice_push": ([_P(NoticeQueue), ctypes.c_char_p, ctypes.c_uint8], ctypes.c_int32),
     "l3_notice_pop": ([_P(NoticeQueue), *_TEXT], ctypes.c_int32),
@@ -2642,6 +2714,13 @@ __all__ = [
     "IMPACT_CAUSE_NAMES",
     "IMPACT_WHY_NAMES",
     "LEAVE_WHY_NAMES",
+    "NEARMISS_KEEP",
+    "NEARMISS_LEAVE_NAMES",
+    "NEARMISS_RANGE_NAMES",
+    "NEARMISS_RULE_NAMES",
+    "NearMiss",
+    "NearMissCfg",
+    "NearMissRec",
     "MEAS_FALLBACK",
     "MEAS_IMPLAUSIBLE",
     "MEAS_MEASURED",

@@ -25,8 +25,8 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 531,332 bytes |
-| Flash SHA-256 | `03f7b1a4422c62f7b5f2484d75babb6bab6d95748b783c1848d90b396dc935aa` |
+| Flash image size | 533,124 bytes |
+| Flash SHA-256 | `87b5c9e9c74194d6dfaa449d61571f6286a30d99efa485cd598b75d25ee7d81d` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
 | Release version | 1.0.7 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
@@ -166,6 +166,43 @@ offset, the band, and then one `firept` line per club point, oldest first.
 `valid=0` means no fire since the rearm. The same record rides in the dump
 (version 11, `dump_format.h`), and the replay starts its trigger floor from it
 instead of cold (#387).
+
+`triggerLog nearmiss` (#427, firmware 1.0.7) prints what the swings the
+trigger did not fire on came closest to (`l3_nearmiss.c`). A frame offers
+something when the club track took a point and holds two or more, or the
+ball-leave fallback held a candidate. The closest each rule got is kept until
+64 frames pass with nothing offered, and the last three such swings are held
+across rearms; a fire drops the swing it ends. The swing going on comes
+first, then the recorded ones, newest first, three lines each:
+
+```text
+nearmiss n=<recorded since boot> held=<records below>
+nearmiss i=<index> open=<0|1> agems=<armed ms since its last frame> rule=<range|leave>
+nearrange i=<index> why=<none|no_approach|no_line|few_points|passed|pending> fit=<the club-in line's why> points=<n> bin=<club's last bin> snr=<its snr> need=<trigger snr> mps=<approach speed> offsetms=<crossing, + ahead>
+nearleave i=<index> why=<none|unconfirmed|confirming> points=<n> hits=<frames seen again> bin=<last bin> snr=<its snr> need=<confirmSnr> mps=<speed>
+```
+
+| `why` | What stopped the rule |
+|-------|-----------------------|
+| `no_approach` | A club track of two points or more that gave no approach line: under three points, or moving away (`points` is the track's) |
+| `no_line` | A downrange track of three points or more, but the fit refused the line (speed out of bounds, or too uncertain) |
+| `few_points` | A usable line with fewer points than `impact.minPoints` |
+| `pending` | Enough points, the crossing still ahead by more than the horizon when the track ended |
+| `passed` | Enough points, the crossing already behind by more than the horizon |
+| `confirming` | The fallback held a candidate that was still waiting to be seen again |
+| `unconfirmed` | The candidate was dropped: not seen again in enough of the frames after its step |
+
+A swing that got no further than `no_approach` is weak: noise and every
+backswing make one. It takes the place of a weak record before it, so weak
+ones never fill more than every other slot.
+
+`agems` counts armed frames only, so it stops while a capture is read back.
+The kiosk asks for the log when the OPS or sound trigger gives it a shot the
+IWR did not capture, and writes the answer to the session log as an
+`iwr6843_near_miss` entry. The replay keeps the same log
+(`ReplayResult.near_misses`, with each record's capture frame), and the dump
+viewer shows it as a chip next to the board's fire. The state is 224 B of
+HS-RAM (3.4 KB left).
 
 `triggerLog outward` (#425, firmware 1.0.6) answers whether anything left the
 tee at ball speed, so an air swing can be told from a shot:

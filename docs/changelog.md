@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843 firmware 1.0.7: a near-miss log for the swings the trigger did
+  not fire on (#427).** A missed shot used to leave nothing: no capture and
+  no fire record. The board now keeps, for the last three swings it did not
+  fire on, how far each rule got (`l3_nearmiss.c`, `triggerLog nearmiss`):
+  for the range rules a club track with no approach line, a line the fit
+  refused, a line of too few points, or a crossing that stayed outside the
+  horizon; for the ball-leave fallback a candidate that was not seen again.
+  Each comes with the points, the last bin, its SNR against what was needed
+  and the speed. When the OPS or sound trigger gives the kiosk a shot the IWR
+  did not capture, the kiosk reads the log and writes an `iwr6843_near_miss`
+  entry to the session log. The replay keeps the same log and the dump viewer
+  shows it next to the board's fire. Replaying the 698 shared captures, 79 of
+  the 331 with a ball do not fire; 70 of them leave a near miss (29 a club
+  track with no approach line, 28 a line that was refused or too short, 13 a
+  crossing outside the horizon; 24 also a ball candidate not seen again) and 9
+  never had a club track of two points. The log is 224 B of HS-RAM (3.4 KB
+  left); DATA_RAM is unchanged. Not run on a board.
 - **Debug panel: the last shot's diagnostics and each radar's settings.** With
   debug recording on, the Status tab lists for the last shot whether the
   trigger was on time or early against the OPS243-A's impact, which rule
@@ -442,8 +459,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fire, so what a later frame would have fired is not in it: the live
   captures' lost fires are an upper bound; on the four labelled live captures
   traced frame by frame, the fallback's old fire was on a return that was not
-  the ball. `openflight_iwr6843_v1.0.7.bin` (531,332 bytes, SHA-256
-  `03f7b1a4...35aa`) is in `firmware/releases/`; it links with 418 B of
+  the ball. `openflight_iwr6843_v1.0.7.bin` (533,124 bytes, SHA-256
+  `87b5c9e9...d81d`) is in `firmware/releases/`; it links with 418 B of
   DATA_RAM left. Not run on a board.
 - **IWR6843 ball track holds the ball alone.** Three changes, from four
   TrackMan shots read frame by frame. The post-impact scan now follows the

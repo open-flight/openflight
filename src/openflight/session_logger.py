@@ -430,6 +430,19 @@ class SessionLogger:
             return
         self._write_entry("iwr_ops_comparison", dict(record))
 
+    def log_iwr6843_near_miss(
+        self, *, shot_number: int, recorded: int, records: List[Dict[str, Any]]
+    ) -> None:
+        """Log what the IWR's self-trigger came closest to on a shot it did
+        not capture (openflight.iwr6843.near_miss, #427): the swings the
+        board holds, the one going on first, each with its armed-time age."""
+        if not self.enabled:
+            return
+        self._write_entry(
+            "iwr6843_near_miss",
+            {"shot_number": shot_number, "recorded": recorded, "records": list(records)},
+        )
+
     def log_late_window(self, *, shot_number: int, record: Dict[str, Any]) -> None:
         """Log the open-flight late looks, measured after the shot was published."""
         if not self.enabled:

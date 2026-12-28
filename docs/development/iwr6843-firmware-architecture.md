@@ -203,6 +203,9 @@ notes whether it is **behind** (a newer frame already landed). Then:
     (22–90 m/s), armed only just after the club reached the band, starts a
     candidate; seen again going on in 2 of the next 3 frames, it fires. While
     it waits the stretch beyond the band follows its line.
+14. **Near miss** (`l3_nearmiss.c`): on a frame neither rule fired, how far
+    each got is kept for the swing going on; the last three swings that did
+    not fire are held for `triggerLog nearmiss`.
 
 Behind, the detect task sheds the ball detector and the band map chunk:
 what the fire does not need. The club's angle snapshot is kept (§10).
@@ -386,6 +389,7 @@ source-structure tests.
 | `l3_club_track.c` | The trajectory core: 32-point ring, predictive association, fits, delivery, point lookup by timestamp |
 | `l3_impact.c` | Range-only impact: crossing and approach-end rules |
 | `l3_leave.c` | Ball-leave fallback |
+| `l3_nearmiss.c` | What each swing that did not fire came closest to, per rule (`triggerLog nearmiss`) |
 | `l3_ball.c` | Ball-placement detector with a scalable cadence; angle-due clock |
 | `l3_angle.c` | Angle estimation; steering-rotor table |
 | `l3_angle_queue.c` | The club's pending angles: push, peek/finish, drain, apply by timestamp |

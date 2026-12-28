@@ -52,6 +52,7 @@ Written by `src/openflight/session_logger.py`.
 | `rejected_capture` | Raw OPS243 I/Q of a trigger rejected as not a shot (`reason` as in its `trigger_event`, which it precedes). At most 200 per session; `session_end` stats count `rejected_captures_logged` and `rejected_captures_skipped`. |
 | `camera_capture` | High-speed camera clip metadata and its correlated shot. |
 | `iwr6843_capture` | IWR6843 L3 dump for a shot. |
+| `iwr6843_near_miss` | A shot the IWR6843's self-trigger did not capture (firmware 1.0.7): what its rules came closest to on the swings it holds, newest first, each with `rule`, `range_why`, `leave_why`, the club's and ball's points, bins and SNR against what was needed, and `age_ms` of armed time. An empty `records` means the radar tracked nothing. |
 | `kld7_buffer` | K-LD7 frame timing and selected angle metadata (deprecated hardware). |
 
 ### Outbound and system

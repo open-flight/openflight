@@ -338,4 +338,4 @@ def test_the_cli_answers_and_lists_outward():
     assert 'strcmp(argv[1], "outward") == 0' in source
     assert r'CLI_write("outward ready=0 why=%s\n", why);' in source
     assert r'CLI_write("%s ready=1 shot=%u us=%u\n"' in source
-    assert source.count("triggerLog [trace|track|shot|fire|result|outward|perf|") == 2
+    assert source.count("triggerLog [trace|track|shot|fire|nearmiss|result|outward|perf|") == 2
