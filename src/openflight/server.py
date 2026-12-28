@@ -25,7 +25,13 @@ from flask import Flask, Response, jsonify, request, send_file, send_from_direct
 from flask_cors import CORS
 from flask_socketio import SocketIO
 
-from .ballistics import resolve_launch, simulate
+from .ballistics import (
+    AIR_DENSITY_STD,
+    MAX_ALTITUDE_M,
+    air_density_at_altitude,
+    resolve_launch,
+    simulate,
+)
 from .ble.protocol import (
     FEATURES as PHONE_FEATURES,
     build_club_event,
@@ -79,6 +85,7 @@ from .speed_correction import correct_ball_speed
 from .spin_estimate import calculated_spin_rpm
 from .startup_status import StartupStatusReporter, configured_startup_components
 from .swing_speed import SwingSpeedEvent
+from .weather import WeatherConditions, WeatherService, validate_location
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -96,6 +103,7 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 monitor = None
 power_monitor: Optional[PowerMonitor] = None
 battery_provider: str | None = None
+weather_service: Optional[WeatherService] = None
 mock_mode: bool = False
 debug_mode: bool = False
 mock_swing_speed_mode: bool = False
@@ -467,6 +475,8 @@ def _cleanup_hardware_for_shutdown() -> bool:
         _run_shutdown_step("IWR6843 stop", iwr6843_runtime.stop)
     if power_monitor:
         _run_shutdown_step("battery monitor stop", power_monitor.stop)
+    if weather_service:
+        _run_shutdown_step("weather service stop", weather_service.stop)
     if camera_capture_runtime:
         _run_shutdown_step("camera capture stop", camera_capture_runtime.stop)
     if ble_publisher:
@@ -2247,6 +2257,38 @@ def _log_power_status(status: PowerStatus) -> None:
         session_log.log_power_status(status.to_dict())
 
 
+def _on_weather_update(conditions: WeatherConditions) -> None:
+    """Record fresh outdoor conditions in the session log and show them in the UI."""
+    payload = conditions.to_dict()
+    session_log = get_session_logger()
+    if session_log:
+        session_log.log_weather(payload)
+    socketio.emit("weather_status", payload)
+
+
+def start_weather_service(latitude: float, longitude: float) -> None:
+    """Start optional Open-Meteo lookups without blocking server startup."""
+    global weather_service  # pylint: disable=global-statement
+    weather_service = WeatherService(latitude, longitude, on_update=_on_weather_update)
+    weather_service.start()
+    logger.info("[WEATHER] Open-Meteo lookups enabled")
+
+
+def _resolve_air_density() -> tuple[float, str]:
+    """Return the carry simulation's air density (kg/m³) and where it came from.
+
+    Fresh weather wins because its pressure already reflects the site's
+    elevation; then the altitude setting; then the sea-level standard.
+    """
+    conditions = weather_service.current() if weather_service else None
+    if conditions is not None:
+        return conditions.air_density_kg_m3, conditions.source
+    altitude_m = radar_config.get("altitude_m", 0)
+    if altitude_m:
+        return air_density_at_altitude(altitude_m), "altitude"
+    return AIR_DENSITY_STD, "standard"
+
+
 def start_power_monitor(provider: str) -> None:
     """Start optional battery monitoring without blocking server startup."""
     global power_monitor  # pylint: disable=global-statement
@@ -2273,6 +2315,9 @@ def handle_connect():
     _emit_profiles(to=sid)
     if power_monitor and power_monitor.status:
         socketio.emit("power_status", power_monitor.status.to_dict(), to=sid)
+    weather = weather_service.current() if weather_service else None
+    if weather is not None:
+        socketio.emit("weather_status", weather.to_dict(), to=sid)
     socketio.emit("club_changed", {"club": active_club.value}, to=sid)
     if monitor:
         socketio.emit("session_state", _session_state_payload(include_runtime_meta=True), to=sid)
@@ -2642,7 +2687,8 @@ def handle_set_radar_config(data):
 
         # Update altitude for ballistics
         if "altitude_m" in data:
-            new_altitude = max(0, int(data["altitude_m"]))
+            # Bounded here because the slider's limit does not bind other clients.
+            new_altitude = min(max(0, int(data["altitude_m"])), int(MAX_ALTITUDE_M))
             radar_config["altitude_m"] = new_altitude
             print(f"Set altitude: {new_altitude} m")
 
@@ -3829,13 +3875,17 @@ def _finalize_shot_detected(
     if shot.mode != "mock":
         conditions = resolve_launch(shot) if ballistics_enabled else None
         if conditions is not None:
-            trajectory = simulate(conditions, altitude_m=radar_config.get("altitude_m", 0) or None)
+            air_density, air_source = _resolve_air_density()
+            trajectory = simulate(conditions, air_density=air_density)
             shot.carry_spin_adjusted = trajectory.carry_yards
             logger.info(
-                "[SERVER] Ballistic carry: %.0f yds (spin: %.0f rpm, source: %s)",
+                "[SERVER] Ballistic carry: %.0f yds (spin: %.0f rpm, source: %s, "
+                "air: %.3f kg/m³ from %s)",
                 shot.carry_spin_adjusted,
                 conditions.spin_rpm,
                 conditions.spin_source,
+                air_density,
+                air_source,
             )
         else:
             has_reliable_spin = (
@@ -5027,7 +5077,7 @@ class MockSwingSpeedMonitor:
 
 
 def _add_ballistics_arguments(parser):
-    """Add the preferred ballistic carry model and its explicit opt-out."""
+    """Add the carry model, its opt-out, and the weather lookup for its air density."""
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--ballistics",
@@ -5046,6 +5096,23 @@ def _add_ballistics_arguments(parser):
         help="Disable the physics simulator and use the legacy carry table for all shots.",
     )
     parser.set_defaults(ballistics=True)
+    parser.add_argument(
+        "--weather-latitude",
+        type=float,
+        default=None,
+        help=(
+            "Latitude in decimal degrees. With --weather-longitude, fetch outdoor "
+            "temperature, pressure and humidity from Open-Meteo for carry and the "
+            "session log. Off by default; the location is rounded to 2 decimals "
+            "(about 1 km) before it is sent and is never logged."
+        ),
+    )
+    parser.add_argument(
+        "--weather-longitude",
+        type=float,
+        default=None,
+        help="Longitude in decimal degrees; required with --weather-latitude.",
+    )
 
 
 def _add_battery_arguments(parser):
@@ -5614,6 +5681,13 @@ def main():
     if args.ops_baud is not None and args.ops_baud not in UART_BAUD_COMMANDS:
         supported = ", ".join(str(b) for b in sorted(UART_BAUD_COMMANDS))
         parser.error(f"--ops-baud must be one of {supported} (got {args.ops_baud})")
+    if (args.weather_latitude is None) != (args.weather_longitude is None):
+        parser.error("--weather-latitude and --weather-longitude must be given together")
+    if args.weather_latitude is not None:
+        try:
+            validate_location(args.weather_latitude, args.weather_longitude)
+        except ValueError as exc:
+            parser.error(str(exc))
     global ballistics_enabled
     global battery_provider
     global profile_store
@@ -5917,6 +5991,11 @@ def main():
         start_power_monitor(battery_provider)
         print(f"Battery monitoring: ENABLED ({battery_provider})")
         startup_status.ready("battery", "Power monitor ready")
+
+    # Started after the session log exists so the first reading is recorded.
+    if args.weather_latitude is not None:
+        start_weather_service(args.weather_latitude, args.weather_longitude)
+        print("Outdoor weather: ENABLED (Open-Meteo, refreshed every 15 minutes)")
 
     global ble_publisher  # pylint: disable=global-statement
     if args.ble:

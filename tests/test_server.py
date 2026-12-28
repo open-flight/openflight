@@ -4711,6 +4711,142 @@ class TestCarryComputation:
         assert shot.carry_spin_adjusted > 0
 
 
+class TestAirDensitySelection:
+    """Carry uses fresh weather, then the altitude setting, then sea level."""
+
+    @staticmethod
+    def _weather(conditions):
+        return SimpleNamespace(current=lambda: conditions)
+
+    @staticmethod
+    def _conditions():
+        return server_module.WeatherConditions(
+            temperature_c=28.0,
+            relative_humidity_pct=40.0,
+            surface_pressure_hpa=842.0,
+            air_density_kg_m3=0.9684,
+            elevation_m=1609.0,
+            observed_at="2026-12-28T11:00Z",
+        )
+
+    def test_sea_level_standard_without_weather_or_altitude(self, monkeypatch):
+        monkeypatch.setattr(server_module, "weather_service", None)
+        monkeypatch.setitem(server_module.radar_config, "altitude_m", 0)
+
+        assert server_module._resolve_air_density() == (1.225, "standard")
+
+    def test_altitude_setting_is_used_without_weather(self, monkeypatch):
+        monkeypatch.setattr(server_module, "weather_service", None)
+        monkeypatch.setitem(server_module.radar_config, "altitude_m", 1609)
+
+        density, source = server_module._resolve_air_density()
+
+        assert density == pytest.approx(1.0466, abs=1e-4)
+        assert source == "altitude"
+
+    def test_fresh_weather_wins_over_the_altitude_setting(self, monkeypatch):
+        monkeypatch.setattr(server_module, "weather_service", self._weather(self._conditions()))
+        monkeypatch.setitem(server_module.radar_config, "altitude_m", 500)
+
+        assert server_module._resolve_air_density() == (0.9684, "open-meteo")
+
+    def test_stale_or_missing_weather_falls_back_to_altitude(self, monkeypatch):
+        monkeypatch.setattr(server_module, "weather_service", self._weather(None))
+        monkeypatch.setitem(server_module.radar_config, "altitude_m", 1609)
+
+        assert server_module._resolve_air_density()[1] == "altitude"
+
+    def test_shot_carry_uses_the_weather_density(self, monkeypatch):
+        simulated = {}
+        real_simulate = server_module.simulate
+
+        def spying_simulate(conditions, **kwargs):
+            simulated.update(kwargs)
+            return real_simulate(conditions, **kwargs)
+
+        monkeypatch.setattr(server_module, "kld7_vertical", None)
+        monkeypatch.setattr(server_module, "kld7_horizontal", None)
+        monkeypatch.setattr(server_module, "monitor", None)
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "ballistics_enabled", True)
+        monkeypatch.setattr(server_module.socketio, "emit", lambda *args, **kwargs: None)
+        monkeypatch.setattr(server_module, "simulate", spying_simulate)
+        monkeypatch.setattr(server_module, "weather_service", self._weather(self._conditions()))
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+        shot = Shot(
+            ball_speed_mph=165.0,
+            club_speed_mph=112.0,
+            timestamp=datetime.now(),
+            club=ClubType.DRIVER,
+            launch_angle_vertical=11.0,
+            launch_angle_confidence=0.8,
+            spin_rpm=2700,
+            spin_confidence=0.85,
+            angle_source="radar",
+        )
+
+        on_shot_detected(shot)
+        _wait_for_shot_finalization_idle()
+
+        assert simulated == {"air_density": 0.9684}
+        sea_level = real_simulate(server_module.resolve_launch(shot))
+        assert shot.carry_spin_adjusted > sea_level.carry_yards
+
+    def test_weather_update_reaches_the_ui_and_the_session_log(self, monkeypatch):
+        emitted = []
+        logged = []
+        monkeypatch.setattr(
+            server_module.socketio, "emit", lambda event, payload: emitted.append((event, payload))
+        )
+        monkeypatch.setattr(
+            server_module, "get_session_logger", lambda: SimpleNamespace(log_weather=logged.append)
+        )
+
+        server_module._on_weather_update(self._conditions())
+
+        assert emitted == [("weather_status", self._conditions().to_dict())]
+        assert logged == [self._conditions().to_dict()]
+
+    def test_a_connecting_client_receives_the_latest_weather(self, monkeypatch, socket_client):
+        TestConnectSnapshot._serve(monkeypatch)
+        monkeypatch.setattr(server_module, "weather_service", self._weather(self._conditions()))
+
+        received = {event["name"]: event["args"][0] for event in socket_client().get_received()}
+
+        assert received["weather_status"] == self._conditions().to_dict()
+
+    @pytest.mark.parametrize(("requested", "stored"), [(10**9, 11000), (-50, 0), (1609, 1609)])
+    def test_altitude_setting_is_bounded_to_the_model_range(self, monkeypatch, requested, stored):
+        """An unbounded altitude made every later shot fail to finalize."""
+        monkeypatch.setattr(server_module, "monitor", SimpleNamespace())
+        monkeypatch.setattr(server_module, "mock_mode", False)
+        monkeypatch.setattr(server_module, "debug_mode", False)
+        monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "emit", lambda *args, **kwargs: None)
+        monkeypatch.setitem(server_module.radar_config, "altitude_m", 0)
+
+        server_module.handle_set_radar_config({"altitude_m": requested})
+
+        assert server_module.radar_config["altitude_m"] == stored
+
+    def test_weather_flags_accept_a_southern_western_location(self):
+        parser = argparse.ArgumentParser()
+        server_module._add_ballistics_arguments(parser)
+
+        args = parser.parse_args(["--weather-latitude", "-33.87", "--weather-longitude", "-70.6"])
+
+        assert (args.weather_latitude, args.weather_longitude) == (-33.87, -70.6)
+
+    def test_weather_is_off_unless_a_location_is_given(self):
+        parser = argparse.ArgumentParser()
+        server_module._add_ballistics_arguments(parser)
+
+        args = parser.parse_args([])
+
+        assert args.weather_latitude is None and args.weather_longitude is None
+        assert server_module.weather_service is None
+
+
 class TestApplyCalculatedSpin:
     """Tests for the --calculated-spin shot rewrite."""
 

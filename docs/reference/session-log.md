@@ -62,6 +62,7 @@ Written by `src/openflight/session_logger.py`.
 | `sim_status` | Simulator connection status changed. |
 | `sim_player` | Player state — target, handedness, club. |
 | `power_status` | Battery and external-power status. |
+| `weather` | Outdoor conditions from Open-Meteo, at start and about every 15 minutes, when a [weather location](../how-it-works/ballistics.md#air-density) is set: `temperature_c`, `relative_humidity_pct`, `surface_pressure_hpa`, `air_density_kg_m3`, `elevation_m`, `observed_at`. The location itself is not logged. |
 
 ## Size
 

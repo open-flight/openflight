@@ -108,6 +108,38 @@ Shot finalization in the server is the only place that writes
 spin table otherwise. The same committed number is what the kiosk shows and
 what the simulator connectors receive.
 
+## Air density
+
+Drag and lift both scale with air density, so thin or warm air carries the
+ball further. The simulator takes the first of these that is available:
+
+| Source | How to set it | Density used |
+| --- | --- | --- |
+| Outdoor weather | `--weather-latitude` and `--weather-longitude` | Moist-air density from Open-Meteo's temperature, humidity and pressure at the site |
+| Altitude | Altitude slider in the Debug panel's Tuning tab, 0–4,500 m | ISA standard atmosphere at that height (15 °C at sea level) |
+| Neither | — | `AIR_DENSITY_STD`, sea level |
+
+```bash
+scripts/start-kiosk.sh --weather-latitude 59.33 --weather-longitude 18.07
+```
+
+The weather lookup is off unless both flags are given. When on, OpenFlight
+asks [Open-Meteo](https://open-meteo.com/) for current conditions at startup
+and every 15 minutes, writes each reading to the session log as a `weather`
+entry, and shows it in the Debug panel. A reading older than one hour is no
+longer used, so a kiosk that loses its network falls back to the altitude
+setting.
+
+The location is rounded to two decimals (about 1 km) before it is sent, and
+is not written to the session log. No account or API key is needed. Weather
+data by [Open-Meteo.com](https://open-meteo.com/), licensed CC BY 4.0; its
+free API is for non-commercial use.
+
+!!! note "Indoors"
+
+    The lookup reports outdoor air. In a heated or cooled bay, leave it off
+    and use the altitude slider.
+
 ## Disabling it
 
 ```bash

@@ -85,6 +85,15 @@ _ISA_LAPSE_RATE = 0.0065  # K/m
 _ISA_SEA_LEVEL_PRESSURE_PA = 101325.0
 _ISA_PRESSURE_EXPONENT = 5.25588  # g / (R·L) = 9.80665 / (287.058 · 0.0065)
 _ISA_GAS_CONSTANT_DRY = 287.058  # J / (kg·K)
+_GAS_CONSTANT_WATER_VAPOUR = 461.495  # J / (kg·K)
+# Top of the troposphere. Above ~44.3 km the lapse-rate formula's temperature
+# turns negative and the pressure power law returns a complex number.
+MAX_ALTITUDE_M = 11_000.0
+
+# Limits for measured weather: the coldest and hottest air recorded at the
+# surface, and pressures from above the highest course to a strong high.
+_WEATHER_TEMPERATURE_RANGE_C = (-90.0, 60.0)
+_WEATHER_PRESSURE_RANGE_HPA = (300.0, 1100.0)
 
 
 def air_density_at_altitude(altitude_m: float) -> float:
@@ -98,17 +107,50 @@ def air_density_at_altitude(altitude_m: float) -> float:
 
     Args:
         altitude_m: Altitude above sea level in metres. Negative values
-            (below sea level, e.g. Dead Sea) are clamped to 0.
+            (below sea level, e.g. Dead Sea) are clamped to 0, and values
+            above ``MAX_ALTITUDE_M`` to that limit.
 
     Returns:
         Air density in kg/m³.
     """
-    h = max(0.0, float(altitude_m))
+    h = min(max(0.0, float(altitude_m)), MAX_ALTITUDE_M)
     temp_k = _ISA_SEA_LEVEL_TEMP_K - _ISA_LAPSE_RATE * h
     pressure_pa = (
         _ISA_SEA_LEVEL_PRESSURE_PA * (temp_k / _ISA_SEA_LEVEL_TEMP_K) ** _ISA_PRESSURE_EXPONENT
     )
     return pressure_pa / (_ISA_GAS_CONSTANT_DRY * temp_k)
+
+
+def air_density_from_weather(
+    temperature_c: float, pressure_hpa: float, relative_humidity_pct: float = 0.0
+) -> float:
+    """Return moist-air density (kg/m³) from measured conditions at the site.
+
+    Args:
+        temperature_c: Air temperature in °C.
+        pressure_hpa: Pressure at the site in hPa, not reduced to sea level.
+        relative_humidity_pct: Relative humidity, clamped to 0-100 %.
+
+    Raises:
+        ValueError: If temperature or pressure is outside what occurs at the
+            Earth's surface, so a bad reading never reaches the simulator.
+    """
+    low_c, high_c = _WEATHER_TEMPERATURE_RANGE_C
+    low_hpa, high_hpa = _WEATHER_PRESSURE_RANGE_HPA
+    if not low_c <= temperature_c <= high_c:
+        raise ValueError(f"temperature {temperature_c!r} °C is outside {low_c} to {high_c}")
+    if not low_hpa <= pressure_hpa <= high_hpa:
+        raise ValueError(f"pressure {pressure_hpa!r} hPa is outside {low_hpa} to {high_hpa}")
+    humidity = min(max(0.0, float(relative_humidity_pct)), 100.0) / 100.0
+    temp_k = temperature_c + 273.15
+    # Magnus formula for saturation vapour pressure over water, in Pa
+    # (coefficients from Alduchov & Eskridge 1996).
+    saturation_pa = 610.94 * math.exp(17.625 * temperature_c / (temperature_c + 243.04))
+    vapour_pa = humidity * saturation_pa
+    dry_pa = pressure_hpa * 100.0 - vapour_pa
+    return dry_pa / (_ISA_GAS_CONSTANT_DRY * temp_k) + vapour_pa / (
+        _GAS_CONSTANT_WATER_VAPOUR * temp_k
+    )
 
 
 # Club-typical spin (RPM) from TrackMan PGA Tour averages.
