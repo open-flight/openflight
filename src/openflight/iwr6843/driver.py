@@ -27,6 +27,7 @@ from openflight.iwr6843.firmware_version import (
     find_version_line,
     parse_version_reply,
 )
+from openflight.iwr6843.near_miss import NearMissReport, parse_near_miss_reply
 from openflight.iwr6843.outward_line import parse_outward_reply
 from openflight.iwr6843.shot_result import parse_result_reply
 from openflight.iwr6843.sparse import (
@@ -771,6 +772,19 @@ class IWR6843Radar:
         if verdict is None:
             raise UnsupportedCommand("IWR6843 firmware has no triggerLog outward")
         return verdict
+
+    def near_misses(self) -> NearMissReport:
+        """What the swings the self-trigger did not fire on came closest to
+        (``triggerLog nearmiss``, #427): the one going on first, then the
+        last recorded ones, newest first. The board keeps them across
+        rearms, so ask when a shot arrived without a capture.
+
+        Raises UnsupportedCommand on an image without the command.
+        """
+        report = parse_near_miss_reply(self.cmd("triggerLog nearmiss", 2.0))
+        if report is None:
+            raise UnsupportedCommand("IWR6843 firmware has no triggerLog nearmiss")
+        return report
 
     def perf(self) -> str:
         """``triggerLog perf``: per-stage microseconds and the adaptive window state."""

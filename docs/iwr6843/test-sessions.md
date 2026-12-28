@@ -270,6 +270,24 @@ not fire since its rearm, or on older firmware), and `triggerLog fire` prints
 it on the board. The replay starts its trigger noise floor from it, so a false
 trigger replays as it fired.
 
+### Why Did It Not Fire?
+
+On firmware 1.0.7 the board keeps what its trigger came closest to on the
+last three swings it did not fire on. When the OPS243 or the sound trigger
+gives the kiosk a shot the IWR did not capture, the kiosk asks the board and
+writes an `iwr6843_near_miss` entry to the session log:
+
+| In the entry | It means |
+|--------------|----------|
+| `range_why: no_approach` | The club was tracked for two points or more, but never as a line coming in |
+| `range_why: no_line` or `few_points` | The club came in, on too few points or a line the fit refused |
+| `range_why: pending` or `passed` | The club's line was good; its crossing of the ball was `offset_ms` away when the track ended |
+| `leave_why: unconfirmed` or `confirming` | Something stepped off the tee at a ball's speed and was not seen again (`ball_hits` of the frames after) |
+| no records | The radar tracked nothing: check the tee distance and the aim |
+
+`age_ms` is how long before the read each swing was, in time the radar was
+armed. `triggerLog nearmiss` prints the same on the board.
+
 ## Share Your Test Data { #share-your-test-data }
 
 Shared sessions are how the trigger and the launch angles get better: each

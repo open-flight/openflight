@@ -41,6 +41,7 @@ def test_fake_runtime_covers_every_runtime_method_the_server_calls():
         "process_shot",
         "plan_late_window",
         "measure_late_window",
+        "read_near_misses",
         "self_trigger_enabled",
         "stop",
     }

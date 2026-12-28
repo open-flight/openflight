@@ -558,6 +558,14 @@ function boardFireText(b, version) {
   return `${b.source}/${b.cause} · ${aim} · tee ${b.tee_bin}${more}${floor}${built}${impact}${rules} · ${b.points.length}/${b.points_held} club pts`;
 }
 
+// The swings the replayed trigger did not fire on (#427): the newest one's
+// frame and how far each rule got, then how many more it holds.
+function nearMissText(misses) {
+  const m = misses[0];
+  const more = misses.length > 1 ? ` · +${misses.length - 1} earlier` : "";
+  return `${m.frame != null ? `frame ${m.frame} · ` : ""}${m.summary.split("; ").slice(1).join(" · ")}${more}`;
+}
+
 // The board's clutter map and, with a fire record, the strongest return per
 // bin since arming: a moving club or ball rises above the static scene,
 // a golfer standing still sits in it (#424, #429).
@@ -602,6 +610,7 @@ function renderChips() {
   if (D.freeze_frame != null) out.push(chip(C.freeze, "freeze", at(D.freeze_frame)));
   out.push(F ? chip(C.gate, "C trigger", at(F.fired_frame)) : chip(C.gate, "C trigger", `<span class="err">${D.firmware.error}</span>`));
   out.push(chip(C.gate, "board fire", boardFireText(D.board_fire, m.version)));
+  if (F && F.near_misses && F.near_misses.length) out.push(chip(C.gate, "near miss", nearMissText(F.near_misses)));
   // The mount the replay's ball fit and swing zone used, and where each came from (#431).
   if (D.heights) {
     const H = D.heights;

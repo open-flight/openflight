@@ -467,6 +467,10 @@ def firmware_section(raw: bytes, meta: dict, cube: np.ndarray, options: ViewerOp
         "range_frame": result.range_frame,
         "ball_range_m": _finite(result.config.destination * bin_width_m(result.config.fft_size)),
         "impact_fit": _impact_fit_json(result),
+        # The swings the replayed trigger did not fire on (#427), newest first.
+        "near_misses": [
+            {**miss.as_dict(), "summary": miss.summary()} for miss in result.near_misses
+        ],
     }
 
 

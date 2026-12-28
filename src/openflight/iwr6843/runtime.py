@@ -16,6 +16,7 @@ from openflight.iwr6843.club import (
     club_gate_m,
     estimate_club_path,
 )
+from openflight.iwr6843.driver import UnsupportedCommand
 from openflight.iwr6843.late_window import (
     LateWindowPlan,
     capture_late_window,
@@ -30,6 +31,7 @@ from openflight.iwr6843.lcmf import (
     prepare_lcmf_capture,
 )
 from openflight.iwr6843.monitor import IWR6843Capture, IWR6843CaptureMonitor
+from openflight.iwr6843.near_miss import NearMissReport
 from openflight.iwr6843.recovery import (
     RecoveryCandidate,
     RecoveryPrior,
@@ -173,6 +175,31 @@ class IWR6843Runtime:
     def self_trigger_enabled(self) -> bool:
         """True when the firmware trigger, not the sound gate, starts shots."""
         return self.capture_monitor.watch_self_trigger
+
+    def read_near_misses(self, on_read: Callable[[NearMissReport], None]) -> bool:
+        """Queue a read of the board's near-miss log (#427) on the capture
+        worker, which owns the radar: what the swings its trigger did not
+        fire on came closest to. For a shot that arrived without a capture.
+
+        ``on_read`` runs on that worker with the report; it is not called
+        when the image has no such command or the read fails. Returns False
+        when nothing was queued (no self-trigger, or the worker is stopped).
+        """
+        if not self.self_trigger_enabled:
+            return False
+
+        def read(radar) -> None:
+            try:
+                report = radar.near_misses()
+            except UnsupportedCommand:
+                logger.debug("[IWR6843] Firmware has no triggerLog nearmiss (before 1.0.7)")
+                return
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.warning("[IWR6843] Near-miss read failed", exc_info=True)
+                return
+            on_read(report)
+
+        return self.capture_monitor.submit("near-miss", read)
 
     @property
     def tracking_net_m(self) -> float | None:

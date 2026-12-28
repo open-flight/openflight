@@ -3835,6 +3835,30 @@ def _log_host_readback(capture, measurement, club_path) -> None:
         )
 
 
+def _read_iwr6843_near_misses(shot: Shot) -> None:
+    """A shot the IWR's self-trigger did not capture: ask the board what its
+    rules came closest to (#427) and write it to the session log. The read
+    is queued on the capture worker; the shot does not wait for it."""
+    if iwr6843_runtime is None:
+        return
+    session_log = get_session_logger()
+    shot_number = _shot_number_for_log(shot, session_log) if session_log else shot.shot_number
+
+    def on_read(report) -> None:
+        if not report.records:
+            logger.info("[IWR6843] Shot %s: the self-trigger holds no near miss", shot_number)
+        for record in report.records:
+            logger.info("[IWR6843] Shot %s near miss: %s", shot_number, record.summary())
+        if session_log:
+            session_log.log_iwr6843_near_miss(
+                shot_number=shot_number,
+                recorded=report.count,
+                records=[record.as_dict() for record in report.records],
+            )
+
+    iwr6843_runtime.read_near_misses(on_read)
+
+
 def _process_iwr6843_angle(shot: Shot) -> float | None:
     """Apply the board's correlated shot result without risking the OPS shot.
 
@@ -3895,6 +3919,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
         _check_self_trigger_latency(shot, capture)
         if capture is None:
             logger.warning("[SERVER] IWR6843 capture timed out; preserving OPS shot")
+            _read_iwr6843_near_misses(shot)
             _emit_iwr6843_trigger_status(
                 shot,
                 state="error",
