@@ -43,8 +43,8 @@ Flash one configurable firmware image, then select a runtime profile:
 | Dense/advanced config | `config/iwr6843_l3dump_dense_45f2ms_53bin_iq8.cfg` |
 | Dense/wide-late experimental config | `config/iwr6843_l3dump_dense_36f2ms_53bin_iq8_wide_late.cfg` |
 | Reference array calibration | `config/iwr6843_calibration_reference.json` |
-| Firmware size | 530,244 bytes |
-| Firmware SHA-256 | `5322614f7a3c3e572235877e4f3c414c4dfef29b4ee5904456403810e2d575b2` |
+| Firmware size | 531,332 bytes |
+| Firmware SHA-256 | `03f7b1a4422c62f7b5f2484d75babb6bab6d95748b783c1848d90b396dc935aa` |
 | Transmitters / receivers | 3 TX / 4 RX |
 | Loops | 12 per frame |
 | Movie duration | 48 ms wide 2 ms (default); 72 ms wide 3 ms; 90 ms dense |

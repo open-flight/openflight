@@ -414,7 +414,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fire, so what a later frame would have fired is not in it: the live
   captures' lost fires are an upper bound; on the four labelled live captures
   traced frame by frame, the fallback's old fire was on a return that was not
-  the ball. Not run on a board.
+  the ball. `openflight_iwr6843_v1.0.7.bin` (531,332 bytes, SHA-256
+  `03f7b1a4...35aa`) is in `firmware/releases/`; it links with 418 B of
+  DATA_RAM left. Not run on a board.
 - **IWR6843 ball track holds the ball alone.** Three changes, from four
   TrackMan shots read frame by frame. The post-impact scan now follows the
   ball search: after the tracker dropped a still return it searched beyond
