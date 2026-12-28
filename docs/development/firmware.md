@@ -25,8 +25,8 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 531,332 bytes |
-| Flash SHA-256 | `03f7b1a4422c62f7b5f2484d75babb6bab6d95748b783c1848d90b396dc935aa` |
+| Flash image size | 533,124 bytes |
+| Flash SHA-256 | `87b5c9e9c74194d6dfaa449d61571f6286a30d99efa485cd598b75d25ee7d81d` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
 | Release version | 1.0.7 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
