@@ -416,6 +416,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offset is still uncalibrated.
 
 ### Changed
+- **IWR6843 firmware 1.0.7: the self-trigger asks for more before it fires
+  (#426).** On the 2026-12-25 TrackMan session 38 captures fired on time and
+  23 fired early or in the backswing. Two rules change. The range rules (crossing and
+  approach end) now need a club-in line from four points, not three
+  (`trackCfg impact`'s new fifth value, `impact.minPoints`). The ball-leave
+  fallback no longer fires on one step outward at a ball's speed: the step
+  starts a candidate, and it fires once the candidate is seen again going on
+  in 2 of the next 3 frames, read at 4x the median beside its line, in a
+  stretch that follows the line (`leave.confirmFrames`, `confirmHits`,
+  `confirmBins`, `confirmSnr`; `confirmFrames` 0 is the old rule). The points
+  it was confirmed on, up to four, start the ball's flight. Replaying the 698
+  shared captures with the old rules and the new: captures without a ball that
+  fire go from 121 to 40, and captures with a ball from 280 to 246; of the
+  board's 43 wrong or rejected ball-leave fires, 35 fire again under the old
+  rule and none under the new. On the session's captures that fire again in
+  replay, early fires go from 6 to 0, the backswing fire from 1 to 0, rejected
+  triggers from 24 to 12 and on-time fires from 35 to 31. On the 71
+  sound-frozen swings with a ball, which run past the fire, 53 fire against
+  54, a median of 4 frames after launch against 3, and the ball track's points
+  on the hand label go from 485 to 527. The cost shows at 3 ms frames with the
+  band short of the ball: of the twenty 2026-08-24 kiosk recordings at that
+  day's tee bin, the two that only the ball's step fired no longer fire (the
+  ball shows past the band on one frame). A live capture ends on the board's own
+  fire, so what a later frame would have fired is not in it: the live
+  captures' lost fires are an upper bound; on the four labelled live captures
+  traced frame by frame, the fallback's old fire was on a return that was not
+  the ball. `openflight_iwr6843_v1.0.7.bin` (531,332 bytes, SHA-256
+  `03f7b1a4...35aa`) is in `firmware/releases/`; it links with 418 B of
+  DATA_RAM left. Not run on a board.
 - **IWR6843 ball track holds the ball alone.** Three changes, from four
   TrackMan shots read frame by frame. The post-impact scan now follows the
   ball search: after the tracker dropped a still return it searched beyond

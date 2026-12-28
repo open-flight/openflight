@@ -7,7 +7,8 @@
 #include "l3_text.h"
 
 static const char *const kWhyNames[L3_LEAVE_WHY_COUNT] = {
-    "none", "noclub", "idle", "far", "stood", "started", "slow", "fired"
+    "none", "noclub", "idle", "far", "stood", "started", "slow", "fired", "confirming",
+    "unconfirmed"
 };
 
 void l3_leave_cfg_defaults(l3_leave_cfg_t *cfg)
@@ -21,6 +22,10 @@ void l3_leave_cfg_defaults(l3_leave_cfg_t *cfg)
     cfg->clubHoldFrames = 10U;   /* the ball left 5-8 frames after the club was last seen */
     cfg->clubNearBins = 10.0F;   /* last seen 4-7.4 bins short of the band */
     cfg->newBins = 1.0F;         /* a standing ridge jitters about a bin a frame */
+    cfg->confirmFrames = 3U;     /* 4-6 ms more at 2 ms frames: the range rules still go first */
+    cfg->confirmHits = 2U;
+    cfg->confirmBins = 1.5F;
+    cfg->confirmSnr = 4.0F;      /* the ball two to four frames out stood at 3.7-7.3 */
 }
 
 uint8_t l3_leave_club_near(const l3_leave_cfg_t *cfg, uint8_t active, uint32_t count,
@@ -34,13 +39,33 @@ void l3_leave_init(l3_leave_t *leave, const l3_leave_cfg_t *cfg)
 {
     memset(leave, 0, sizeof(*leave));
     leave->cfg = *cfg;
+    /* What the state can hold: a look per frame, a point per hit. */
+    if (leave->cfg.confirmFrames > L3_LEAVE_MAX_CONFIRM_FRAMES) {
+        leave->cfg.confirmFrames = L3_LEAVE_MAX_CONFIRM_FRAMES;
+    }
+    if (leave->cfg.confirmHits > L3_LEAVE_POINTS - 2U) {
+        leave->cfg.confirmHits = L3_LEAVE_POINTS - 2U;
+    }
+    if (leave->cfg.confirmHits > leave->cfg.confirmFrames) {
+        leave->cfg.confirmHits = leave->cfg.confirmFrames;
+    }
+}
+
+/* Drop a start or a candidate: the next return starts over. */
+static void l3_leave_forget(l3_leave_t *leave)
+{
+    leave->started = 0U;
+    leave->confirming = 0U;
+    leave->confirmLooked = 0U;
+    leave->confirmHit = 0U;
+    leave->points = 0U;
 }
 
 void l3_leave_rearm(l3_leave_t *leave)
 {
     leave->fired = 0U;
     leave->why = L3_LEAVE_WHY_NONE;
-    leave->started = 0U;
+    l3_leave_forget(leave);
     leave->clubHold = 0U;
     leave->prevCount = 0U;
     leave->startBin = 0.0F;
@@ -56,7 +81,7 @@ static int32_t l3_leave_note(l3_leave_t *leave, uint8_t why)
     return (why == L3_LEAVE_WHY_FIRED) ? 1 : 0;
 }
 
-uint32_t l3_leave_targets(const l3_leave_cfg_t *cfg, const l3_obs_params_t *params,
+uint32_t l3_leave_targets(const l3_leave_t *leave, const l3_obs_params_t *params,
                           const l3_bin_obs_t *obs, uint32_t firstBin, uint32_t count,
                           uint32_t frame, uint32_t timestampUs, float edgeBin,
                           l3_target_obs_t *out, uint32_t maxOut, float *floor)
@@ -79,7 +104,8 @@ uint32_t l3_leave_targets(const l3_leave_cfg_t *cfg, const l3_obs_params_t *para
     if (floor != NULL) {
         *floor = median;
     }
-    own.snr = cfg->snr;
+    /* Beside a candidate's line a weaker return is still the ball. */
+    own.snr = leave->confirming ? leave->cfg.confirmSnr : leave->cfg.snr;
     return l3_obs_extract(&own, frame, timestampUs, firstBin + skip, &obs[skip], beyond, median,
                           out, maxOut);
 }
@@ -118,15 +144,138 @@ static uint8_t l3_leave_stood(const l3_leave_t *leave, float bin)
  * Returns the verdict: started or far. */
 static uint8_t l3_leave_start(l3_leave_t *leave, const l3_target_obs_t *nearest, float edgeBin)
 {
-    leave->started = 0U;
+    l3_leave_forget(leave);
     if (nearest->rangeBin - edgeBin > leave->cfg.startBins) {
         return L3_LEAVE_WHY_FAR;
     }
     leave->started = 1U;
     leave->startBin = nearest->rangeBin;
     leave->startUs = nearest->timestampUs;
-    leave->startTarget = *nearest;
+    leave->point[0] = *nearest;
+    leave->points = 1U;
     return L3_LEAVE_WHY_STARTED;
+}
+
+/* The speed of the line from the start to target, or 0 when it is not
+ * further out and later than the start. */
+static float l3_leave_speed(const l3_leave_t *leave, const l3_target_obs_t *target)
+{
+    /* Wrap-safe: the difference of two timestamps. */
+    float dtS = (float)(int32_t)(target->timestampUs - leave->startUs) * 1.0e-6F;
+    float stepBins = target->rangeBin - leave->startBin;
+
+    if (dtS <= 0.0F || stepBins <= 0.0F) {
+        return 0.0F;
+    }
+    return stepBins * leave->cfg.binWidthM / dtS;
+}
+
+static uint8_t l3_leave_ball_speed(const l3_leave_t *leave, float speed)
+{
+    return (speed >= leave->cfg.minSpeedMps && speed <= leave->cfg.maxSpeedMps) ? 1U : 0U;
+}
+
+/* The point the candidate's line runs from: the start while it has only the
+ * start and the step, the step once a confirming return has joined. The
+ * start is the ball still at rest for part of its frame, or its ridge
+ * showing past the band's edge, so a line from it runs slow. */
+static const l3_target_obs_t *l3_leave_anchor(const l3_leave_t *leave)
+{
+    return &leave->point[(leave->points >= 3U) ? 1U : 0U];
+}
+
+/* A point joins the candidate: its line now runs from the anchor to it. */
+static void l3_leave_extend(l3_leave_t *leave, const l3_target_obs_t *target)
+{
+    const l3_target_obs_t *anchor;
+
+    if (leave->points < L3_LEAVE_POINTS) {
+        leave->point[leave->points++] = *target;
+    }
+    anchor = l3_leave_anchor(leave);
+    /* Wrap-safe: the difference of two timestamps. Each point is later and
+     * further out than the one before, so the speed is over zero. */
+    leave->speedMps = (target->rangeBin - anchor->rangeBin) * leave->cfg.binWidthM /
+                      ((float)(int32_t)(target->timestampUs - anchor->timestampUs) * 1.0e-6F);
+}
+
+/* The ball: run its line back to the rest bin. */
+static uint8_t l3_leave_fire(l3_leave_t *leave, float originBin)
+{
+    const l3_target_obs_t *anchor = l3_leave_anchor(leave);
+    float backS = (anchor->rangeBin - originBin) * leave->cfg.binWidthM / leave->speedMps;
+
+    leave->fired = 1U;
+    leave->confirming = 0U;
+    leave->impactTimestampUs = anchor->timestampUs - l3_round_us(backS * 1.0e6F);
+    return L3_LEAVE_WHY_FIRED;
+}
+
+/* How far target lies off the candidate's line when it carries the ball on,
+ * or a negative value when it does not. It carries it on when it is further
+ * out than the newest point by at least L3_LEAVE_MIN_ADVANCE of what the line
+ * says, by no more than a ball at maxSpeedMps, and no further behind the line
+ * than confirmBins; once the line runs between flight points, no further
+ * ahead of it either (before that the line runs slow, and the ball is ahead
+ * of it). */
+static float l3_leave_carries_on(const l3_leave_t *leave, const l3_target_obs_t *target)
+{
+    const l3_target_obs_t *newest = &leave->point[leave->points - 1U];
+    /* Wrap-safe: the difference of two timestamps. */
+    float dtS = (float)(int32_t)(target->timestampUs - newest->timestampUs) * 1.0e-6F;
+    float advance = target->rangeBin - newest->rangeBin;
+    float lineBins;
+    float expected;
+    float gap;
+
+    if (dtS <= 0.0F || advance <= 0.0F) {
+        return -1.0F;
+    }
+    lineBins = leave->speedMps * dtS / leave->cfg.binWidthM;
+    if (advance < L3_LEAVE_MIN_ADVANCE * lineBins ||
+        advance * leave->cfg.binWidthM / dtS > leave->cfg.maxSpeedMps ||
+        !l3_leave_expected(leave, target->timestampUs, &expected)) {
+        return -1.0F;
+    }
+    gap = target->rangeBin - expected;
+    if (gap < -leave->cfg.confirmBins || (leave->points >= 3U && gap > leave->cfg.confirmBins)) {
+        return -1.0F;
+    }
+    return (gap < 0.0F) ? -gap : gap;
+}
+
+/* One frame of a candidate waiting to be seen again: the return nearest its
+ * line among those that carry it on joins it. */
+static uint8_t l3_leave_confirm(l3_leave_t *leave, const l3_target_obs_t *targets, uint32_t n,
+                                float originBin)
+{
+    float bestGap = 0.0F;
+    int32_t best = -1;
+    uint32_t i;
+
+    for (i = 0U; i < n; i++) {
+        float gap = l3_leave_carries_on(leave, &targets[i]);
+
+        if (gap >= 0.0F && (best < 0 || gap < bestGap)) {
+            best = (int32_t)i;
+            bestGap = gap;
+        }
+    }
+    leave->confirmLooked++;
+    if (best >= 0) {
+        leave->confirmHit++;
+        l3_leave_extend(leave, &targets[best]);
+    }
+    if (leave->confirmHit >= leave->cfg.confirmHits) {
+        return l3_leave_fire(leave, originBin);
+    }
+    if ((uint32_t)(leave->confirmLooked - leave->confirmHit) >
+        leave->cfg.confirmFrames - leave->cfg.confirmHits) {
+        /* Too many frames without it: not a ball. */
+        l3_leave_forget(leave);
+        return L3_LEAVE_WHY_UNCONFIRMED;
+    }
+    return L3_LEAVE_WHY_CONFIRMING;
 }
 
 /* This frame's verdict; fires by setting leave->fired. */
@@ -142,35 +291,33 @@ static uint8_t l3_leave_step(l3_leave_t *leave, const l3_target_obs_t *targets, 
     } else if (leave->clubHold > 0U) {
         leave->clubHold--;
     }
+    if (leave->confirming) {
+        /* A candidate is seen through, armed or not: it began armed. */
+        return l3_leave_confirm(leave, targets, n, originBin);
+    }
     if (leave->clubHold == 0U) {
-        leave->started = 0U;
+        l3_leave_forget(leave);
         return L3_LEAVE_WHY_NOCLUB;
     }
     nearest = l3_leave_nearest(targets, n, edgeBin);
     if (nearest < 0) {
-        leave->started = 0U;
+        l3_leave_forget(leave);
         return L3_LEAVE_WHY_IDLE;
     }
     if (leave->started) {
         for (i = 0U; i < n; i++) {
-            /* Wrap-safe: the difference of two timestamps. */
-            float dtS = (float)(int32_t)(targets[i].timestampUs - leave->startUs) * 1.0e-6F;
-            float stepBins = targets[i].rangeBin - leave->startBin;
-            float speed;
+            float speed = l3_leave_speed(leave, &targets[i]);
 
-            if (dtS <= 0.0F || stepBins <= 0.0F) {
-                continue;
-            }
-            speed = stepBins * leave->cfg.binWidthM / dtS;
-            if (speed >= leave->cfg.minSpeedMps && speed <= leave->cfg.maxSpeedMps) {
-                /* The ball: run its line back to the rest bin. */
-                float backS = (leave->startBin - originBin) * leave->cfg.binWidthM / speed;
-
-                leave->fired = 1U;
-                leave->speedMps = speed;
-                leave->stepTarget = targets[i];
-                leave->impactTimestampUs = leave->startUs - l3_round_us(backS * 1.0e6F);
-                return L3_LEAVE_WHY_FIRED;
+            if (l3_leave_ball_speed(leave, speed)) {
+                /* A step out at a ball's speed. */
+                l3_leave_extend(leave, &targets[i]);
+                if (leave->cfg.confirmHits == 0U) {
+                    return l3_leave_fire(leave, originBin);
+                }
+                leave->confirming = 1U;
+                leave->confirmLooked = 0U;
+                leave->confirmHit = 0U;
+                return L3_LEAVE_WHY_CONFIRMING;
             }
         }
         /* Nothing moved out at a ball's speed: the newest return continues it. */
@@ -202,6 +349,26 @@ int32_t l3_leave_update(l3_leave_t *leave, const l3_target_obs_t *targets, uint3
     return l3_leave_note(leave, why);
 }
 
+uint8_t l3_leave_expected(const l3_leave_t *leave, uint32_t nowUs, float *bin)
+{
+    const l3_target_obs_t *anchor;
+
+    if (!leave->confirming || leave->fired) {
+        return 0U;
+    }
+    anchor = l3_leave_anchor(leave);
+    /* Wrap-safe: the difference of two timestamps. */
+    *bin = anchor->rangeBin + leave->speedMps *
+                                  (float)(int32_t)(nowUs - anchor->timestampUs) * 1.0e-6F /
+                                  leave->cfg.binWidthM;
+    return 1U;
+}
+
+uint32_t l3_leave_seed_points(const l3_leave_t *leave)
+{
+    return ((leave->fired || leave->confirming) && leave->points >= 2U) ? leave->points : 0U;
+}
+
 const char *l3_leave_why_name(uint8_t why)
 {
     return (why < L3_LEAVE_WHY_COUNT) ? kWhyNames[why] : "?";
@@ -214,8 +381,11 @@ int32_t l3_leave_format(const l3_leave_t *leave, char *out, uint32_t cap)
 
     l3_text_fixed2(leave->startBin, startText, sizeof(startText));
     l3_text_fixed2(leave->speedMps, speedText, sizeof(speedText));
-    return snprintf(out, cap, "leave fired=%u why=%s start=%s speed=%s t=%u fired_n=%u",
+    return snprintf(out, cap,
+                    "leave fired=%u why=%s start=%s speed=%s t=%u fired_n=%u points=%u "
+                    "unconfirmed_n=%u",
                     (unsigned)leave->fired, l3_leave_why_name(leave->why), startText,
                     speedText, (unsigned)leave->impactTimestampUs,
-                    (unsigned)leave->counters[L3_LEAVE_WHY_FIRED]);
+                    (unsigned)leave->counters[L3_LEAVE_WHY_FIRED], (unsigned)leave->points,
+                    (unsigned)leave->counters[L3_LEAVE_WHY_UNCONFIRMED]);
 }

@@ -156,7 +156,7 @@ def test_the_ball_leave_fallback_reads_its_span_before_the_club_targets_reuse_th
     targets = body("l3_preImpactClubTargets")
     guard = targets.index("if (gBand.valid && leave->count > 0U) {")
     read = targets.index(
-        "uint32_t leaving = l3_leave_targets(&gLeave.cfg, params, &obs[leave->first - windowFirst],"
+        "uint32_t leaving = l3_leave_targets(&gLeave, params, &obs[leave->first - windowFirst],"
     )
     assert "&gLeaveFloor);" in targets[read : read + 400]
     update = targets.index("*left = l3_leave_update(&gLeave, targets, leaving, gBand.hiBin,")
@@ -458,18 +458,41 @@ def test_track_cfg_cal_and_elem_survive_trigger_cfg_and_sensor_start():
         assert "memset(&gRadarCal" not in body(handler)
 
 
-def test_a_fallback_fire_seeds_the_ball_tracker_with_the_balls_two_points():
+def test_a_fallback_fire_seeds_the_ball_tracker_with_the_balls_points():
     """After the fallback's late fire the ball is too smeared for the tracker to
-    acquire; its own two points start the flight, right after the arm. The
-    club's approach-end rule may fire on the same frame (20260809_114519): the
-    fallback's points are the ball whichever rule dates impact."""
+    acquire; the points it was confirmed on start the flight, right after the
+    arm. The club's approach-end rule may fire on the same frame
+    (20260809_114519): the fallback's points are the ball whichever rule dates
+    impact. So are a candidate's still waiting to be seen again when the
+    club's rule fires (l3_leave_seed_points, #426)."""
     self_trigger = body("l3_considerSelfTrigger")
     observe = self_trigger.index("l3_shotObserve(placedBin, fired, impactUs);")
     seed = self_trigger.index(
-        "(void)l3_ball_track_seed(&gBallTrack, &gLeave.startTarget, &gLeave.stepTarget);"
+        "(void)l3_ball_track_seed(&gBallTrack, gLeave.point, l3_leave_seed_points(&gLeave));"
     )
-    guard = self_trigger.rindex("if (left && gBallTrack.armed) {", 0, seed)
+    guard = self_trigger.rindex(
+        "if (fired && gBallTrack.armed && l3_leave_seed_points(&gLeave) > 0U) {", 0, seed
+    )
     assert observe < guard < seed < self_trigger.index("if (!fired) {")
+
+
+def test_the_fallbacks_stretch_follows_a_ball_it_waits_to_see_again():
+    """A candidate (#426) is confirmed on the frames after its step: by then a
+    driver's ball is past the leaveBins beyond the band, so the stretch is
+    re-aimed at the candidate's line, after the plan and before anything is
+    scored. The bin count per frame does not change."""
+    self_trigger = body("l3_considerSelfTrigger")
+    plan = self_trigger.index(
+        "l3_scan_pre(&gScanCfg, frame.binStart, windowCount, frame.binStart + first, count,"
+    )
+    expected = self_trigger.index(
+        "if (l3_leave_expected(&gLeave, gPreFramesCaptured * (uint32_t)gFramePeriodUs,"
+    )
+    follow = self_trigger.index(
+        "l3_scan_leave_follow(&gScanCfg, frame.binStart, windowCount, &gBand,"
+    )
+    stale = self_trigger.index("if (l3_detectFrameStale(&frame)) {")
+    assert plan < expected < follow < stale
 
 
 # --- the scan plan (l3_scan.h) -------------------------------------------------

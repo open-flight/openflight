@@ -197,10 +197,12 @@ notes whether it is **behind** (a newer frame already landed). Then:
     attack from its newest 8 points; and the ball's position.
 12. **Range impact** (`l3_impact.c`): the club-in line's crossing of the
     ball's range, or the approach ending within 0.40 m of it
-    (`cause=crossing|end`), fires.
+    (`cause=crossing|end`), fires, once the line has four club points.
 13. **Ball-leave fallback** (`l3_leave.c`): when the club rules miss, the
     first return beyond the band stepping outward at a ball's speed
-    (22–90 m/s), armed only just after the club reached the band, fires.
+    (22–90 m/s), armed only just after the club reached the band, starts a
+    candidate; seen again going on in 2 of the next 3 frames, it fires. While
+    it waits the stretch beyond the band follows its line.
 
 Behind, the detect task sheds the ball detector and the band map chunk:
 what the fire does not need. The club's angle snapshot is kept (§10).
@@ -224,7 +226,9 @@ When the range impact or the leave fallback fires, in this order:
 4. **`l3_shotObserve`** → `l3_shot_update`: the shot machine declares impact,
    freezes the club trajectory, the delivery and the ball's position, and
    arms the ball tracker at the ball's bin with the post-impact floor frozen.
-5. A leave fire seeds the ball track with the fallback's two points.
+5. A leave fire seeds the ball track with the points the fallback was
+   confirmed on (up to four); a club rule firing while a candidate waits
+   seeds it with the candidate's two.
 
 Steps 3–4 run after the freeze request, so the fire's latency is unchanged.
 
