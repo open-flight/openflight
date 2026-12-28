@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { IWR6843Diagnostic, TriggerDiagnostic, TriggerDiagnosticUpdate, TriggerStatus } from '../types/shot';
-import type { DebugReading, RadarConfig, DebugShotLog } from '../types/socket';
+import type { DebugReading, RadarConfig, DebugShotLog, DebugShotViewMessage } from '../types/socket';
 
 interface DebugState {
   debugReadings: DebugReading[];
@@ -13,6 +13,8 @@ interface DebugState {
 
   addDebugReading: (reading: DebugReading) => void;
   addDebugShotLog: (log: DebugShotLog) => void;
+  /** Put a shot's radar picture (`debug_shot_view`) on the shot log it belongs to. */
+  attachShotView: (message: DebugShotViewMessage) => void;
   clearDebugData: () => void;
   setRadarConfig: (config: RadarConfig) => void;
   addTriggerDiagnostic: (diagnostic: TriggerDiagnostic) => void;
@@ -54,6 +56,17 @@ export const useDebugStore = create<DebugState>((set) => ({
     set((state) => {
       const updated = [...state.debugShotLogs, log];
       return { debugShotLogs: updated.length > 20 ? updated.slice(-20) : updated };
+    }),
+
+  attachShotView: ({ timestamp, ...status }) =>
+    set((current) => {
+      // The picture is built after its shot is out; a shot already rolled off the list drops it.
+      if (!current.debugShotLogs.some((log) => log.timestamp === timestamp)) return current;
+      return {
+        debugShotLogs: current.debugShotLogs.map((log) =>
+          log.timestamp === timestamp ? { ...log, shot_view: status } : log
+        ),
+      };
     }),
 
   clearDebugData: () => set({ debugReadings: [], debugShotLogs: [] }),

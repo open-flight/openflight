@@ -10,7 +10,7 @@ describe('StatusMenu', () => {
     expect(html).toContain('aria-label="Close status"');
     expect(html).toContain('aria-label="System status"');
     expect(html).toContain('>Server<');
-    expect(html).toContain('>Radar<');
+    expect(html).toContain('>OPS243-A radar<');
     expect(html).toContain('>Connected<');
     expect(html).toContain('>Disconnected<');
   });

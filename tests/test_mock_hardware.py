@@ -265,3 +265,20 @@ def test_mock_enrichment_flag_is_validated_before_startup(monkeypatch, argv):
         server_module.main()
 
     assert exit_info.value.code == 2
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--mock-iwr6843-dump", __file__],  # an existing file, but no --mock
+        ["--mock-swing-speed", "--mock-iwr6843-dump", __file__],
+        ["--mock", "--mock-iwr6843-dump", "no-such-recording.l3dump"],
+    ],
+)
+def test_mock_iwr6843_dump_flag_is_validated_before_startup(monkeypatch, argv):
+    monkeypatch.setattr(server_module.sys, "argv", ["openflight-server", *argv])
+
+    with pytest.raises(SystemExit) as exit_info:
+        server_module.main()
+
+    assert exit_info.value.code == 2

@@ -428,6 +428,430 @@
   font-size: 0.85rem;
 }
 
+/* Last shot diagnostics: label | state | summary, the detail on its own line */
+.shot-diagnostics__caption {
+  margin: 0 0 var(--space-sm);
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  font-family: var(--font-body);
+}
+
+.shot-diagnostics {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.shot-diagnostics__row {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 11rem) 4.5rem 1fr auto;
+  column-gap: var(--space-sm);
+  align-items: baseline;
+  padding: var(--space-xs) var(--space-sm);
+  border-left: 3px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.shot-diagnostics__label {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+
+.shot-diagnostics__state {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+
+.shot-diagnostics__summary {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.shot-diagnostics__detail {
+  grid-column: 2 / 4;
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+}
+
+/* The row's "i" button, at the right edge beside the verdict and its detail */
+.shot-diagnostics__info {
+  grid-column: 4;
+  grid-row: 1 / span 2;
+  align-self: center;
+  display: flex;
+}
+
+.shot-diagnostics__row--ok {
+  border-left-color: var(--color-success);
+}
+
+.shot-diagnostics__row--ok .shot-diagnostics__state {
+  color: var(--color-success);
+}
+
+.shot-diagnostics__row--warn {
+  border-left-color: var(--color-warning);
+}
+
+.shot-diagnostics__row--warn .shot-diagnostics__state {
+  color: var(--color-warning);
+}
+
+.shot-diagnostics__row--bad {
+  border-left-color: var(--color-danger);
+}
+
+.shot-diagnostics__row--bad .shot-diagnostics__state {
+  color: var(--color-danger);
+}
+
+.shot-diagnostics__row--unknown .shot-diagnostics__summary {
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+/* Radar settings in force, one column per radar */
+.radar-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-md);
+}
+
+.radar-settings__header,
+.debug-panel__section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-xs);
+}
+
+.debug-panel__section-header {
+  margin-bottom: var(--space-sm);
+}
+
+.debug-panel__section-header h4 {
+  margin: 0;
+}
+
+.radar-settings__name {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.radar-settings__list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.radar-settings__item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.radar-settings__label {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.radar-settings__value {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-text);
+  text-align: right;
+}
+
+/* The last shot on the IWR6843: the dump viewer's range x time map */
+.shot-view__chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  /* Short enough that the whole map shows at once in the panel's scroll area. */
+  max-height: 52vh;
+}
+
+.shot-view__axis line {
+  stroke: var(--color-border);
+}
+
+.shot-view__axis text {
+  fill: var(--color-text-muted);
+  font-family: var(--font-body);
+}
+
+.shot-view__legend {
+  list-style: none;
+  margin: var(--space-sm) 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-md);
+  font-size: 0.75rem;
+  color: var(--color-text);
+}
+
+.shot-view__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  white-space: nowrap;
+}
+
+.shot-view__swatch {
+  width: 1.375rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+}
+
+.shot-view__scale {
+  display: inline-block;
+  width: 3rem;
+  height: 0.625rem;
+  border-radius: 2px;
+}
+
+.shot-view__count {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.shot-view__status {
+  margin-top: var(--space-sm);
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+}
+
+.shot-view__status summary {
+  cursor: pointer;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+}
+
+.shot-view__status dl {
+  margin: 0;
+}
+
+.shot-view__status dt {
+  margin-top: var(--space-xs);
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.shot-view__status dd {
+  margin: 0;
+  font-family: ui-monospace, 'Cascadia Mono', Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
+/* "i" buttons and the dialog they open: what the documentation says, with its diagrams */
+.info-button {
+  flex-shrink: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 0.9375rem;
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: all var(--transition-fast);
+}
+
+.info-button:active {
+  transform: scale(0.92);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.info-button:focus-visible,
+.info-dialog__close:focus-visible,
+.info-dialog__figure-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.info-dialog {
+  width: min(64rem, calc(100vw - 1.5rem));
+  max-width: none;
+  max-height: calc(100vh - 1.5rem);
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  /* The dialog sits inside the row or heading it explains: take none of its text styles. */
+  font-family: var(--font-body);
+  font-size: 1rem;
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-align: left;
+  text-transform: none;
+  white-space: normal;
+  overflow: hidden;
+}
+
+.info-dialog::backdrop {
+  background: rgba(6, 7, 8, 0.7);
+}
+
+.info-dialog__panel {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 1.5rem);
+}
+
+.info-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border-bottom: 1px solid var(--color-border-soft);
+  flex-shrink: 0;
+}
+
+.info-dialog .info-dialog__title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: var(--color-text);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.info-dialog__close {
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 1rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.info-dialog__body {
+  padding: var(--space-md);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.info-dialog__heading {
+  margin: 0 0 var(--space-xs);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.info-dialog__reading {
+  margin: 0 0 var(--space-lg);
+  padding-left: 1.1rem;
+  list-style: disc;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.info-dialog__excerpt {
+  margin-bottom: var(--space-lg);
+}
+
+.info-dialog__excerpt:last-child {
+  margin-bottom: 0;
+}
+
+.info-dialog__figure {
+  margin: 0 0 var(--space-sm);
+}
+
+/* The docs figures are drawn on white; they keep it in both themes. */
+.info-dialog__figure-scroll {
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: #ffffff;
+}
+
+.info-dialog__figure-button {
+  display: block;
+  width: 100%;
+  padding: var(--space-xs);
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  touch-action: manipulation;
+}
+
+.info-dialog__figure-button--enlarged {
+  width: 200%;
+  cursor: zoom-out;
+}
+
+.info-dialog__figure-button img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.info-dialog__figure figcaption {
+  margin-top: var(--space-xs);
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+}
+
+.info-dialog__quote {
+  margin: 0 0 var(--space-sm);
+  padding-left: var(--space-sm);
+  border-left: 3px solid var(--color-border);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.info-dialog__source {
+  margin: 0;
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+}
+
+.info-dialog__path {
+  white-space: nowrap;
+}
+
 /* Slider Controls */
 .debug-panel__controls {
   display: flex;
