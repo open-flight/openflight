@@ -173,6 +173,46 @@ the route that needs the most parts and the most care.
 > 12 V DC route in this guide is **V2.0 only**. The X1202 has no such split: it
 > takes 6-18 V across the board.
 
+### How long will it run?
+
+Runtime depends almost entirely on the cells' mAh rating and the load. Use
+this rule of thumb to compare cell choices:
+
+```
+runtime (h) ≈ cells × mAh × 3.6 V ÷ 1000 × 0.88 × 0.9 ÷ load (W)
+```
+
+- **3.6 V** is the nominal Li-ion cell voltage. Four cells in parallel give one
+  large 3.6 V pack.
+- **0.88** is an assumed efficiency for the UPS boosting 3.6 V up to 5.1 V.
+- **0.9** allows for the low-battery shutdown, which powers off at 10 %. That
+  shutdown is an optional service, so the estimate assumes you have installed it
+  with its default thresholds; see
+  [Low-Battery Shutdown](../build/battery.md#low-battery-shutdown).
+- **Load** is about 9 W for the base build (Pi 5, display, OPS243, sound
+  trigger) and about 11.5 W with the IWR6843LEVM, during play. Turning the
+  screen off saves about 2 W.
+
+| Pack | Energy | Base build | Base, screen off | + IWR6843 | + IWR6843, screen off |
+|---|---|---|---|---|---|
+| X1202, 4 × 2800 mAh 18650 (e.g. Molicel P28A) | 40 Wh | ~3.5 h | ~4.6 h | ~2.8 h | ~3.4 h |
+| X1202, 4 × 3500 mAh 18650 (e.g. Samsung 35E, LG MJ1) | 50 Wh | ~4.4 h | ~5.7 h | ~3.5 h | ~4.2 h |
+| X1206, 4 × 4500 mAh 21700 | 65 Wh | ~5.7 h | ~7.3 h | ~4.5 h | ~5.4 h |
+| X1206, 4 × 5000 mAh 21700 | 72 Wh | ~6.3 h | ~8.1 h | ~5.0 h | ~6.0 h |
+
+These are estimates, not measurements. If you have run a unit flat on an
+X1202 or X1206, please report the cells, the build, and the hours so the
+numbers can be replaced with measured values. A USB-C meter on the UPS input
+reads input power during play, which includes charging current and conversion
+losses. Use it only as a rough check, and not for the flat-run test.
+
+- The mAh rating changes runtime, but not the gauge's percentage: the MAX17040 estimates state of charge
+  from cell voltage and is never told the pack size.
+- Treat any 18650 rated above about 3600 mAh, or any 21700 above about
+  5000 mAh, as a fake. Real cells do not reach those figures. Buy named cells
+  from a reputable seller.
+- The Geekworm rules still apply: unprotected, flat-top, four matching cells.
+
 ### Route 2b: the same UPS on a captive USB-C supply
 
 **The barrel jack above stays the default for a UPS build.** A supply you can
