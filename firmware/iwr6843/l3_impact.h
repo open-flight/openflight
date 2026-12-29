@@ -113,7 +113,7 @@ const char *l3_impact_cause_name(uint8_t cause);
 int32_t l3_impact_update_range(l3_impact_t *impact, const l3_fit_estimate_t *clubIn,
                                const l3_impact_club_t *club, uint32_t nowUs);
 /* "impact fired=1 why=fired cause=end offsetms=-3.00 t=24000 pending=1 passed=0
- *  fired_n=1 armed=1" */
+ *  fired_n=1 armed=1 minPoints=4": the last is the club points in force. */
 int32_t l3_impact_format(const l3_impact_t *impact, char *out, uint32_t cap);
 
 #endif /* L3_IMPACT_H */

@@ -53,7 +53,11 @@
  * band. Armed on the approach alone, a ridge left beyond a band still centred
  * on a wrong tee fired mid-downswing; so too a start from nothing must be a
  * return with nothing within newBins of it on the frame before, where the
- * ridge always has itself. Pure C, no hardware.
+ * ridge always has itself.
+ *
+ * The confirmation can be changed on a running board ("trackCfg leave",
+ * l3_leave_cfg_confirm), so a rig it loses shots on can go back to the step
+ * alone without another image (#491). Pure C, no hardware.
  */
 #ifndef L3_LEAVE_H
 #define L3_LEAVE_H
@@ -75,6 +79,12 @@
  * line says: a return that stays where the last one was is not the ball,
  * however close a slow line keeps to it. */
 #define L3_LEAVE_MIN_ADVANCE 0.5F
+/* What l3_leave_cfg_confirm takes for confirmBins and confirmSnr. */
+#define L3_LEAVE_CONFIRM_BINS_MIN 0.25F
+#define L3_LEAVE_CONFIRM_BINS_MAX 8.0F
+#define L3_LEAVE_CONFIRM_SNR_MIN 1.0F
+#define L3_LEAVE_CONFIRM_SNR_MAX 100.0F
+#define L3_LEAVE_CONFIRM_VALUES 4U
 
 typedef struct {
     float startBins;      /* the first return lies within this beyond the band's edge */
@@ -126,6 +136,15 @@ typedef struct {
 } l3_leave_t;
 
 void l3_leave_cfg_defaults(l3_leave_cfg_t *cfg);
+/* Set the confirmation from count values in the order confirmFrames
+ * (0..L3_LEAVE_MAX_CONFIRM_FRAMES; 0 fires on the step), confirmHits (0..2,
+ * no more than confirmFrames; 0 fires on the step too), confirmBins, confirmSnr
+ * (the bounds above). Those left out take l3_leave_cfg_defaults' values,
+ * confirmHits no more than confirmFrames; count 0 is the defaults. The rest
+ * of cfg is kept. Returns 0, or -1 with cfg untouched when count is over
+ * L3_LEAVE_CONFIRM_VALUES or a value is out of bounds or not whole where it
+ * counts frames. */
+int32_t l3_leave_cfg_confirm(l3_leave_cfg_t *cfg, uint32_t count, const float *values);
 void l3_leave_init(l3_leave_t *leave, const l3_leave_cfg_t *cfg);
 /* Forget a fire and a start so the rule can fire again; counters survive. */
 void l3_leave_rearm(l3_leave_t *leave);
@@ -165,7 +184,8 @@ uint8_t l3_leave_expected(const l3_leave_t *leave, uint32_t nowUs, float *bin);
  * ball that way. 0 when there is nothing to start from. */
 uint32_t l3_leave_seed_points(const l3_leave_t *leave);
 /* "leave fired=1 why=fired start=47.00 speed=43.75 t=25714 fired_n=1 points=4
- *  unconfirmed_n=0" */
+ *  unconfirmed_n=0 confirmFrames=3 confirmHits=2 confirmBins=1.50
+ *  confirmSnr=4.00": the last four are the confirmation in force. */
 int32_t l3_leave_format(const l3_leave_t *leave, char *out, uint32_t cap);
 
 #endif /* L3_LEAVE_H */

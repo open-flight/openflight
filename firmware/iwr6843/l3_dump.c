@@ -3519,6 +3519,9 @@ static void l3_ensureRadarCal(void)
     }
     if (!gImpactCfgSet) {
         l3_impact_cfg_defaults(&gImpactCfg);
+        /* The leave rule's settings live in the rule itself (gLeave.cfg):
+         * DATA_RAM has no room for a second copy. */
+        l3_leave_cfg_defaults(&gLeave.cfg);
         gImpactCfgSet = 1U;
     }
     if (!gImpactFitCfgSet) {
@@ -3549,9 +3552,9 @@ static void l3_clubTrackConfigure(void)
     gImpactFitCfg.binWidthM = cfg.binWidthM;
     l3_impact_init(&gRangeImpact, &gImpactCfg);
     {
-        l3_leave_cfg_t leaveCfg;
+        /* What "trackCfg leave" set, or the defaults l3_ensureRadarCal filled. */
+        l3_leave_cfg_t leaveCfg = gLeave.cfg;
 
-        l3_leave_cfg_defaults(&leaveCfg);
         leaveCfg.binWidthM = cfg.binWidthM;
         l3_leave_init(&gLeave, &leaveCfg);
     }
@@ -4848,12 +4851,36 @@ static int32_t l3_cli_trackCfgElem(int32_t argc, char *argv[])
  * either rule needs (3: the rule before #426). The geometric detector's
  * tolerance, speed, confidence and armed values went with it (2026-09-30):
  * its five-value line carried a confidence where endOnRelease is and an armed
- * flag where minPoints is, so it is still refused. */
+ * flag where minPoints is, so it is still refused.
+ *
+ * "trackCfg impact minPoints <0|3..8>" sets minPoints alone and keeps the
+ * rest; 0 is the firmware's default (#491). */
 static int32_t l3_cli_trackCfgImpact(int32_t argc, char *argv[])
 {
     float values[5];
     uint32_t count = (argc >= 4) ? (uint32_t)(argc - 2) : 1U;
 
+    if (argc >= 3 && strcmp(argv[2], "minPoints") == 0) {
+        if (l3_parseFloats(argc, argv, 3, 1U, values) != 0 ||
+            !(values[0] == 0.0F ||
+              (values[0] >= 3.0F && values[0] <= (float)L3_IMPACT_MAX_POINTS)) ||
+            values[0] != (float)(uint32_t)values[0]) {
+            CLI_write("Error: trackCfg impact minPoints <0|3..8> (0: default)\n");
+            return -1;
+        }
+        l3_ensureRadarCal();  /* also fills the impact cfg's defaults once */
+        if (values[0] == 0.0F) {
+            l3_impact_cfg_t defaults;
+
+            l3_impact_cfg_defaults(&defaults);
+            gImpactCfg.minPoints = defaults.minPoints;
+        } else {
+            gImpactCfg.minPoints = (uint32_t)values[0];
+        }
+        l3_impact_init(&gRangeImpact, &gImpactCfg);
+        CLI_write("Done\n");
+        return 0;
+    }
     if (count > 5U || l3_parseFloats(argc, argv, 2, count, values) != 0 ||
         values[0] <= 0.0F ||
         (count >= 2U && (values[1] < 0.0F || values[1] > L3_IMPACT_END_MAX_M)) ||
@@ -4880,6 +4907,35 @@ static int32_t l3_cli_trackCfgImpact(int32_t argc, char *argv[])
         gImpactCfg.minPoints = (uint32_t)values[4];
     }
     l3_impact_init(&gRangeImpact, &gImpactCfg);
+    CLI_write("Done\n");
+    return 0;
+}
+
+/* "trackCfg leave <confirmFrames> [confirmHits [confirmBins [confirmSnr]]]" or
+ * "trackCfg leave default": how the ball-leave rule confirms a ball before it
+ * fires (l3_leave_cfg_confirm; values left out take the firmware's defaults).
+ * confirmFrames 0 fires on the step, as firmware 1.0.6 did. Kept across
+ * triggerCfg and sensorStart; takes effect at once, and the rule starts over. */
+static int32_t l3_cli_trackCfgLeave(int32_t argc, char *argv[])
+{
+    float values[L3_LEAVE_CONFIRM_VALUES];
+    uint32_t count = (argc >= 3) ? (uint32_t)(argc - 2) : 0U;
+    l3_leave_cfg_t cfg;
+
+    l3_ensureRadarCal();  /* also fills the leave cfg's defaults once */
+    cfg = gLeave.cfg;
+    if (argc == 3 && strcmp(argv[2], "default") == 0) {
+        count = 0U;
+    } else if (count == 0U || count > L3_LEAVE_CONFIRM_VALUES ||
+               l3_parseFloats(argc, argv, 2, count, values) != 0) {
+        count = L3_LEAVE_CONFIRM_VALUES + 1U;  /* refused below */
+    }
+    if (l3_leave_cfg_confirm(&cfg, count, values) != 0) {
+        CLI_write("Error: trackCfg leave default | <confirmFrames 0..8> "
+                  "[confirmHits 0..2 [confirmBins 0.25..8 [confirmSnr 1..100]]]\n");
+        return -1;
+    }
+    l3_leave_init(&gLeave, &cfg);
     CLI_write("Done\n");
     return 0;
 }
@@ -5378,7 +5434,7 @@ static int32_t l3_cli_trackCfgFitGeom(int32_t argc, char *argv[])
 /* CLI "trackCfg <loopPeriodS> <rangeResM> <maxRangeM> <clubLoM> <clubHiM>":
  * the rig limits from IWR6843Runtime.track_config_command. maxRangeM of 0
  * disables the net clamp; clubHiM <= clubLoM disables the club cells.
- * Sub-modes cal, elem, impact and impactFit configure the geometry stack above;
+ * Sub-modes cal, elem, impact, leave and impactFit configure the geometry stack above;
  * ballSnr the ball tracker's threshold, fitGeom the ball fit's heights. */
 static int32_t l3_cli_trackCfg(int32_t argc, char *argv[])
 {
@@ -5397,6 +5453,9 @@ static int32_t l3_cli_trackCfg(int32_t argc, char *argv[])
     }
     if (argc >= 2 && strcmp(argv[1], "impactFit") == 0) {
         return l3_cli_trackCfgImpactFit(argc, argv);
+    }
+    if (argc >= 2 && strcmp(argv[1], "leave") == 0) {
+        return l3_cli_trackCfgLeave(argc, argv);
     }
     if (argc >= 2 && strcmp(argv[1], "dsp") == 0) {
         return l3_cli_trackCfgDsp(argc, argv);
@@ -7097,7 +7156,7 @@ static void l3_initTask(UArg arg0, UArg arg1)
     cliCfg.tableEntry[13].helpString    = "Freeze, pick ball and club cells on-chip, send them";
     cliCfg.tableEntry[13].cmdHandlerFxn = l3_cli_track;
     cliCfg.tableEntry[14].cmd           = "trackCfg";
-    cliCfg.tableEntry[14].helpString    = "trackCfg <loopPeriodS> <rangeResM> <maxRangeM> <clubLoM> <clubHiM> or cal/elem/impact/impactFit ...";
+    cliCfg.tableEntry[14].helpString    = "trackCfg <loopPeriodS> <rangeResM> <maxRangeM> <clubLoM> <clubHiM> or cal/elem/impact/leave/impactFit ...";
     cliCfg.tableEntry[14].cmdHandlerFxn = l3_cli_trackCfg;
     cliCfg.tableEntry[15].cmd           = "debugCfg";
     cliCfg.tableEntry[15].helpString    = "debugCfg <0|1> stream trigger decisions";

@@ -2256,6 +2256,7 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_scan_merge": ([Span, Span, _P(Span)], _U32),
     "l3_scan_count": ([_P(Span), _U32], _U32),
     "l3_leave_cfg_defaults": ([_P(LeaveCfg)], None),
+    "l3_leave_cfg_confirm": ([_P(LeaveCfg), _U32, _P(ctypes.c_float)], ctypes.c_int32),
     "l3_outward_cfg_defaults": ([_P(OutwardCfg)], None),
     "l3_outward_reset": ([_P(Outward), _P(OutwardCfg), _U32], None),
     "l3_outward_span": ([_P(Outward), _U32, _U32, _P(ctypes.c_uint32)], _U32),

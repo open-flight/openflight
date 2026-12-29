@@ -25,6 +25,7 @@ import ctypes
 import pytest
 
 from openflight.iwr6843 import firmware_host as fw
+from openflight.iwr6843.self_trigger import CLUB_MIN_POINTS_RANGE, check_leave_confirm
 
 WHY = {name: index for index, name in enumerate(fw.LEAVE_WHY_NAMES)}
 BIN_M = 6.0 / 128
@@ -263,7 +264,7 @@ def test_why_names_and_format(lib):
     text = fw.c_text(lib.l3_leave_format, ctypes.byref(state), cap=240)
     assert text == (
         "leave fired=1 why=fired start=47.00 speed=43.75 t=25714 fired_n=1 points=2 "
-        "unconfirmed_n=0"
+        "unconfirmed_n=0 confirmFrames=0 confirmHits=0 confirmBins=1.50 confirmSnr=4.00"
     )
 
 
@@ -613,6 +614,164 @@ def test_the_confirmation_is_held_to_what_the_state_can_keep(lib):
     assert (cfg.confirmFrames, cfg.confirmHits) == (fw.LEAVE_MAX_CONFIRM_FRAMES, 2)
     assert leave(lib, confirmFrames=1, confirmHits=2).cfg.confirmHits == 1
     assert step_rule(lib).cfg.confirmHits == 0
+
+
+# --- set on a running board ("trackCfg leave", #491) ----------------------------
+#
+# If the confirmation loses real shots on a rig, the board goes back to the
+# step alone without another image. The values left out take the defaults, so
+# a line that names only the frames cannot leave an older, smaller hit count
+# behind.
+
+
+def confirm(lib, *values: float, cfg: fw.LeaveCfg | None = None) -> tuple[int, fw.LeaveCfg]:
+    if cfg is None:
+        cfg = fw.LeaveCfg()
+        lib.l3_leave_cfg_defaults(ctypes.byref(cfg))
+    array = (ctypes.c_float * max(1, len(values)))(*values)
+    return lib.l3_leave_cfg_confirm(ctypes.byref(cfg), len(values), array), cfg
+
+
+def confirmation(cfg: fw.LeaveCfg) -> tuple[int, int, float, float]:
+    return (
+        cfg.confirmFrames,
+        cfg.confirmHits,
+        round(cfg.confirmBins, 3),
+        round(cfg.confirmSnr, 3),
+    )
+
+
+def test_the_confirmation_can_be_set_whole(lib):
+    status, cfg = confirm(lib, 5, 1, 2.5, 3)
+
+    assert status == 0
+    assert confirmation(cfg) == (5, 1, 2.5, 3.0)
+
+
+def test_zero_frames_is_the_step_alone(lib):
+    status, cfg = confirm(lib, 0)
+
+    assert status == 0
+    assert confirmation(cfg) == (0, 0, 1.5, 4.0)
+    state = fw.Leave()
+    lib.l3_leave_init(ctypes.byref(state), ctypes.byref(cfg))
+    frame(lib, state, 10, 47.0)
+    assert frame(lib, state, 11, 49.8) == 1
+
+
+def test_values_left_out_take_the_defaults(lib):
+    _, cfg = confirm(lib, 0)
+
+    status, cfg = confirm(lib, 3, cfg=cfg)
+
+    assert status == 0
+    assert confirmation(cfg) == (3, 2, 1.5, 4.0)
+
+
+def test_no_values_are_the_defaults(lib):
+    _, cfg = confirm(lib, 6, 1, 3.0, 9)
+
+    status, cfg = confirm(lib, cfg=cfg)
+
+    assert status == 0
+    assert confirmation(cfg) == (3, 2, 1.5, 4.0)
+
+
+def test_one_frame_holds_the_default_hits_to_one(lib):
+    status, cfg = confirm(lib, 1)
+
+    assert status == 0
+    assert confirmation(cfg) == (1, 1, 1.5, 4.0)
+
+
+def test_setting_the_confirmation_keeps_the_rest(lib):
+    cfg = fw.LeaveCfg()
+    lib.l3_leave_cfg_defaults(ctypes.byref(cfg))
+    cfg.binWidthM = 0.05
+    cfg.startBins = 3.0
+
+    status, cfg = confirm(lib, 4, cfg=cfg)
+
+    assert status == 0
+    assert cfg.binWidthM == pytest.approx(0.05)
+    assert cfg.startBins == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        (9,),  # more frames than the state looks at
+        (-1,),
+        (2.5,),  # frames are counted
+        (float("nan"),),
+        (3, 3),  # more hits than the state holds points for
+        (1, 2),  # more hits than frames
+        (3, 1.5),
+        (3, 2, 0.1),  # beside the line: 0.25 to 8 bins
+        (3, 2, 9),
+        (3, 2, 1.5, 0.5),  # over the median: 1 to 100
+        (3, 2, 1.5, 101),
+        (3, 2, 1.5, float("nan")),
+        (3, 2, 1.5, 4, 1),  # a fifth value
+    ],
+)
+def test_a_value_out_of_bounds_is_refused_and_nothing_changes(lib, values):
+    _, cfg = confirm(lib, 5, 1, 2.5, 3)
+
+    status, cfg = confirm(lib, *values, cfg=cfg)
+
+    assert status == -1
+    assert confirmation(cfg) == (5, 1, 2.5, 3.0)
+
+
+def test_the_status_line_names_the_confirmation_in_force(lib):
+    _, cfg = confirm(lib, 5, 1, 2.5, 3)
+    state = fw.Leave()
+    lib.l3_leave_init(ctypes.byref(state), ctypes.byref(cfg))
+
+    text = fw.c_text(lib.l3_leave_format, ctypes.byref(state), cap=240)
+
+    assert text.endswith(" confirmFrames=5 confirmHits=1 confirmBins=2.50 confirmSnr=3.00")
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        (0,),
+        (8,),
+        (9,),
+        (-1,),
+        (2.5,),
+        (3, 0),
+        (3, 2),
+        (3, 3),
+        (1, 2),
+        (3, 2, 0.25),
+        (3, 2, 8),
+        (3, 2, 0.24),
+        (3, 2, 8.1),
+        (3, 2, 1.5, 1),
+        (3, 2, 1.5, 100),
+        (3, 2, 1.5, 0.9),
+        (3, 2, 1.5, 100.5),
+        (3, 2, 1.5, 4, 1),
+    ],
+)
+def test_the_kiosk_refuses_what_the_board_refuses(lib, values):
+    """--iwr6843-leave-confirm is checked before it is sent (check_leave_confirm):
+    the two agree on every bound."""
+    status, _ = confirm(lib, *values)
+    try:
+        check_leave_confirm(values)
+        accepted = True
+    except ValueError:
+        accepted = False
+
+    assert accepted == (status == 0)
+
+
+def test_the_kiosks_club_point_limits_are_the_boards(lib):
+    assert CLUB_MIN_POINTS_RANGE == (3, fw.FIT_MAX_POINTS)  # L3_IMPACT_MAX_POINTS
 
 
 # --- the floor, for after impact -------------------------------------------------

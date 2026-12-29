@@ -583,8 +583,17 @@ def test_calibration_and_impact_are_configured_through_track_cfg_sub_modes():
     assert "values[3] != 0.0F && values[3] != 1.0F" in impact
     assert "gImpactCfg.endOnRelease = (values[3] != 0.0F) ? 1U : 0U;" in impact
     assert "l3_impact_init(&gRangeImpact, &gImpactCfg);" in impact
+    # The club points alone, and the leave rule's confirmation (#491).
+    assert 'strcmp(argv[2], "minPoints") == 0' in impact
+    assert "gImpactCfg.minPoints = defaults.minPoints;" in impact
+    assert 'strcmp(argv[1], "leave") == 0' in track_cfg
+    assert "return l3_cli_trackCfgLeave(argc, argv);" in track_cfg
+    leave = _function("static int32_t l3_cli_trackCfgLeave(")
+    assert 'strcmp(argv[2], "default") == 0' in leave
+    assert "l3_leave_cfg_confirm(&cfg, count, values) != 0" in leave
+    assert "l3_leave_init(&gLeave, &cfg);" in leave
     assert "tableEntry[19]" not in source, "sub-modes, not new commands"
-    assert "or cal/elem/impact/impactFit ..." in source
+    assert "or cal/elem/impact/leave/impactFit ..." in source
 
 
 def test_trigger_log_track_prints_delivery_angle_and_impact_lines():

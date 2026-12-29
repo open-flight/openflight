@@ -28,6 +28,68 @@ void l3_leave_cfg_defaults(l3_leave_cfg_t *cfg)
     cfg->confirmSnr = 4.0F;      /* the ball two to four frames out stood at 3.7-7.3 */
 }
 
+/* 1 when value is a whole number within lo..hi. NaN is neither. */
+static uint8_t l3_leave_whole_within(float value, uint32_t lo, uint32_t hi)
+{
+    if (!(value >= (float)lo && value <= (float)hi)) {
+        return 0U;
+    }
+    return (value == (float)(uint32_t)value) ? 1U : 0U;
+}
+
+int32_t l3_leave_cfg_confirm(l3_leave_cfg_t *cfg, uint32_t count, const float *values)
+{
+    l3_leave_cfg_t defaults;
+    uint32_t frames;
+    uint32_t hits;
+    float bins;
+    float snr;
+
+    l3_leave_cfg_defaults(&defaults);
+    frames = defaults.confirmFrames;
+    hits = defaults.confirmHits;
+    bins = defaults.confirmBins;
+    snr = defaults.confirmSnr;
+    if (count > L3_LEAVE_CONFIRM_VALUES) {
+        return -1;
+    }
+    if (count >= 1U) {
+        if (!l3_leave_whole_within(values[0], 0U, L3_LEAVE_MAX_CONFIRM_FRAMES)) {
+            return -1;
+        }
+        frames = (uint32_t)values[0];
+        if (hits > frames) {
+            hits = frames;
+        }
+    }
+    if (count >= 2U) {
+        if (!l3_leave_whole_within(values[1], 0U, L3_LEAVE_POINTS - 2U) ||
+            (uint32_t)values[1] > frames) {
+            return -1;
+        }
+        hits = (uint32_t)values[1];
+    }
+    if (count >= 3U) {
+        if (!(values[2] >= L3_LEAVE_CONFIRM_BINS_MIN &&
+              values[2] <= L3_LEAVE_CONFIRM_BINS_MAX)) {
+            return -1;
+        }
+        bins = values[2];
+    }
+    if (count >= 4U) {
+        if (!(values[3] >= L3_LEAVE_CONFIRM_SNR_MIN &&
+              values[3] <= L3_LEAVE_CONFIRM_SNR_MAX)) {
+            return -1;
+        }
+        snr = values[3];
+    }
+    cfg->confirmFrames = frames;
+    cfg->confirmHits = hits;
+    cfg->confirmBins = bins;
+    cfg->confirmSnr = snr;
+    return 0;
+}
+
 uint8_t l3_leave_club_near(const l3_leave_cfg_t *cfg, uint8_t active, uint32_t count,
                            float newestBin, float loBin)
 {
@@ -378,14 +440,21 @@ int32_t l3_leave_format(const l3_leave_t *leave, char *out, uint32_t cap)
 {
     char startText[16];
     char speedText[16];
+    char binsText[16];
+    char snrText[16];
 
     l3_text_fixed2(leave->startBin, startText, sizeof(startText));
     l3_text_fixed2(leave->speedMps, speedText, sizeof(speedText));
+    l3_text_fixed2(leave->cfg.confirmBins, binsText, sizeof(binsText));
+    l3_text_fixed2(leave->cfg.confirmSnr, snrText, sizeof(snrText));
     return snprintf(out, cap,
                     "leave fired=%u why=%s start=%s speed=%s t=%u fired_n=%u points=%u "
-                    "unconfirmed_n=%u",
+                    "unconfirmed_n=%u confirmFrames=%u confirmHits=%u confirmBins=%s "
+                    "confirmSnr=%s",
                     (unsigned)leave->fired, l3_leave_why_name(leave->why), startText,
                     speedText, (unsigned)leave->impactTimestampUs,
                     (unsigned)leave->counters[L3_LEAVE_WHY_FIRED], (unsigned)leave->points,
-                    (unsigned)leave->counters[L3_LEAVE_WHY_UNCONFIRMED]);
+                    (unsigned)leave->counters[L3_LEAVE_WHY_UNCONFIRMED],
+                    (unsigned)leave->cfg.confirmFrames, (unsigned)leave->cfg.confirmHits,
+                    binsText, snrText);
 }

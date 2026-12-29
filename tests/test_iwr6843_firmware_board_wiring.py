@@ -185,7 +185,11 @@ def test_the_fire_is_dated_by_the_rule_that_fired():
 def test_the_ball_leave_fallback_is_set_up_rearmed_and_logged():
     assert "static l3_leave_t          gLeave;" in SOURCE
     assert "l3_leave_rearm(&gLeave);" in body("l3_trigRearm")
-    assert "l3_leave_cfg_defaults(&leaveCfg);" in SOURCE
+    # The rule's settings live in the rule itself (#491): the defaults are
+    # filled once, "trackCfg leave" changes them, and a triggerCfg keeps them.
+    assert "l3_leave_cfg_defaults(&gLeave.cfg);" in body("l3_ensureRadarCal")
+    assert "l3_leave_cfg_t leaveCfg = gLeave.cfg;" in SOURCE
+    assert "l3_leave_cfg_defaults(&leaveCfg);" not in SOURCE
     assert "leaveCfg.binWidthM = cfg.binWidthM;" in SOURCE
     assert "l3_leave_init(&gLeave, &leaveCfg);" in SOURCE
     log = body("l3_cli_triggerLog")
