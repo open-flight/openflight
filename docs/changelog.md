@@ -1168,6 +1168,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replayed an older host detector on the computed tee bin while the board ran
   the firmware detector on the bin ball-detect observed. It now runs the same
   C detector, armed as the board was, over the frozen ring.
+- **Calculated spin is labeled estimated in simulator output.** Spin produced by
+  `--calculated-spin` keeps its RPM value but no longer appears measured in the
+  simulator badges or session-log provenance, including derived backspin and sidespin.
 - **Camera analysis handles flickering lights.** Club analysis removes frame-to-frame
   lighting flicker first, by frame or by row, and the startup lighting check uses
   the brightest phase across several frames instead of one random frame.
