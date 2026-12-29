@@ -218,7 +218,7 @@ groups = ['86 self-trigger shots\n(right speed)', '71 sound-triggered dumps\n(ri
 board = [9/86*100, 25/71*100]; line = [50/86*100, 65/71*100]
 x = np.arange(2); w = 0.32
 bb = ax.bar(x - w/2, board, w, color=C['gray'], label='board ball tracker (live)')
-bl = ax.bar(x + w/2, line, w, color=C['ball'], label='line search (l3_ball_line, host)')
+bl = ax.bar(x + w/2, line, w, color=C['ball'], label='line search (l3_ball_line, on the board since fw 1.0.6)')
 for b, v in zip(list(bb) + list(bl), ['9', '25', '50', '65']): ax.text(b.get_x()+b.get_width()/2, b.get_height()+1.5, v, ha='center', fontsize=8.5)
 ax.set_xticks(x); ax.set_xticklabels(groups); ax.set_ylabel('% found'); ax.set_ylim(0, 110); ax.legend(fontsize=8.5, frameon=False, loc='upper left')
 save(fig, 'ball-tracker-vs-line')
@@ -353,12 +353,12 @@ for x, t in ((0.2, 'Now'), (3.9, 'Next'), (7.6, 'Later')): ax.text(x, 4.55, t, f
 B = {}
 def node(key, x, y, t, s, col): box(ax, x, y, 3.0, 0.75, t, s, col); B[key] = (x, y)
 node('delay', 0.2, 3.5, 'Measure board -> S!', 'four timestamps', C['imp'])
-node('fire', 0.2, 2.45, 'Fire record (fw 1.0.5)', 'why it fired', C['imp'])
+node('fire', 0.2, 2.45, 'Fire record (fw 1.0.5)', 'done: why it fired', C['imp'])
 node('tee', 0.2, 1.4, 'Tee from the radar', 'tee_scan / follow', C['imp'])
 node('data', 0.2, 0.35, 'Capture sharing', '--debug, taped tee, manifest', C['pre'])
 node('sweet', 3.9, 3.5, 'Choose S#', 'from the measured delay', C['imp'])
 node('test', 3.9, 2.45, 'Replay test = kiosk', 'both corpora, margins', C['pre'])
-node('line', 3.9, 1.4, 'Ball line on the board', '9 -> 50 of 86', C['ball'])
+node('line', 3.9, 1.4, 'Ball line on the board', 'done in fw 1.0.6, not board-tested', C['ball'])
 node('sweep', 3.9, 0.35, 'Distance sweep', '1.7 / 1.8 / 2.0 / 2.3 m', C['pre'])
 node('tune', 7.6, 2.45, 'Tune offset + SNR', 'real and false fires', C['imp'])
 node('angles', 7.6, 1.4, 'Per-point angles', 'element calibration', C['ball'])
@@ -425,7 +425,7 @@ ax = axs[2]; base(ax, 'Ball leaves (fallback): first return\nbeyond the band ste
 ax.plot([-6, -5], [-12, -9], 'o', color=C['club'], alpha=0.5)
 ax.plot([0, 1], [4, 7], 'o', color=C['ball']); ax.annotate('', xy=(1, 7), xytext=(0, 4), arrowprops=dict(arrowstyle='->', color=C['ball']))
 ax.plot([-1, 0], [1, 4], ':', color=C['ball']); ax.plot(-1, 0, '*', color=C['imp'], ms=15)
-ax.text(1.3, 7.5, 'fires about 2 frames\nafter launch; dated\nback to the band', fontsize=8, color=C['imp'])
+ax.text(1.3, 7.5, 'fires when seen\nagain in 2 of 3\nframes; dated back\nto the band', fontsize=8, color=C['imp'])
 ax.text(-7.6, 11.5, 'armed only for 10 frames after\nthe club came within 10 bins', fontsize=8, color='#5F5E5A')
 fig.tight_layout(); save(fig, 'self-trigger-rules')
 

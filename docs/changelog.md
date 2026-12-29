@@ -311,9 +311,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shot's launch angle, a readback on every shot, firmware 1.0.5 as enough
   for a test session, dump version 7, and both new fire rules as settable on
   a running board (only the club-point count is, #491). The debug panel's
-  fire-rule text quotes the new leave rule. Three figures still show the old
-  state (`self-trigger-rules`, `ball-tracker-vs-line`, `roadmap`); the text
-  beside them says so.
+  fire-rule text quotes the new leave rule, and three figures are redrawn
+  from the figure script (`self-trigger-rules`, `ball-tracker-vs-line`,
+  `roadmap`).
 - **The club picker closes on every screen once the club is chosen (#473).**
   With the UI open on the kiosk and in a browser, choosing the club on one
   left the opening picker over the Live view on the other until it was tapped

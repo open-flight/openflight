@@ -9,7 +9,7 @@
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
-      <dc:title>Matplotlib v3.11.1, https://matplotlib.org/</dc:title>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
      </cc:Agent>
     </dc:creator>
    </cc:Work>
@@ -210,7 +210,7 @@ z
 " style="fill: #1d9e75"/>
     </g>
     <g id="text_15">
-     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start" x="78.738281" y="34.059336" transform="rotate(-0 78.738281 34.059336)">line search (l3_ball_line, host)</text>
+     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start" x="78.738281" y="34.059336" transform="rotate(-0 78.738281 34.059336)">line search (l3_ball_line, on the board since fw 1.0.6)</text>
     </g>
    </g>
   </g>
