@@ -197,6 +197,8 @@ class IWR6843Runtime:
             except Exception:  # pylint: disable=broad-exception-caught
                 logger.warning("[IWR6843] Near-miss read failed", exc_info=True)
                 return
+            # The read after the next capture reports only what came later.
+            self.capture_monitor.mark_near_misses_seen(report.count)
             on_read(report)
 
         return self.capture_monitor.submit("near-miss", read)

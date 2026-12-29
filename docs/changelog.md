@@ -47,6 +47,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   crossing outside the horizon; 24 also a ball candidate not seen again) and 9
   never had a club track of two points. The log is 224 B of HS-RAM (3.4 KB
   left); DATA_RAM is unchanged. Not run on a board.
+- **The kiosk reads the IWR6843's near-miss log after every capture and when
+  it stops (#492).** The log was read only when the OPS or sound trigger gave
+  the kiosk a shot the IWR did not capture. On a build without a sound
+  detector the OPS243 is frozen only by the IWR's own fire, so a missed shot
+  reached the kiosk no other way and its record had to be read by hand on
+  the board's CLI port. The capture monitor now asks the board after every
+  self-trigger capture, before it rearms, and once more when the kiosk
+  stops. The swings recorded since the read before go to the kiosk log
+  (`Swing without a fire`) and to the session log as an `iwr6843_near_miss`
+  entry with `source: capture` and the `capture_sequence` of the capture
+  that followed them, or `source: stop`. An entry for a shot without a
+  capture has `source: shot` and is not written a second time. The board
+  holds three swings, so more than three misses between two fires leave the
+  newest three. Firmware before 1.0.7 is asked once and left alone. Kiosk
+  only: no firmware change. Not run on a board.
 - **Debug panel: the last shot's diagnostics and each radar's settings.** With
   debug recording on, the Status tab lists for the last shot whether the
   trigger was on time or early against the OPS243-A's impact, which rule

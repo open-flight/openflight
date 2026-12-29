@@ -4,6 +4,7 @@ without an IWR capture starts."""
 
 from __future__ import annotations
 
+import inspect
 import json
 import threading
 from datetime import datetime
@@ -15,7 +16,7 @@ from iwr6843_fakes import FakeIWRRuntime
 from openflight import server as server_module
 from openflight.clubs import ClubType
 from openflight.iwr6843.driver import IWR6843Radar, UnsupportedCommand
-from openflight.iwr6843.near_miss import NearMissReport, parse_near_miss_reply
+from openflight.iwr6843.near_miss import NearMissReport, new_since, parse_near_miss_reply
 from openflight.iwr6843.runtime import IWR6843Runtime
 from openflight.launch_monitor import Shot
 from openflight.session_logger import SessionLogger
@@ -86,7 +87,11 @@ class _Monitor:
         self.running = running
         self.watch_self_trigger = watch_self_trigger
         self.submitted: list[str] = []
+        self.seen: list[int] = []
         self.thread: threading.Thread | None = None
+
+    def mark_near_misses_seen(self, recorded):
+        self.seen.append(recorded)
 
     def submit(self, name, job):
         if not self.running:
@@ -241,3 +246,76 @@ def test_a_read_without_a_session_log_is_only_logged(monkeypatch, caplog):
         runtime.near_miss_requests[0](parse_near_miss_reply(REPLY))
 
     assert "Shot 3 near miss: 46 ms ago (still going on); range few_points" in caplog.text
+
+
+# --- after every capture and at stop (#492) --------------------------------------------------
+
+
+def test_new_since_keeps_the_recorded_swings_an_earlier_read_did_not_have():
+    report = parse_near_miss_reply(REPLY)  # 3 recorded since boot; one going on, one recorded held
+    going_on, recorded = report.records
+
+    assert new_since(report, None) == (recorded,), "no earlier read: every recorded swing"
+    assert new_since(report, 2) == (recorded,)
+    assert new_since(report, 3) == ()
+    assert new_since(report, 0) == (recorded,), "more new than held: what is held"
+    assert new_since(report, 7) == (recorded,), "the board started over"
+    assert going_on not in new_since(report, None), "not missed yet"
+
+
+def test_the_runtimes_read_tells_the_monitor_what_it_reported():
+    report = parse_near_miss_reply(REPLY)
+    monitor = _Monitor(SimpleNamespace(near_misses=lambda: report))
+
+    _runtime(monitor).read_near_misses(lambda _report: None)
+    monitor.thread.join(1.0)
+
+    assert monitor.seen == [3]
+
+
+def test_the_session_log_says_what_asked_the_board(tmp_path):
+    session = SessionLogger(log_dir=tmp_path, enabled=True)
+    session.start_session(mode="rolling-buffer", trigger_type="sound")
+    report = parse_near_miss_reply(REPLY)
+    records = [r.as_dict() for r in report.records]
+
+    session.log_iwr6843_near_miss(shot_number=7, recorded=3, records=records)
+    session.log_iwr6843_near_miss(
+        shot_number=None, recorded=3, records=records[1:], source="capture", capture_sequence=12
+    )
+
+    shot, capture = (
+        json.loads(line) for line in session.session_path.read_text().strip().splitlines()[-2:]
+    )
+    assert (shot["source"], shot["shot_number"], shot["capture_sequence"]) == ("shot", 7, None)
+    assert (capture["source"], capture["shot_number"]) == ("capture", None)
+    assert capture["capture_sequence"] == 12 and len(capture["records"]) == 1
+
+
+@pytest.mark.parametrize("sequence, source", [(12, "capture"), (None, "stop")])
+def test_swings_without_a_fire_go_to_the_session_log(monkeypatch, caplog, sequence, source):
+    logged = []
+    session_log = SimpleNamespace(log_iwr6843_near_miss=lambda **kwargs: logged.append(kwargs))
+    _server(monkeypatch, None, session_log)
+    report = parse_near_miss_reply(REPLY)
+    records = report.records[1:]
+
+    with caplog.at_level("INFO"):
+        server_module.on_iwr6843_near_misses(records, report.count, sequence)
+
+    assert logged == [
+        {
+            "shot_number": None,
+            "recorded": 3,
+            "records": [record.as_dict() for record in records],
+            "source": source,
+            "capture_sequence": sequence,
+        }
+    ]
+    where = "at stop" if sequence is None else "before capture #12"
+    assert f"Swing without a fire {where}: 8120 ms ago; range pending" in caplog.text
+
+
+def test_the_monitor_is_given_the_near_miss_observer():
+    source = inspect.getsource(server_module.init_iwr6843)
+    assert "near_miss_observers=[on_iwr6843_near_misses]" in source
