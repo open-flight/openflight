@@ -278,9 +278,20 @@ trigger replays as it fired.
 ### Why Did It Not Fire?
 
 On firmware 1.0.7 the board keeps what its trigger came closest to on the
-last three swings it did not fire on. When the OPS243 or the sound trigger
-gives the kiosk a shot the IWR did not capture, the kiosk asks the board and
-writes an `iwr6843_near_miss` entry to the session log:
+last three swings it did not fire on. The kiosk asks the board and writes
+an `iwr6843_near_miss` entry to the session log at three moments; `source`
+in the entry says which:
+
+| `source` | When | What the entry holds |
+|----------|------|----------------------|
+| `shot` | The OPS243 or the sound trigger gives the kiosk a shot the IWR did not capture | Every swing the board holds, the one going on first, under `shot_number` |
+| `capture` | After every capture of the self-trigger | The swings recorded since the read before, under the `capture_sequence` of the capture that followed them |
+| `stop` | The kiosk stops | The swings recorded since the last capture |
+
+A `capture` or `stop` entry is written only when there is such a swing, and
+the kiosk log has a `Swing without a fire` line for each.
+
+What a record says:
 
 | In the entry | It means |
 |--------------|----------|
@@ -294,9 +305,14 @@ writes an `iwr6843_near_miss` entry to the session log:
 armed. `triggerLog nearmiss` prints the same on the board.
 
 On a build without a sound detector the OPS243 is frozen only by the IWR's
-own fire, so no shot reaches the kiosk when the IWR misses and no entry is
-written. Type `triggerLog nearmiss` on the board's CLI port after the missed
-shot instead ([#492](https://github.com/open-flight/openflight/issues/492)).
+own fire, so no shot reaches the kiosk when the IWR misses. The missed
+shot's record then arrives with the next capture, or when the kiosk stops
+([#492](https://github.com/open-flight/openflight/issues/492)). The board
+holds three swings: after more than three misses in a row without a fire,
+the entry has the newest three and `recorded` (swings since the board
+started) shows how many came before. In your notes, write down each missed
+shot and the trigger number that followed it, so the record can be matched
+to the shot.
 
 ### If Real Shots Do Not Fire { #if-real-shots-do-not-fire }
 

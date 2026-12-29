@@ -1856,6 +1856,7 @@ def init_iwr6843(
                 else None
             ),
             ready_observers=[on_iwr6843_ready],
+            near_miss_observers=[on_iwr6843_near_misses],
             self_trigger=self_trigger,
             tee_range_m=tee_range_m,
             tee_band_bins=tee_band_bins,
@@ -3178,6 +3179,29 @@ def on_iwr6843_ready(capture) -> None:
     busy_s = round(time.time() - capture.trigger_timestamp, 2)
     logger.info("[SERVER] IWR6843 armed again %.1f s after trigger #%d", busy_s, capture.sequence)
     socketio.emit("radar_ready", {"source": "iwr6843", "busy_s": busy_s})
+
+
+def on_iwr6843_near_misses(records, recorded: int, sequence: int | None) -> None:
+    """Swings the IWR's self-trigger did not fire on since the last read (#492).
+
+    The capture monitor reads the board's near-miss log after every capture
+    and when it stops. Without a sound detector the OPS243 is frozen only by
+    the IWR's own fire, so a shot the IWR missed reaches the kiosk no other
+    way: this writes what the rules came closest to on it to the session
+    log, filed under the capture that followed.
+    """
+    when = "at stop" if sequence is None else f"before capture #{sequence}"
+    for record in records:
+        logger.info("[IWR6843] Swing without a fire %s: %s", when, record.summary())
+    session_log = get_session_logger()
+    if session_log:
+        session_log.log_iwr6843_near_miss(
+            shot_number=None,
+            recorded=recorded,
+            records=[record.as_dict() for record in records],
+            source="stop" if sequence is None else "capture",
+            capture_sequence=sequence,
+        )
 
 
 def _forward_shot_to_simulators(shot: Shot) -> None:

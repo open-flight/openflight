@@ -90,6 +90,22 @@ class NearMissReport:
         return tuple(r for r in self.records if r.age_ms <= max_age_ms)
 
 
+def new_since(report: NearMissReport, seen: int | None) -> tuple[NearMiss, ...]:
+    """The recorded swings a read holds that an earlier read did not, newest first.
+
+    ``seen`` is the earlier read's ``count`` (swings recorded since boot).
+    The swing still going on is left out: it has not been missed yet, and
+    the next read has it as a record. With no earlier read (None), or a
+    count that went down (the board started over), every recorded swing
+    held is new. The board holds three, so more than three new swings
+    come back as the newest three.
+    """
+    recorded = tuple(record for record in report.records if not record.open)
+    if seen is None or report.count < seen:
+        return recorded
+    return recorded[: report.count - seen]
+
+
 def _fields(line: str) -> dict[str, str]:
     return dict(token.split("=", 1) for token in line.split()[1:] if "=" in token)
 
@@ -145,4 +161,4 @@ def parse_near_miss_reply(reply: str) -> NearMissReport | None:
     return NearMissReport(count=int(summary["n"]), records=tuple(records))
 
 
-__all__ = ["NearMiss", "NearMissReport", "parse_near_miss_reply"]
+__all__ = ["NearMiss", "NearMissReport", "new_since", "parse_near_miss_reply"]

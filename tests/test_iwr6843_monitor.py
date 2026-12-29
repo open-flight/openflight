@@ -33,6 +33,7 @@ from openflight.iwr6843.monitor import (
     tee_global_bin,
     tx_order_from_config,
 )
+from openflight.iwr6843.near_miss import parse_near_miss_reply
 from openflight.iwr6843.outward_line import OutwardVerdict
 from openflight.iwr6843.sparse import SparseCapture
 
@@ -2689,3 +2690,188 @@ def test_the_veto_judges_the_result_after_the_ball_search(tmp_path):
 
     assert capture is not None and capture.valid and not capture.vetoed
     assert capture.onboard_result is radar.after
+
+
+# --- the near-miss log after every capture (#492) -----------------------------------
+#
+# Without a sound detector the OPS243 is frozen only by the IWR's own fire, so
+# a shot the IWR missed never reaches the kiosk and nothing asked the board
+# about it. The monitor reads the log after every capture and when it stops,
+# and tells its observers of the swings recorded since the read before.
+
+
+def _near_miss_report(count: int, ages: list[float], *, going_on: bool = False):
+    """A ``triggerLog nearmiss`` reply as a report: ``count`` swings recorded
+    since boot, the held ones newest first at these armed-time ages."""
+    lines = [f"nearmiss n={count} held={len(ages)}"]
+    opens = [going_on] + [False] * (len(ages) - 1) if ages else []
+    for index, (age, is_open) in enumerate(zip(ages, opens)):
+        lines += [
+            f"nearmiss i={index} open={int(is_open)} agems={age:g} rule=range",
+            f"nearrange i={index} why=few_points fit=ok points=3 bin=39.67 snr=5.20 need=2.00 "
+            "mps=31.20 offsetms=0.00",
+            f"nearleave i={index} why=none points=0 hits=0 bin=0.00 snr=0.00 need=0.00 mps=0.00",
+        ]
+    return parse_near_miss_reply("\n".join(lines) + "\nDone\n")
+
+
+class NearMissRadar(SelfTriggerRadar):
+    """Answers ``triggerLog nearmiss`` from a queue; the last answer repeats."""
+
+    def __init__(self, raw: bytes, reports: list):
+        super().__init__(raw)
+        self.reports = list(reports)
+        self.near_miss_reads = 0
+
+    def near_misses(self):
+        self.near_miss_reads += 1
+        report = self.reports.pop(0) if len(self.reports) > 1 else self.reports[0]
+        if isinstance(report, Exception):
+            raise report
+        return report
+
+
+def _near_miss_monitor(tmp_path, radar, told):
+    return _self_trigger_monitor(
+        tmp_path,
+        radar,
+        near_miss_observers=[lambda records, recorded, seq: told.append((records, recorded, seq))],
+    )
+
+
+def test_swings_without_a_fire_are_reported_with_the_next_capture(tmp_path):
+    """What the board held at start is from before the session; the swing it
+    records after that is told with the capture that follows it."""
+    radar = NearMissRadar(
+        _raw_dump(),
+        [_near_miss_report(3, [9000.0, 20000.0]), _near_miss_report(4, [850.0, 9900.0, 20900.0])],
+    )
+    told = []
+    monitor = _near_miss_monitor(tmp_path, radar, told)
+    monitor.start(armed=False)
+    monitor.arm()
+    assert radar.near_miss_reads == 1 and told == []
+
+    capture = _self_triggered_capture(monitor, radar)
+
+    assert capture is not None and capture.valid
+    assert _wait_until(lambda: len(told) == 1)
+    records, recorded, sequence = told[0]
+    assert [record.age_ms for record in records] == [850.0]
+    assert (recorded, sequence) == (4, capture.sequence)
+    monitor.stop()
+
+
+def test_a_capture_with_no_swing_missed_before_it_tells_nothing(tmp_path):
+    radar = NearMissRadar(_raw_dump(), [_near_miss_report(3, [9000.0])])
+    told = []
+    monitor = _near_miss_monitor(tmp_path, radar, told)
+    monitor.start(armed=False)
+    monitor.arm()
+
+    _self_triggered_capture(monitor, radar)
+
+    assert _wait_until(lambda: radar.near_miss_reads >= 2)
+    monitor.stop()
+    assert told == []
+
+
+def test_the_swing_still_going_on_waits_for_the_next_read(tmp_path):
+    radar = NearMissRadar(
+        _raw_dump(),
+        [_near_miss_report(0, []), _near_miss_report(0, [12.0], going_on=True)],
+    )
+    told = []
+    monitor = _near_miss_monitor(tmp_path, radar, told)
+    monitor.start(armed=False)
+    monitor.arm()
+
+    _self_triggered_capture(monitor, radar)
+
+    assert _wait_until(lambda: radar.near_miss_reads >= 2)
+    monitor.stop()
+    assert told == []
+
+
+def test_the_swings_since_the_last_capture_are_reported_at_stop(tmp_path):
+    radar = NearMissRadar(
+        _raw_dump(), [_near_miss_report(1, [5000.0]), _near_miss_report(2, [300.0, 5600.0])]
+    )
+    told = []
+    monitor = _near_miss_monitor(tmp_path, radar, told)
+    monitor.start(armed=False)
+    monitor.arm()
+
+    monitor.stop()
+
+    ((records, recorded, sequence),) = told
+    assert [record.age_ms for record in records] == [300.0]
+    assert (recorded, sequence) == (2, None)
+    assert radar.shutdown_events[0] == "sensorStop" or radar.closed
+
+
+def test_the_board_is_not_asked_without_an_observer(tmp_path):
+    radar = NearMissRadar(_raw_dump(), [_near_miss_report(1, [5000.0])])
+    monitor = _self_trigger_monitor(tmp_path, radar)
+    monitor.start(armed=False)
+    monitor.arm()
+
+    _self_triggered_capture(monitor, radar)
+    monitor.stop()
+
+    assert radar.near_miss_reads == 0
+
+
+def test_an_image_without_the_log_is_asked_once(tmp_path, caplog):
+    radar = NearMissRadar(_raw_dump(), [UnsupportedCommand("no triggerLog nearmiss")])
+    told = []
+    monitor = _near_miss_monitor(tmp_path, radar, told)
+
+    with caplog.at_level(logging.INFO, logger="openflight.iwr6843.monitor"):
+        monitor.start(armed=False)
+        monitor.arm()
+        capture = _self_triggered_capture(monitor, radar)
+        monitor.stop()
+
+    assert capture is not None and capture.valid
+    assert radar.near_miss_reads == 1 and told == []
+    assert not monitor.near_miss_supported
+    assert any("no triggerLog nearmiss" in r.getMessage() for r in caplog.records)
+
+
+def test_a_near_miss_read_that_fails_never_costs_the_capture(tmp_path, caplog):
+    radar = NearMissRadar(
+        _raw_dump(), [_near_miss_report(0, []), TimeoutError("no reply"), TimeoutError("no reply")]
+    )
+    told = []
+    monitor = _near_miss_monitor(tmp_path, radar, told)
+    monitor.start(armed=False)
+    monitor.arm()
+
+    with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
+        capture = _self_triggered_capture(monitor, radar)
+        assert _wait_until(lambda: radar.near_miss_reads >= 2)
+        monitor.stop()
+
+    assert capture is not None and capture.valid
+    assert told == []
+    assert any("Near-miss read failed" in r.getMessage() for r in caplog.records)
+
+
+def test_a_read_for_a_shot_without_a_capture_is_not_reported_again(tmp_path):
+    """The shot's own read (IWR6843Runtime.read_near_misses) wrote every swing
+    held: the read after the next capture starts from there."""
+    radar = NearMissRadar(
+        _raw_dump(), [_near_miss_report(0, []), _near_miss_report(2, [400.0, 3000.0])]
+    )
+    told = []
+    monitor = _near_miss_monitor(tmp_path, radar, told)
+    monitor.start(armed=False)
+    monitor.arm()
+    monitor.mark_near_misses_seen(2)
+
+    _self_triggered_capture(monitor, radar)
+
+    assert _wait_until(lambda: radar.near_miss_reads >= 2)
+    monitor.stop()
+    assert told == []

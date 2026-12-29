@@ -430,17 +430,36 @@ class SessionLogger:
             return
         self._write_entry("iwr_ops_comparison", dict(record))
 
-    def log_iwr6843_near_miss(
-        self, *, shot_number: int, recorded: int, records: List[Dict[str, Any]]
+    def log_iwr6843_near_miss(  # pylint: disable=too-many-arguments
+        self,
+        *,
+        shot_number: Optional[int],
+        recorded: int,
+        records: List[Dict[str, Any]],
+        source: str = "shot",
+        capture_sequence: Optional[int] = None,
     ) -> None:
-        """Log what the IWR's self-trigger came closest to on a shot it did
-        not capture (openflight.iwr6843.near_miss, #427): the swings the
-        board holds, the one going on first, each with its armed-time age."""
+        """Log what the IWR's self-trigger came closest to on swings it did
+        not fire on (openflight.iwr6843.near_miss, #427), each with its
+        armed-time age. ``source`` says what asked the board:
+
+        - ``shot``: a shot the IWR did not capture (``shot_number``); every
+          swing the board holds, the one going on first;
+        - ``capture``: the read after capture ``capture_sequence`` (#492);
+          the swings recorded since the read before;
+        - ``stop``: the same, when the kiosk stops.
+        """
         if not self.enabled:
             return
         self._write_entry(
             "iwr6843_near_miss",
-            {"shot_number": shot_number, "recorded": recorded, "records": list(records)},
+            {
+                "shot_number": shot_number,
+                "source": source,
+                "capture_sequence": capture_sequence,
+                "recorded": recorded,
+                "records": list(records),
+            },
         )
 
     def log_late_window(self, *, shot_number: int, record: Dict[str, Any]) -> None:
