@@ -1,0 +1,52 @@
+name: Board sync
+
+# Moves cards on the Kanban board (https://github.com/orgs/open-flight/projects/1)
+# to follow pull requests and parent issues. The rules are in
+# scripts/ci/board_sync.py.
+#
+# On a schedule, not on pull_request: most pull requests come from forks, whose
+# runs get no secrets, and moving a card on the board is not an event Actions
+# can trigger on at all. A scheduled run reads the whole board each time, so a
+# missed or late run is caught up by the next one. Once a day is enough for a
+# planning board; "Run workflow" syncs it at once.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Move the cards (untick for a dry run that only lists them)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: board-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync board columns
+    # Forks have no board to sync.
+    if: github.repository == 'open-flight/openflight'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Move cards
+        env:
+          # GITHUB_TOKEN cannot reach an organization project. This secret is a
+          # token with read and write access to the organization's projects.
+          BOARD_SYNC_TOKEN: ${{ secrets.BOARD_SYNC_TOKEN }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: |
+          if [ -z "$BOARD_SYNC_TOKEN" ]; then
+            echo "::notice::BOARD_SYNC_TOKEN is not set, so the board was not synced."
+            exit 0
+          fi
+          if [ "$APPLY" = "true" ]; then
+            python3 scripts/ci/board_sync.py --apply
+          else
+            python3 scripts/ci/board_sync.py
+          fi
