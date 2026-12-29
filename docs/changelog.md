@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sounds can be turned off per device.** Menu → Sounds turns the shot tone
+  off for that device, and a browser that holds audio back until the page is
+  tapped says so. A tone that could not start within a second is dropped
+  instead of sounding at the first tap. The UI also plays two low pips on a
+  `radar_ready` socket event; no server on `main` sends it yet (#474).
 - **Per-profile club visibility.** Each profile can now hide clubs it doesn't
   carry from the club picker, via a new clubs button (🏌) on its card in the
   Profiles panel. Pick which clubs show and save; the picker filters down to
