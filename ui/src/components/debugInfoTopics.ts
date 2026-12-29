@@ -280,7 +280,9 @@ export const SHOT_VIEW_TOPIC: InfoTopic = {
     {
       ...DUMP_VIEWER_PAGE,
       heading: 'Read the State Lanes',
-      quotes: ['The replay starts with an empty club track at the first frame, so it can fire on a different frame from the board.'],
+      quotes: [
+        'The replay starts with an empty club track at the first frame, so it can fire on a different frame from the board.',
+      ],
       figures: [],
     },
   ],
