@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A setup manifest next to the IWR6843 dumps (#383).** Each session that
+  saves dumps (`--debug`) writes `manifest_<session id>.json` into the dump
+  folder: the tee and net tapes, the array depth, the radar and ball heights,
+  the tilt and its source, the OPS243 firmware, the command line and the
+  OpenFlight commit, plus copies of the calibration JSON and the cfg.
+  `not_measured` lists the array depth and the tilt when they were defaults,
+  and the kiosk warns about them at startup. What to record and send is in
+  [Share your test data](iwr6843/test-sessions.md).
 - **The IWR6843 antenna depth is added for you, and can be set for another
   radar front.** `--iwr6843-tee-m` and `--iwr6843-net-m` are now tapes from
   the enclosure front; the software adds the depth of the antenna array behind

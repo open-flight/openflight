@@ -37,7 +37,8 @@ depth is added as the kiosk adds it (`--array-depth-m`, else the calibration's
 `array_depth_m`, else 27 mm; see
 [Which radar front the defaults assume](mounting.md#which-radar-front-the-defaults-assume)).
 
-Add `--debug` when you want raw dumps for offline replay. Calibration output is
+Add `--debug` when you want raw dumps for offline replay; to pass a session
+on, see [Share your test data](test-sessions.md). Calibration output is
 written under `~/openflight_sessions/iwr6843_calibration/<timestamp>/` unless
 `--outdir` is supplied.
 

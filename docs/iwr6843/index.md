@@ -134,6 +134,10 @@ Work these in order — each depends on the one before it.
 
     Calibration sessions, estimator limits, and offline capture replay.
 
+- :material-share-variant-outline: **[Share your test data](test-sessions.md)**
+
+    What to record in a session, the setup manifest, and what to send.
+
 - :material-wrench: **[Troubleshooting](troubleshooting.md)**
 
     When the radar does not enumerate, dump, or report sane angles.
