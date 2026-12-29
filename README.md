@@ -25,7 +25,20 @@
 ## Overview
 
 OpenFlight is an open-source golf launch monitor built around the OPS243-A
-Doppler radar, with an optional TI IWR6843 angle radar.
+Doppler radar, with an optional TI IWR6843 angle radar. You build it yourself
+from off-the-shelf parts.
+
+### Goals
+
+- **Works indoors and outdoors.** Indoors has a physical limitation: the
+  net or screen stops the ball, so the radar can't watch it for as long as on
+  an outdoor range. More flight means more data, so outdoors should in theory
+  read better.
+- **Works with normal range balls.** Nobody should need special
+  radar-reflective balls.
+- **Shares how golf radars work.** We document what we learn along the way,
+  including [how the measurements are made](docs/how-it-works/index.md) and
+  [where they fall short](#limitations).
 
 ### What It Measures
 

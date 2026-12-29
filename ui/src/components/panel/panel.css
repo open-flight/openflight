@@ -1195,6 +1195,14 @@
   font-size: 0.8125rem;
 }
 
+/* Native dropdown lists ignore a transparent background and fall back to white,
+   which made light text unreadable in the dark theme. */
+.menu-sheet__select,
+.menu-sheet__select option {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
 .menu-sheet__select {
   width: 100%;
   min-height: 44px;
