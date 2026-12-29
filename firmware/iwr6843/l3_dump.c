@@ -341,7 +341,7 @@ static uint16_t gFrameIq8Scale[L3_MAX_CAPTURE_FRAMES];
 /* --- SDK handles ----------------------------------------------------------- */
 static SOC_Handle    gSocHandle;
 static UART_Handle   gCliUart;    /* MSS UARTA, instance 0, 115200, has RX */
-static UART_Handle   gDataUart;   /* MSS UARTB, instance 1, 921600, TX only */
+static UART_Handle   gDataUart;   /* MSS UARTB, instance 1, 1041667, TX only */
 static MMWave_Handle gMMWaveHandle;
 static EDMA_Handle   gEdmaHandle;
 static ADCBuf_Handle gAdcbufHandle;
@@ -486,7 +486,7 @@ static uint32_t            gMapCursor;     /* band-interior chunk the next idle 
 static float               gLeaveFloor;    /* the fallback's median beyond the band: post floor */
 static l3_swing_floor_t     gSwingFloor;    /* the trigger's floor since the club was acquired */
 static uint8_t             gDetectBehind;  /* a newer frame landed before this one was taken */
-static uint32_t            gDetectShed;    /* frames that shed the ball detector, map and angles */
+static uint32_t            gDetectShed;    /* frames that shed the ball detector and the map chunk */
 static l3_impact_fit_t     gImpactFit;
 static uint8_t             gImpactFitCfgSet;
 #define L3_IMPACT_FIT_MAX_BAND_BINS 64.0F
@@ -4409,8 +4409,9 @@ static void l3_detectTask(UArg arg0, UArg arg1)
         gDetectRingEpoch = epoch;
         /* Behind: a newer frame landed before this one was taken. Shed what
          * the trigger's fire does not need (the ball detector here, the map
-         * chunk and the club's angles in the trigger) so the backlog drains
-         * and the CLI and the notices, which this task outranks, get time. */
+         * chunk in the trigger) so the backlog drains and the CLI and the
+         * notices, which this task outranks, get time. The club's angle
+         * snapshots are still queued. */
         gDetectBehind = ((uint32_t)(gPreFramesCaptured - epoch) >= 1U) ? 1U : 0U;
         if (!gDetectBehind) {
             l3_considerBall(queuedSlot);
