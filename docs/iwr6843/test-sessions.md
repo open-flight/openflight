@@ -40,11 +40,12 @@ numbers and is not what the shot carries. It triggers on the sound detector
 unless you pass `--self-trigger` (see
 [Builds Without A Sound Detector](#builds-without-a-sound-detector)).
 
-Test sessions need IWR6843 firmware 1.0.7. Older firmware still runs, but
-1.0.5 and 1.0.6 fire on the old rules (three club points, and a ball not seen
-again), and anything before 1.0.5 has no fire record in its dumps and keeps
-the default mount heights. The kiosk warns at startup below 1.0.7, with the
-file to flash.
+Test sessions need IWR6843 firmware 1.1.0. Older firmware still runs, but
+1.0.7 cannot be sent back to the old fire rules from the kiosk, 1.0.5 and
+1.0.6 fire on the old rules (three club points, and a ball not seen again),
+and anything before 1.0.5 has no fire record in its dumps and keeps the
+default mount heights. The kiosk warns at startup below 1.1.0, with the file
+to flash.
 
 A test session is the first step of the loop every change goes through:
 record with `--debug`, label the swings in the [dump viewer](dump-viewer.md), replay them
@@ -313,6 +314,30 @@ started) shows how many came before. In your notes, write down each missed
 shot and the trigger number that followed it, so the record can be matched
 to the shot.
 
+### If Real Shots Do Not Fire { #if-real-shots-do-not-fire }
+
+Firmware 1.0.7 made both fire rules stricter, to stop the fires in the
+backswing and before impact. If real shots stop firing on your rig, start
+the kiosk with the rules as they were before 1.0.7 instead of flashing an
+older image (firmware 1.1.0). Add these to the kiosk flags you already use
+with `--iwr6843-self-trigger`:
+
+```bash
+--iwr6843-club-min-points 3 --iwr6843-leave-confirm 0
+```
+
+| Flag | Firmware default | Before 1.0.7 | What it relaxes |
+|------|------------------|--------------|-----------------|
+| `--iwr6843-club-min-points` | 4 | 3 | The club points the range rules need before they fire |
+| `--iwr6843-leave-confirm` | 3 2 1.5 4 | 0 | The ball-leave rule: frames after the ball's first step, how many must hold the ball, bins beside its line, level over the noise. 0 fires on the first step |
+
+Try one at a time, so the session shows which rule lost the shots. The
+kiosk logs `[IWR6843] Trigger rules in force` at startup, as a warning when a
+flag changed them, and the session log's `iwr6843` configuration carries the
+same as `trigger_rules`. A restart without the flags puts the firmware's
+rules back, and so does `scripts/iwr6843/calibrate.py`, which does not take
+the flags. Say which rules a shared session ran on.
+
 ## Share Your Test Data { #share-your-test-data }
 
 Shared sessions are how the trigger and the launch angles get better: each
@@ -321,9 +346,11 @@ when it can be replayed and compared, so check these first.
 
 **Before the session**
 
-- Flash firmware 1.0.7 (see [Flashing](flashing.md)). Each dump carries its
-  fire record from 1.0.5 on; 1.0.7 has the current fire rules and the
-  near-miss log. The kiosk warns at startup when it is older.
+- Flash firmware 1.1.0 (see [Flashing](flashing.md)). Each dump carries its
+  fire record from 1.0.5 on; 1.0.7 brought the current fire rules and the
+  near-miss log, and 1.1.0 the flags that relax the rules
+  ([If Real Shots Do Not Fire](#if-real-shots-do-not-fire)). The kiosk warns
+  at startup when it is older.
 - Run with `--debug` (dumps are saved) and with the trigger you are testing
   (`--iwr6843-self-trigger`, or the sound trigger).
 - Measure the setup and pass it: the tee distance from the enclosure face

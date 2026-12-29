@@ -809,6 +809,27 @@ class TestIWR6843ShotIntegration:
         assert server_module.iwr6843_runtime_config["ball_snr"] == 4.5
         server_module.iwr6843_runtime = None
 
+    def test_init_iwr6843_leaves_the_trigger_rules_to_the_firmware_by_default(
+        self, monkeypatch, tmp_path
+    ):
+        captured = self._init_capturing_monitor_kwargs(monkeypatch, tmp_path)
+
+        assert captured["club_min_points"] is None and captured["leave_confirm"] is None
+        config = server_module.iwr6843_runtime_config
+        assert config["club_min_points"] is None and config["leave_confirm"] is None
+        assert "trigger_rules" in config
+        server_module.iwr6843_runtime = None
+
+    def test_init_iwr6843_passes_the_trigger_rules_to_the_monitor(self, monkeypatch, tmp_path):
+        captured = self._init_capturing_monitor_kwargs(
+            monkeypatch, tmp_path, club_min_points=3, leave_confirm=[0.0]
+        )
+
+        assert captured["club_min_points"] == 3 and captured["leave_confirm"] == [0.0]
+        config = server_module.iwr6843_runtime_config
+        assert config["club_min_points"] == 3 and config["leave_confirm"] == [0.0]
+        server_module.iwr6843_runtime = None
+
     def test_init_iwr6843_leaves_the_no_ball_veto_off_by_default(self, monkeypatch, tmp_path):
         captured = self._init_capturing_monitor_kwargs(monkeypatch, tmp_path)
 
@@ -5682,6 +5703,68 @@ class TestIWR6843BallSnrArgument:
         assert "--iwr6843-ball-snr must be" in capsys.readouterr().err
 
 
+class TestIWR6843TriggerRuleArguments:
+    """--iwr6843-club-min-points and --iwr6843-leave-confirm set how strict the
+    board's fire rules are, so a rig firmware 1.0.7's rules lose shots on can go
+    back to the rules before it without another image (#491)."""
+
+    def _parse(self, *argv):
+        parser = argparse.ArgumentParser()
+        server_module._add_iwr6843_trigger_rule_arguments(parser)
+        return parser.parse_args(list(argv))
+
+    def test_cli_default_leaves_both_to_the_firmware(self):
+        args = self._parse()
+
+        assert args.iwr6843_club_min_points is None and args.iwr6843_leave_confirm is None
+
+    def test_cli_accepts_the_rules_before_1_0_7(self):
+        args = self._parse("--iwr6843-club-min-points", "3", "--iwr6843-leave-confirm", "0")
+
+        assert args.iwr6843_club_min_points == 3
+        assert args.iwr6843_leave_confirm == [0.0]
+
+    def test_cli_accepts_the_whole_confirmation(self):
+        args = self._parse("--iwr6843-leave-confirm", "4", "1", "2.5", "3")
+
+        assert args.iwr6843_leave_confirm == [4.0, 1.0, 2.5, 3.0]
+
+    @pytest.mark.parametrize(
+        "flags, message",
+        [
+            (["--iwr6843-club-min-points", "2"], "--iwr6843-club-min-points"),
+            (["--iwr6843-club-min-points", "9"], "--iwr6843-club-min-points"),
+            (["--iwr6843-leave-confirm", "9"], "--iwr6843-leave-confirm"),
+            (["--iwr6843-leave-confirm", "1", "2"], "--iwr6843-leave-confirm"),
+            (["--iwr6843-leave-confirm", "3", "2", "1.5", "4", "5"], "--iwr6843-leave-confirm"),
+            (["--iwr6843-leave-confirm", "nan"], "--iwr6843-leave-confirm"),
+        ],
+    )
+    def test_a_value_the_board_would_refuse_is_a_usage_error(
+        self, monkeypatch, capsys, flags, message
+    ):
+        monkeypatch.setattr(
+            sys, "argv", ["openflight-server", "--iwr6843", "--iwr6843-self-trigger", *flags]
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            server_module.main()
+
+        assert exc_info.value.code == 2
+        assert message in capsys.readouterr().err
+
+    def test_the_rules_need_the_self_trigger(self, monkeypatch, capsys):
+        monkeypatch.setattr(
+            sys, "argv", ["openflight-server", "--iwr6843", "--iwr6843-leave-confirm", "0"]
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            server_module.main()
+
+        assert exc_info.value.code == 2
+        assert "need --iwr6843-self-trigger" in capsys.readouterr().err
+
+
 class TestIWR6843TeeMinimum:
     """--iwr6843-tee-m is refused under 1.4 m. Closer than that the watch region
     starts under a metre from the radar, where the golfer's hands and body
@@ -7231,9 +7314,7 @@ def test_a_practice_swing_is_not_sent_to_the_simulators(monkeypatch):
     """--iwr6843-no-ball-practice (#425): the swing stays on screen and in the
     log, but a simulator would play it as a shot."""
     sent = []
-    connector = SimpleNamespace(
-        name="fake", is_connected=lambda: True, send_shot=sent.append
-    )
+    connector = SimpleNamespace(name="fake", is_connected=lambda: True, send_shot=sent.append)
     monkeypatch.setattr(server_module, "sim_connectors", [connector])
     resolved = []
     monkeypatch.setattr(
@@ -7299,15 +7380,34 @@ class _RecordingCamera:
 
 def _init_camera(server, tmp_path, monkeypatch, **extra):
     # init_camera_capture sets module globals; let monkeypatch restore them.
-    for name in ("camera_capture_runtime", "camera_capture_config", "camera_replay_manager",
-                 "camera_reference_ball_tracker", "camera_ball_flight_reference_tracker"):
+    for name in (
+        "camera_capture_runtime",
+        "camera_capture_config",
+        "camera_replay_manager",
+        "camera_reference_ball_tracker",
+        "camera_ball_flight_reference_tracker",
+    ):
         monkeypatch.setattr(server, name, getattr(server, name))
     return server.init_camera_capture(
-        output_dir=tmp_path, gpio_pin=17, width=640, height=100, fps=600.0, pre_ms=150.0,
-        post_ms=50.0, exposure_us=800, gain=8.0, stream="raw", rotate_180=True,
-        mirror_horizontal=False, roll_correction_deg=0.0, scaler_crop=None,
-        mount_height_m=0.102, lateral_offset_m=0.0, horizontal_offset_deg=0.0,
-        use_gpio_trigger=False, **extra,
+        output_dir=tmp_path,
+        gpio_pin=17,
+        width=640,
+        height=100,
+        fps=600.0,
+        pre_ms=150.0,
+        post_ms=50.0,
+        exposure_us=800,
+        gain=8.0,
+        stream="raw",
+        rotate_180=True,
+        mirror_horizontal=False,
+        roll_correction_deg=0.0,
+        scaler_crop=None,
+        mount_height_m=0.102,
+        lateral_offset_m=0.0,
+        horizontal_offset_deg=0.0,
+        use_gpio_trigger=False,
+        **extra,
     )
 
 
@@ -7351,7 +7451,9 @@ def test_camera_startup_reports_ready_only_when_capture_is_running():
 
 def test_camera_startup_reports_an_error_while_the_camera_restarts():
     state, message = server_module._camera_startup_report(
-        _StatusCamera({"running": False, "restarting": True, "last_error": "start failed: no camera"})
+        _StatusCamera(
+            {"running": False, "restarting": True, "last_error": "start failed: no camera"}
+        )
     )
     assert state == "error"
     assert "start failed: no camera" in message and "restarting automatically" in message

@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +28,8 @@ from openflight.iwr6843.self_trigger import (
     FLOOR_SAMPLE_S,
     TEE_BAND_DEFAULT_BINS,
     check_ball_snr,
+    check_club_min_points,
+    check_leave_confirm,
     level_above_floor,
     tee_power_from_stats,
 )
@@ -65,11 +68,15 @@ FIRMWARE_FEATURES = (
         SemVer(1, 0, 7),
         "the self-trigger fires on three club points and on a ball it has not seen again",
     ),  # #426
+    (
+        SemVer(1, 1, 0),
+        "the trigger rules cannot be relaxed from the kiosk "
+        "(--iwr6843-club-min-points, --iwr6843-leave-confirm)",
+    ),  # #491
 )
 # The oldest firmware the kiosk is built for: the release firmware/VERSION
-# names and firmware/releases/ ships. A feature past it is not asked for yet
-# (1.0.7 until its image is built and VERSION bumped with it).
-REQUIRED_FIRMWARE = SemVer(1, 0, 7)
+# names and firmware/releases/ ships. A feature past it is not asked for yet.
+REQUIRED_FIRMWARE = SemVer(1, 1, 0)
 # Between ``triggerLog result`` reads while the tail lands (a read is ~1 kB
 # at 1 Mbaud, about 10 ms on the wire).
 _RESULT_POLL_S = 0.005
@@ -659,6 +666,8 @@ class IWR6843CaptureMonitor:
         tee_range_m: float | None = None,
         tee_band_bins: float = TEE_BAND_DEFAULT_BINS,
         ball_snr: float | None = None,
+        club_min_points: int | None = None,
+        leave_confirm: Sequence[float] | None = None,
         board_calibration: BoardCalibration | None = None,
         veto_no_ball: bool = False,
         readback: bool = True,
@@ -700,6 +709,16 @@ class IWR6843CaptureMonitor:
         # The ball tracker's extraction snr, apart from the trigger's; None
         # sends 0, the firmware's own default.
         self.ball_snr = None if ball_snr is None else check_ball_snr(ball_snr)
+        # How strict the board's fire rules are (#491); None leaves each to
+        # the firmware. Three club points and a leave confirmation of 0
+        # frames are the rules before firmware 1.0.7.
+        self.club_min_points = (
+            None if club_min_points is None else check_club_min_points(club_min_points)
+        )
+        self.leave_confirm = None if leave_confirm is None else check_leave_confirm(leave_confirm)
+        # What the board said is in force after the last setup
+        # (IWR6843Radar.trigger_rules); {} before it and on older firmware.
+        self.trigger_rules: dict[str, float] = {}
         # Sent to the board at every start (identity when None); False until
         # the firmware has acknowledged it.
         self.board_calibration = board_calibration or BoardCalibration.identity()
@@ -927,6 +946,7 @@ class IWR6843CaptureMonitor:
                 "[IWR6843] Firmware has no ball snr setting (trackCfg ballSnr); "
                 "it uses its own default"
             )
+        self._apply_trigger_rules()
         # Always sent, identity included: the firmware keeps it across
         # sensorStart. Sent before triggerCfg, which copies it into the tracks.
         board = self.board_calibration
@@ -964,6 +984,38 @@ class IWR6843CaptureMonitor:
         if self._onboard_track_config is not None:
             self._configure_onboard_tracking(self._onboard_track_config)
         self._apply_self_trigger()
+
+    def _apply_trigger_rules(self) -> None:
+        """Send the fire rules' strictness and log what the board has in force.
+
+        Always sent, the defaults included: the firmware keeps both across
+        sensorStart, so a restart without the flags must restore them.
+        Firmware before 1.1.0 refuses both; asked for its defaults that
+        loses nothing, asked for anything else the driver raises.
+        """
+        points = self.radar.set_club_min_points(self.club_min_points)
+        confirm = self.radar.set_leave_confirm(self.leave_confirm)
+        self.trigger_rules = {}
+        if not (points and confirm):
+            logger.info(
+                "[IWR6843] Firmware cannot change its trigger rules "
+                "(trackCfg impact minPoints, trackCfg leave; older than 1.1.0): "
+                "it runs its own"
+            )
+            return
+        try:
+            self.trigger_rules = self.radar.trigger_rules()
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            logger.warning("[IWR6843] Trigger rules in force unreadable: %s", exc)
+            return
+        changed = self.club_min_points is not None or self.leave_confirm is not None
+        log = logger.warning if changed else logger.info
+        log(
+            "[IWR6843] Trigger rules in force%s: %s",
+            " (changed from the firmware's by the kiosk flags)" if changed else "",
+            " ".join(f"{name}={value:g}" for name, value in self.trigger_rules.items())
+            or "not reported",
+        )
 
     def add_restart_hook(self, hook: Callable[[IWR6843Radar], None]) -> None:
         """Run ``hook(radar)`` on the worker after a restart that rearmed the

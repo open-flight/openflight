@@ -11,6 +11,7 @@ trigger was removed on 2026-09-30.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -29,6 +30,15 @@ FIRMWARE_BALL_DEFAULT_SNR = 2.5
 TEE_BAND_DEFAULT_BINS = 6.0
 # "trackCfg ballSnr"'s limit (L3_BALL_SNR_MAX in l3_dump.c).
 BALL_SNR_MAX = 1.0e6
+# "trackCfg impact minPoints"'s limits (l3_impact.h): the club points the
+# range rules need. 3 is the rule before firmware 1.0.7.
+CLUB_MIN_POINTS_RANGE = (3, 8)
+# "trackCfg leave"'s limits (l3_leave.h, l3_leave_cfg_confirm), in the order
+# the command takes them: frames looked at after the ball's step (0 fires on
+# the step, the rule before firmware 1.0.7), frames of those that must hold
+# the ball, bins it may lie beside its line, and its level over the median.
+LEAVE_CONFIRM_NAMES = ("frames", "hits", "bins", "snr")
+LEAVE_CONFIRM_RANGES = ((0, 8), (0, 2), (0.25, 8.0), (1.0, 100.0))
 
 
 def check_ball_snr(snr: float) -> float:
@@ -39,6 +49,44 @@ def check_ball_snr(snr: float) -> float:
     if not 1.0 <= snr <= BALL_SNR_MAX:
         raise ValueError(f"ball snr must be 1..{BALL_SNR_MAX:g}, got {snr}")
     return float(snr)
+
+
+def check_club_min_points(points: float) -> int:
+    """The club points the range rules need, as ``trackCfg impact minPoints`` takes them."""
+    low, high = CLUB_MIN_POINTS_RANGE
+    if not low <= points <= high or points != int(points):
+        raise ValueError(f"club points must be a whole number {low}..{high}, got {points}")
+    return int(points)
+
+
+def check_leave_confirm(values: Sequence[float]) -> tuple[float, ...]:
+    """The ball-leave rule's confirmation as ``trackCfg leave`` takes it.
+
+    One to four values in the order of LEAVE_CONFIRM_NAMES; the board fills
+    those left out with its defaults. Frames and hits are whole numbers, and
+    hits is no more than frames. ``not`` in the tests also refuses NaN.
+    """
+    values = tuple(values)
+    if not 1 <= len(values) <= len(LEAVE_CONFIRM_NAMES):
+        raise ValueError(
+            f"leave confirmation must be 1..{len(LEAVE_CONFIRM_NAMES)} values "
+            f"({' '.join(LEAVE_CONFIRM_NAMES)}), got {len(values)}"
+        )
+    checked: list[float] = []
+    for name, (low, high), value in zip(LEAVE_CONFIRM_NAMES, LEAVE_CONFIRM_RANGES, values):
+        whole = isinstance(low, int)
+        if not low <= value <= high or (whole and value != int(value)):
+            kind = "a whole number " if whole else ""
+            raise ValueError(
+                f"leave confirmation {name} must be {kind}{low:g}..{high:g}, got {value}"
+            )
+        checked.append(int(value) if whole else float(value))
+    if len(checked) >= 2 and checked[1] > checked[0]:
+        raise ValueError(
+            f"leave confirmation hits must be no more than frames, "
+            f"got {checked[1]:g} of {checked[0]:g}"
+        )
+    return tuple(checked)
 
 
 # Wide 24-frame profile; replay reads the real period from the dump header.
@@ -81,6 +129,7 @@ def level_above_floor(samples: list[float]) -> tuple[float, float]:
 
 __all__ = [
     "BALL_SNR_MAX",
+    "CLUB_MIN_POINTS_RANGE",
     "DEFAULT_FRAME_PERIOD_S",
     "DEFAULT_TEE_RANGE_M",
     "FIRMWARE_BALL_DEFAULT_SNR",
@@ -91,8 +140,12 @@ __all__ = [
     "FLOOR_PAUSE_S",
     "FLOOR_PERCENTILE",
     "FLOOR_SAMPLE_S",
+    "LEAVE_CONFIRM_NAMES",
+    "LEAVE_CONFIRM_RANGES",
     "TEE_BAND_DEFAULT_BINS",
     "check_ball_snr",
+    "check_club_min_points",
+    "check_leave_confirm",
     "level_above_floor",
     "tee_power_from_stats",
 ]

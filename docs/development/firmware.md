@@ -21,21 +21,21 @@ once, then choose a profile by passing its `.cfg` to OpenFlight.
 
 | Component | Current value |
 |---|---|
-| Flash image | `firmware/releases/openflight_iwr6843_v1.0.7.bin` |
+| Flash image | `firmware/releases/openflight_iwr6843_v1.1.0.bin` |
 | Runtime configs | See [Choose A Profile](../iwr6843/index.md#choose-a-profile) |
 | Reference calibration | `config/iwr6843_calibration_reference.json` |
 | Native build | `make -C firmware build-native` |
 | Container build | `make -C firmware docker-build` |
-| Flash image size | 533,124 bytes |
-| Flash SHA-256 | `87b5c9e9c74194d6dfaa449d61571f6286a30d99efa485cd598b75d25ee7d81d` |
+| Flash image size | 534,212 bytes |
+| Flash SHA-256 | `64cd48bcc1cfa109436c07b8202c3eacad614d5f328ce8b2531f56d02625dbaa` |
 | Validate on hardware | `uv run python scripts/hardware-test/test_iwr_firmware.py` (see [Firmware Feature Check](../iwr6843/verify.md#firmware-feature-check)) |
 | Dump format | Variable-width, timed complex range-FFT snapshots |
-| Release version | 1.0.7 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
+| Release version | 1.1.0 (`firmware/VERSION`, semver); `openflight-firmware query` reads it back from a flashed board |
 
 Verify the checked-in image before flashing:
 
 ```bash
-sha256sum firmware/releases/openflight_iwr6843_v1.0.7.bin
+sha256sum firmware/releases/openflight_iwr6843_v1.1.0.bin
 ```
 
 After flashing, run the firmware CLI test suite on the Pi. It covers every
@@ -144,6 +144,8 @@ trackCfg detectCore [dss|verify]
 trackCfg cal <pitchDeg> <yawDeg> <rollDeg> <azOffsetRad> <elOffsetDeg> <rangeBiasM>
 trackCfg elem <index> <phaseRad> <gain>
 trackCfg impact <horizonS> [endM [endMinMps [endOnRelease [minPoints]]]]
+trackCfg impact minPoints <0|3..8>
+trackCfg leave default | <confirmFrames> [confirmHits [confirmBins [confirmSnr]]]
 captureCfg adaptive <enabled> <approachBins> <marginBins>
 ```
 
@@ -159,6 +161,24 @@ frame's time the club's predicted crossing must be (default 4 ms); `minPoints`
 (3-8, default 4) is how many club points either range rule needs. The old
 five-value line of the removed geometric detector is still refused: its fourth
 value was a confidence, not 0 or 1.
+
+Two lines set how strict the fire rules are on a running board (firmware
+1.1.0, [#491](https://github.com/open-flight/openflight/issues/491)), for a
+rig where 1.0.7's rules lose real shots:
+
+| Line | Sets | The rule before 1.0.7 |
+|---|---|---|
+| `trackCfg impact minPoints <n>` | The club points the range rules need, 3-8, leaving the other four values as they are. 0 is the firmware's default (4) | `3` |
+| `trackCfg leave <confirmFrames> [confirmHits [confirmBins [confirmSnr]]]` | How the ball-leave rule confirms a ball: the frames it looks at after the first step (0-8), how many must hold the ball (0-2, no more than the frames), how far beside its line (0.25-8 bins) and how far over the median (1-100). Values left out take the firmware's defaults (3, 2, 1.5, 4), so a line cannot leave an older value behind. `trackCfg leave default` restores all four | `0` |
+
+Both are kept across `triggerCfg` and `sensorStart`, take effect at once and
+start the rule over. `triggerLog track` prints what is in force: `minPoints=`
+at the end of the `range impact` line, and `confirmFrames=`, `confirmHits=`,
+`confirmBins=`, `confirmSnr=` at the end of the `leave` line. The kiosk sends
+both at every start, the defaults when `--iwr6843-club-min-points` and
+`--iwr6843-leave-confirm` are not given, and logs what the board reports.
+The leave rule's settings are kept in the rule's own state, so they cost no
+DATA_RAM.
 
 `triggerLog fire` (firmware 1.0.5) prints the fire record: what the last fire
 since the rearm fired from. It holds the rule (`source=range|leave`,
@@ -363,7 +383,8 @@ TrackMan session's captures that fire again in replay, early fires go from 6 to
 capture ends on the board's own fire, so a fourth point one frame later is not
 in it: the fires lost are an upper bound. The result's impact fit still takes
 three points. `trackCfg impact`'s fifth value sets it (3 is the rule as it
-was). No kiosk flag sends it: it is typed on the CLI port
+was), and on firmware 1.1.0 `trackCfg impact minPoints` sets it alone, which
+the kiosk sends from `--iwr6843-club-min-points`
 ([#491](https://github.com/open-flight/openflight/issues/491)).
 
 When the club is not seen before launch (the early 2026-08-09 captures lose it
@@ -397,11 +418,12 @@ two to four frames out, so while a candidate waits its returns are read at
 4x (`confirmSnr`) instead of 6x. On those frames the stretch the rule reads
 follows the candidate's line (`l3_scan_leave_follow`), ten bins as before; a
 driver's ball is past the band's ten on its second frame. A candidate that is
-not seen again is dropped. `confirmFrames` 0 is the rule as it was. On the
-board these four settings are compiled in (`l3_leave_cfg_defaults`): only the
-host replay takes them as tunables, so going back to the old rule on a board
-means flashing 1.0.6
-([#491](https://github.com/open-flight/openflight/issues/491)).
+not seen again is dropped. `confirmFrames` 0 is the rule as it was. On
+firmware 1.1.0 the board takes these four settings at runtime (`trackCfg
+leave`, sent by the kiosk from `--iwr6843-leave-confirm`), so going back to
+the old rule no longer means flashing 1.0.6
+([#491](https://github.com/open-flight/openflight/issues/491)); on 1.0.7 they
+are compiled in (`l3_leave_cfg_defaults`).
 
 The rule needs the ball on more than one frame. At 3 ms frames with the band
 set short of the ball it can show past the band on one frame only: of the
@@ -1393,7 +1415,7 @@ matching host-parser change and regression tests in the same commit.
 | `firmware/iwr6843/mss.cfg` | SYS/BIOS configuration |
 | `firmware/iwr6843/mss_linker.cmd` | Places the ring and optional scratch buffers in L3 RAM |
 | `firmware/Makefile` | Toolchain setup and production firmware build target |
-| `firmware/releases/` | Versioned release images (current: v1.0.7), plus test and bisect images |
+| `firmware/releases/` | Versioned release images (current: v1.1.0), plus test and bisect images |
 | `firmware/flash_iwr6843.py` | Pi-compatible IWR6843 ROM bootloader client |
 | `config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg` | Default wide IQ16 capture profile: 2 ms frames, Hann range window |
 | `config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg` | Wide IQ16 at 3 ms, the fallback to the 2 ms Hann default |
@@ -1673,7 +1695,7 @@ Leave the board in flash mode and run:
 
 ```bash
 uv run python firmware/flash_iwr6843.py \
-  firmware/releases/openflight_iwr6843_v1.0.7.bin \
+  firmware/releases/openflight_iwr6843_v1.1.0.bin \
   --port /dev/ttyUSB0
 ```
 
@@ -1687,7 +1709,7 @@ Expected completion:
 Erasing existing SFLASH...
 Opening firmware image...
 Writing firmware...
-Writing: 100% (533,124/533,124 bytes)
+Writing: 100% (534,212/534,212 bytes)
 Closing and verifying firmware...
 
 Flash verified by the IWR6843 ROM bootloader.
@@ -1827,7 +1849,7 @@ Also check:
 
 1. The `.cfg` matches all compile-time capture geometry.
 2. The map file keeps `.l3ring` occupying all of `L3_RAM` (0 unused) and
-   `.dataScratch` inside `DATA_RAM`. `DATA_RAM` has 418 B unused on the 1.0.7
+   `.dataScratch` inside `DATA_RAM`. `DATA_RAM` has 418 B unused on the 1.1.0
    build and HS-RAM 3,416 B, so new state has to go elsewhere.
 3. The first static capture has the expected version, dimensions, frame period,
    per-frame window table, and total byte count.
@@ -1850,10 +1872,10 @@ Also check:
 | Probe receives no ROM response | Wrong CP2105 interface or RESET timing | Use Enhanced/UARTA, type `READY`, then RESET only when prompted |
 | Flash fails after erase | Image transfer was interrupted | Leave flash mode enabled and rerun the full flash command; the ROM bootloader remains available |
 | No CLI after flashing | Board remains in flash mode or was not reset | Restore functional switches and press RESET |
-| Server rejects `captureFormat`, `iq8Scale`, or `phaseCaptureCfg` | Older firmware is flashed | Flash `openflight_iwr6843_v1.0.7.bin`, reset in functional mode, and retry |
+| Server rejects `captureFormat`, `iq8Scale`, or `phaseCaptureCfg` | Older firmware is flashed | Flash `openflight_iwr6843_v1.1.0.bin`, reset in functional mode, and retry |
 | Dump length differs from the selected profile | Wrong config, interrupted UART transfer, or stale process | Verify firmware SHA-256, use Enhanced/UARTA, stop serial owners, reset, and retry |
 | Dense profile reports sustained `hwa_missed`, `iq8_overrun`, or `iq8_edma_err` | The requested cadence exceeds processing time or EDMA packing failed | Return to the wide profile and inspect `stats`; do not trust descriptor cadence from a missed-frame run |
-| `openflight-firmware query` reports an unversioned image | The flashed image predates `stats version` | Flash `firmware/releases/openflight_iwr6843_v1.0.7.bin` (or build a versioned release) |
+| `openflight-firmware query` reports an unversioned image | The flashed image predates `stats version` | Flash `firmware/releases/openflight_iwr6843_v1.1.0.bin` (or build a versioned release) |
 | Build stops with `... already exists` | `firmware/VERSION` was not bumped since the last release | `make -C firmware bump-version PART=patch`, then rebuild |
 | First run works but restart hangs | Retired v1 image or incomplete shutdown | Flash the current release image and reset in functional mode |
 

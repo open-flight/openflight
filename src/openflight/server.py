@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime
 from pathlib import Path
@@ -1721,6 +1722,8 @@ def init_iwr6843(
     follow_lead_bins: int = 0,
     tee_band_bins: float | None = None,
     ball_snr: float | None = None,
+    club_min_points: int | None = None,
+    leave_confirm: Sequence[float] | None = None,
     veto_no_ball: bool = False,
     no_ball_practice: bool = False,
     array_depth_m: float | None = None,
@@ -1744,7 +1747,10 @@ def init_iwr6843(
     trackers ignore; the firmware places it on the noisiest idle bins near the
     tee and freezes it while the club swings; None is the default width, 0
     turns it off. ``ball_snr`` is the ball tracker's threshold apart from the
-    trigger's; None keeps the firmware's. ``debug`` reads the frozen ring back
+    trigger's; None keeps the firmware's. ``club_min_points`` and
+    ``leave_confirm`` set how strict the board's fire rules are (the club
+    points the range rules need; the ball-leave rule's frames, hits, bins and
+    snr); None keeps the firmware's. ``debug`` reads the frozen ring back
     after every shot as a full capture, saves it and runs the host pipeline
     beside the board's result; without it the board's result is the shot's
     only IWR data.
@@ -1855,6 +1861,8 @@ def init_iwr6843(
             tee_range_m=tee_range_m,
             tee_band_bins=tee_band_bins,
             ball_snr=ball_snr,
+            club_min_points=club_min_points,
+            leave_confirm=leave_confirm,
             board_calibration=board_calibration,
             veto_no_ball=veto_no_ball,
         )
@@ -1917,6 +1925,11 @@ def init_iwr6843(
             "array_depth_source": array_depth_source,
             "tee_band_bins": tee_band_bins,
             "ball_snr": ball_snr,
+            # What the flags asked for (None: the firmware's), and what the
+            # board said is in force ({} on firmware before 1.1.0).
+            "club_min_points": club_min_points,
+            "leave_confirm": None if leave_confirm is None else list(leave_confirm),
+            "trigger_rules": dict(getattr(capture_monitor, "trigger_rules", None) or {}),
             "veto_no_ball": veto_no_ball,
             "no_ball_practice": no_ball_practice,
             "board_calibration": board_calibration.to_dict(),
@@ -6130,6 +6143,32 @@ def _add_iwr6843_ball_snr_argument(parser):
     )
 
 
+def _add_iwr6843_trigger_rule_arguments(parser):
+    """Add how strict the firmware's fire rules are (#491)."""
+    parser.add_argument(
+        "--iwr6843-club-min-points",
+        type=int,
+        default=None,
+        metavar="POINTS",
+        help="Club points the self-trigger's range rules need before they fire, 3..8 "
+        "(default: the firmware's, 4; 3 is the rule before firmware 1.0.7). "
+        "Needs firmware 1.1.0",
+    )
+    parser.add_argument(
+        "--iwr6843-leave-confirm",
+        type=float,
+        nargs="+",
+        default=None,
+        metavar="VALUE",
+        help="How the self-trigger's ball-leave rule confirms a ball before it fires: "
+        "FRAMES [HITS [BINS [SNR]]], the frames it looks at after the ball's first step "
+        "(0..8), how many of them must hold the ball (0..2), how far beside its line "
+        "(0.25..8 bins) and how far over the noise (1..100). 0 fires on the first step, "
+        "the rule before firmware 1.0.7 (default: the firmware's, 3 2 1.5 4). "
+        "Needs firmware 1.1.0",
+    )
+
+
 def _add_battery_arguments(parser):
     """Add explicit battery-provider selection."""
     parser.add_argument(
@@ -6604,6 +6643,7 @@ def main():
     )
     _add_iwr6843_tee_band_argument(parser)
     _add_iwr6843_ball_snr_argument(parser)
+    _add_iwr6843_trigger_rule_arguments(parser)
     parser.add_argument(
         "--iwr6843-net-m",
         type=float,
@@ -6837,6 +6877,25 @@ def main():
                 check_ball_snr(args.iwr6843_ball_snr)
             except ValueError as error:
                 parser.error(f"--iwr6843-ball-snr must be {str(error).split('must be ', 1)[1]}")
+        if args.iwr6843_club_min_points is not None or args.iwr6843_leave_confirm is not None:
+            from .iwr6843.self_trigger import (  # pylint: disable=import-outside-toplevel
+                check_club_min_points,
+                check_leave_confirm,
+            )
+
+            if not args.iwr6843_self_trigger:
+                parser.error(
+                    "--iwr6843-club-min-points and --iwr6843-leave-confirm need "
+                    "--iwr6843-self-trigger: they set its fire rules"
+                )
+            try:
+                if args.iwr6843_club_min_points is not None:
+                    check_club_min_points(args.iwr6843_club_min_points)
+                if args.iwr6843_leave_confirm is not None:
+                    check_leave_confirm(args.iwr6843_leave_confirm)
+            except ValueError as error:
+                flag = "club-min-points" if "club points" in str(error) else "leave-confirm"
+                parser.error(f"--iwr6843-{flag}: {error}")
     iwr6843_array_depth_m, iwr6843_array_depth_source = None, "default"
     iwr6843_range_correction_m = None
     if args.iwr6843_array_depth_m is not None and not args.iwr6843:
@@ -7123,6 +7182,8 @@ def main():
             follow_lead_bins=args.iwr6843_follow_lead_bins,
             tee_band_bins=args.iwr6843_tee_band_bins,
             ball_snr=args.iwr6843_ball_snr,
+            club_min_points=args.iwr6843_club_min_points,
+            leave_confirm=args.iwr6843_leave_confirm,
             veto_no_ball=args.iwr6843_veto_no_ball,
             no_ball_practice=args.iwr6843_no_ball_practice,
             array_depth_m=iwr6843_array_depth_m,

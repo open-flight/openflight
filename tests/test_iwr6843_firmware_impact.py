@@ -204,7 +204,7 @@ def test_why_names_and_format(lib):
     text = fw.c_text(lib.l3_impact_format, ctypes.byref(impact), cap=240)
     assert text == (
         "impact fired=1 why=fired cause=crossing offsetms=2.50 t=30000 pending=1 passed=0 "
-        "fired_n=1 armed=0"
+        "fired_n=1 armed=0 minPoints=4"
     )
 
 

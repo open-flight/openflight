@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843 firmware 1.1.0: the trigger rules' strictness can be set on a
+  running board (#491).** Firmware 1.0.7 made both fire rules stricter; a
+  rig where that loses real shots could only go back by flashing 1.0.6. Now
+  `trackCfg leave <confirmFrames> [confirmHits [confirmBins [confirmSnr]]]`
+  sets how the ball-leave rule confirms a ball (`trackCfg leave default`
+  restores the firmware's values), and `trackCfg impact minPoints <0|3..8>`
+  sets the club points the range rules need without restating the other
+  four values. The kiosk sends both at every start from
+  `--iwr6843-club-min-points` and `--iwr6843-leave-confirm` (without the
+  flags it asks for the firmware's defaults), logs what `triggerLog track`
+  says is in force, and writes it to the session log as `trigger_rules`.
+  `--iwr6843-club-min-points 3 --iwr6843-leave-confirm 0` are the rules
+  before 1.0.7. The rules themselves are unchanged, and so is the free
+  DATA_RAM (418 B): the leave rule's settings are kept in the rule's own
+  state. The board test suite checks both commands. Image 534,212 bytes,
+  SHA-256 `64cd48bcc1cfa109436c07b8202c3eacad614d5f328ce8b2531f56d02625dbaa`.
+  A minor version by the versioning rules: it adds CLI commands. Not yet run
+  on a board.
 - **IWR6843 docs: what each trigger path keeps.** The trigger paths section of
   `docs/how-it-works/iwr6843.md` has a redrawn figure of the paths (what
   starts each, what it freezes, what it saves, its limits) and two new ones:

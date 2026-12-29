@@ -127,12 +127,12 @@ int32_t l3_impact_format(const l3_impact_t *impact, char *out, uint32_t cap)
     l3_text_fixed2(impact->offsetS * 1000.0F, offsetText, sizeof(offsetText));
     return snprintf(out, cap,
                     "impact fired=%u why=%s cause=%s offsetms=%s t=%u pending=%u passed=%u "
-                    "fired_n=%u armed=%u",
+                    "fired_n=%u armed=%u minPoints=%u",
                     (unsigned)impact->fired, l3_impact_why_name(impact->why),
                     l3_impact_cause_name(impact->cause), offsetText,
                     (unsigned)impact->impactTimestampUs,
                     (unsigned)impact->counters[L3_IMPACT_WHY_PENDING],
                     (unsigned)impact->counters[L3_IMPACT_WHY_PASSED],
                     (unsigned)impact->counters[L3_IMPACT_WHY_FIRED],
-                    (unsigned)impact->endArmed);
+                    (unsigned)impact->endArmed, (unsigned)impact->cfg.minPoints);
 }
