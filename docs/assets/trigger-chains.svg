@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="628.2pt" height="380.304pt" viewBox="0 0 628.2 380.304" xmlns="http://www.w3.org/2000/svg" version="1.1">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="628.2pt" height="381.1456pt" viewBox="0 0 628.2 381.1456" xmlns="http://www.w3.org/2000/svg" version="1.1">
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -20,8 +20,8 @@
  </defs>
  <g id="figure_1">
   <g id="patch_1">
-   <path d="M 0 380.304 
-L 628.2 380.304 
+   <path d="M 0 381.1456 
+L 628.2 381.1456 
 L 628.2 0 
 L 0 0 
 z
@@ -232,7 +232,7 @@ L 353.298216 51.8888
     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 62.859269)">the IWR's rules say</text>
    </g>
    <g id="text_9">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start; fill: #5f5e5a" x="104.85" y="90.775238" transform="rotate(-0 104.85 90.775238)">Limits: needs the detector board; a loud bay fires it; 2.9 ms later for every metre of air</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start; fill: #5f5e5a" x="104.85" y="91.1147" transform="rotate(-0 104.85 91.1147)">Limits: needs the detector board; a loud bay fires it; 2.9 ms later for every metre of air</text>
    </g>
    <g id="text_10">
     <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start" x="9.99" y="142.323006" transform="rotate(-0 9.99 142.323006)">OPS's own speed</text>
@@ -281,7 +281,8 @@ L 353.298216 141.7016
     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 147.359569)">Nothing freezes the IWR</text>
    </g>
    <g id="text_18">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start; fill: #5f5e5a" x="104.85" y="180.588038" transform="rotate(-0 104.85 180.588038)">Limits: when it fires against impact is not measured; shots under 35 mph are dropped; OPS firmware 1.3.2 or later</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #5f5e5a" transform="translate(104.85 180.9275)">Limits: reads speed only, so anything over 25 mph in its beam fires it: a practice swing, a club with no ball.</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #5f5e5a" transform="translate(104.85 191.3275)">When it fires against impact is not measured; OPS firmware 1.3.2 or later</text>
    </g>
    <g id="text_19">
     <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start" x="9.99" y="232.098697" transform="rotate(-0 9.99 232.098697)">IWR self-trigger</text>
@@ -331,7 +332,7 @@ L 353.298216 231.5144
     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 243.308306)">the rules fire on</text>
    </g>
    <g id="text_27">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start; fill: #5f5e5a" x="104.85" y="270.400838" transform="rotate(-0 104.85 270.400838)">Limits: reads at most 29 bins (1.36 m) round the tee; fired -12 to +15 ms from launch on 57 of 71 swings (fw 1.0.4)</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start; fill: #5f5e5a" x="104.85" y="270.7403" transform="rotate(-0 104.85 270.7403)">Limits: reads at most 29 bins (1.36 m) round the tee; fired -12 to +15 ms from launch on 57 of 71 swings (fw 1.0.4)</text>
    </g>
    <g id="text_28">
     <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif" transform="translate(9.99 311.468919)">Not built:</text>
@@ -383,7 +384,8 @@ L 353.298216 321.3272
     <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 332.621067)">its own rules (#494)</text>
    </g>
    <g id="text_36">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start; fill: #5f5e5a" x="104.85" y="360.213638" transform="rotate(-0 104.85 360.213638)">Limits: the 48 ms ring holds the shot only if the pin moves within 18 ms after impact, and not long before it</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #5f5e5a" transform="translate(104.85 360.5531)">Limits: freezes the IWR on anything that fires the OPS. The 48 ms ring holds the shot only if the pin</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #5f5e5a" transform="translate(104.85 370.9531)">moves within 18 ms after impact, and not long before it</text>
    </g>
   </g>
  </g>

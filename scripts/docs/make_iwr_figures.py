@@ -102,7 +102,7 @@ lanes = [
     ("OPS's own speed", True, C['ops'],
      [('Outbound > 25 mph', "the OPS's own threshold,\nin 4.3 ms blocks"), ('OPS freezes itself', 'S#6: 26 ms before,\n111 ms after'), ('Pi gets the data', '111 ms and the\ntransfer later')],
      'Saves: the OPS only.\nNothing freezes the IWR',
-     'Limits: when it fires against impact is not measured; shots under 35 mph are dropped; OPS firmware 1.3.2 or later'),
+     'Limits: reads speed only, so anything over 25 mph in its beam fires it: a practice swing, a club with no ball.\nWhen it fires against impact is not measured; OPS firmware 1.3.2 or later'),
     ('IWR self-trigger', True, C['imp'],
      [('Club crosses the bin', 'or the ball leaves and\nis seen again'), ('Board tells the Pi', 'UART notice; delay\nnot measured (#388)'), ('Pi sends S!', 'OPS freezes 0.17 ms\nlater, S#16')],
      'Saves: IWR and OPS,\nbut only the moments\nthe rules fire on',
@@ -110,7 +110,7 @@ lanes = [
     ('Not built:\nOPS speed\nfreezes the IWR', False, C['pre'],
      [('OPS speed trigger', 'does its pin move on its\nown trigger? not known'), ('Pi sees the pin', 'one wire to a Pi pin,\nas the sound edge'), ('Pi freezes the IWR', 'the command the\nsound path sends')],
      'Would save: OPS with\nS#6, and the IWR without\nits own rules (#494)',
-     'Limits: the 48 ms ring holds the shot only if the pin moves within 18 ms after impact, and not long before it'),
+     'Limits: freezes the IWR on anything that fires the OPS. The 48 ms ring holds the shot only if the pin\nmoves within 18 ms after impact, and not long before it'),
 ]
 for r, (lane, built, col, steps, saves, limits) in enumerate(lanes):
     y = 5.35 - r*1.62
@@ -120,7 +120,7 @@ for r, (lane, built, col, steps, saves, limits) in enumerate(lanes):
         step(ax, x, y, t, s, col, built)
         if i: arrow(ax, x - 0.23, y + 0.48, x - 0.02, y + 0.48)
     ax.text(8.6, y + 0.48, saves, fontsize=8.5, va='center', color=C['text'], linespacing=1.25)
-    ax.text(1.75, y - 0.22, limits, fontsize=8, va='center', color='#5F5E5A')
+    ax.text(1.75, y - 0.13, limits, fontsize=8, va='top', color='#5F5E5A', linespacing=1.3)
 save(fig, 'trigger-chains')
 
 # 4b what each buffer keeps around impact, and what not knowing the fire time costs.
