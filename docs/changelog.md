@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843 docs: what each trigger path keeps.** The trigger paths section of
+  `docs/how-it-works/iwr6843.md` has a redrawn figure of the paths (what
+  starts each, what it freezes, what it saves, its limits) and two new ones:
+  what each buffer keeps around impact, with the 34 ms of the OPS buffer that
+  `S#16` holds spare because the freeze time is not known, and how far the
+  ball is when each buffer stops. It also describes the path that is not
+  built, the OPS's speed trigger freezing the IWR, and what is not known
+  about it (#494).
 - **IWR6843: one command times the frame with the ball detector off, on and
   following (#488).** `scripts/hardware-test/iwr6843_frame_budget.py` runs the
   three modes with the self-trigger armed while you swing, reads `triggerLog

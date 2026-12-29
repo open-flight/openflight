@@ -88,18 +88,106 @@ ax.legend(handles=[Patch(color=C['pre'], label='IWR pre'), Patch(color=C['imp'],
                    Patch(color=C['ops'] + '88', label='OPS before'), Patch(color=C['ops'], label='OPS after')], loc='lower center', bbox_to_anchor=(0.5, -0.32), fontsize=8, frameon=False, ncol=5)
 save(fig, 'capture-modes-timeline')
 
-# 4 trigger chains
-fig, ax = plt.subplots(figsize=(10, 3.9)); ax.axis('off'); ax.set_xlim(0, 10); ax.set_ylim(0, 3.9)
-lanes = [('Sound', [('Impact sound', 'mic, ~6 ms at 2 m'), ('GATE pin', 'OPS HOST_INT + IWR'), ('Both freeze', 'S#16, IWR frames')], C['gray']),
-         ('OPS hardware', [('OPS speed > 25 mph', 'its own threshold'), ('OPS dumps', 'S#6: 26 / 111 ms'), ('IWR not frozen', 'needs its own trigger')], C['ops']),
-         ('IWR self-trigger', [('Club crosses tee bin', 'or ball leaves (fallback)'), ('Pi gets notice', 'delay unmeasured'), ('S! -> OPS freeze', '0.17 ms measured')], C['imp'])]
-for r, (lane, steps, col) in enumerate(lanes):
-    y = 2.75 - r*1.25
-    ax.text(0.1, y + 0.45, lane, fontsize=10, weight='bold', va='center')
+# 4 trigger chains: what starts each path, what it freezes, what that saves and its limits
+fig, ax = plt.subplots(figsize=(11, 6.6)); ax.axis('off'); ax.set_xlim(0, 11); ax.set_ylim(0, 6.6)
+def step(ax, x, y, title, sub, color, built):
+    ax.add_patch(FancyBboxPatch((x, y), 2.05, 0.95, boxstyle='round,pad=0.02,rounding_size=0.08', fc=color + ('22' if built else '0A'), ec=color, lw=1, ls='-' if built else '--'))
+    ax.text(x + 1.025, y + 0.72, title, ha='center', va='center', fontsize=9.5, weight='bold', color=C['text'])
+    ax.text(x + 1.025, y + 0.32, sub, ha='center', va='center', fontsize=8, color='#444441', linespacing=1.15)
+lanes = [
+    ('Sound', True, C['gray'],
+     [('Impact sound', 'reaches the mic ~6 ms\nafter impact (2 m of air)'), ('GATE pin', 'to the OPS trigger input\nand a Pi pin'), ('Both freeze', 'OPS on the pin, S#16;\nIWR on the Pi\'s command')],
+     'Saves: OPS and IWR on\nevery shot, whatever\nthe IWR\'s rules say',
+     'Limits: needs the detector board; a loud bay fires it; 2.9 ms later for every metre of air'),
+    ("OPS's own speed", True, C['ops'],
+     [('Outbound > 25 mph', "the OPS's own threshold,\nin 4.3 ms blocks"), ('OPS freezes itself', 'S#6: 26 ms before,\n111 ms after'), ('Pi gets the data', '111 ms and the\ntransfer later')],
+     'Saves: the OPS only.\nNothing freezes the IWR',
+     'Limits: when it fires against impact is not measured; shots under 35 mph are dropped; OPS firmware 1.3.2 or later'),
+    ('IWR self-trigger', True, C['imp'],
+     [('Club crosses the bin', 'or the ball leaves and\nis seen again'), ('Board tells the Pi', 'UART notice; delay\nnot measured (#388)'), ('Pi sends S!', 'OPS freezes 0.17 ms\nlater, S#16')],
+     'Saves: IWR and OPS,\nbut only the moments\nthe rules fire on',
+     'Limits: reads at most 29 bins (1.36 m) round the tee; fired -12 to +15 ms from launch on 57 of 71 swings (fw 1.0.4)'),
+    ('Not built:\nOPS speed\nfreezes the IWR', False, C['pre'],
+     [('OPS speed trigger', 'does its pin move on its\nown trigger? not known'), ('Pi sees the pin', 'one wire to a Pi pin,\nas the sound edge'), ('Pi freezes the IWR', 'the command the\nsound path sends')],
+     'Would save: OPS with\nS#6, and the IWR without\nits own rules (#494)',
+     'Limits: the 48 ms ring holds the shot only if the pin moves within 18 ms after impact, and not long before it'),
+]
+for r, (lane, built, col, steps, saves, limits) in enumerate(lanes):
+    y = 5.35 - r*1.62
+    ax.text(0.05, y + 0.48, lane, fontsize=9.5, weight='bold', va='center', linespacing=1.2)
     for i, (t, s) in enumerate(steps):
-        box(ax, 1.9 + i*2.75, y, 2.3, 0.9, t, s, col)
-        if i: arrow(ax, 1.9 + i*2.75 - 0.43, y + 0.45, 1.9 + i*2.75 - 0.02, y + 0.45)
+        x = 1.75 + i*2.3
+        step(ax, x, y, t, s, col, built)
+        if i: arrow(ax, x - 0.23, y + 0.48, x - 0.02, y + 0.48)
+    ax.text(8.6, y + 0.48, saves, fontsize=8.5, va='center', color=C['text'], linespacing=1.25)
+    ax.text(1.75, y - 0.22, limits, fontsize=8, va='center', color='#5F5E5A')
 save(fig, 'trigger-chains')
+
+# 4b what each buffer keeps around impact, and what not knowing the fire time costs.
+# Bars are drawn for a freeze at impact; the band is where the self-trigger fired.
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+FIRE_LO, FIRE_HI = -12.0, 15.0   # fire minus labelled launch, ms: 71 labelled swings at kiosk settings, firmware 1.0.4 (iwr6843/monitor.py)
+SEG = 128/30.0                   # one OPS S#n segment, ms
+NEED = 34.0                      # what the OPS processing needs before the ball, ms
+fig, ax = plt.subplots(figsize=(10.5, 6.0))
+def kept(ax, y, pre, post, spare=0.0, faint=False):
+    a = 0.45 if faint else 1.0
+    ax.barh(y, pre, left=-pre, height=0.5, color=C['club'], alpha=0.40*a)
+    ax.barh(y, post, left=0, height=0.5, color=C['ball'], alpha=0.85*a)
+    if spare: ax.barh(y, spare, left=-pre, height=0.5, fc='none', ec='#5F5E5A', hatch='////', lw=0)
+ax.axvspan(FIRE_LO, FIRE_HI, color=C['imp'], alpha=0.10, lw=0)
+ax.axvline(0, color='#2C2C2A', ls='--', lw=1); ax.text(0, 8.12, 'impact', fontsize=8.5, ha='center')
+ax.text(-168, 7.55, 'OPS243 buffer, 137 ms', fontsize=9.5, weight='bold', va='center')
+ops_rows = [(6.8, 'Sound or IWR self-trigger: S#16', 16, False, 'ball: 68 ms (56 to 83 as the fire moves)'),
+            (5.6, 'If the fire time were known: S#8', 8, False, 'ball: 102 ms, half as much again'),
+            (4.4, "OPS's own speed trigger: S#6", 6, True, 'ball: up to 111 ms')]
+for y, name, seg, faint, note in ops_rows:
+    kept(ax, y, seg*SEG, (32 - seg)*SEG, spare=seg*SEG - NEED if seg == 16 else 0.0, faint=faint)
+    ax.text(-168, y, name, va='center', fontsize=9)
+    ax.text((32 - seg)*SEG + 2, y, note, va='center', fontsize=8.5)
+    if not faint: ax.plot([-NEED, 0], [y - 0.34, y - 0.34], color=C['ops'], lw=3, solid_capstyle='butt')
+ax.text(-16*SEG, 7.14, 'spare 34 ms: kept in case the fire is late', fontsize=8, color='#5F5E5A', va='bottom')
+ax.text(-6*SEG, 4.0, 'drawn as if it fired at impact: when it fires is not measured', fontsize=8, color='#5F5E5A', va='top')
+ax.text(-168, 2.95, 'IWR6843 ring', fontsize=9.5, weight='bold', va='center')
+iwr_rows = [(2.2, 'Wide 2 ms (default), 48 ms', 18, 30), (1.0, 'Adaptive16 2 ms, 128 ms', 48, 80)]
+for y, name, pre, post in iwr_rows:
+    kept(ax, y, pre, post)
+    ax.text(-168, y, name, va='center', fontsize=9)
+    ax.text(post + 2, y, f'ball: {post} ms ({post + FIRE_LO:.0f} to {post + FIRE_HI:.0f})', va='center', fontsize=8.5)
+ax.text(-18, 1.82, 'a fire more than 18 ms late loses the impact', fontsize=8, color='#5F5E5A', va='top', ha='right')
+ax.set_xlim(-170, 190); ax.set_ylim(0.4, 8.4); ax.set_yticks([]); ax.spines['left'].set_visible(False)
+ax.set_xticks([-75, -50, -25, 0, 25, 50, 75, 100]); ax.spines['bottom'].set_bounds(-80, 115)
+ax.set_xlabel('time relative to impact (ms)', x=0.47)
+ax.legend(handles=[Patch(color=C['club'], alpha=0.40, label='kept before impact'), Patch(color=C['ball'], alpha=0.85, label='kept after impact: ball and spin'),
+                   Patch(fc='none', ec='#5F5E5A', hatch='////', lw=0, label='spare, held for a late fire'),
+                   Line2D([0], [0], color=C['ops'], lw=3, label='34 ms the OPS needs before the ball'),
+                   Patch(color=C['imp'], alpha=0.10, label='where the self-trigger fired (-12 to +15 ms, fw 1.0.4 replay)')],
+          fontsize=8, frameon=False, loc='upper center', bbox_to_anchor=(0.47, -0.11), ncol=3)
+save(fig, 'trigger-windows')
+
+# 4c how far the ball is from the tee when each buffer stops recording (theory: speed x time, echo by 1/R^4)
+TEE_M = 2.0
+reach = [('IWR wide 2 ms, 30 ms', 30, 's', C['pre'], True), ('OPS S#16, 68 ms', 68, 'o', C['ops'], True), ('OPS S#6, 111 ms', 111, 'o', C['ops'], False)]
+reach_clubs = [('Driver', 61), ('7-iron', 43), ('Wedge', 31), ('Chip', 15)]   # typical radial ball speed, m/s
+fig, ax = plt.subplots(figsize=(10, 4.3))
+for i, (club, v) in enumerate(reach_clubs):
+    y = len(reach_clubs) - 1 - i
+    ax.plot([0, v*0.111], [y, y], color='#B4B2A9', lw=1.2, zorder=1)
+    ax.text(-0.12, y, f'{club} ({v} m/s)', ha='right', va='center', fontsize=9)
+    for name, ms, marker, col, filled in reach:
+        ax.plot(v*ms/1000, y, marker, ms=8, mfc=col if filled else 'white', mec=col, mew=1.5, zorder=3)
+win_m = 48*6.0/128
+ax.axvline(win_m, color=C['pre'], lw=1, ls=':'); ax.text(win_m + 0.05, 3.62, 'IWR capture window ends', fontsize=8, color='#5F5E5A')
+ax.axvline(6.0 - TEE_M, color=C['pre'], lw=1, ls='--'); ax.text(6.0 - TEE_M + 0.05, 3.62, "IWR's last range bin", fontsize=8, color='#5F5E5A')
+ax.set_xlim(0, 7.2); ax.set_ylim(-0.6, 3.9); ax.set_yticks([]); ax.spines['left'].set_visible(False)
+ax.set_xlabel('ball distance past a 2.0 m tee when the buffer stops (m)')
+top = ax.secondary_xaxis('top', functions=(lambda d: d, lambda d: d))
+top.set_xticks([0, 1, 2, 3, 4, 5, 6, 7]); top.set_xticklabels([f'{40*np.log10(TEE_M/(TEE_M + d)):.0f}' for d in range(8)])
+top.set_xlabel("ball's echo there against the ball on the tee (dB)", fontsize=9)
+ax.legend(handles=[Line2D([0], [0], marker=m, ls='', ms=8, mfc=c if f else 'white', mec=c, mew=1.5, label=n) for n, _, m, c, f in reach],
+          fontsize=8, frameon=False, loc='lower right')
+save(fig, 'trigger-reach')
 
 # 5 real swing
 s = json.load(open(DATA + 'swing.json'))
