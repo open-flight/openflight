@@ -11,6 +11,12 @@ interface SystemState {
   simStatuses: Record<string, SimStatus>;
   latestSimShots: Record<string, SimShotInfo>;
   serverClub: string | null;
+  /**
+   * Club choices heard since this page loaded, made on any screen, phone or
+   * simulator. The count only matters when it changes: that is when a screen
+   * closes its club picker (#473).
+   */
+  clubSelections: number;
   powerStatus: PowerStatus | null;
   setConnected: (connected: boolean) => void;
   setMockMode: (mockMode: boolean) => void;
@@ -19,6 +25,7 @@ interface SystemState {
   setSimStatus: (status: SimStatus) => void;
   setLatestSimShot: (shot: SimShotInfo) => void;
   setServerClub: (club: string | null) => void;
+  noteClubSelected: () => void;
   setPowerStatus: (status: PowerStatus) => void;
 }
 
@@ -31,6 +38,7 @@ export const useSystemStore = create<SystemState>((set) => ({
   simStatuses: {},
   latestSimShots: {},
   serverClub: null,
+  clubSelections: 0,
   powerStatus: null,
   setConnected: (connected) => set({ connected }),
   setMockMode: (mockMode) => set({ mockMode }),
@@ -45,5 +53,6 @@ export const useSystemStore = create<SystemState>((set) => ({
       latestSimShots: { ...state.latestSimShots, [shot.target]: shot },
     })),
   setServerClub: (serverClub) => set({ serverClub }),
+  noteClubSelected: () => set((state) => ({ clubSelections: state.clubSelections + 1 })),
   setPowerStatus: (status) => set({ powerStatus: status }),
 }));
