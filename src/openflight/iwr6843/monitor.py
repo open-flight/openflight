@@ -965,52 +965,6 @@ class IWR6843CaptureMonitor:
             self._configure_onboard_tracking(self._onboard_track_config)
         self._apply_self_trigger()
 
-    def _read_near_misses(self) -> tuple[tuple[NearMiss, ...], int] | None:
-        """Read the board's near-miss log (#427) and return the swings recorded
-        since the last read with the board's count, or None when the board
-        is not asked (no self-trigger, no observer, an image without the
-        command) or the read failed. Only for the thread that owns the
-        port: start() before the worker runs, the worker after, stop() once
-        it has ended. Never raises.
-        """
-        if not (self.watch_self_trigger and self._near_miss_observers and self.near_miss_supported):
-            return None
-        try:
-            report = self.radar.near_misses()
-        except UnsupportedCommand:
-            self.near_miss_supported = False
-            logger.info("[IWR6843] Firmware has no triggerLog nearmiss (before 1.0.7)")
-            return None
-        except Exception as exc:  # pylint: disable=broad-exception-caught
-            logger.warning("[IWR6843] Near-miss read failed: %s", exc)
-            return None
-        new = new_since(report, self._near_misses_seen)
-        self._near_misses_seen = report.count
-        return new, report.count
-
-    def _report_near_misses(self, sequence: int | None) -> None:
-        """Tell the observers of the swings the self-trigger did not fire on
-        since the last read (#492): after every capture, and at stop. On a
-        build without a sound detector nothing else delivers a shot the
-        radar missed, so this is how its near miss reaches the session log.
-        One CLI reply of under 1 KB (well under 0.1 s on the 115200 baud
-        port) while the board is latched or stopping.
-        """
-        read = self._read_near_misses()
-        if read is None or not read[0]:
-            return
-        records, recorded = read
-        for observer in self._near_miss_observers:
-            try:
-                observer(records, recorded, sequence)
-            except Exception:  # pylint: disable=broad-exception-caught
-                logger.warning("[IWR6843] Near-miss observer failed", exc_info=True)
-
-    def mark_near_misses_seen(self, recorded: int) -> None:
-        """Another read of the log (a shot without a capture) already reported
-        everything up to the board's count ``recorded``."""
-        self._near_misses_seen = recorded
-
     def add_restart_hook(self, hook: Callable[[IWR6843Radar], None]) -> None:
         """Run ``hook(radar)`` on the worker after a restart that rearmed the
         board: what was set after start (the ball detector's ``ball cfg``) is
@@ -1446,6 +1400,52 @@ class IWR6843CaptureMonitor:
                     )
                 return sparse.raw, sparse.noise_power, None
         return self.radar.read_dump(), None, None
+
+    def _read_near_misses(self) -> tuple[tuple[NearMiss, ...], int] | None:
+        """Read the board's near-miss log (#427) and return the swings recorded
+        since the last read with the board's count, or None when the board
+        is not asked (no self-trigger, no observer, an image without the
+        command) or the read failed. Only for the thread that owns the
+        port: start() before the worker runs, the worker after, stop() once
+        it has ended. Never raises.
+        """
+        if not (self.watch_self_trigger and self._near_miss_observers and self.near_miss_supported):
+            return None
+        try:
+            report = self.radar.near_misses()
+        except UnsupportedCommand:
+            self.near_miss_supported = False
+            logger.info("[IWR6843] Firmware has no triggerLog nearmiss (before 1.0.7)")
+            return None
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            logger.warning("[IWR6843] Near-miss read failed: %s", exc)
+            return None
+        new = new_since(report, self._near_misses_seen)
+        self._near_misses_seen = report.count
+        return new, report.count
+
+    def _report_near_misses(self, sequence: int | None) -> None:
+        """Tell the observers of the swings the self-trigger did not fire on
+        since the last read (#492): after every capture, and at stop. On a
+        build without a sound detector nothing else delivers a shot the
+        radar missed, so this is how its near miss reaches the session log.
+        One CLI reply of under 1 KB (well under 0.1 s on the 115200 baud
+        port) while the board is latched or stopping.
+        """
+        read = self._read_near_misses()
+        if read is None or not read[0]:
+            return
+        records, recorded = read
+        for observer in self._near_miss_observers:
+            try:
+                observer(records, recorded, sequence)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.warning("[IWR6843] Near-miss observer failed", exc_info=True)
+
+    def mark_near_misses_seen(self, recorded: int) -> None:
+        """Another read of the log (a shot without a capture) already reported
+        everything up to the board's count ``recorded``."""
+        self._near_misses_seen = recorded
 
     def _capture_loop(self) -> None:
         while self._running:
