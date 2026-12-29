@@ -69,6 +69,8 @@ class FakeRadar:
         self.read_started_at = None
         self.shutdown_events = []
         self.ball_snrs = []
+        self.club_min_points = []
+        self.leave_confirms = []
         self.stats_replies: list[str | Exception] = []
         self.stats_reads = 0
         self.releases = 0
@@ -109,6 +111,26 @@ class FakeRadar:
         """The monitor sends the ball snr (0: the firmware default) at every start."""
         self.ball_snrs.append(snr)
         return True
+
+    def set_club_min_points(self, points) -> bool:
+        """The monitor sends the club points (None: the firmware's) at every start."""
+        self.club_min_points.append(points)
+        return True
+
+    def set_leave_confirm(self, values) -> bool:
+        """And the leave rule's confirmation (None: the firmware's)."""
+        self.leave_confirms.append(values)
+        return True
+
+    def trigger_rules(self) -> dict[str, float]:
+        """What the board says is in force: firmware 1.1.0's defaults."""
+        return {
+            "minPoints": 4.0,
+            "confirmFrames": 3.0,
+            "confirmHits": 2.0,
+            "confirmBins": 1.5,
+            "confirmSnr": 4.0,
+        }
 
     def set_radar_cal(self, args):
         """The monitor sends the board calibration (identity included) at every start."""
@@ -1701,6 +1723,101 @@ def test_ball_snr_default_on_older_firmware_is_logged_and_start_continues(tmp_pa
         monitor.stop()
 
 
+# --- how strict the fire rules are (firmware 1.1.0, #491) ---------------------------
+#
+# Firmware 1.0.7 made both rules stricter. On a rig where that loses real shots
+# the kiosk sends the board back to the rules before it, without another image.
+
+
+def test_the_trigger_rules_are_left_to_the_firmware_by_default(tmp_path, caplog):
+    """The firmware keeps both across sensorStart: without the flags the Pi asks
+    for its defaults, so a value from a previous run is cleared."""
+    radar = TeeBandRadar(_raw_dump())
+    monitor = _tee_band_monitor(tmp_path, radar)
+
+    with caplog.at_level(logging.INFO, logger="openflight.iwr6843.monitor"):
+        monitor.start(armed=False)
+    try:
+        assert radar.club_min_points == [None]
+        assert radar.leave_confirms == [None]
+        assert monitor.trigger_rules["minPoints"] == 4.0
+        (record,) = [r for r in caplog.records if "Trigger rules in force" in r.getMessage()]
+        assert record.levelno == logging.INFO
+        assert "minPoints=4 confirmFrames=3 confirmHits=2" in record.getMessage()
+    finally:
+        monitor.stop()
+
+
+def test_the_rules_before_1_0_7_are_sent_when_asked_for(tmp_path, caplog):
+    radar = TeeBandRadar(_raw_dump())
+    monitor = _tee_band_monitor(tmp_path, radar, club_min_points=3, leave_confirm=[0])
+
+    with caplog.at_level(logging.INFO, logger="openflight.iwr6843.monitor"):
+        monitor.start(armed=False)
+    try:
+        assert radar.club_min_points == [3]
+        assert radar.leave_confirms == [(0,)]
+        (record,) = [r for r in caplog.records if "Trigger rules in force" in r.getMessage()]
+        assert record.levelno == logging.WARNING
+        assert "changed from the firmware's" in record.getMessage()
+    finally:
+        monitor.stop()
+
+
+@pytest.mark.parametrize("points", [2, 9, 3.5, float("nan")])
+def test_club_points_outside_what_the_board_takes_are_refused(tmp_path, points):
+    with pytest.raises(ValueError, match="club points"):
+        _tee_band_monitor(tmp_path, TeeBandRadar(_raw_dump()), club_min_points=points)
+
+
+@pytest.mark.parametrize(
+    "values", [[], [9], [1, 2], [3, 2, 0.1], [3, 2, 1.5, 101], [3, 2, 1, 4, 5]]
+)
+def test_a_leave_confirmation_the_board_would_refuse_is_refused(tmp_path, values):
+    with pytest.raises(ValueError, match="leave confirmation"):
+        _tee_band_monitor(tmp_path, TeeBandRadar(_raw_dump()), leave_confirm=values)
+
+
+def test_firmware_without_the_rule_settings_is_logged_and_start_continues(tmp_path, caplog):
+    class OldRadar(TeeBandRadar):
+        def set_club_min_points(self, points) -> bool:
+            return False
+
+        def set_leave_confirm(self, values) -> bool:
+            return False
+
+        def trigger_rules(self):
+            raise AssertionError("not read on firmware that refused the settings")
+
+    monitor = _tee_band_monitor(tmp_path, OldRadar(_raw_dump()))
+
+    with caplog.at_level(logging.INFO, logger="openflight.iwr6843.monitor"):
+        monitor.start(armed=False)
+    try:
+        assert monitor._running  # pylint: disable=protected-access
+        assert monitor.trigger_rules == {}
+        assert any("cannot change its trigger rules" in r.getMessage() for r in caplog.records)
+    finally:
+        monitor.stop()
+
+
+def test_rules_the_board_cannot_report_do_not_stop_the_start(tmp_path, caplog):
+    class MuteRadar(TeeBandRadar):
+        def trigger_rules(self):
+            raise RuntimeError("no reply")
+
+    monitor = _tee_band_monitor(tmp_path, MuteRadar(_raw_dump()))
+
+    with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
+        monitor.start(armed=False)
+    try:
+        assert monitor._running  # pylint: disable=protected-access
+        assert monitor.trigger_rules == {}
+        assert any("in force unreadable" in r.getMessage() for r in caplog.records)
+    finally:
+        monitor.stop()
+
+
 def test_tee_band_is_on_at_the_firmware_default_width_by_default(tmp_path):
     radar = TeeBandRadar(_raw_dump())
     monitor = _tee_band_monitor(tmp_path, radar)
@@ -2182,7 +2299,9 @@ def test_ball_fit_heights_on_firmware_before_1_0_5_warn_and_start_continues(tmp_
         monitor.start(armed=False)
     try:
         assert monitor._running  # pylint: disable=protected-access
-        assert any("fitGeom" in r.getMessage() and "0.152" in r.getMessage() for r in caplog.records)
+        assert any(
+            "fitGeom" in r.getMessage() and "0.152" in r.getMessage() for r in caplog.records
+        )
     finally:
         monitor.stop()
 
@@ -2221,14 +2340,14 @@ def test_the_required_firmware_is_the_release_firmware_version_names():
 @pytest.mark.parametrize("version", ["1.0.5", "1.0.4", "1.0.2", "0.9.9"])
 def test_firmware_before_1_0_6_is_told_to_flash(tmp_path, caplog, version):
     (message,) = _firmware_warnings(tmp_path, caplog, version)
-    assert version in message and "openflight_iwr6843_v1.0.7.bin" in message
+    assert version in message and "openflight_iwr6843_v1.1.0.bin" in message
     assert "no follow lead and no aim in the fire record" in message
 
 
 def test_firmware_1_0_6_is_told_about_the_trigger_rules_only(tmp_path, caplog):
     """1.0.6 runs, with the rules that fired in the backswing and early (#426)."""
     (message,) = _firmware_warnings(tmp_path, caplog, "1.0.6")
-    assert "1.0.6" in message and "openflight_iwr6843_v1.0.7.bin" in message
+    assert "1.0.6" in message and "openflight_iwr6843_v1.1.0.bin" in message
     assert "fires on three club points and on a ball it has not seen again" in message
     assert "follow lead" not in message
 
@@ -2237,31 +2356,40 @@ def test_the_required_firmware_is_the_release_in_the_repo():
     """REQUIRED_FIRMWARE moves with firmware/VERSION and its shipped image."""
     root = Path(__file__).parents[1] / "firmware"
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
-    assert str(iwr_monitor.REQUIRED_FIRMWARE) == version == "1.0.7"
+    assert str(iwr_monitor.REQUIRED_FIRMWARE) == version == "1.1.0"
     assert (root / "releases" / f"openflight_iwr6843_v{version}.bin").is_file()
 
 
 def test_a_feature_past_the_required_firmware_is_not_asked_for(tmp_path, caplog, monkeypatch):
     """A feature listed for a later version is not named until REQUIRED_FIRMWARE says it."""
-    monkeypatch.setattr(iwr_monitor, "REQUIRED_FIRMWARE", iwr_monitor.FIRMWARE_FEATURES[-3][0])
+    monkeypatch.setattr(iwr_monitor, "REQUIRED_FIRMWARE", iwr_monitor.FIRMWARE_FEATURES[-4][0])
     (message,) = _firmware_warnings(tmp_path, caplog, "1.0.4")
     assert "follow lead" not in message and "three club points" not in message
 
 
 def test_the_warning_names_every_feature_up_to_the_required_one(tmp_path, caplog):
-    """With REQUIRED_FIRMWARE at 1.0.7, a 1.0.5 board is told about the aim and
-    the trigger rules, not about what it already has."""
+    """With REQUIRED_FIRMWARE at 1.1.0, a 1.0.5 board is told about the aim, the
+    trigger rules and their settings, not about what it already has."""
     assert iwr_monitor.REQUIRED_FIRMWARE == iwr_monitor.FIRMWARE_FEATURES[-1][0]
     (message,) = _firmware_warnings(tmp_path, caplog, "1.0.5")
-    assert "openflight_iwr6843_v1.0.7.bin" in message
+    assert "openflight_iwr6843_v1.1.0.bin" in message
     assert "no follow lead and no aim in the fire record" in message
     assert "three club points" in message
+    assert "cannot be relaxed from the kiosk" in message
     assert "fitGeom" not in message
     (older,) = _firmware_warnings(tmp_path, caplog, "1.0.4")
     assert "no fire record in the dumps" in older and "no follow lead" in older
 
 
-@pytest.mark.parametrize("version", ["1.0.7", "1.0.8", "1.2.3", "2.0.0", "dev-build"])
+def test_firmware_1_0_7_is_told_about_the_rule_settings_only(tmp_path, caplog):
+    """1.0.7 runs the current rules; it cannot be sent back to the ones before (#491)."""
+    (message,) = _firmware_warnings(tmp_path, caplog, "1.0.7")
+    assert "1.0.7" in message and "openflight_iwr6843_v1.1.0.bin" in message
+    assert "cannot be relaxed from the kiosk" in message
+    assert "three club points" not in message
+
+
+@pytest.mark.parametrize("version", ["1.1.0", "1.1.1", "1.2.3", "2.0.0", "dev-build"])
 def test_the_required_firmware_or_later_or_unparseable_is_not_told_to_flash(
     tmp_path, caplog, version
 ):
@@ -2285,12 +2413,32 @@ def _fire_dump(record):
 
 def _fire():
     return {
-        "valid": True, "source": "range", "cause": "crossing", "frame": 9, "impact_us": 41918,
-        "dest_bin": 36, "tee_bin": 34, "approach_bins": 12, "past_bins": 3, "stat": "energy",
-        "band": None, "track_why": "associated", "leave_fired": False, "floor": 40.0,
-        "threshold": 240.0, "snr": 6.0, "trig_frames": 812, "offset_ms": 1.5,
-        "horizon_s": 0.0625, "end_m": 0.5, "end_min_mps": 20.0, "leave_speed_mps": 0.0,
-        "leave_start_bin": 0.0, "max_first_bin": 22, "max_stat": [100.0], "points": [],
+        "valid": True,
+        "source": "range",
+        "cause": "crossing",
+        "frame": 9,
+        "impact_us": 41918,
+        "dest_bin": 36,
+        "tee_bin": 34,
+        "approach_bins": 12,
+        "past_bins": 3,
+        "stat": "energy",
+        "band": None,
+        "track_why": "associated",
+        "leave_fired": False,
+        "floor": 40.0,
+        "threshold": 240.0,
+        "snr": 6.0,
+        "trig_frames": 812,
+        "offset_ms": 1.5,
+        "horizon_s": 0.0625,
+        "end_m": 0.5,
+        "end_min_mps": 20.0,
+        "leave_speed_mps": 0.0,
+        "leave_start_bin": 0.0,
+        "max_first_bin": 22,
+        "max_stat": [100.0],
+        "points": [],
     }
 
 
@@ -2443,8 +2591,16 @@ def test_no_result_no_verdict(tmp_path):
 # the shot's.
 
 _REPLACED = OutwardVerdict(
-    ready=True, no_ball=False, score_db=9.1, shot_id=3, cost_us=52000,
-    line_why="adopt", line_points=14, line_coherent=13, line_speed_mps=48.2, launch_replaced=True,
+    ready=True,
+    no_ball=False,
+    score_db=9.1,
+    shot_id=3,
+    cost_us=52000,
+    line_why="adopt",
+    line_points=14,
+    line_coherent=13,
+    line_speed_mps=48.2,
+    launch_replaced=True,
 )
 
 
@@ -2523,7 +2679,9 @@ def test_a_second_read_that_fails_keeps_the_first_result(tmp_path, caplog, after
 
 def test_the_veto_judges_the_result_after_the_ball_search(tmp_path):
     """The live tracker saw no ball flight, the search found the ball: no veto."""
-    radar = BallSearchRadar(_raw_dump(), verdicts=[_REPLACED], after=_ResultPacket(ball_flight=True))
+    radar = BallSearchRadar(
+        _raw_dump(), verdicts=[_REPLACED], after=_ResultPacket(ball_flight=True)
+    )
     radar.result = radar.before = _ResultPacket(ball_flight=False)
     monitor = _vetoing(tmp_path, radar, result_wait_s=1.0)
     capture = _self_triggered_capture(monitor, radar)

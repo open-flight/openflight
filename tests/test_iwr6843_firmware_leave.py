@@ -25,6 +25,7 @@ import ctypes
 import pytest
 
 from openflight.iwr6843 import firmware_host as fw
+from openflight.iwr6843.self_trigger import CLUB_MIN_POINTS_RANGE, check_leave_confirm
 
 WHY = {name: index for index, name in enumerate(fw.LEAVE_WHY_NAMES)}
 BIN_M = 6.0 / 128
@@ -731,6 +732,46 @@ def test_the_status_line_names_the_confirmation_in_force(lib):
     text = fw.c_text(lib.l3_leave_format, ctypes.byref(state), cap=240)
 
     assert text.endswith(" confirmFrames=5 confirmHits=1 confirmBins=2.50 confirmSnr=3.00")
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        (0,),
+        (8,),
+        (9,),
+        (-1,),
+        (2.5,),
+        (3, 0),
+        (3, 2),
+        (3, 3),
+        (1, 2),
+        (3, 2, 0.25),
+        (3, 2, 8),
+        (3, 2, 0.24),
+        (3, 2, 8.1),
+        (3, 2, 1.5, 1),
+        (3, 2, 1.5, 100),
+        (3, 2, 1.5, 0.9),
+        (3, 2, 1.5, 100.5),
+        (3, 2, 1.5, 4, 1),
+    ],
+)
+def test_the_kiosk_refuses_what_the_board_refuses(lib, values):
+    """--iwr6843-leave-confirm is checked before it is sent (check_leave_confirm):
+    the two agree on every bound."""
+    status, _ = confirm(lib, *values)
+    try:
+        check_leave_confirm(values)
+        accepted = True
+    except ValueError:
+        accepted = False
+
+    assert accepted == (status == 0)
+
+
+def test_the_kiosks_club_point_limits_are_the_boards(lib):
+    assert CLUB_MIN_POINTS_RANGE == (3, fw.FIT_MAX_POINTS)  # L3_IMPACT_MAX_POINTS
 
 
 # --- the floor, for after impact -------------------------------------------------

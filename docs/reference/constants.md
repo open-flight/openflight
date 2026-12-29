@@ -117,12 +117,13 @@ The firmware constants a replay may override, from
 `*_cfg_defaults()` functions, which stay the one source; change one there and
 rebuild the firmware image.
 
-- **On the board** they are compiled in, with three exceptions: the two
+- **On the board** they are compiled in, with four exceptions: the two
   ball-fit heights (`trackCfg fitGeom`; the kiosk sends the calibration's
-  heights), `impact.minPoints` (the fifth value of `trackCfg impact`, typed
-  on the CLI port; no kiosk flag sends it) and the trigger window
-  (`triggerCfg`). The leave rule's settings are compiled in
-  ([#491](https://github.com/open-flight/openflight/issues/491)). The tee band's width (`trackCfg impactFit`) and the ball
+  heights), `impact.minPoints` (`trackCfg impact minPoints`, from
+  `--iwr6843-club-min-points`), the leave rule's four `confirm` settings
+  (`trackCfg leave`, from `--iwr6843-leave-confirm`; both firmware 1.1.0,
+  [#491](https://github.com/open-flight/openflight/issues/491)) and the
+  trigger window (`triggerCfg`). The tee band's width (`trackCfg impactFit`) and the ball
   threshold (`trackCfg ballSnr`) are runtime settings too, but not in this
   table: the dump viewer has fields for them.
 - **In a replay** any of them can be overridden from Python with

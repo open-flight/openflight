@@ -17,6 +17,7 @@ from __future__ import annotations
 import glob
 import logging
 import time
+from collections.abc import Sequence
 from typing import Callable
 
 import serial
@@ -63,6 +64,14 @@ _REPLY_VERDICTS = (b"Done", b"Error", b"not recognized")
 _REPLY_QUIET_S = 0.1
 _NOTICE_TAIL_BYTES = len(TRIGGER_NOTICE) - 1
 _PORT_GLOBS = ("/dev/ttyUSB*", "/dev/tty.SLAB_USBtoUART*")
+# What ``triggerLog track`` says of the fire rules' settings (firmware 1.1.0).
+_TRIGGER_RULE_FIELDS = (
+    "minPoints",
+    "confirmFrames",
+    "confirmHits",
+    "confirmBins",
+    "confirmSnr",
+)
 
 logger = logging.getLogger(__name__)
 
@@ -660,6 +669,52 @@ class IWR6843Radar:
         raises RuntimeError.
         """
         return self._set_track_cfg_sub_mode(f"trackCfg ballSnr {snr:g}", refusal_ok=snr == 0.0)
+
+    def set_club_min_points(self, points: int | None) -> bool:
+        """``trackCfg impact minPoints``: the club points the range rules need
+        before they fire (None: the firmware's default, sent as 0).
+
+        Firmware 1.0.7 asks for four; three is the rule before it, for a rig
+        where four loses real shots (#491). Kept across ``triggerCfg`` and
+        ``sensorStart``. Returns True when acknowledged; asking firmware
+        before 1.1.0 for its default returns False, since it runs that
+        anyway. Any other refusal, and silence, raises RuntimeError.
+        """
+        return self._set_track_cfg_sub_mode(
+            f"trackCfg impact minPoints {0 if points is None else points:d}",
+            refusal_ok=points is None,
+        )
+
+    def set_leave_confirm(self, values: Sequence[float] | None) -> bool:
+        """``trackCfg leave``: how the ball-leave rule confirms a ball before it
+        fires, as one to four values (frames, hits, bins, snr; None: the
+        firmware's defaults, sent as ``default``).
+
+        Frames 0 fires on the ball's first step, the rule before firmware
+        1.0.7 (#491). The board fills the values left out with its defaults.
+        Kept across ``triggerCfg`` and ``sensorStart``. Returns as
+        ``set_club_min_points`` does.
+        """
+        text = "default" if values is None else " ".join(f"{value:g}" for value in values)
+        return self._set_track_cfg_sub_mode(f"trackCfg leave {text}", refusal_ok=values is None)
+
+    def trigger_rules(self) -> dict[str, float]:
+        """The fire rules' settings in force, from ``triggerLog track``:
+        ``minPoints``, ``confirmFrames``, ``confirmHits``, ``confirmBins``
+        and ``confirmSnr``. Firmware before 1.1.0 prints none of them: {}."""
+        rules: dict[str, float] = {}
+        for line in self.club_track().splitlines():
+            text = line.strip()
+            if not text.startswith(("range impact ", "leave ")):
+                continue
+            for field in text.split():
+                name, _, value = field.partition("=")
+                if name in _TRIGGER_RULE_FIELDS:
+                    try:
+                        rules[name] = float(value)
+                    except ValueError:
+                        continue
+        return rules
 
     def set_ball_fit_heights(self, radar_height_m: float, tee_ball_height_m: float) -> bool:
         """``trackCfg fitGeom``: the antenna and resting-ball heights the board's

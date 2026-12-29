@@ -76,7 +76,7 @@ DSS inside its BIOS module startups, before `main`.
 | Region | Size | Use |
 |---|---|---|
 | PROG_RAM (TCMA) | 512 KB | Code. **Read-only on a flashed board** (the SDK's prebuilt SOC library maps it RO unless loaded from CCS): nothing is written there at run time |
-| DATA_RAM (TCMB) | 192 KB | Globals, `.bss`, BIOS heap, task stacks. 418 B free on the 1.0.7 build: it is the scarce resource |
+| DATA_RAM (TCMB) | 192 KB | Globals, `.bss`, BIOS heap, task stacks. 418 B free on the 1.1.0 build: it is the scarce resource |
 | L3_RAM `0x51000000` | 768 KB | `.l3ring`, the capture ring (the whole arena) |
 | HS_RAM `0x52080000` | 32 KB | Shared with the DSS (which sees it at `0x21080000`); see below |
 

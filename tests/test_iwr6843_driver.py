@@ -884,6 +884,86 @@ def test_restoring_the_ball_snr_on_a_silent_board_still_fails(monkeypatch):
         radar.set_ball_snr(0.0)
 
 
+def test_the_trigger_rule_settings_send_their_track_cfg_sub_modes(monkeypatch):
+    """Both ride trackCfg; None asks for the firmware's own (#491)."""
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    calls = []
+    monkeypatch.setattr(radar, "cmd", lambda command, window: calls.append(command) or "Done\n")
+
+    assert radar.set_club_min_points(3) is True
+    assert radar.set_club_min_points(None) is True
+    assert radar.set_leave_confirm((0,)) is True
+    assert radar.set_leave_confirm((3, 2, 1.5, 4.0)) is True
+    assert radar.set_leave_confirm(None) is True
+
+    assert calls == [
+        "trackCfg impact minPoints 3",
+        "trackCfg impact minPoints 0",
+        "trackCfg leave 0",
+        "trackCfg leave 3 2 1.5 4",
+        "trackCfg leave default",
+    ]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Error: trackCfg impact <horizonS> [endM 0..2 ...\n",
+        "Error: trackCfg value\n",
+        "'trackCfg' is not recognized as a CLI command\n",
+    ],
+)
+def test_asking_firmware_without_the_rule_settings_for_its_defaults_is_not_an_error(
+    monkeypatch, reply
+):
+    """Firmware before 1.1.0 runs its own rules: asking for them is a no-op
+    (False), asking for anything else is an error."""
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    monkeypatch.setattr(radar, "cmd", lambda *_args, **_kwargs: reply)
+
+    assert radar.set_club_min_points(None) is False
+    assert radar.set_leave_confirm(None) is False
+    with pytest.raises(RuntimeError):
+        radar.set_club_min_points(3)
+    with pytest.raises(RuntimeError):
+        radar.set_leave_confirm((0,))
+
+
+def test_the_rules_in_force_are_read_from_the_track_status(monkeypatch):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    reply = (
+        "triggerLog track\n"
+        "clubtrack active=0 count=0\n"
+        "range impact fired=0 why=none cause=none offsetms=0.00 t=0 pending=0 passed=0 "
+        "fired_n=0 armed=0 minPoints=3\n"
+        "leave fired=0 why=none start=0.00 speed=0.00 t=0 fired_n=0 points=0 unconfirmed_n=0 "
+        "confirmFrames=0 confirmHits=0 confirmBins=1.50 confirmSnr=4.00\n"
+        "Done\n"
+    )
+    monkeypatch.setattr(radar, "cmd", lambda *_args, **_kwargs: reply)
+
+    assert radar.trigger_rules() == {
+        "minPoints": 3.0,
+        "confirmFrames": 0.0,
+        "confirmHits": 0.0,
+        "confirmBins": 1.5,
+        "confirmSnr": 4.0,
+    }
+
+
+def test_firmware_before_1_1_0_reports_no_rules_in_force(monkeypatch):
+    radar = IWR6843Radar.__new__(IWR6843Radar)
+    reply = (
+        "range impact fired=0 why=none cause=none offsetms=0.00 t=0 pending=0 passed=0 "
+        "fired_n=0 armed=0\n"
+        "leave fired=0 why=none start=0.00 speed=0.00 t=0 fired_n=0 points=0 unconfirmed_n=0\n"
+        "Done\n"
+    )
+    monkeypatch.setattr(radar, "cmd", lambda *_args, **_kwargs: reply)
+
+    assert radar.trigger_rules() == {}
+
+
 def test_set_radar_cal_and_elements_send_the_track_cfg_sub_modes(monkeypatch):
     radar = IWR6843Radar.__new__(IWR6843Radar)
     calls = []
@@ -955,8 +1035,17 @@ def test_ball_fit_heights_on_a_silent_board_fail(monkeypatch):
         (
             "triggerLog outward\noutward no_ball=1 score=1.25 frame=4 bin=37 speed=2.40 points=15 "
             "ready=1 shot=9 us=41250\nDone\nl3dump:/>",
-            {"ready": True, "no_ball": True, "score_db": 1.25, "first_frame": 4, "start_bin": 37,
-             "bins_per_frame": 2.4, "points": 15, "shot_id": 9, "cost_us": 41250},
+            {
+                "ready": True,
+                "no_ball": True,
+                "score_db": 1.25,
+                "first_frame": 4,
+                "start_bin": 37,
+                "bins_per_frame": 2.4,
+                "points": 15,
+                "shot_id": 9,
+                "cost_us": 41250,
+            },
         ),
         (
             "triggerLog outward\noutward no_ball=1 score=none ready=1 shot=2 us=9000\nDone\n",

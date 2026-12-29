@@ -1046,6 +1046,7 @@ def test_trigger_section_names_match_the_spec():
         "trigger/floor measurement",
         "trigger/reconfigure clears a previous arm",
         "trigger/triggerLog prints the floor and configuration",
+        "trigger/fire rule settings validate and read back",
     ]
 
 
@@ -1911,3 +1912,84 @@ def test_shot_evidence_collects_the_track_shot_and_result_lines():
     assert not any(line.startswith(("p frame", "packet", "ball_speed")) for line in lines)
     replies.clear()
     assert shot_evidence(ctx) == []
+
+
+# --- the fire rules' settings (firmware 1.1.0, #491) ----------------------------
+
+
+def _rules_radar(*, supported: bool = True, sticky: bool = False):
+    """A board that takes the settings as firmware 1.1.0 does (``supported``),
+    or keeps what was set when asked for its defaults (``sticky``)."""
+    state = {"points": 4, "confirm": (3, 2, 1.5, 4.0)}
+    limits = ((0, 8), (0, 2), (0.25, 8.0), (1.0, 100.0))
+
+    def leave(words: list[str]) -> bytes:
+        if words == ["default"]:
+            if not sticky:
+                state["confirm"] = (3, 2, 1.5, 4.0)
+            return b"Done\n"
+        try:
+            values = [float(word) for word in words]
+        except ValueError:
+            return b"Error: trackCfg leave\n"
+        if not 1 <= len(values) <= 4:
+            return b"Error: trackCfg leave\n"
+        for (low, high), value in zip(limits, values):
+            if not low <= value <= high:
+                return b"Error: trackCfg leave\n"
+        if any(value != int(value) for value in values[:2]):
+            return b"Error: trackCfg leave\n"
+        frames = int(values[0])
+        hits = int(values[1]) if len(values) > 1 else min(2, frames)
+        if hits > frames:
+            return b"Error: trackCfg leave\n"
+        bins = values[2] if len(values) > 2 else 1.5
+        snr = values[3] if len(values) > 3 else 4.0
+        state["confirm"] = (frames, hits, bins, snr)
+        return b"Done\n"
+
+    def handler(line: str) -> bytes:
+        words = line.split()
+        if words[:2] == ["trackCfg", "leave"]:
+            return leave(words[2:]) if supported else b"Error: trackCfg value\n"
+        if words[:3] == ["trackCfg", "impact", "minPoints"]:
+            if len(words) != 4 or words[3] not in {"0", "3", "4", "5", "6", "7", "8"}:
+                return b"Error: trackCfg impact minPoints\n"
+            if not (sticky and words[3] == "0"):
+                state["points"] = 4 if words[3] == "0" else int(words[3])
+            return b"Done\n"
+        if line == "triggerLog track":
+            frames, hits, bins, snr = state["confirm"]
+            return (
+                "clubtrack active=0 count=0\n"
+                f"range impact fired=0 why=none armed=0 minPoints={state['points']}\n"
+                f"leave fired=0 why=none points=0 unconfirmed_n=0 confirmFrames={frames} "
+                f"confirmHits={hits} confirmBins={bins:.2f} confirmSnr={snr:.2f}\nDone\n"
+            ).encode()
+        return b"Done\n"
+
+    return scripted_radar({}, handler=handler)
+
+
+def _rules_check():
+    (check,) = [c for c in fc.trigger_section().checks if "fire rule settings" in c.name]
+    return check
+
+
+def test_the_fire_rule_settings_validate_read_back_and_restore():
+    result = _rules_check().run(_ctx(_rules_radar()))
+
+    assert result.status == "PASS", result.detail
+    assert "minPoints=4" in result.detail and "confirm=2/3" in result.detail
+
+
+def test_firmware_without_the_fire_rule_settings_skips_the_check():
+    result = _rules_check().run(_ctx(_rules_radar(supported=False)))
+
+    assert result.status == "SKIP" and "1.1.0" in result.detail
+
+
+def test_settings_that_do_not_go_back_to_the_defaults_fail_the_check():
+    result = _rules_check().run(_ctx(_rules_radar(sticky=True)))
+
+    assert result.status == "FAIL" and "did not come back" in result.detail

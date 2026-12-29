@@ -1500,6 +1500,67 @@ def _check_trigger_log(ctx: Context) -> CheckResult:
     return passed(name, "Done")
 
 
+# "trackCfg impact minPoints" and "trackCfg leave" (firmware 1.1.0, #491): how
+# strict the fire rules are, settable on a running board.
+TRIGGER_RULE_CASES: tuple[tuple[str, bool], ...] = (
+    ("trackCfg impact minPoints 3", True),
+    ("trackCfg impact minPoints 8", True),
+    ("trackCfg impact minPoints 2", False),
+    ("trackCfg impact minPoints 9", False),
+    ("trackCfg impact minPoints 3.5", False),
+    ("trackCfg impact minPoints", False),
+    ("trackCfg leave 0", True),
+    ("trackCfg leave 3 2 1.5 4", True),
+    ("trackCfg leave 8 2 8 100", True),
+    ("trackCfg leave", False),
+    ("trackCfg leave 9", False),
+    ("trackCfg leave 1 2", False),
+    ("trackCfg leave 3 3", False),
+    ("trackCfg leave 3 2 0.1", False),
+    ("trackCfg leave 3 2 1.5 101", False),
+    ("trackCfg leave 3 2 1.5 4 1", False),
+)
+TRIGGER_RULE_DEFAULTS = ("trackCfg impact minPoints 0", "trackCfg leave default")
+
+
+def _rules_in_force(ctx: Context) -> dict[str, str]:
+    """The fire rules' settings ``triggerLog track`` prints on its impact and leave lines."""
+    rules: dict[str, str] = {}
+    for line in cli(ctx, "triggerLog track", 3.0).splitlines():
+        text = line.strip()
+        if text.startswith(("range impact ", "leave ")):
+            rules.update(_fields(text))
+    return rules
+
+
+def _check_trigger_rules(ctx: Context) -> CheckResult:
+    """The settings validate, show in ``triggerLog track``, and go back to the defaults."""
+    name = "trigger/fire rule settings validate and read back"
+    if "Done" not in cli(ctx, TRIGGER_RULE_DEFAULTS[1]):
+        return skipped(name, "firmware has no trackCfg leave (before 1.1.0)")
+    try:
+        result = _run_validation_table(ctx, name, TRIGGER_RULE_CASES)
+        if result.status != "PASS":
+            return result
+        cli(ctx, "trackCfg impact minPoints 3")
+        cli(ctx, "trackCfg leave 0")
+        relaxed = _rules_in_force(ctx)
+        if relaxed.get("minPoints") != "3" or relaxed.get("confirmFrames") != "0":
+            return failed(name, f"set 3 points and 0 frames, the board reports {relaxed}")
+    finally:
+        restored = [cli(ctx, line) for line in TRIGGER_RULE_DEFAULTS]
+    if not all("Done" in reply for reply in restored):
+        return failed(name, "the defaults were refused")
+    defaults = _rules_in_force(ctx)
+    if defaults.get("minPoints") == "3" or defaults.get("confirmFrames") == "0":
+        return failed(name, f"the defaults did not come back: {defaults}")
+    return passed(
+        name,
+        f"{len(TRIGGER_RULE_CASES)} lines behaved; defaults minPoints={defaults.get('minPoints')} "
+        f"confirm={defaults.get('confirmHits')}/{defaults.get('confirmFrames')}",
+    )
+
+
 def trigger_section() -> Section:
     """Self-trigger lifecycle and observability without a swing."""
     return Section(
@@ -1515,6 +1576,7 @@ def trigger_section() -> Section:
             Check("trigger/floor measurement", _check_floor),
             Check("trigger/reconfigure clears a previous arm", _check_reconfigure_clears_arm),
             Check("trigger/triggerLog prints the floor and configuration", _check_trigger_log),
+            Check("trigger/fire rule settings validate and read back", _check_trigger_rules),
         ),
     )
 

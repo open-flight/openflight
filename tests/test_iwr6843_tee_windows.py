@@ -207,6 +207,15 @@ class ConfigRadar:
     def set_ball_snr(self, snr):
         return True
 
+    def set_club_min_points(self, points):
+        return True
+
+    def set_leave_confirm(self, values):
+        return True
+
+    def trigger_rules(self):
+        return {}
+
     def set_radar_cal(self, args):
         return True
 
