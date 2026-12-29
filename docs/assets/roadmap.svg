@@ -9,7 +9,7 @@
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
-      <dc:title>Matplotlib v3.11.1, https://matplotlib.org/</dc:title>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
      </cc:Agent>
     </dc:creator>
    </cc:Work>
@@ -211,7 +211,7 @@ L 414.54 145.8
     <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="102.06" y="114.302447" transform="rotate(-0 102.06 114.302447)">Fire record (fw 1.0.5)</text>
    </g>
    <g id="text_7">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="102.06" y="127.21834" transform="rotate(-0 102.06 127.21834)">why it fired</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="102.06" y="127.21834" transform="rotate(-0 102.06 127.21834)">done: why it fired</text>
    </g>
    <g id="text_8">
     <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="102.06" y="172.514447" transform="rotate(-0 102.06 172.514447)">Tee from the radar</text>
@@ -241,7 +241,7 @@ L 414.54 145.8
     <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="308.52" y="172.514447" transform="rotate(-0 308.52 172.514447)">Ball line on the board</text>
    </g>
    <g id="text_17">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="308.52" y="185.43034" transform="rotate(-0 308.52 185.43034)">9 -&gt; 50 of 86</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="308.52" y="185.43034" transform="rotate(-0 308.52 185.43034)">done in fw 1.0.6, not board-tested</text>
    </g>
    <g id="text_18">
     <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="308.52" y="230.726447" transform="rotate(-0 308.52 230.726447)">Distance sweep</text>
