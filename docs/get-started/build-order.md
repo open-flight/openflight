@@ -18,12 +18,21 @@ only one thing changed.
 
 **→ [Parts list](parts.md)**
 
-Some items ship slowly. Order everything before you start, including the R17
-resistor (47 kΩ, and a 33 kΩ as backup) for the sound detector.
+Some items ship slowly. Order everything before you start. A build with the
+deprecated sound detector also needs the R17 resistor (47 kΩ, and a 33 kΩ as
+backup).
 
 ## 1. Wire the sound trigger
 
 **→ [Sound trigger wiring](../build/sound-trigger.md)**
+
+!!! warning "Deprecated"
+
+    Skip this step for a build with the IWR6843: its
+    [self-trigger](../iwr6843/wiring.md#without-a-sound-detector-self-trigger)
+    needs no detector. The clap checks in this step and in step 3 apply only
+    with the detector fitted. See
+    [why it is deprecated](../build/sound-trigger.md#why-it-is-deprecated).
 
 Solder the R17 gain resistor, then wire `GATE` → `HOST_INT` and the shared
 ground. This is the one soldering job in the build.

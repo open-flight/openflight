@@ -38,7 +38,8 @@ flowchart LR
 
 ## The sequence
 
-There are two trigger paths. The sound trigger is the default; the IWR6843
+There are two trigger paths. The sound trigger is still the default, and is
+[deprecated](../build/sound-trigger.md#why-it-is-deprecated); the IWR6843
 self-trigger (`--iwr6843-self-trigger`) replaces it and is the path that puts
 measured launch angles on the shot.
 

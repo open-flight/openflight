@@ -44,16 +44,18 @@ flowchart TD
     N --> Q[Session log<br/>JSONL]
 ```
 
-With the sound detector, **one sound edge reaches both sides**. The
+With the sound detector (deprecated, see
+[why](../build/sound-trigger.md#why-it-is-deprecated)), **one sound edge
+reaches both sides**. The
 SEN-14262's `GATE` output goes to the OPS243's `HOST_INT` pin in hardware — no
 software in the path, roughly 10 µs of latency — and to the Pi's BCM17. On
 this path the IWR6843 does not solve the shot: its firmware only builds a
 result when its own trigger is armed, so the launch angle is an estimate. With
 `--debug` the Pi reads the board's frame ring back and saves it.
 
-The experimental
+The
 [self-trigger](../iwr6843/wiring.md#without-a-sound-detector-self-trigger)
-(`--iwr6843-self-trigger`) needs no sound detector: the IWR6843 firmware sees
+(`--iwr6843-self-trigger`) replaces it and needs no sound detector: the IWR6843 firmware sees
 the club reach the ball and freezes its own ring, and the Pi sends `S!` to the
 OPS243 over its serial link, which freezes the OPS buffer. The firmware then
 tracks the ball, fits the launch and sends the Pi a result packet. This is the

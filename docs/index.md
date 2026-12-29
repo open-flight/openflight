@@ -38,7 +38,8 @@ Everything here is open source, and every part is off the shelf.
 
 - :material-flash-outline: **[Sound trigger wiring](build/sound-trigger.md)**
 
-    Wire the SEN-14262 to the OPS243-A. Do this first.
+    Deprecated. Wire the SEN-14262 to the OPS243-A: only for a build without
+    the IWR6843, or an existing build.
 
 - :material-angle-acute: **[IWR6843 operator guide](iwr6843/index.md)**
 
@@ -52,10 +53,10 @@ The hardware has real prerequisites — doing these out of order means redoing
 work.
 
 1. **[Parts list](get-started/parts.md)** — order everything before starting.
-2. **[Sound trigger wiring](build/sound-trigger.md)** — solder R17, then wire
-   `GATE` → `HOST_INT`. The rolling-buffer capture depends on this, unless
-   the build uses the experimental IWR6843 self-trigger, which needs no sound
-   detector.
+2. **[Sound trigger wiring](build/sound-trigger.md)** (deprecated) — only
+   for a build without the IWR6843: solder R17, then wire `GATE` →
+   `HOST_INT`. A build with the IWR6843 skips this step and uses the
+   self-trigger.
 3. **[Raspberry Pi setup](setup/raspberry-pi.md)** — through the one-time
    rolling-buffer flash-persist step. Confirm you can capture with the OPS243
    alone before adding anything else.
@@ -89,6 +90,13 @@ work.
     The supported angle radar is the **TI IWR6843**. Don't buy K-LD7s for a new
     build — their software support is retained for existing builds only. See
     [Legacy (K-LD7)](legacy/index.md).
+
+!!! warning "The sound trigger is deprecated"
+
+    A build with the IWR6843 triggers itself (`--iwr6843-self-trigger`), so
+    don't buy or wire the SEN-14262 sound detector for one. It stays supported
+    for existing builds and for a build without the IWR6843. See
+    [why it is deprecated](build/sound-trigger.md#why-it-is-deprecated).
 
 !!! info "The IWR6843 needs custom firmware"
 

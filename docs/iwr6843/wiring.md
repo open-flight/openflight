@@ -46,7 +46,7 @@ Doing both at once makes any failure ambiguous.
 | OPS ground | Pi GND to OPS J3 pin 10 (`GND`) | Establishes the shared electrical reference |
 | OPS data to Pi | OPS J3 pin 7 (`TxD`) to Pi GPIO15 / physical pin 10 (`RXD0`) | OPS transmits readings into Pi RX |
 | Pi commands to OPS | Pi GPIO14 / physical pin 8 (`TXD0`) to OPS J3 pin 6 (`RxD`) | Pi transmits commands into OPS RX |
-| Sound trigger (sound-trigger builds only) | Detector `GATE` to OPS J3 pin 3 (`HOST_INT`) and Pi BCM17 / physical pin 11 | Freezes OPS and notifies the Pi of the same impact |
+| Sound trigger (deprecated; sound-trigger builds only) | Detector `GATE` to OPS J3 pin 3 (`HOST_INT`) and Pi BCM17 / physical pin 11 | Freezes OPS and notifies the Pi of the same impact |
 | Trigger power (sound-trigger builds only) | Pi 3.3V and GND to detector `VCC` and `GND` | Keeps the trigger at Pi-safe logic levels |
 
 #### Option B: OPS Through USB

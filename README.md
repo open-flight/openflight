@@ -57,7 +57,7 @@ from off-the-shelf parts.
 | OPS243-A Radar | Ball speed, club speed, experimental spin | $249 |
 | Raspberry Pi 5 | Runs everything | $130 |
 | Raspberry Pi Touch Display 2 | Shows shot data (with its 200 mm ribbon and header jumpers) | $64 |
-| SparkFun SEN-14262 | Impact sound trigger for shot capture | $18 |
+| SparkFun SEN-14262 | Impact sound trigger for shot capture. **Deprecated**: not needed with the IWR6843, which triggers itself | $18 |
 | Power supply + accessories | 27 W supply with a captive, non-detachable cable, active cooler, microSD | $32 |
 | Printed enclosure | Printed parts, plus heat-set inserts and screws | $52 |
 | **Base build, in its case** | Ball speed, club speed, smash factor, spin, carry | **~$545** |
@@ -77,6 +77,8 @@ angle and experimental club path.
 
 > **⚠️ The K-LD7 angle radars are deprecated.** The supported angle radar is now the **TI IWR6843**. Don't buy K-LD7s for a new build; their software support remains for existing builds only. See the [full parts list](docs/get-started/parts.md) for details and links.
 
+> **⚠️ The sound trigger is deprecated.** A build with the IWR6843 triggers itself (`--iwr6843-self-trigger`), so don't buy or wire the SEN-14262 for one. It stays supported for existing builds and for a build without the IWR6843. See [why it is deprecated](docs/build/sound-trigger.md#why-it-is-deprecated).
+
 > **The IWR6843 needs custom firmware** — OpenFlight's firmware tracks the club and the ball, triggers itself and solves the shot on the chip, which the stock TI demo cannot do. A validated prebuilt image ships in `firmware/releases/`, so flashing it doesn't require the TI toolchain. See the [IWR6843 Operator Guide](docs/iwr6843/index.md).
 
 ## Getting Started
@@ -87,7 +89,7 @@ See the **[Parts List](docs/get-started/parts.md)** for everything you need with
 
 ### 2. Wire it up
 
-Follow the **[Sound Trigger Wiring Guide](docs/build/sound-trigger.md)** to connect the SEN-14262 to the OPS243-A. The (deprecated) K-LD7 modules connect via USB — no wiring needed. The OPS243 also has an opt-in internal speed-trigger path, which requires OPS243-A firmware v1.3.2 or newer in the 1.3 release train; see the **[Internal Hardware Trigger Guide](docs/hardware-trigger.md)**.
+Without the IWR6843, follow the **[Sound Trigger Wiring Guide](docs/build/sound-trigger.md)** to connect the SEN-14262 to the OPS243-A (deprecated; a build with the IWR6843 skips it and uses the self-trigger). The (deprecated) K-LD7 modules connect via USB — no wiring needed. The OPS243 also has an opt-in internal speed-trigger path, which requires OPS243-A firmware v1.3.2 or newer in the 1.3 release train; see the **[Internal Hardware Trigger Guide](docs/hardware-trigger.md)**.
 
 **Adding the IWR6843 angle radar?** The Pi cannot power both radars over USB, so
 the OPS243 moves to the Pi's GPIO UART header while the TI board takes the USB
@@ -122,7 +124,7 @@ See the **[Raspberry Pi Setup Guide](docs/setup/raspberry-pi.md)** for details a
 ### 4. Hit balls
 
 ```bash
-# Default: rolling buffer mode with sound trigger
+# Default: rolling buffer mode with the (deprecated) sound trigger
 scripts/start-kiosk.sh
 
 # With the IWR6843 angle radar (OPS243 on the Pi GPIO UART).
@@ -220,7 +222,7 @@ IWR6843 (optional) ── angle + club path ───────────┤
                                            Flask + WebSocket ──► React UI
 ```
 
-1. **Sound trigger fires** — SEN-14262 detects club impact, triggers OPS243-A HOST_INT
+1. **Sound trigger fires** — SEN-14262 detects club impact, triggers OPS243-A HOST_INT (deprecated; with the IWR6843 self-trigger, step 3 comes first)
 2. **OPS243-A dumps buffer** — I/Q data is analyzed for ball speed, club speed, and an experimental spin candidate
 3. **IWR6843 solves the shot** — With its self-trigger armed (`--iwr6843-self-trigger`, experimental), the optional angle radar tracks club and ball on the board and sends a result packet with launch angle and experimental club path; the Pi then freezes the OPS243-A with `S!`. With the sound detector alone the IWR6843 adds no angles
 4. **Carry computed** — The ballistic model uses trusted measurements and fills missing inputs with documented fallbacks
@@ -254,7 +256,7 @@ shares the OPS243 position.
 | Mode           | Rolling buffer         | Raw I/Q capture for precise speeds and experimental spin |
 | Sample Rate    | 30 ksps                | Supports up to ~208 mph ball speed           |
 | Capture        | 4096 I/Q samples       | ~136 ms around impact                        |
-| Trigger        | Sound (SEN-14262)      | ~10 µs hardware latency via HOST_INT         |
+| Trigger        | Sound (SEN-14262)      | ~10 µs hardware latency via HOST_INT. Deprecated: the IWR6843 self-trigger replaces it |
 | Min Ball Speed | 15 mph                 | Minimum valid ball speed threshold (35 mph for speed-triggered mode) |
 | DC Mask        | ~15 mph exclusion zone | Reject body movement and environmental noise |
 

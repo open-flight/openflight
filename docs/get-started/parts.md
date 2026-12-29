@@ -14,7 +14,7 @@ Most builders own both already, so neither is in the cost summary.
 
 | Tool | What it is for |
 |------|----------------|
-| **Soldering iron** | Two jobs: pressing the heat-set inserts into the printed case, and the one solder joint in the build, the `R17` resistor on the sound detector ([Sound Trigger](#sound-trigger-for-rolling-buffer-mode)). Every other connection is a plug-in cable |
+| **Soldering iron** | Two jobs: pressing the heat-set inserts into the printed case, and the one solder joint in the build, the `R17` resistor on the deprecated sound detector ([Sound Trigger](#sound-trigger-for-rolling-buffer-mode); not needed with the IWR6843). Every other connection is a plug-in cable |
 | **Long driver or hex key** | The case screws sit deep in the shell, so the driver that matches the screw heads you buy needs about 90 mm of reach ([Enclosure Hardware](#enclosure-hardware-inserts-and-screws)) |
 
 ## Core Components
@@ -55,7 +55,13 @@ Most builders own both already, so neither is in the cost summary.
 
 ## Sound Trigger (for Rolling Buffer Mode)
 
-The sound trigger detects club impact to precisely time radar captures. Essential for spin detection via rolling buffer mode.
+> **Deprecated.** Buy this only for a build without the IWR6843 angle radar.
+> With the IWR6843, the radar triggers the capture itself
+> (`--iwr6843-self-trigger`), and the detector, its resistor and its wiring are
+> not needed. See
+> [why it is deprecated](../build/sound-trigger.md#why-it-is-deprecated).
+
+The sound trigger detects club impact to time radar captures. A build without the IWR6843 needs it for rolling buffer mode.
 
 | Part | Description | Link | ~Price |
 |------|-------------|------|--------|
@@ -86,13 +92,12 @@ See [sound-trigger-wiring.md](../build/sound-trigger.md) for detailed instructio
 > to build OpenFlight. How it evolved is now in
 > [OPS243 internal trigger and firmware updates](../reference/ops243-firmware-history.md).
 >
-> **The goal is to not need the sound trigger at all.** The plan is for the
-> IWR6843 to detect the shot itself and trigger the capture, so a future build
-> drops the SEN-14262 and its wiring. The self-trigger works
-> (`--iwr6843-self-trigger`) but is still experimental; see
+> **The sound trigger is deprecated.** The IWR6843 detects the shot itself
+> and triggers the capture (`--iwr6843-self-trigger`), so a build with one
+> drops the SEN-14262 and its wiring. The self-trigger is still being tested
+> on real rigs; see
 > [Help needed](../development/help-needed.md#test-the-iwr6843-self-trigger).
-> With an IWR6843 you can build without the sound trigger to test it;
-> otherwise buy the sound trigger above.
+> Without an IWR6843, buy the sound trigger above.
 
 ## Angle Radar (TI IWR6843) — CURRENT
 
@@ -307,7 +312,7 @@ the running total tells you what it costs to stop there.
 | Group | What it covers | ~Price |
 |---|---|---|
 | Core | OPS243-A radar, Raspberry Pi 5, Touch Display 2 with its 200 mm ribbon and female/male jumpers | $443 |
-| Sound trigger | SEN-14262, the `R17` resistor, the 300 mm jumper pack | $18 |
+| Sound trigger (deprecated; skip it with the IWR6843) | SEN-14262, the `R17` resistor, the 300 mm jumper pack | $18 |
 | Accessories | Active cooler, microSD | $18 |
 | Power | [Route 1](power.md#route-1-the-official-27-w-usb-c-supply), the official 27 W supply, whose cable is captive | $14 |
 | Enclosure | Printed parts, plus heat-set inserts and screws | $52 |

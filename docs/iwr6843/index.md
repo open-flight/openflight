@@ -14,7 +14,9 @@ The production system uses two radars:
 
 Two ways to trigger a shot:
 
-- **Sound detector.** The detector sends the same impact edge to both
+- **Sound detector (deprecated; see
+  [why](../build/sound-trigger.md#why-it-is-deprecated)).** The detector sends
+  the same impact edge to both
   systems. The OPS243 freezes its rolling buffer directly. The Raspberry Pi
   receives that edge on BCM17 and reads the firmware's result. The frame ring
   is read back only with `--debug`. The board's own shot result (launch
@@ -184,12 +186,12 @@ You need:
 - An OPS243 radar connected through either the Pi GPIO UART or a separately
   powered USB hub.
 - A trigger, one of:
-    - a configured SparkFun SEN-14262 sound detector or the equivalent
-      supported trigger: complete the
-      [sound-trigger wiring guide](../build/sound-trigger.md) first; or
     - nothing extra, for the self-trigger: the OPS243's serial link (UART or
       USB) carries `S!`. If a sound detector is fitted, disconnect its GATE
-      from OPS `HOST_INT`, or both will trigger the OPS.
+      from OPS `HOST_INT`, or both will trigger the OPS; or
+    - the deprecated sound trigger, on an existing build: a configured
+      SparkFun SEN-14262 sound detector or the equivalent supported trigger,
+      wired per the [sound-trigger wiring guide](../build/sound-trigger.md).
 - A stable Pi power supply and stable power for every USB-connected radar.
 - Access to the IWR6843 boot-mode switch and RESET button.
 - Measurements for radar-to-ball distance, radar-to-net distance, radar height,

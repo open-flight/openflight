@@ -40,7 +40,7 @@ each stage.
 
 ## In one paragraph
 
-A sound detector hears the strike and sends one electrical edge to the
+A sound detector (deprecated) hears the strike and sends one electrical edge to the
 OPS243's `HOST_INT` pin, which freezes its rolling buffer of raw I/Q samples.
 With `--iwr6843-self-trigger` the IWR6843 takes the detector's place: its
 firmware watches the club reach the ball, freezes its own frame ring and has
