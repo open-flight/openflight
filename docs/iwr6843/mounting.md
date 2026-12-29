@@ -40,15 +40,16 @@ a net indoors. On the `feat/iwr-self-trigger` branch, tell it which with
     all. Put your values in your start script, and check them again whenever
     the unit, the mat or the bay changes.
 
-![Side view: radar height from the floor to the IWR6843 antenna centre, ball height from the same floor to the ball centre, tee-m from the antenna centre to the ball centre, net-m from the antenna centre to the net, and tilt of the antenna face from vertical. Top view: the antenna centre 46.4 mm from the case's left side seen from the front, on the target line through the ball to the net.](../assets/iwr6843-setup-measurements.svg)
+![Side view: radar height from the floor to the IWR6843 antenna centre, ball height from the same floor to the ball centre, tee-m from the front face to the ball centre, net-m from the front face to the net (the software adds the array depth), and tilt of the antenna face from vertical. Top view: the antenna centre 46.4 mm from the case's left side seen from the front, on the target line through the ball to the net.](../assets/iwr6843-setup-measurements.svg)
 
-Every distance and height starts at the **antenna center** (the green
-crosshair), and both heights use the floor the ball sits on.
+Both heights go to the **antenna center** (the green crosshair) from the
+floor the ball sits on. `tee-m` and `net-m` are taped from the front face in
+front of it, and the software adds the array depth behind the face.
 
 | Argument | Measure |
 |---|---|
-| `--iwr6843-tee-m` | Antenna center → ball center, along the target line |
-| `--iwr6843-net-m` | Antenna center → net (not ball → net) |
+| `--iwr6843-tee-m` | Front face (at antenna height, in front of the IWR) → ball center, along the target line; the array depth is added for you |
+| `--iwr6843-net-m` | Same point on the front face → net (not ball → net); the array depth is added for you |
 | `--iwr6843-radar-height-m` | Floor → antenna center (not the board center or the case bottom) |
 | `--iwr6843-ball-height-m` | Same floor → ball center: mat height + 0.021 m |
 | `--iwr6843-tilt-deg` | Antenna-face tilt from vertical, with an inclinometer |
@@ -76,15 +77,35 @@ the CAD puts the antenna center:
   ([#339](https://github.com/open-flight/openflight/issues/339)), so measure
   yours.
 - **27 mm behind the front face** at antenna height. Tape `tee-m` and `net-m`
-  from the front face, directly in front of the IWR (not the bottom lip), and
-  add 27 mm.
+  from the front face, directly in front of the IWR (not the bottom lip, about
+  8 mm further out). Do not add the 27 mm: the software adds it.
 - **46.4 mm from the case's left side**, seen from the front. The target line
   runs through this point.
 
-!!! note "On the `feat/iwr-self-trigger` branch"
+### Which radar front the defaults assume
 
-    There, `tee-m` and `net-m` are taped from the front face and the software
-    adds the depth itself, so do **not** add the 27 mm.
+The 27 mm default depth (`ARRAY_DEPTH_M`) is the CAD depth of the radar front in
+[openflight-enclosure#12](https://github.com/open-flight/openflight-enclosure/pull/12),
+still a draft and not on the enclosure repo's `main`. Other fronts hold the IWR
+elsewhere:
+
+| Radar front | Antenna behind the face | Antenna above the case base | From the case's left side |
+|---|---|---|---|
+| #12 (`feat/self-tapping`) | 27 mm | 45.3 mm (50.3 mm on its feet) | 46.4 mm |
+| `main`, `stls/radar/v1/` | about 16 mm (CAD estimate) | not measured | about 19 mm less |
+| `main`, `stls/radar/experimental/` | not measured | not measured | not measured |
+
+The #12 numbers are CAD; a tape on one unit read about 30 mm. On another
+front, tape the depth from the front's face to the board's face and set it in
+metres:
+
+- **Every run:** `"array_depth_m": 0.016` in
+  `~/.config/openflight/iwr6843_calibration.json` (copy
+  `config/iwr6843_calibration_reference.json` there first if it is missing).
+- **One run:** `--iwr6843-array-depth-m` on the kiosk, `--array-depth-m` on
+  `calibrate.py`. The flag wins over the file.
+
+The kiosk logs the depth and its source at startup.
 
 The tilt can also come from the phone app; see
 [Calibrate TI radar tilt with the phone](../ios-ble.md#calibrate-ti-radar-tilt-with-the-phone).
@@ -93,4 +114,7 @@ calibration JSON.
 
 The checked-in reference calibration's array correction is a starting point
 from the validated radar, not a factory calibration. A different board or
-antenna orientation may need a new corner-reflector array calibration.
+antenna orientation may need a new corner-reflector array calibration. Save
+your board's calibration as `~/.config/openflight/iwr6843_calibration.json`
+and the kiosk and `calibrate.py` load it without being told; `--iwr6843-cal`
+(`--cal`) still names another file, and the kiosk logs which one it loaded.

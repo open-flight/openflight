@@ -1499,6 +1499,31 @@ def _resolve_iwr_mount_tilt(
     return float(calibration_tilt_deg), "calibration_file", None
 
 
+def _iwr6843_tee_range_m(args, array_depth_m: float | None = None) -> float:
+    """Antenna-to-tee range: the tape reading from the enclosure face plus the
+    array's depth behind it (None: ARRAY_DEPTH_M). The capture windows and the
+    shot geometry all work in range from the antenna."""
+    from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+        ARRAY_DEPTH_M,
+        antenna_range_m,
+    )
+
+    return antenna_range_m(
+        args.iwr6843_tee_m, ARRAY_DEPTH_M if array_depth_m is None else array_depth_m
+    )
+
+
+def _iwr6843_calibration_path(args) -> str:
+    """--iwr6843-cal when given, else this board's measured calibration
+    (~/.config/openflight/iwr6843_calibration.json) when it exists, else the
+    shipped reference."""
+    from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+        resolve_calibration_path,
+    )
+
+    return str(resolve_calibration_path(getattr(args, "iwr6843_cal", None)))
+
+
 def init_iwr6843(
     *,
     port: str | None,
@@ -1516,9 +1541,39 @@ def init_iwr6843(
     azimuth_offset_deg: float = 0.0,
     horizontal_phase_reference_rad: float | None = None,
     save_dumps: bool = False,
+    array_depth_m: float | None = None,
+    array_depth_source: str = "default",
 ) -> bool:
-    """Initialize GPIO-triggered TI capture and the frozen LCMF-v1 estimator."""
+    """Initialize GPIO-triggered TI capture and the frozen LCMF-v1 estimator.
+
+    ``array_depth_m`` is the antenna array's depth behind the enclosure front
+    that turns the tee and net tapes into ranges (None: ARRAY_DEPTH_M, the
+    openflight-enclosure#12 radar front's); ``array_depth_source`` says where
+    it came from (flag, calibration or default) for the log.
+    """
     global iwr6843_runtime, iwr6843_runtime_config  # pylint: disable=global-statement
+    # ``tee_range_m`` and ``net_range_m`` are tape readings from the enclosure
+    # front. The calibration (shot geometry, club gate) and the runtime
+    # (ball-track clamp at the net) work in range from the array, which sits
+    # behind the front; the session log keeps the tape readings and the depth.
+    from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+        ARRAY_DEPTH_M,
+        antenna_range_m,
+    )
+
+    if array_depth_m is None:
+        array_depth_m = ARRAY_DEPTH_M
+    tee_from_front_m = tee_range_m
+    tee_range_m = antenna_range_m(tee_from_front_m, array_depth_m)
+    net_from_front_m = net_range_m
+    net_range_m = (
+        None if net_from_front_m is None else antenna_range_m(net_from_front_m, array_depth_m)
+    )
+    logger.info(
+        "[IWR6843] Antenna array %.1f mm behind the enclosure front (%s)",
+        array_depth_m * 1000.0,
+        array_depth_source,
+    )
     try:
         from .iwr6843 import Calibration
         from .iwr6843.monitor import IWR6843CaptureMonitor, tx_order_from_config
@@ -1533,6 +1588,7 @@ def init_iwr6843(
             )
 
         calibration = Calibration.load(calibration_path)
+        logger.info("[IWR6843] Calibration: %s", calibration_path)
         calibration.tee_range_m = tee_range_m
         calibration.tee_ball_height_m = ball_height_m
         resolved_tilt_deg, tilt_source, phone_calibration = _resolve_iwr_mount_tilt(
@@ -1580,8 +1636,10 @@ def init_iwr6843(
             "config": str(config_path),
             "calibration": str(calibration_path),
             "trigger_pin_bcm": trigger_pin,
-            "tee_slant_range_m": tee_range_m,
-            "net_range_m": net_range_m,
+            "tee_slant_range_m": tee_from_front_m,
+            "array_depth_m": array_depth_m,
+            "array_depth_source": array_depth_source,
+            "net_range_m": net_from_front_m,
             "tx_order": resolved_order,
             "tdm_sign_policy": iwr6843_runtime.tdm_sign_policy,
             "tilt_deg": math.degrees(calibration.tilt_rad),
@@ -5367,8 +5425,10 @@ def main():
     )
     parser.add_argument(
         "--iwr6843-cal",
-        default="config/iwr6843_calibration_reference.json",
-        help="TI complex array/range calibration JSON",
+        default=None,
+        help="TI complex array/range calibration JSON (default: this board's, "
+        "~/.config/openflight/iwr6843_calibration.json, when it has been measured; "
+        "else config/iwr6843_calibration_reference.json)",
     )
     parser.add_argument(
         "--iwr6843-trigger-pin",
@@ -5380,13 +5440,25 @@ def main():
         "--iwr6843-tee-m",
         type=float,
         default=1.575,
-        help="Antenna-center to tee slant range in metres (default: 1.575)",
+        help="Distance in metres from the enclosure front to the centre of the ball, not "
+        "the golfer's feet (horizontal is fine: the ball's height barely changes it). "
+        "The array's depth behind the front is added internally (default: 1.575)",
+    )
+    parser.add_argument(
+        "--iwr6843-array-depth-m",
+        type=float,
+        default=None,
+        help="Depth in metres of the IWR6843 antenna array behind the enclosure front, "
+        "added to --iwr6843-tee-m and --iwr6843-net-m (default: this board's calibration "
+        "array_depth_m, else 0.027, the openflight-enclosure#12 radar front's CAD; "
+        "about 0.016 on the enclosure repo's v1 front)",
     )
     parser.add_argument(
         "--iwr6843-net-m",
         type=float,
         default=4.6,
-        help="Antenna-center to net range in metres (default: 4.6)",
+        help="Distance in metres from the enclosure front to the net or screen; the "
+        "array's depth behind the front is added internally (default: 4.6)",
     )
     parser.add_argument(
         "--iwr6843-tilt-deg",
@@ -5585,6 +5657,20 @@ def main():
         parser.error("--camera-capture cannot be used with --mock")
     if args.iwr6843 and (args.iwr6843_tee_m <= 0 or args.iwr6843_net_m <= 0):
         parser.error("--iwr6843-tee-m and --iwr6843-net-m must be positive")
+    iwr6843_array_depth_m, iwr6843_array_depth_source = None, "default"
+    if args.iwr6843_array_depth_m is not None and not args.iwr6843:
+        parser.error("--iwr6843-array-depth-m requires --iwr6843")
+    if args.iwr6843:
+        from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+            resolve_array_depth_m,
+        )
+
+        try:
+            iwr6843_array_depth_m, iwr6843_array_depth_source = resolve_array_depth_m(
+                args.iwr6843_array_depth_m, _iwr6843_calibration_path(args)
+            )
+        except ValueError as error:
+            parser.error(f"--iwr6843-array-depth-m or the calibration's array_depth_m: {error}")
     if args.camera_capture and (
         args.camera_capture_width <= 0
         or args.camera_capture_height <= 0
@@ -5781,7 +5867,7 @@ def main():
         if init_iwr6843(
             port=args.iwr6843_port,
             config_path=args.iwr6843_config,
-            calibration_path=args.iwr6843_cal,
+            calibration_path=_iwr6843_calibration_path(args),
             output_dir=iwr_output_dir,
             trigger_pin=args.iwr6843_trigger_pin,
             tee_range_m=args.iwr6843_tee_m,
@@ -5795,9 +5881,13 @@ def main():
             horizontal_phase_reference_rad=args.iwr6843_horizontal_phase_reference_rad,
             # Raw cloud uploads need the dumps on disk to send them.
             save_dumps=args.debug or _cloud_raw_uploads_enabled(),
+            array_depth_m=iwr6843_array_depth_m,
+            array_depth_source=iwr6843_array_depth_source,
         ):
             calibration = iwr6843_runtime.calibration
-            ball_speed_correction_distance_ft = args.iwr6843_tee_m * 3.28084
+            ball_speed_correction_distance_ft = (
+                _iwr6843_tee_range_m(args, iwr6843_array_depth_m) * 3.28084
+            )
             ball_speed_correction_ball_above_radar_ft = (
                 calibration.tee_ball_height_m - calibration.radar_height_m
             ) * 3.28084

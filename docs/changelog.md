@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **The IWR6843 antenna depth is added for you, and can be set for another
+  radar front.** `--iwr6843-tee-m` and `--iwr6843-net-m` are now tapes from
+  the enclosure front; the software adds the depth of the antenna array behind
+  it. The depth comes from `--iwr6843-array-depth-m` (`--array-depth-m` on
+  `calibrate.py`), else this board's calibration JSON (`array_depth_m`), else
+  27 mm, the openflight-enclosure#12 radar front's CAD. It is checked to
+  0-100 mm, logged at startup with its source, and kept in the session log
+  beside the tape readings. See
+  [Which radar front the defaults assume](iwr6843/mounting.md#which-radar-front-the-defaults-assume).
+- **This board's IWR6843 calibration loads by default.** The kiosk and
+  `calibrate.py` use `~/.config/openflight/iwr6843_calibration.json` when it
+  exists, else the shipped reference; `--iwr6843-cal` / `--cal` still
+  override. The kiosk logs which one it loaded.
 - **Sounds can be turned off per device.** Menu → Sounds turns the shot tone
   off for that device, and a browser that holds audio back until the page is
   tapped says so. A tone that could not start within a second is dropped
@@ -70,6 +83,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [OPS243 internal trigger and firmware updates](reference/ops243-firmware-history.md).
 
 ### Changed
+- **IWR6843 tee and net distances are taped from the enclosure front.** If
+  your start script holds `--iwr6843-tee-m` and `--iwr6843-net-m` with the
+  27 mm antenna depth added by hand, as the mounting guide used to ask, take
+  it off again: the software now adds it. The session log's
+  `tee_slant_range_m` and `net_range_m` hold the tape readings, with the
+  depth as `array_depth_m`. `scripts/iwr6843/replay.py` still takes ranges
+  from the antenna.
 - **OpenFlight requires Python 3.13 and the latest Raspberry Pi OS (Trixie).**
   Keep your OS updated. Setup and the kiosk's camera start stop on an older one.
 - **Camera capture runs in its own process.** At high frame rates its per-frame

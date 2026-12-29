@@ -15,6 +15,7 @@ from openflight import server as server_module
 from openflight.camera.replay import ReplayNotFoundError, ReplayPreparationError
 from openflight.clubs import ClubType
 from openflight.iwr6843 import Calibration
+from openflight.iwr6843.calibration import ARRAY_DEPTH_M
 from openflight.kld7.types import KLD7Angle
 from openflight.launch_monitor import Shot
 from openflight.power import PowerState
@@ -610,6 +611,90 @@ class TestIWR6843ShotIntegration:
         assert server_module.iwr6843_runtime.horizontal_phase_reference_rad == -0.5
         assert server_module.iwr6843_runtime_config["azimuth_offset_deg"] == 1.5
         assert server_module.iwr6843_runtime_config["horizontal_phase_reference_rad"] == -0.5
+        server_module.iwr6843_runtime = None
+
+    def _init_over_a_monitor_double(self, monkeypatch, tmp_path, **init_kwargs):
+        """init_iwr6843 with the capture monitor and the calibration file stubbed."""
+        calibration = Calibration.identity()
+        monkeypatch.setattr(
+            server_module,
+            "PHONE_ORIENTATION_CALIBRATION_PATH",
+            tmp_path / "missing-phone-orientation.json",
+        )
+
+        class FakeCaptureMonitor:
+            def __init__(self, **kwargs):
+                self.port = "/dev/ttyUSB0"
+
+            def start(self, *, armed=True):
+                return None
+
+            def stop(self):
+                return None
+
+        monkeypatch.setattr(Calibration, "load", lambda _path: calibration)
+        monkeypatch.setattr(
+            "openflight.iwr6843.monitor.IWR6843CaptureMonitor",
+            FakeCaptureMonitor,
+        )
+        monkeypatch.setattr(
+            "openflight.iwr6843.monitor.tx_order_from_config",
+            lambda _path: "normal",
+        )
+
+        assert server_module.init_iwr6843(
+            port="/dev/ttyUSB0",
+            config_path="snapshot.cfg",
+            calibration_path="cal.json",
+            output_dir=tmp_path,
+            trigger_pin=17,
+            tee_range_m=1.575,
+            net_range_m=4.6,
+            tx_order="auto",
+            capture_timeout_s=12.0,
+            **init_kwargs,
+        )
+
+    def test_init_iwr6843_adds_the_array_depth_to_a_tee_measured_from_the_face(
+        self, monkeypatch, tmp_path
+    ):
+        """The tape reads from the enclosure face; the calibration the shot geometry
+        and club gate use wants range from the array. The session log keeps the
+        tape reading and the depth that was added."""
+        self._init_over_a_monitor_double(monkeypatch, tmp_path)
+
+        assert server_module.iwr6843_runtime.calibration.tee_range_m == pytest.approx(1.602)
+        config = server_module.iwr6843_runtime_config
+        assert config["tee_slant_range_m"] == 1.575
+        assert (config["array_depth_m"], config["array_depth_source"]) == (
+            ARRAY_DEPTH_M,
+            "default",
+        )
+        server_module.iwr6843_runtime = None
+
+    def test_init_iwr6843_adds_the_array_depth_to_a_net_measured_from_the_front(
+        self, monkeypatch, tmp_path
+    ):
+        """The net is measured from the enclosure front too; the ball-track clamp
+        (net - 0.25 m) is in range from the array. The log keeps the tape reading."""
+        self._init_over_a_monitor_double(monkeypatch, tmp_path)
+
+        assert server_module.iwr6843_runtime.net_range_m == pytest.approx(4.6 + ARRAY_DEPTH_M)
+        assert server_module.iwr6843_runtime_config["net_range_m"] == 4.6
+        server_module.iwr6843_runtime = None
+
+    def test_init_iwr6843_takes_another_fronts_array_depth(self, monkeypatch, tmp_path):
+        """The enclosure repo's v1 radar front holds the array about 16 mm behind the
+        face, not 27: the tee and the net move with it, and the log says which."""
+        self._init_over_a_monitor_double(
+            monkeypatch, tmp_path, array_depth_m=0.016, array_depth_source="calibration"
+        )
+
+        assert server_module.iwr6843_runtime.calibration.tee_range_m == pytest.approx(1.591)
+        assert server_module.iwr6843_runtime.net_range_m == pytest.approx(4.6 + 0.016)
+        config = server_module.iwr6843_runtime_config
+        assert config["tee_slant_range_m"] == 1.575
+        assert (config["array_depth_m"], config["array_depth_source"]) == (0.016, "calibration")
         server_module.iwr6843_runtime = None
 
     def test_accepted_lcmf_angle_is_applied_to_existing_shot_contract(self, monkeypatch):
@@ -5326,3 +5411,104 @@ def test_missing_capture_reason_names_a_restarting_camera():
 )
 def test_camera_cpu_core_flag_accepts_one_or_several_cores(text, expected):
     assert server_module._parse_cpu_cores(text) == expected
+
+
+class TestIWR6843CalibrationPath:
+    """The kiosk loads this board's measured calibration without being told;
+    --iwr6843-cal overrides it; the reference is the fallback."""
+
+    @staticmethod
+    def _args(cal=None):
+        return argparse.Namespace(iwr6843_cal=cal)
+
+    def test_the_reference_until_the_board_is_measured(self, monkeypatch, tmp_path):
+        from openflight.iwr6843 import calibration as cal_module
+
+        monkeypatch.setattr(cal_module, "BOARD_CAL_PATH", tmp_path / "missing.json")
+        assert server_module._iwr6843_calibration_path(self._args()) == str(
+            Path(cal_module.DEFAULT_CAL_PATH)
+        )
+
+    def test_the_measured_board_calibration_by_default(self, monkeypatch, tmp_path):
+        from openflight.iwr6843 import calibration as cal_module
+
+        board = tmp_path / "iwr6843_calibration.json"
+        board.write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(cal_module, "BOARD_CAL_PATH", board)
+        assert server_module._iwr6843_calibration_path(self._args()) == str(board)
+
+    def test_an_explicit_calibration_wins(self, monkeypatch, tmp_path):
+        from openflight.iwr6843 import calibration as cal_module
+
+        board = tmp_path / "iwr6843_calibration.json"
+        board.write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(cal_module, "BOARD_CAL_PATH", board)
+        assert server_module._iwr6843_calibration_path(self._args("mine.json")) == "mine.json"
+
+
+class TestIWR6843ArrayDepthCli:
+    """--iwr6843-array-depth-m, else the calibration's array_depth_m, else 27 mm."""
+
+    @staticmethod
+    def _main_init_kwargs(monkeypatch, *argv):
+        """The keyword arguments main() starts the TI radar with."""
+        captured = {}
+
+        def fake_init(**kwargs):
+            captured.update(kwargs)
+            raise SystemExit(99)
+
+        monkeypatch.setattr(server_module, "init_iwr6843", fake_init)
+        monkeypatch.setattr(sys, "argv", ["openflight-server", *argv])
+        with pytest.raises(SystemExit) as exc_info:
+            server_module.main()
+        assert exc_info.value.code == 99
+        return captured
+
+    def test_cli_array_depth_flag_reaches_the_radar(self, monkeypatch, tmp_path):
+        from openflight.iwr6843 import calibration as cal_module
+
+        monkeypatch.setattr(cal_module, "BOARD_CAL_PATH", tmp_path / "missing.json")
+        captured = self._main_init_kwargs(
+            monkeypatch, "--iwr6843", "--iwr6843-array-depth-m", "0.016"
+        )
+        default = self._main_init_kwargs(monkeypatch, "--iwr6843")
+
+        assert (captured["array_depth_m"], captured["array_depth_source"]) == (0.016, "flag")
+        assert (default["array_depth_m"], default["array_depth_source"]) == (
+            ARRAY_DEPTH_M,
+            "default",
+        )
+        assert default["calibration_path"] == str(Path(cal_module.DEFAULT_CAL_PATH))
+
+    def test_cli_takes_the_depth_from_this_boards_calibration(self, monkeypatch, tmp_path):
+        reference = json.loads(
+            Path("config/iwr6843_calibration_reference.json").read_text(encoding="utf-8")
+        )
+        cal = tmp_path / "iwr6843_calibration.json"
+        cal.write_text(json.dumps({**reference, "array_depth_m": 0.016}), encoding="utf-8")
+
+        captured = self._main_init_kwargs(monkeypatch, "--iwr6843", "--iwr6843-cal", str(cal))
+
+        assert captured["calibration_path"] == str(cal)
+        assert (captured["array_depth_m"], captured["array_depth_source"]) == (
+            0.016,
+            "calibration",
+        )
+
+    @pytest.mark.parametrize(
+        ("argv", "message"),
+        [
+            (["--iwr6843", "--iwr6843-array-depth-m", "16"], "array depth"),
+            (["--iwr6843", "--iwr6843-array-depth-m", "-0.01"], "array depth"),
+            (["--iwr6843-array-depth-m", "0.016"], "--iwr6843-array-depth-m requires --iwr6843"),
+        ],
+    )
+    def test_cli_refuses_a_bad_array_depth(self, monkeypatch, capsys, argv, message):
+        monkeypatch.setattr(sys, "argv", ["openflight-server", *argv])
+
+        with pytest.raises(SystemExit) as exc_info:
+            server_module.main()
+
+        assert exc_info.value.code == 2
+        assert message in capsys.readouterr().err

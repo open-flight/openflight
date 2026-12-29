@@ -31,6 +31,12 @@ uv run \
   --ball-height-m 0.040
 ```
 
+`--tee-m` and `--net-m` are the same tape readings from the enclosure front
+that the kiosk takes as `--iwr6843-tee-m` and `--iwr6843-net-m`; the array's
+depth is added as the kiosk adds it (`--array-depth-m`, else the calibration's
+`array_depth_m`, else 27 mm; see
+[Which radar front the defaults assume](mounting.md#which-radar-front-the-defaults-assume)).
+
 Add `--debug` when you want raw dumps for offline replay. Calibration output is
 written under `~/openflight_sessions/iwr6843_calibration/<timestamp>/` unless
 `--outdir` is supplied.
@@ -123,6 +129,10 @@ uv run python scripts/iwr6843/replay.py \
   --radar-height-m 0.1524 \
   --ball-height-m 0.040
 ```
+
+`replay.py` takes `--tee-m` and `--net-m` as ranges from the antenna, not as
+tapes from the enclosure front: add the array depth (27 mm on the current
+radar front) to your tape readings.
 
 A session JSONL can only replay TI captures saved while `--debug` was active. A
 standalone dump needs `--ball-speed-mph` because OPS speed is not stored in the

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" width="900" height="600" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
   <title>IWR6843 setup measurements: side view and top view</title>
-  <desc>Side view: radar height is taken from the floor to the IWR6843 antenna centre, ball height from the same floor to the ball centre, tee-m from the antenna centre to the ball centre, net-m from the antenna centre to the net, and tilt is the antenna face's angle from vertical. Top view: the antenna centre sits 46.4 mm from the case's left side as seen from the front, and the target line runs from it through the ball to the net.</desc>
+  <desc>Side view: radar height is taken from the floor to the IWR6843 antenna centre, ball height from the same floor to the ball centre, tee-m from the front face to the ball centre, net-m from the front face to the net (the software adds the antenna depth behind the face), and tilt is the antenna face's angle from vertical. Top view: the antenna centre sits 46.4 mm from the case's left side as seen from the front, and the target line runs from it through the ball to the net.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#1f2937"/>
@@ -23,7 +23,7 @@
   <!-- radar front face -->
   <line x1="190" y1="160" x2="190" y2="264" stroke="#111827" stroke-width="4"/>
   <!-- tilted antenna board -->
-  <line x1="156" y1="236" x2="170" y2="176" stroke="#2563eb" stroke-width="4"/>
+  <line x1="170" y1="236" x2="156" y2="176" stroke="#2563eb" stroke-width="4"/>
   <!-- antenna centre crosshair -->
   <circle cx="163" cy="206" r="6" fill="none" stroke="#16a34a" stroke-width="2.5"/>
   <line x1="153" y1="206" x2="173" y2="206" stroke="#16a34a" stroke-width="2"/>
@@ -31,10 +31,10 @@
 
   <!-- tilt angle -->
   <line x1="163" y1="206" x2="163" y2="166" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="4 3"/>
-  <path d="M163,180 A26,26 0 0 1 169,180.7" fill="none" stroke="#b45309" stroke-width="2"/>
+  <path d="M163,180 A26,26 0 0 0 157.2,180.7" fill="none" stroke="#b45309" stroke-width="2"/>
   <text x="214" y="182" fill="#b45309" font-weight="600">--iwr6843-tilt-deg</text>
   <text x="214" y="198" fill="#b45309">antenna face from vertical</text>
-  <line x1="211" y1="184" x2="174" y2="180" stroke="#b45309" stroke-width="1"/>
+  <line x1="211" y1="184" x2="161" y2="181" stroke="#b45309" stroke-width="1"/>
 
   <!-- depth behind face -->
   <line x1="163" y1="300" x2="190" y2="300" stroke="#1f2937" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
@@ -64,19 +64,19 @@
   <text x="836" y="62" text-anchor="end" fill="#7c3aed" font-weight="600">net / screen</text>
 
   <!-- tee-m -->
-  <line x1="163" y1="196" x2="163" y2="114" stroke="#9ca3af" stroke-width="1" stroke-dasharray="3 3"/>
+  <line x1="190" y1="160" x2="190" y2="114" stroke="#9ca3af" stroke-width="1" stroke-dasharray="3 3"/>
   <line x1="560" y1="240" x2="560" y2="114" stroke="#9ca3af" stroke-width="1" stroke-dasharray="3 3"/>
-  <line x1="163" y1="120" x2="560" y2="120" stroke="#1f2937" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-  <text x="361" y="112" text-anchor="middle" fill="#111827" font-weight="600">--iwr6843-tee-m: antenna centre → ball centre</text>
+  <line x1="190" y1="120" x2="560" y2="120" stroke="#1f2937" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text x="361" y="112" text-anchor="middle" fill="#111827" font-weight="600">--iwr6843-tee-m: front face → ball centre</text>
 
   <!-- net-m -->
-  <line x1="163" y1="114" x2="163" y2="78" stroke="#9ca3af" stroke-width="1" stroke-dasharray="3 3"/>
-  <line x1="163" y1="84" x2="840" y2="84" stroke="#1f2937" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-  <text x="500" y="76" text-anchor="middle" fill="#111827" font-weight="600">--iwr6843-net-m: antenna centre → net (not ball → net)</text>
+  <line x1="190" y1="114" x2="190" y2="78" stroke="#9ca3af" stroke-width="1" stroke-dasharray="3 3"/>
+  <line x1="190" y1="84" x2="840" y2="84" stroke="#1f2937" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text x="500" y="76" text-anchor="middle" fill="#111827" font-weight="600">--iwr6843-net-m: front face → net (not ball → net)</text>
 
   <!-- legend -->
   <circle cx="236" cy="146" r="6" fill="none" stroke="#16a34a" stroke-width="2.5"/>
-  <text x="248" y="151" fill="#16a34a" font-weight="600">antenna centre (all heights and distances start here)</text>
+  <text x="248" y="151" fill="#16a34a" font-weight="600">antenna centre (heights start here; depth added to tapes)</text>
 
   <!-- ===== Top view ===== -->
   <line x1="20" y1="330" x2="880" y2="330" stroke="#e5e7eb" stroke-width="1"/>

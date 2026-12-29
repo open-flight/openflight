@@ -124,7 +124,10 @@ def _extract(row: dict[str, str]) -> dict[str, object]:
     radar_config = start["config"]["iwr6843"]
     raw = Path(row["iwr_dump_path"]).read_bytes()
     calibration = Calibration.load("config/iwr6843_calibration_reference.json")
-    calibration.tee_range_m = float(radar_config["tee_slant_range_m"])
+    # A log that names its array depth holds tapes from the enclosure front;
+    # an older log holds ranges from the antenna and has no depth to add.
+    array_depth_m = float(radar_config.get("array_depth_m", 0.0))
+    calibration.tee_range_m = float(radar_config["tee_slant_range_m"]) + array_depth_m
     calibration.tee_ball_height_m = float(radar_config["ball_height_m"])
     calibration.meta["radar_height_m"] = float(radar_config["radar_height_m"])
     calibration.tilt_rad = math.radians(float(row["of_effective_tilt_deg"]))
@@ -134,7 +137,7 @@ def _extract(row: dict[str, str]) -> dict[str, object]:
         calibration,
         ball_speed_mph=ball_speed_mph,
         club=row["of_club"],
-        net_range_m=float(radar_config["net_range_m"]),
+        net_range_m=float(radar_config["net_range_m"]) + array_depth_m,
         tx_order=radar_config.get("tx_order", "normal"),
         horizontal_phase_reference_rad=0.0,
     )
