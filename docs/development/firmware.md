@@ -361,7 +361,8 @@ TrackMan session's captures that fire again in replay, early fires go from 6 to
 capture ends on the board's own fire, so a fourth point one frame later is not
 in it: the fires lost are an upper bound. The result's impact fit still takes
 three points. `trackCfg impact`'s fifth value sets it (3 is the rule as it
-was).
+was). No kiosk flag sends it: it is typed on the CLI port
+([#491](https://github.com/open-flight/openflight/issues/491)).
 
 When the club is not seen before launch (the early 2026-08-09 captures lose it
 3-5 frames out), neither rule fires, so the ball leaving is a fallback
@@ -394,7 +395,11 @@ two to four frames out, so while a candidate waits its returns are read at
 4x (`confirmSnr`) instead of 6x. On those frames the stretch the rule reads
 follows the candidate's line (`l3_scan_leave_follow`), ten bins as before; a
 driver's ball is past the band's ten on its second frame. A candidate that is
-not seen again is dropped. `confirmFrames` 0 is the rule as it was.
+not seen again is dropped. `confirmFrames` 0 is the rule as it was. On the
+board these four settings are compiled in (`l3_leave_cfg_defaults`): only the
+host replay takes them as tunables, so going back to the old rule on a board
+means flashing 1.0.6
+([#491](https://github.com/open-flight/openflight/issues/491)).
 
 The rule needs the ball on more than one frame. At 3 ms frames with the band
 set short of the ball it can show past the band on one frame only: of the

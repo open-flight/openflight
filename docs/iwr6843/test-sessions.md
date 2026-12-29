@@ -288,6 +288,11 @@ writes an `iwr6843_near_miss` entry to the session log:
 `age_ms` is how long before the read each swing was, in time the radar was
 armed. `triggerLog nearmiss` prints the same on the board.
 
+On a build without a sound detector the OPS243 is frozen only by the IWR's
+own fire, so no shot reaches the kiosk when the IWR misses and no entry is
+written. Type `triggerLog nearmiss` on the board's CLI port after the missed
+shot instead ([#492](https://github.com/open-flight/openflight/issues/492)).
+
 ## Share Your Test Data { #share-your-test-data }
 
 Shared sessions are how the trigger and the launch angles get better: each
