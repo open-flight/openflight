@@ -19,7 +19,8 @@ instead: it is the only step that writes the board's calibration file.
 
 ## What Calibration Does
 
-Nothing on this page writes a calibration. The trigger uses none; after the
+Nothing on this page writes a calibration. The fire decision uses none (the
+bin it watches does come from the range bias and the array depth); after the
 fire, the array elements set the vertical launch, `azimuth_offset_rad` the
 horizontal launch and club path, tilt the launch angle 1:1, the range bias the
 board's positions and the radar height the ball fit's tee anchor. The
@@ -34,13 +35,16 @@ board's file. The full table and load order are in
 `calibrate.py` logs a diagnostic session and writes no calibration (the name
 predates the [azimuth calibration](azimuth-check.md)). Stop the kiosk first so
 it releases BCM17 and both serial ports. The command uses the same OPS trigger, OPS processing, TI
-capture, and LCMF estimator as the server. It triggers on the sound detector
+capture as the server; the host's LCMF estimate is logged beside the board's
+numbers and is not what the shot carries. It triggers on the sound detector
 unless you pass `--self-trigger` (see
 [Builds Without A Sound Detector](#builds-without-a-sound-detector)).
 
-Test sessions need IWR6843 firmware 1.0.5 or later. Older firmware still
-runs, but its dumps carry no fire record and its ball fit keeps the default
-mount heights; the kiosk warns at startup with the file to flash.
+Test sessions need IWR6843 firmware 1.0.7. Older firmware still runs, but
+1.0.5 and 1.0.6 fire on the old rules (three club points, and a ball not seen
+again), and anything before 1.0.5 has no fire record in its dumps and keeps
+the default mount heights. The kiosk warns at startup below 1.0.7, with the
+file to flash.
 
 A test session is the first step of the loop every change goes through:
 record with `--debug`, label the swings in the [dump viewer](dump-viewer.md), replay them
@@ -48,9 +52,9 @@ through the firmware, change one thing, then soak and test in the field.
 
 ![The improvement loop](../assets/improvement-loop.svg)
 
-Record what no dataset has yet: the 2 ms default with a reference monitor,
-non-shots (waggles, practice swings, someone walking past), and a fire
-record. To compare two settings, plan on about 50 shots of each (same club,
+Record what the shared sets are short of: the 2 ms default beside a reference
+monitor, and non-shots on purpose (waggles, practice swings at the tee,
+someone walking past), with notes saying which they were. To compare two settings, plan on about 50 shots of each (same club,
 same setup) to trust a 0.25° difference.
 
 ![What the data we have covers](../assets/data-coverage.svg)
@@ -101,7 +105,7 @@ With `--self-trigger` the session triggers the way the kiosk's
 ring and the Pi sends `S!` to the OPS over its UART, so no sound detector or
 trigger GPIO is needed. Pass the same tee tape, cfg and self-trigger tuning as
 your kiosk command, and `--ops-baud` if your OPS243 is wired to the Pi's UART.
-The trigger needs no calibration, but club path does: run the
+The trigger needs no angle calibration, but club path does: run the
 [azimuth calibration](azimuth-check.md) once before trusting it. A
 self-triggered session:
 
@@ -301,8 +305,9 @@ when it can be replayed and compared, so check these first.
 
 **Before the session**
 
-- Flash firmware 1.0.5 or later, so each dump carries its fire record (see
-  [Flashing](flashing.md)). The kiosk warns at startup when it is older.
+- Flash firmware 1.0.7 (see [Flashing](flashing.md)). Each dump carries its
+  fire record from 1.0.5 on; 1.0.7 has the current fire rules and the
+  near-miss log. The kiosk warns at startup when it is older.
 - Run with `--debug` (dumps are saved) and with the trigger you are testing
   (`--iwr6843-self-trigger`, or the sound trigger).
 - Measure the setup and pass it: the tee distance from the enclosure face

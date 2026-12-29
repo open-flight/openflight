@@ -3,7 +3,8 @@
 OpenFlight uses custom firmware on the TI IWR6843LEVM to preserve a short radar
 movie around impact in the chip's on-board L3 RAM. The firmware continuously
 processes chirps, stores selected complex range bins in a circular frame ring,
-and streams that ring to the Raspberry Pi after the shared sound trigger.
+computes the shot's result on the board, and with `--debug` streams the frozen
+ring to the Raspberry Pi.
 
 Most builders do **not** need to compile firmware. A validated flashable image is
 checked into the repository. Build the firmware only when changing capture
@@ -79,7 +80,8 @@ published once its samples are in the ring: immediately for IQ16, and after the
 IQ8 pack for the dense profile. A lower-priority task then reads that slot while
 the accelerator writes the next frame. `stats` adds `detect dropped` and
 `detect stale` when that queue falls behind or the slot has already been reused.
-The launch-angle fit still runs on the Pi after the frozen movie is transferred.
+The launch-angle fit runs on the board at RESULT. The Pi's LCMF estimate runs
+only on `--debug` readbacks, for comparison.
 
 The saved bins remain complex I/Q so the host retains phase for vertical and
 horizontal direction of arrival. Every frame carries its absolute range-window
@@ -107,7 +109,7 @@ completed frame (every loop of the vertical TX pair, all RX)
   -> per bin: residual energy integrated over ALL loops, the strongest single
      loop's residual power, plus the lag-1 loop autocorrelation (Doppler
      phase and coherence)
-  -> noise floor = smoothed median of the watched bins in the chosen
+  -> noise floor = smoothed lower quartile of the watched bins in the chosen
      statistic (strongest loop by default: a fast club can be in a bin for
      only part of a frame); threshold = floor x snr        (l3_trigger.c)
   -> club targets above the threshold into the club track, which predicts
@@ -137,7 +139,7 @@ The self-trigger is armed and tuned over the CLI:
 
 ```text
 triggerCfg <globalBin> <snr> <on> [approach past stat]
-triggerLog [trace|track|shot|fire|result|outward|perf|timing|frames|cal|clear]
+triggerLog [trace|track|shot|fire|nearmiss|result|outward|perf|timing|frames|cal|clear]
 trackCfg detectCore [dss|verify]
 trackCfg cal <pitchDeg> <yawDeg> <rollDeg> <azOffsetRad> <elOffsetDeg> <rangeBiasM>
 trackCfg elem <index> <phaseRad> <gain>
@@ -607,7 +609,8 @@ the shot's only IWR source:
   plus the enclosure's startup pitch, and the host adds the shot's effective
   tilt minus that pitch to vertical launch and attack angle.
 
-Without `--debug` the ring is never read back; the frozen ring is released
+Without `--debug` (or raw cloud uploads) the ring is never read back; the frozen
+ring is released
 straight away. With `--debug` it is read back, saved, and run through the
 host LCMF-v1 and club-path pipeline. Those results are logged beside the
 board's but never published. OPS ball speed is never replaced.
@@ -796,8 +799,8 @@ once per shot, and `dspwait`, the part of the residual the
 MSS spent blocked on the DSS; the frame total excludes both `dspwait` and
 `reconstruct`) from
 `l3_profile.c` and the R4F cycle counter. That
-is the evidence for moving a stage to the HWA or DSP; nothing is moved until
-the numbers say which.
+is the evidence for moving a stage to the HWA or DSP. Bin scoring already runs
+on the DSP; nothing else is moved until the numbers say which.
 
 `scripts/hardware-test/iwr6843_frame_budget.py` takes those numbers in one
 run (#488): for the ball detector off, on and following it restarts the
@@ -819,11 +822,15 @@ out. L3 is then spent on where the shot is rather than on fixed ranges.
 
 ### Detect task on the DSS
 
-The self-trigger's detect task runs on the R4F (MSS) today: ~73 us a range
-bin, so the scan plan scores 27 bins before impact and 16 after to leave the
-CLI and the notices time in a 3 ms frame. It is moving to the C674x (DSS),
-with the MSS path kept behind a switch so the two can be compared on the
-board.
+The self-trigger's detect task runs on the R4F (MSS). Scoring a range bin
+there costs ~73 us, so the scan plan scores 27 bins before impact and 16 after
+to leave the CLI and the notices time in a 3 ms frame. Since the work below
+the bins are scored on the C674x (DSS) by default (`dss` from boot); the MSS
+scores only the frames the DSS cannot take (IQ8, compact16, adaptive16, or a
+busy link), and `verify` runs both to compare them on the board. The club
+track, the fire rules and the ball detector stay on the MSS. No board
+acceptance of DSS scoring is recorded yet
+([#489](https://github.com/open-flight/openflight/issues/489)).
 
 Phase 0 proves the link before anything moves:
 
@@ -1020,7 +1027,7 @@ stands only 3-9 dB over its window's median, so the micro-Doppler spread
 there (1.1-2.5 cells, every ball "low-spin") is noise-dominated; the
 rotation scan claims no line on any of them. Loop counts are chosen from
 `scripts/analysis/evaluate_iwr_profiles.py` on real captures, not from
-frame rate; nothing moves to the HWA or DSP before `triggerLog perf` has
+frame rate; nothing more moves to the HWA or DSP before `triggerLog perf` has
 numbers.
 
 ### IQ16 roadmap: what is done and what waits for the rig
@@ -1050,7 +1057,7 @@ numbers.
 | 28 reference validation | loop ready; needs the labelled dataset | `scripts/analysis/reference_validation.py` |
 | 29 confidence from real error | tool ready; needs 27 and 28 to have run | `confidence_calibration` |
 | 30 cadence experiment | protocol below; needs the rig | — |
-| 31 HWA/DSP | waits for `triggerLog perf` numbers on the rig | `l3_profile.c` |
+| 31 HWA/DSP | bin scoring is on the DSP; further stages wait for `triggerLog perf` numbers on the rig (`scripts/hardware-test/iwr6843_frame_budget.py`) | `l3_profile.c` |
 | 32 production result path | done (164-byte v2 packet with the impact fit; v1 still parsed on the Pi — update the Pi before the firmware; per-domain confidence on the host) | `l3_result.c`, `shot_result.py` |
 
 ### Rig protocols the code is waiting on
@@ -1220,14 +1227,14 @@ the ball. What does is the thing the golfer always does: place it.
 while the tee is empty, then watches for a compact new reflector against it:
 
 ```text
-BUILDING   ~64 updates (every other frame) learning the empty background
+BUILDING   16 updates (every eighth frame) learning the empty background
 WAITING    background known, no ball; background keeps adapting slowly
 CANDIDATE  a bin rose to minRatio (default 1.0: power doubled) over its
            background, no wider than two bins; the background around it
            is frozen so the ball is not learned in
-LOCKED     the candidate held still for stableUpdates (12, ~70 ms): the
+LOCKED     the candidate held still for stableUpdates (3): the
            ball's bin is frozen until it leaves, so the club and the
-           launched ball cannot drag it; release needs goneUpdates (20)
+           launched ball cannot drag it; release needs goneUpdates (5)
            consecutive updates under 30 % of the settled return, longer
            than acquisition, so one bad frame moves nothing
 ```
@@ -1246,7 +1253,7 @@ of it, which is what the tracker actually decides on and what makes
 captures at 1.4 m and 2.0 m comparable. The setup envelope (too close,
 close, ideal, far, too far, and how far to move the unit) is classified on
 the host from the detected range, in `openflight.iwr6843.tee_scan`, ready
-for the kiosk to show; it is not wired into the UI yet.
+and the kiosk shows it as the setup banner.
 
 `ball scan` is the raw view behind the check suite's `ball-detect` section,
 which compares an empty tee with an occupied one and then checks that the
@@ -1327,14 +1334,19 @@ The wire format is defined in two places that must stay synchronized:
 - Firmware: [`iwr6843/dump_format.h`](https://github.com/open-flight/openflight/blob/main/firmware/iwr6843/dump_format.h)
 - Host parser: [`../src/openflight/iwr6843/dump.py`](https://github.com/open-flight/openflight/blob/main/src/openflight/iwr6843/dump.py)
 
-The configurable version 7 transfer contains:
+The version 12 transfer (firmware 1.0.6 and later) contains:
 
 1. A packed 20-byte little-endian `l3_dump_header_t`.
 2. A packed 24-byte `l3_temperature_report_t` captured immediately before streaming.
-3. A `(start bin, valid bins, elapsed microseconds)` descriptor per frame.
-4. A per-frame scale table when `sample_fmt` is IQ8.
-5. Complex IQ16 or IQ8 samples ordered by frame, chirp, RX, and local range bin.
-6. Each complex sample in TI's native imaginary-then-real order.
+3. The clutter report and map (from version 10): 12 bytes plus 9 per bin.
+4. The fire record (from version 11; the aim and the notice time from version 12),
+   980 bytes.
+5. A `(start bin, valid bins, elapsed microseconds)` descriptor per frame.
+6. A per-frame scale table when `sample_fmt` is IQ8.
+7. Complex IQ16 or IQ8 samples ordered by frame, chirp, RX, and local range bin.
+8. Each complex sample in TI's native imaginary-then-real order.
+
+The host still reads the older versions.
 
 The header carries:
 
@@ -1363,7 +1375,7 @@ matching host-parser change and regression tests in the same commit.
 | `firmware/iwr6843/l3_club_track.c`, `l3_club_track.h` | Persistent club trajectory: predictive association, coasting, 3D delivery fit (host-testable, no hardware) |
 | `firmware/iwr6843/l3_frames.c`, `l3_frames.h` | Radar and golf coordinate frames, the calibration structure, velocity-angle conventions |
 | `firmware/iwr6843/l3_angle.c`, `l3_angle.h` | Azimuth and elevation of a target from its antenna channels, TDM alias resolution |
-| `firmware/iwr6843/l3_impact.c`, `l3_impact.h` | Geometric impact detector: closest approach of the club line to the ball, impact time between frames |
+| `firmware/iwr6843/l3_impact.c`, `l3_impact.h` | Range-only impact: the crossing and approach-end rules that fire the self-trigger, impact time between frames |
 | `firmware/iwr6843/l3_shot.c`, `l3_shot.h` | Shot state machine with the frozen impact record |
 | `firmware/iwr6843/l3_ball_track.c`, `l3_ball_track.h` | Post-impact ball tracker and launch fit (ball speed, HLA, VLA) |
 | `firmware/iwr6843/l3_ball_angles.c`, `l3_ball_angles.h` | Every ball point's channels kept until RESULT, where each held point's angles are estimated again with the launch's speed naming the TDM alias |
@@ -1496,9 +1508,10 @@ sysconfig-1.10.0_2163-setup.run
 xdctools_3_61_00_16_core_linux.zip
 ```
 
-The current application is MSS/R4F-only, but the SDK install now also enables
-the C674x DSP compiler (`cl6x`) and the DSPLIB/MATHLIB C674x libraries for the
-in-progress on-chip DSS solve; the build container is correspondingly larger
+The application is the MSS image plus a DSS image that scores the detector's
+bins; the DSS solve stages are built but not dispatched. The SDK install
+enables the C674x DSP compiler (`cl6x`) and the DSPLIB/MATHLIB C674x libraries
+for both; the build container is correspondingly larger
 (roughly +440 MB) than a strictly R4F-only image would be.
 
 Verify the installer set:
@@ -1625,7 +1638,7 @@ normally `/dev/ttyUSB1`.
 Stop OpenFlight and any calibration or test process using the TI port:
 
 ```bash
-pgrep -af 'openflight|calibrate|shot_test'
+pgrep -af 'openflight|calibrate'
 sudo fuser -v /dev/ttyUSB0
 ```
 
@@ -1674,7 +1687,7 @@ Expected completion:
 Erasing existing SFLASH...
 Opening firmware image...
 Writing firmware...
-Writing: 100% (346,820/346,820 bytes)
+Writing: 100% (533,124/533,124 bytes)
 Closing and verifying firmware...
 
 Flash verified by the IWR6843 ROM bootloader.
@@ -1724,8 +1737,8 @@ Run OpenFlight with the matching config as described in the
 healthy capture reports:
 
 ```text
-[IWR6843] Trigger #1: dumping firmware-frozen L3 ring
-[IWR6843] Capture #1 complete: 732812 bytes
+[IWR6843] Trigger #1: reading track samples
+[IWR6843] Capture #1 complete: 733... bytes in ...s
 ```
 
 The firmware/config geometry is checked at `sensorStart`. A mismatch in TX
@@ -1766,7 +1779,6 @@ board image compiles some features out through `L3_FEATURE_DEFS` in
 |---|---|---|---|
 | `L3_BALL_HYPOTHESES` | `0` | `1` | The ball-hypothesis search. It is off at run time until the recorded captures justify it (~1.6 KB). |
 | `L3_BALL_RECOVER` | `0` | `1` | The post-impact target history and the backward recovery of the frames an adopted ball hypothesis missed. Needs `L3_BALL_HYPOTHESES`. ~4.6 KB static: the history and its configuration in the track (2632 B) plus function-static buffers (2016 B: `usable`/`original` in `l3_ball_track_update_joint`, 576 + 32 B; `merged` in `l3_ball_track_adopt`, 1408 B); and 1056 B of stack (`found` in `l3_ball_recover`). Host `ctypes` sizes; a TI link map is still needed for the board figure. |
-| `L3_TRIG_LOG_DEPTH` | `48U` | `128U` | Older trigger flight-recorder records (~2.2 KB) |
 | `L3_TRIG_TRACE_DEPTH` | `24U` | `64U` | Older trigger raw-input trace entries (~1.3 KB) |
 
 To put a feature back, override the list on the make line and rebuild from
@@ -1815,8 +1827,8 @@ Also check:
 
 1. The `.cfg` matches all compile-time capture geometry.
 2. The map file keeps `.l3ring` occupying all of `L3_RAM` (0 unused) and
-   `.dataScratch` inside `DATA_RAM`, with `DATA_RAM` unused staying above the
-   16,384 B floor.
+   `.dataScratch` inside `DATA_RAM`. `DATA_RAM` has 418 B unused on the 1.0.7
+   build and HS-RAM 3,416 B, so new state has to go elsewhere.
 3. The first static capture has the expected version, dimensions, frame period,
    per-frame window table, and total byte count.
 4. Repeated dump/rearm cycles work without resetting the board.

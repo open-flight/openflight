@@ -99,8 +99,9 @@ multiple USB serial devices are connected.
 Keep `--debug` on while you test or share sessions. Each shot then saves one
 `.l3dump`, about 0.5-0.8 MB depending on the profile, under
 `~/openflight_sessions/iwr6843/` (or `--iwr6843-output-dir`), and the session
-JSONL points to it. Without `--debug` the server still processes every capture
-in memory, but writes no dump, so the session cannot be replayed.
+JSONL points to it. Without `--debug` (or raw cloud uploads) the ring is not read
+back at all: the shot carries only the firmware's result packet, and the
+session cannot be replayed.
 
 The cost is time. The IWR6843 needs about 7-9 seconds to offload each dump
 before it rearms, so **wait 7-9 seconds between shots** with `--debug` on. A
@@ -125,14 +126,16 @@ Healthy startup includes messages similar to:
 [SERVER] IWR6843 initialized (... firmware boundary freeze)
 ```
 
-Use one clap to verify the shared trigger and dump transfer. A clap is not a
-golf ball, so `rejected_by_ball_tracker` is expected. The important result is a
-complete capture:
+Use one clap to verify the shared trigger and, with `--debug`, the dump
+transfer. A clap is not a golf ball, so no usable result is expected. The
+important result is a complete capture:
 
 ```text
-[IWR6843] Trigger #1: dumping firmware-frozen L3 ring
-[IWR6843] Capture #1 complete: 733... bytes
+[IWR6843] Trigger #1: reading track samples
+[IWR6843] Capture #1 complete: 733... bytes in ...s
 ```
+
+Without `--debug` the line is `Trigger #1: onboard result only, no readback`.
 
 Firmware health should show an active sensor, increasing frame/wrap counters,
 and no RF faults:
@@ -141,7 +144,9 @@ and no RF faults:
 active=1 ... rf_faults=0
 ```
 
-Then hit a ball. A trusted result logs `Angle source: radar`. A shot may still
+Then hit a ball. A usable result shows on the shot with its angle source
+`radar` (the board's result; the log's `IWR6843 onboard` line names the
+verdict). A shot may still
 appear in the UI with an estimated angle when the TI capture completes but the
 ball track does not meet the acceptance gates.
 
@@ -255,7 +260,11 @@ offset and the correction.
 
 A swing that does not fire within `--swing-wait-s` (default 10 s) is not
 silent: the check prints the detector's raw-input trace and frame log, then a
-diagnosis that follows the same decision table you would apply by hand:
+diagnosis that follows the same decision table you would apply by hand. The
+sample below is from before the range gate was removed: today the detector
+line reads `club track: acquired ... associated ... coasted ... dropped ...
+points` and `range impact: fired= why=`, and the bins are global (34 or 35,
+not 14 or 15):
 
 ```text
   diagnosis:
@@ -323,8 +332,8 @@ The server reads that packet itself after every capture, self- or
 sound-triggered. The shot's launch angles, club path and attack angle are
 the packet's usable values. The shot record carries the whole packet as
 `iwr6843_onboard`, and the kiosk shows a "TI onboard" strip under the Live
-tiles with MEASURED / ESTIMATED on each metric. Only `--debug` reads the
-ring back; then the log line `IWR6843 onboard <verdict>: ball ... vs OPS ...`
+tiles with MEASURED / ESTIMATED on each metric. Only `--debug` (or raw cloud
+uploads) reads the ring back; then the log line `IWR6843 onboard <verdict>: ball ... vs OPS ...`
 puts the firmware's numbers beside the host LCMF-v1's, which are never
 published.
 While the ball detector is on (`--iwr6843-ball-detector on` or `follow`;
@@ -333,7 +342,10 @@ shows the same `setup=` advice as the `ball status` line above, refreshed
 every second.
 
 `triggerLog perf` prints what each stage costs per frame in microseconds;
-collect it on a soak before deciding what moves to the HWA or DSP.
+collect it on a soak before deciding what else moves to the HWA or DSP (bin
+scoring already runs on the DSP).
+`scripts/hardware-test/iwr6843_frame_budget.py` collects it for the ball
+detector off, on and following.
 
 ## Cadence Acceptance Soak
 
@@ -383,7 +395,7 @@ exact field names the firmware emits.
 While soaking the dense/iq8 profile, take at least 20 shots and record:
 
 - `l3track` readback latency — must stay under 1.0 s per shot.
-- Frequency of `l3sparse` truncation warnings (`monitor.py:510`) — must be no
+- Frequency of `l3sparse` truncation warnings (logged by `monitor.py`) — must be no
   more frequent than on the 45-frame profile.
 
 Record both numbers alongside the soak's PASS/FAIL output when reporting

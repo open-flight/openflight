@@ -78,8 +78,9 @@ Each state name always has the same colour. The lanes follow the settings on
 the left, so a different tee bin or SNR can change them.
 
 **C trigger**: `fired` on the one frame the replayed self-trigger fires,
-`idle` otherwise. The replay starts cold at the first frame, so it can fire
-on a different frame from the board.
+`idle` otherwise. The replay starts with an empty club track at the first
+frame, so it can fire on a different frame from the board. Its noise floor
+starts from the board's when the dump has a fire record.
 
 **Club track** (`l3_club_track`):
 
