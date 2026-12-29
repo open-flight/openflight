@@ -8,6 +8,12 @@ The horizontal plane: where the ball started and where the club was going. Both
 come from the same pre-impact frames, and both depend on a correctly set
 target-line reference.
 
+The numbers on the shot are the board's (`club_path.status` is `onboard`). The
+host estimates this page describes, TX2 horizontal launch and the host club
+path with its `accepted` and `rejected_*` statuses, run only on `--debug`
+readbacks and are logged for comparison. The separation test below therefore
+needs `--debug` sessions.
+
 ## Horizontal Ball Launch
 
 TX2 measures horizontal ball launch from phase relative to the TX1/TX3 phase
@@ -90,7 +96,7 @@ scripts/start-kiosk.sh --iwr6843 --iwr6843-azimuth-offset-deg 1.5
 ```
 
 Positive means boresight points right of the target line. The value is added
-to the measured path. Left at 0, club path is reported relative to boresight
+to the measured path and to horizontal launch. Left at 0, club path is reported relative to boresight
 rather than the target line, which is fine for separation testing but not for
 absolute numbers.
 
@@ -148,6 +154,7 @@ separation should know the floor isn't a wide safety margin.
 
 | Status | What it means |
 |---|---|
+| `onboard` | The board's club path, the one on the shot |
 | `accepted` | Club path measured; `confidence` reflects fit quality |
 | `rejected_requires_three_tx` | Capture wasn't a 3-TX dump; TX2 phase needs all three transmitters |
 | `rejected_no_pre_impact_frames` | The capture contains no pre-impact window |

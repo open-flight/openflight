@@ -109,7 +109,7 @@ export const SHOT_ROW_TOPICS: Record<string, InfoTopic> = {
         quotes: [
           "Crossing: the club-in line, fitted to the track's range points, reaches the destination's range within 4 ms of the current frame.",
           "End: often the crossing never comes, because the club's echo merges with the ball's 3-12 bins short of it. An approach of at least 20 m/s that stops taking points within 0.40 m fires, dated to its last point.",
-          'Ball leaves (fallback, when the club was not seen): the first return beyond the band that steps outward at 22-90 m/s, armed only for 10 frames after the club came near the band. It fires about 2 frames after launch.',
+          'Ball leaves (fallback, when the club was not seen): the first return beyond the band that steps outward at 22-90 m/s, armed only for 10 frames after the club came near the band, starts a candidate. From firmware 1.0.7 it fires once the candidate is seen again further out in 2 of the next 3 frames, a median of 4 frames after launch on the sound-frozen swings.',
         ],
         figures: [{ src: selfTriggerRules, file: 'self-trigger-rules.svg', alt: 'The three fire rules' }, RANGE_LAYOUT],
       },
@@ -280,7 +280,7 @@ export const SHOT_VIEW_TOPIC: InfoTopic = {
     {
       ...DUMP_VIEWER_PAGE,
       heading: 'Read the State Lanes',
-      quotes: ['The replay starts cold at the first frame, so it can fire on a different frame from the board.'],
+      quotes: ['The replay starts with an empty club track at the first frame, so it can fire on a different frame from the board.'],
       figures: [],
     },
   ],

@@ -1,6 +1,10 @@
 # OPS-Guided Vertical Recovery
 
-The production runtime keeps frozen LCMF-v1 as its first pass, then performs a
+> This page describes the host's LCMF estimator. Since the board computes the
+> shot's launch angles itself, the estimator runs only on `--debug` readbacks
+> and is logged beside the board's numbers. It is not what the shot carries.
+
+The host estimator keeps frozen LCMF-v1 as its first pass, then performs a
 bounded second pass when the selected TI range track differs from OPS ball
 speed by more than 15% or LCMF withholds an angle. Speed-consistent first-pass
 results are never revisited.
@@ -39,7 +43,7 @@ degrees. Its selected track used 23 inliers across seven frames with 0.248-bin
 RMS. An earlier stochastic prototype found a nearby 0.990-degree candidate;
 that result is not claimed here because it changed with the random seed.
 
-## Live Policy
+## Policy On A `--debug` Readback
 
 - A speed-consistent accepted result remains unchanged.
 - A credible OPS-matched candidate is reported as `accepted_ops_guided`.

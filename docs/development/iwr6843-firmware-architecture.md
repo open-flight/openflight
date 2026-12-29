@@ -76,7 +76,7 @@ DSS inside its BIOS module startups, before `main`.
 | Region | Size | Use |
 |---|---|---|
 | PROG_RAM (TCMA) | 512 KB | Code. **Read-only on a flashed board** (the SDK's prebuilt SOC library maps it RO unless loaded from CCS): nothing is written there at run time |
-| DATA_RAM (TCMB) | 192 KB | Globals, `.bss`, BIOS heap, task stacks. ~4.3 KB free: it is the scarce resource |
+| DATA_RAM (TCMB) | 192 KB | Globals, `.bss`, BIOS heap, task stacks. 418 B free on the 1.0.7 build: it is the scarce resource |
 | L3_RAM `0x51000000` | 768 KB | `.l3ring`, the capture ring (the whole arena) |
 | HS_RAM `0x52080000` | 32 KB | Shared with the DSS (which sees it at `0x21080000`); see below |
 
@@ -84,7 +84,7 @@ HS-RAM layout (offsets):
 
 | Offset | What | Owner |
 |---|---|---|
-| `0x0000`–`0x2AF3` | `.hsramMss`: MSS-only data moved out of DATA_RAM — `gProfile`, `gTiming`, the angle queue and the angle task's stack, the steering-rotor table, CLI line buffers, l3sparse's power rows | MSS (linker-placed) |
+| `0x0000`–`0x66A7` | `.hsramMss`: MSS-only data moved out of DATA_RAM — `gProfile`, `gTiming`, the angle queue and the angle task's stack, the steering-rotor table, CLI line buffers, l3sparse's power rows | MSS (linker-placed) |
 | `0x7400` | SCORE result block (`l3_dsp_result_t`, 1,320 B) | DSS writes, MSS reads |
 | `0x7E00` | The `trackCfg dsp hw` read-back probe word | MSS |
 | `0x7F00` | The DSS boot status (`l3_dsp_status_t`) | DSS writes, MSS reads |
@@ -124,7 +124,7 @@ its time: this is why the per-frame budget matters (§6, §15).
 ## 5. Acquisition: from chirps to the L3 ring
 
 1. The BSS fires TDM chirps: chirp *c* is TX *c mod 3*, loop *c div 3*
-   (3 TX, 16 loops, 4 RX).
+   (3 TX, 12 loops, 4 RX).
 2. The front end triggers the **HWA** range FFT per chirp; HWA completion
    triggers **EDMA instance 0**, which copies the selected range bins into
    the **L3 ring** (the processing window, e.g. 53 bins from global bin 20).
@@ -309,7 +309,7 @@ The DSS refuses any request that would read outside L3
 only for its own seq and epoch with a consistent bin count
 (`l3_dsp_result_check`), from a snapshot copy, then merges it. A reply that
 belongs to an earlier, timed-out request is skipped by sequence number.
-Timeouts: 6 ms (two frames) on the detect path.
+Timeouts: 6 ms (three frames at 2 ms) on the detect path.
 
 ### 9.3 The gather
 
@@ -431,9 +431,9 @@ commands; new diagnostics are sub-modes.
 | `captureCfg`, `phaseCaptureCfg`, `captureFormat`, `iq8Scale` | The capture plan and format |
 | `l3dump`, `l3sparse`, `l3track`, `l3release` | Read the frozen ring (whole, sparse, tracked cells); rearm |
 | `triggerCfg <bin> <snr> <on>` | The self-trigger |
-| `trackCfg ...` | The tracker; sub-modes `cal`, `elem`, `impact`, `impactFit`, `ballSnr`, `subbin`, **`dsp ping\|probe [bins]\|status\|hw`**, **`detectCore [mss\|dss\|verify]`** |
+| `trackCfg ...` | The tracker; sub-modes `cal`, `elem`, `impact`, `impactFit`, `ballSnr`, `subbin`, **`dsp ping\|probe [bins]\|status\|hw`**, **`detectCore [dss\|verify]`**, `fitGeom` |
 | `ball [status] \| scan \| cfg` | The ball-placement detector |
-| `triggerLog [trace\|track\|shot\|result\|perf\|timing\|frames\|cal\|clear]` | Diagnostics; `perf` includes the angle queue and detect core |
+| `triggerLog [trace\|track\|shot\|fire\|nearmiss\|result\|outward\|perf\|timing\|frames\|cal\|clear]` | Diagnostics; `perf` includes the angle queue and detect core |
 | `stats`, `hwastats`, `debugCfg` | Health counters (`detect dropped= stale= ... stale_read=`), HWA state, streamed decisions |
 
 ## 14. Verification strategy
@@ -465,7 +465,7 @@ Measured on the board (2026-09-30):
 | MSS bin scoring | ~73 µs a bin undisturbed (the probe reads ~103 µs: the CLI task it runs on is preempted by the detect task) |
 | DSS ping round trip | 22 µs |
 | DSS scoring in place | 27 bins 1,303 µs (48 µs a bin); 53 bins 2,558 µs; 40/40 bit-for-bit matches |
-| Per-frame budget | 3 ms (frame period) |
+| Per-frame budget | The frame period: 2 ms on the default profile, 3 ms on the fallback |
 
 Waiting on the board:
 
@@ -473,7 +473,9 @@ Waiting on the board:
   `iwr6843_dsp_probe.py`.
 - `--acceptance`: `verify` then `dss` through real swings with no mismatch,
   failure, fallback, stale frame or dropped angle, and the detect task's
-  mean service under 3 ms. Then `dss` becomes the default (the review's 2A).
+  mean service under the frame period. `dss` is already the default (the
+  review's 2A); this acceptance run on a board is still to be recorded
+  ([#489](https://github.com/open-flight/openflight/issues/489)).
 - Whether gathering only the vertical TX pair is worth its complexity
   (review item 14): decided by the measured `dss_prep_us`.
 - Real `triggerLog perf` per-stage costs after the ball-detector cadence,

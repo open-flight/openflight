@@ -17,7 +17,7 @@ bootloader client. TI UniFlash is a fallback, not a requirement.
 
 ### 1. Stop Serial Users
 
-Stop OpenFlight, calibration, `shot_test.py`, and any other process using the TI
+Stop OpenFlight, calibration, and any other process using the TI
 port. Use `Ctrl+C` in the terminal that launched OpenFlight, then check for
 remaining owners:
 

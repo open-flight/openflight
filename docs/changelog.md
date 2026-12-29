@@ -305,6 +305,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which one it loaded.
 
 ### Fixed
+- **IWR6843 docs brought up to date with firmware 1.0.7.** The pages said
+  things the code no longer does: the leave rule firing on the first step,
+  the detect work running on the R4F only, the Pi's LCMF estimate as the
+  shot's launch angle, a readback on every shot, firmware 1.0.5 as enough
+  for a test session, dump version 7, and both new fire rules as settable on
+  a running board (only the club-point count is, #491). The debug panel's
+  fire-rule text quotes the new leave rule. Three figures still show the old
+  state (`self-trigger-rules`, `ball-tracker-vs-line`, `roadmap`); the text
+  beside them says so.
 - **The club picker closes on every screen once the club is chosen (#473).**
   With the UI open on the kiosk and in a browser, choosing the club on one
   left the opening picker over the Live view on the other until it was tapped

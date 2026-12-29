@@ -16,8 +16,9 @@ Two ways to trigger a shot:
 
 - **Sound detector.** The detector sends the same impact edge to both
   systems. The OPS243 freezes its rolling buffer directly. The Raspberry Pi
-  receives that edge on BCM17 and immediately asks the IWR6843 firmware to
-  finish and dump its rolling frame ring.
+  receives that edge on BCM17 and reads the firmware's result. The frame ring
+  is read back only with `--debug`. The board's own shot result (launch
+  angles, club path) needs the self-trigger armed.
 - **Self-trigger, no sound detector** (`--iwr6843-self-trigger`,
   experimental). The IWR6843 firmware sees the club reach the ball and freezes
   its own ring; the Pi then sends `S!` to the OPS243 over the OPS serial link,
@@ -68,7 +69,8 @@ the club, the impact and the ball (16, 24 and 16 per frame). That buys the
 firmware's 64-frame maximum: 24 pre, 7 impact and 33 ball frames, 128 ms in
 all, using 622,080 of the 786,432 bytes of L3. It is **experimental**: before
 relying on it, run the [cadence soak](verify.md#cadence-acceptance-soak) until
-`scratch_stale` stays 0 and `hwa_missed` matches the wide profile's rate. It
+`hwa_missed` matches the wide profile's rate, and read `scratch_stale` in
+`stats` by hand (it must stay 0; the soak does not judge it). It
 needs firmware built with the compact formats (older firmware answers "Error"
 to `captureFormat adaptive16` and the config is refused before `sensorStart`).
 
@@ -79,8 +81,9 @@ shift is one board's range-bias correction, not a general setting.
 Start with the **wide 2 ms Hann default**. Its wide range window is tolerant
 of tee placement, ball speed, and setup geometry, while IQ16 retains full
 signal fidelity. Keep **wide 3 ms** as the fallback: the same capture at 3 ms
-frames, without the Hann window. Its live inclinometer-adjusted LCMF output
-measured 0.86 degree MAE across all 59 matched 9-iron and 7-iron shots in an
+frames, without the Hann window. The host's inclinometer-adjusted LCMF-v1
+estimate, which the shot no longer carries (the shot's angles are the
+board's), measured 0.86 degree MAE across all 59 matched 9-iron and 7-iron shots in an
 August 9 TrackMan session, with 0.70 degree P50 and 1.75 degree P90 absolute
 error. No reference session has compared 2 ms with 3 ms yet
 ([#390](https://github.com/open-flight/openflight/issues/390)). Select
@@ -134,7 +137,9 @@ sha256sum firmware/releases/openflight_iwr6843_v1.0.7.bin
 
 ## What Calibration Does
 
-The self-trigger uses none of the calibration. It fires on a range-only fit
+The self-trigger's fire decision uses none of the calibration; the bin it
+watches comes from the range bias, the range correction and the array depth.
+It fires on a range-only fit
 of the club's impact (raw range, `l3_impact_fit.c`), with the ball leaving the
 tee as a fallback. Calibration changes only the numbers measured after the
 fire:
