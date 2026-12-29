@@ -93,7 +93,7 @@ def bin_observations(
     cube: np.ndarray, frame: int, first_local: int, count: int, n_tx: int
 ) -> ctypes.Array:
     """:func:`bin_observation_table` as a ctypes array of ``count`` :class:`BinObs`,
-    ready for ``l3_trig_update`` and ``l3_obs_extract``."""
+    ready for ``l3_trig_observe`` and ``l3_obs_extract``."""
     table = bin_observation_table(cube, frame, first_local, count, n_tx)
     return (fw.BinObs * count).from_buffer_copy(table.tobytes())
 
@@ -1150,7 +1150,7 @@ def replay_dump(
     """Run one capture's frames through the trigger, target extraction and club track.
 
     Mirrors ``l3_considerSelfTrigger``: per frame the watch region around the
-    destination, one observation per bin, ``l3_trig_update`` (which adapts the
+    destination, one observation per bin, ``l3_trig_observe`` (which adapts the
     floor), then the same observations as ranked targets into
     ``l3_track_update``. The dump must be a range-FFT snapshot.
     """

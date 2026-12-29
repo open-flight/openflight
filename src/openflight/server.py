@@ -1739,10 +1739,11 @@ def init_iwr6843(
     ``full_capture`` transfers every stored sample instead of selected cells:
     a diagnostic mode, about 7 s per shot on the default profile.
     ``ball_detector`` is off, on or follow: on starts the firmware's placement
-    detector (the shot machine locks the ball and the kiosk gets a setup
-    banner from a ``ball status`` poll every ``setup_poll_s``); follow also
-    aims the self-trigger at the locked ball, ``follow_lead_bins`` short of it
-    (firmware 1.0.6; 0 aims at the ball). ``tee_band_bins`` is the width
+    detector (it finds the resting ball and the kiosk gets a setup banner
+    from a ``ball status`` poll every ``setup_poll_s``); follow also aims the
+    self-trigger at the locked ball, ``follow_lead_bins`` short of it
+    (firmware 1.0.6; 0 aims at the ball), and only then does the shot machine
+    use the lock, which the board's launch angles need. ``tee_band_bins`` is the width
     in range bins of the band near the ball that the firmware's club and ball
     trackers ignore; the firmware places it on the noisiest idle bins near the
     tee and freezes it while the club swings; None is the default width, 0
@@ -4585,9 +4586,10 @@ def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
             # Both are experimental estimates; only trust the difference once
             # the weaker leg (horizontal launch) clears a confidence floor,
             # rather than emitting it the moment club path is non-null.
-            # club_path_deg can come from IWR6843 (_process_iwr6843_angle,
-            # above) rather than K-LD7, so a failure here is not necessarily
-            # a K-LD7 failure -- see the except block below.
+            # club_path_deg is only ever set from the K-LD7 above: the
+            # IWR6843's club path goes to experimental_club_path_deg and does
+            # not reach this derivation. A failure here is still not
+            # necessarily a K-LD7 failure -- see the except block below.
             if (
                 shot.launch_angle_horizontal is not None
                 and shot.club_path_deg is not None
@@ -4606,8 +4608,8 @@ def _enrich_shot_from_optional_hardware(shot: Shot) -> _ShotEnrichmentResult:
                 logger.info("[SERVER] K-LD7 processing: %.1fms", kld7_ms)
     except Exception as e:
         # Covers K-LD7 processing AND the spin-axis derivation above, which
-        # reads club_path_deg regardless of whether it came from K-LD7 or
-        # IWR6843 -- so this is not necessarily a K-LD7-specific failure.
+        # also reads the shot's horizontal launch whatever measured it -- so
+        # this is not necessarily a K-LD7-specific failure.
         logger.warning("[SERVER] Angle/spin-axis post-processing error: %s", e, exc_info=True)
         log_session_error(
             "Angle/spin-axis post-processing failed",
@@ -6139,7 +6141,7 @@ def _add_iwr6843_ball_snr_argument(parser):
         type=float,
         default=None,
         help="Ball tracker's target threshold as a multiple of its noise floor, 1..1e6, "
-        "separate from --iwr6843-self-trigger-snr (default: the firmware's, 1)",
+        "separate from --iwr6843-self-trigger-snr (default: the firmware's, 2.5)",
     )
 
 
@@ -6573,9 +6575,11 @@ def main():
         "--iwr6843-ball-detector",
         choices=BALL_DETECTOR_MODES,
         default="off",
-        help="Firmware ball-placement detector: on locks the ball for the onboard shot "
-        "machine and drives the kiosk setup banner; follow also aims the self-trigger at "
-        "the locked ball; off leaves the configured tee bin (default: off). The banner's "
+        help="Firmware ball-placement detector: on finds the resting ball and drives the "
+        "kiosk setup banner; follow also aims the self-trigger at the locked ball and "
+        "measures the shot from it, which the board's launch angles need (measured from "
+        "the configured tee they are withheld); off leaves the configured tee bin "
+        "(default: off). The banner's "
         "poll holds the radar's serial port about once a second, and a sound-trigger edge "
         "that arrives meanwhile is dropped",
     )
@@ -6587,7 +6591,7 @@ def main():
         "ball past tape + array depth + the board's range bias, measured with "
         "scripts/analysis/tee_range_offset.py. Set, the self-trigger aims at that bin with no "
         "lead or offset (default: the calibration's range_correction_m, else unmeasured: "
-        "today's tape + 0.2 m offset aim)",
+        "the typical 0.03 m)",
     )
     parser.add_argument(
         "--iwr6843-follow-lead-bins",
@@ -6615,7 +6619,9 @@ def main():
         "--no-iwr6843-onboard-track",
         dest="iwr6843_onboard_track",
         action="store_false",
-        help="Plan track cells on the Pi (l3sparse) even when the firmware can do it (l3track)",
+        help="Do not send this rig's tracker limits to the board (trackCfg: loop period, bin "
+        "size, net clamp, club gate); its tracker keeps the firmware's own. It no longer "
+        "changes what is transferred: the ring is read back only with --debug, in full",
     )
     parser.add_argument(
         "--iwr6843-trigger-pin",

@@ -17,9 +17,10 @@ import numpy as np
 
 from openflight.iwr6843.calibration import DEFAULT_TEE_RANGE_M
 
-# The firmware trigger's ``triggerCfg`` defaults as the Pi sends them for the
-# stock setup (tee 1.575 m from the enclosure front → array 1.605 m → bin 34,
-# watched two bins short). The replay and the viewer start from the same values.
+# The ``triggerCfg`` values the replay and the dump viewer start from. The bin
+# is the kiosk's aim before the tape-bin aim (trigger_aim.py, #386) for the
+# stock setup: tee 1.575 m from the enclosure front, bin 34 at the array,
+# watched two bins short. The kiosk itself now sends trigger_aim's tape bin.
 FIRMWARE_TRIGGER_DEFAULT_BIN = 32
 FIRMWARE_TRIGGER_DEFAULT_SNR = 1.0
 # The ball tracker's own snr on the board (l3_ball_track_cfg_defaults), which

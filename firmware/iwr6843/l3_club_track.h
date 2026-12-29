@@ -1,8 +1,9 @@
 /* IWR6843 club track: a persistent trajectory history with predictive
  * association, over the observation layer's targets.
  *
- * The trigger's trackBin/trackAge is enough to fire on; it is not a
- * measurement. This keeps the last L3_TRACK_POINTS observations of the
+ * The trigger front end (l3_trigger.c) keeps no track of its own: it only
+ * offers each frame's targets. This keeps the last L3_TRACK_POINTS
+ * observations of the
  * clubhead as a circular history, associates each frame's targets to the
  * track by predicting where the club should be (range, then Doppler
  * continuity and signal quality) instead of taking the strongest return, so

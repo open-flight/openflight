@@ -310,7 +310,8 @@ DEFAULT_IWR6843_CONFIG = "config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_ha
 # firmware's running noise floor. The board's triggerLog trace shows the snr
 # real swings and idle frames reach; tune from that.
 SELF_TRIGGER_DEFAULT_SNR = FIRMWARE_TRIGGER_DEFAULT_SNR
-# The global bin the trigger watches without --iwr6843-self-trigger-bin.
+# The bin the replay and the dump viewer start from. Without
+# --iwr6843-self-trigger-bin the kiosk sends the tape bin instead (below).
 SELF_TRIGGER_DEFAULT_BIN = FIRMWARE_TRIGGER_DEFAULT_BIN
 # --iwr6843-self-trigger-offset-m's limit. The default aim is the tape bin
 # (trigger_aim.tape_bin) with no offset.
