@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843 docs: what each trigger path keeps.** The trigger paths section of
+  `docs/how-it-works/iwr6843.md` has a redrawn figure of the paths (what
+  starts each, what it freezes, what it saves, its limits) and two new ones:
+  what each buffer keeps around impact, with the 34 ms of the OPS buffer that
+  `S#16` holds spare because the freeze time is not known, and how far the
+  ball is when each buffer stops. It also describes the path that is not
+  built, the OPS's speed trigger freezing the IWR, and what is not known
+  about it (#494).
+- **IWR6843 docs: the page uses all nine shared datasets.**
+  `docs/how-it-works/iwr6843.md` now carries the replay of firmware 1.0.7's
+  fire rules on all 715 shared captures, set by set, with what that replay
+  cannot show; the findings of the 25 December session beside a TrackMan
+  (early fires, launch angles, the SNR an empty bay needs); and a redrawn
+  coverage figure with every shared set (#383) and what is still missing.
 - **IWR6843: one command times the frame with the ball detector off, on and
   following (#488).** `scripts/hardware-test/iwr6843_frame_budget.py` runs the
   three modes with the self-trigger armed while you swing, reads `triggerLog

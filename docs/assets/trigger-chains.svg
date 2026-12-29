@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="572.4pt" height="230.616pt" viewBox="0 0 572.4 230.616" xmlns="http://www.w3.org/2000/svg" version="1.1">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="628.2pt" height="381.1456pt" viewBox="0 0 628.2 381.1456" xmlns="http://www.w3.org/2000/svg" version="1.1">
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -9,7 +9,7 @@
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
-      <dc:title>Matplotlib v3.11.1, https://matplotlib.org/</dc:title>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
      </cc:Agent>
     </dc:creator>
    </cc:Work>
@@ -20,253 +20,378 @@
  </defs>
  <g id="figure_1">
   <g id="patch_1">
-   <path d="M 0 230.616 
-L 572.4 230.616 
-L 572.4 0 
+   <path d="M 0 381.1456 
+L 628.2 381.1456 
+L 628.2 0 
 L 0 0 
 z
 " style="fill: #ffffff"/>
   </g>
   <g id="axes_1">
    <g id="patch_2">
-    <path d="M 116.568 72.0648 
-L 238.212 72.0648 
-Q 242.676 72.0648 242.676 67.6296 
-L 242.676 24.3864 
-Q 242.676 19.9512 238.212 19.9512 
-L 116.568 19.9512 
-Q 112.104 19.9512 112.104 24.3864 
-L 112.104 67.6296 
-Q 112.104 72.0648 116.568 72.0648 
+    <path d="M 108.198 77.6088 
+L 215.892 77.6088 
+Q 220.356 77.6088 220.356 73.1736 
+L 220.356 27.1584 
+Q 220.356 22.7232 215.892 22.7232 
+L 108.198 22.7232 
+Q 103.734 22.7232 103.734 27.1584 
+L 103.734 73.1736 
+Q 103.734 77.6088 108.198 77.6088 
 z
-" clip-path="url(#pb1e508a896)" style="fill: #888780; fill-opacity: 0.133333; stroke: #888780; stroke-linejoin: miter"/>
+" clip-path="url(#p92b602827f)" style="fill: #888780; fill-opacity: 0.133333; stroke: #888780; stroke-linejoin: miter"/>
    </g>
    <g id="patch_3">
-    <path d="M 270.018 72.0648 
-L 391.662 72.0648 
-Q 396.126 72.0648 396.126 67.6296 
-L 396.126 24.3864 
-Q 396.126 19.9512 391.662 19.9512 
-L 270.018 19.9512 
-Q 265.554 19.9512 265.554 24.3864 
-L 265.554 67.6296 
-Q 265.554 72.0648 270.018 72.0648 
+    <path d="M 236.538 77.6088 
+L 344.232 77.6088 
+Q 348.696 77.6088 348.696 73.1736 
+L 348.696 27.1584 
+Q 348.696 22.7232 344.232 22.7232 
+L 236.538 22.7232 
+Q 232.074 22.7232 232.074 27.1584 
+L 232.074 73.1736 
+Q 232.074 77.6088 236.538 77.6088 
 z
-" clip-path="url(#pb1e508a896)" style="fill: #888780; fill-opacity: 0.133333; stroke: #888780; stroke-linejoin: miter"/>
+" clip-path="url(#p92b602827f)" style="fill: #888780; fill-opacity: 0.133333; stroke: #888780; stroke-linejoin: miter"/>
    </g>
    <g id="patch_4">
-    <path d="M 423.468 72.0648 
-L 545.112 72.0648 
-Q 549.576 72.0648 549.576 67.6296 
-L 549.576 24.3864 
-Q 549.576 19.9512 545.112 19.9512 
-L 423.468 19.9512 
-Q 419.004 19.9512 419.004 24.3864 
-L 419.004 67.6296 
-Q 419.004 72.0648 423.468 72.0648 
+    <path d="M 364.878 77.6088 
+L 472.572 77.6088 
+Q 477.036 77.6088 477.036 73.1736 
+L 477.036 27.1584 
+Q 477.036 22.7232 472.572 22.7232 
+L 364.878 22.7232 
+Q 360.414 22.7232 360.414 27.1584 
+L 360.414 73.1736 
+Q 360.414 77.6088 364.878 77.6088 
 z
-" clip-path="url(#pb1e508a896)" style="fill: #888780; fill-opacity: 0.133333; stroke: #888780; stroke-linejoin: miter"/>
+" clip-path="url(#p92b602827f)" style="fill: #888780; fill-opacity: 0.133333; stroke: #888780; stroke-linejoin: miter"/>
    </g>
    <g id="patch_5">
-    <path d="M 116.568 141.3648 
-L 238.212 141.3648 
-Q 242.676 141.3648 242.676 136.9296 
-L 242.676 93.6864 
-Q 242.676 89.2512 238.212 89.2512 
-L 116.568 89.2512 
-Q 112.104 89.2512 112.104 93.6864 
-L 112.104 136.9296 
-Q 112.104 141.3648 116.568 141.3648 
+    <path d="M 108.198 167.4216 
+L 215.892 167.4216 
+Q 220.356 167.4216 220.356 162.9864 
+L 220.356 116.9712 
+Q 220.356 112.536 215.892 112.536 
+L 108.198 112.536 
+Q 103.734 112.536 103.734 116.9712 
+L 103.734 162.9864 
+Q 103.734 167.4216 108.198 167.4216 
 z
-" clip-path="url(#pb1e508a896)" style="fill: #378add; fill-opacity: 0.133333; stroke: #378add; stroke-linejoin: miter"/>
+" clip-path="url(#p92b602827f)" style="fill: #378add; fill-opacity: 0.133333; stroke: #378add; stroke-linejoin: miter"/>
    </g>
    <g id="patch_6">
-    <path d="M 270.018 141.3648 
-L 391.662 141.3648 
-Q 396.126 141.3648 396.126 136.9296 
-L 396.126 93.6864 
-Q 396.126 89.2512 391.662 89.2512 
-L 270.018 89.2512 
-Q 265.554 89.2512 265.554 93.6864 
-L 265.554 136.9296 
-Q 265.554 141.3648 270.018 141.3648 
+    <path d="M 236.538 167.4216 
+L 344.232 167.4216 
+Q 348.696 167.4216 348.696 162.9864 
+L 348.696 116.9712 
+Q 348.696 112.536 344.232 112.536 
+L 236.538 112.536 
+Q 232.074 112.536 232.074 116.9712 
+L 232.074 162.9864 
+Q 232.074 167.4216 236.538 167.4216 
 z
-" clip-path="url(#pb1e508a896)" style="fill: #378add; fill-opacity: 0.133333; stroke: #378add; stroke-linejoin: miter"/>
+" clip-path="url(#p92b602827f)" style="fill: #378add; fill-opacity: 0.133333; stroke: #378add; stroke-linejoin: miter"/>
    </g>
    <g id="patch_7">
-    <path d="M 423.468 141.3648 
-L 545.112 141.3648 
-Q 549.576 141.3648 549.576 136.9296 
-L 549.576 93.6864 
-Q 549.576 89.2512 545.112 89.2512 
-L 423.468 89.2512 
-Q 419.004 89.2512 419.004 93.6864 
-L 419.004 136.9296 
-Q 419.004 141.3648 423.468 141.3648 
+    <path d="M 364.878 167.4216 
+L 472.572 167.4216 
+Q 477.036 167.4216 477.036 162.9864 
+L 477.036 116.9712 
+Q 477.036 112.536 472.572 112.536 
+L 364.878 112.536 
+Q 360.414 112.536 360.414 116.9712 
+L 360.414 162.9864 
+Q 360.414 167.4216 364.878 167.4216 
 z
-" clip-path="url(#pb1e508a896)" style="fill: #378add; fill-opacity: 0.133333; stroke: #378add; stroke-linejoin: miter"/>
+" clip-path="url(#p92b602827f)" style="fill: #378add; fill-opacity: 0.133333; stroke: #378add; stroke-linejoin: miter"/>
    </g>
    <g id="patch_8">
-    <path d="M 116.568 210.6648 
-L 238.212 210.6648 
-Q 242.676 210.6648 242.676 206.2296 
-L 242.676 162.9864 
-Q 242.676 158.5512 238.212 158.5512 
-L 116.568 158.5512 
-Q 112.104 158.5512 112.104 162.9864 
-L 112.104 206.2296 
-Q 112.104 210.6648 116.568 210.6648 
+    <path d="M 108.198 257.2344 
+L 215.892 257.2344 
+Q 220.356 257.2344 220.356 252.7992 
+L 220.356 206.784 
+Q 220.356 202.3488 215.892 202.3488 
+L 108.198 202.3488 
+Q 103.734 202.3488 103.734 206.784 
+L 103.734 252.7992 
+Q 103.734 257.2344 108.198 257.2344 
 z
-" clip-path="url(#pb1e508a896)" style="fill: #d85a30; fill-opacity: 0.133333; stroke: #d85a30; stroke-linejoin: miter"/>
+" clip-path="url(#p92b602827f)" style="fill: #d85a30; fill-opacity: 0.133333; stroke: #d85a30; stroke-linejoin: miter"/>
    </g>
    <g id="patch_9">
-    <path d="M 270.018 210.6648 
-L 391.662 210.6648 
-Q 396.126 210.6648 396.126 206.2296 
-L 396.126 162.9864 
-Q 396.126 158.5512 391.662 158.5512 
-L 270.018 158.5512 
-Q 265.554 158.5512 265.554 162.9864 
-L 265.554 206.2296 
-Q 265.554 210.6648 270.018 210.6648 
+    <path d="M 236.538 257.2344 
+L 344.232 257.2344 
+Q 348.696 257.2344 348.696 252.7992 
+L 348.696 206.784 
+Q 348.696 202.3488 344.232 202.3488 
+L 236.538 202.3488 
+Q 232.074 202.3488 232.074 206.784 
+L 232.074 252.7992 
+Q 232.074 257.2344 236.538 257.2344 
 z
-" clip-path="url(#pb1e508a896)" style="fill: #d85a30; fill-opacity: 0.133333; stroke: #d85a30; stroke-linejoin: miter"/>
+" clip-path="url(#p92b602827f)" style="fill: #d85a30; fill-opacity: 0.133333; stroke: #d85a30; stroke-linejoin: miter"/>
    </g>
    <g id="patch_10">
-    <path d="M 423.468 210.6648 
-L 545.112 210.6648 
-Q 549.576 210.6648 549.576 206.2296 
-L 549.576 162.9864 
-Q 549.576 158.5512 545.112 158.5512 
-L 423.468 158.5512 
-Q 419.004 158.5512 419.004 162.9864 
-L 419.004 206.2296 
-Q 419.004 210.6648 423.468 210.6648 
+    <path d="M 364.878 257.2344 
+L 472.572 257.2344 
+Q 477.036 257.2344 477.036 252.7992 
+L 477.036 206.784 
+Q 477.036 202.3488 472.572 202.3488 
+L 364.878 202.3488 
+Q 360.414 202.3488 360.414 206.784 
+L 360.414 252.7992 
+Q 360.414 257.2344 364.878 257.2344 
 z
-" clip-path="url(#pb1e508a896)" style="fill: #d85a30; fill-opacity: 0.133333; stroke: #d85a30; stroke-linejoin: miter"/>
-   </g>
-   <g id="text_1">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start" x="12.78" y="48.606047" transform="rotate(-0 12.78 48.606047)">Sound</text>
-   </g>
-   <g id="text_2">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="177.39" y="42.618527" transform="rotate(-0 177.39 42.618527)">Impact sound</text>
-   </g>
-   <g id="text_3">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="177.39" y="58.19554" transform="rotate(-0 177.39 58.19554)">mic, ~6 ms at 2 m</text>
-   </g>
-   <g id="text_4">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="330.84" y="42.618527" transform="rotate(-0 330.84 42.618527)">GATE pin</text>
-   </g>
-   <g id="text_5">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="330.84" y="58.195208" transform="rotate(-0 330.84 58.195208)">OPS HOST_INT + IWR</text>
+" clip-path="url(#p92b602827f)" style="fill: #d85a30; fill-opacity: 0.133333; stroke: #d85a30; stroke-linejoin: miter"/>
    </g>
    <g id="patch_11">
-    <path d="M 244.678384 46.008 
-Q 254.115987 46.008 262.435556 46.008 
+    <path d="M 108.198 347.0472 
+L 215.892 347.0472 
+Q 220.356 347.0472 220.356 342.612 
+L 220.356 296.5968 
+Q 220.356 292.1616 215.892 292.1616 
+L 108.198 292.1616 
+Q 103.734 292.1616 103.734 296.5968 
+L 103.734 342.612 
+Q 103.734 347.0472 108.198 347.0472 
+z
+" clip-path="url(#p92b602827f)" style="fill: #7f77dd; fill-opacity: 0.039216; stroke-dasharray: 3.7,1.6; stroke-dashoffset: 0; stroke: #7f77dd; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_12">
+    <path d="M 236.538 347.0472 
+L 344.232 347.0472 
+Q 348.696 347.0472 348.696 342.612 
+L 348.696 296.5968 
+Q 348.696 292.1616 344.232 292.1616 
+L 236.538 292.1616 
+Q 232.074 292.1616 232.074 296.5968 
+L 232.074 342.612 
+Q 232.074 347.0472 236.538 347.0472 
+z
+" clip-path="url(#p92b602827f)" style="fill: #7f77dd; fill-opacity: 0.039216; stroke-dasharray: 3.7,1.6; stroke-dashoffset: 0; stroke: #7f77dd; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_13">
+    <path d="M 364.878 347.0472 
+L 472.572 347.0472 
+Q 477.036 347.0472 477.036 342.612 
+L 477.036 296.5968 
+Q 477.036 292.1616 472.572 292.1616 
+L 364.878 292.1616 
+Q 360.414 292.1616 360.414 296.5968 
+L 360.414 342.612 
+Q 360.414 347.0472 364.878 347.0472 
+z
+" clip-path="url(#p92b602827f)" style="fill: #7f77dd; fill-opacity: 0.039216; stroke-dasharray: 3.7,1.6; stroke-dashoffset: 0; stroke: #7f77dd; stroke-linejoin: miter"/>
+   </g>
+   <g id="text_1">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start" x="9.99" y="53.430519" transform="rotate(-0 9.99 53.430519)">Sound</text>
+   </g>
+   <g id="text_2">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="162.045" y="39.051345" transform="rotate(-0 162.045 39.051345)">Impact sound</text>
+   </g>
+   <g id="text_3">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(115.56375 57.1417)">reaches the mic ~6 ms</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(113.835 65.5667)">after impact (2 m of air)</text>
+   </g>
+   <g id="text_4">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="290.385" y="39.051345" transform="rotate(-0 290.385 39.051345)">GATE pin</text>
+   </g>
+   <g id="text_5">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(242.823125 56.3667)">to the OPS trigger input</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(266.97375 65.5667)">and a Pi pin</text>
+   </g>
+   <g id="patch_14">
+    <path d="M 222.355727 49.8888 
+Q 226.215988 49.8888 228.958216 49.8888 
 " style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
-    <path d="M 258.435556 44.008 
-L 262.435556 46.008 
-L 258.435556 48.008 
+    <path d="M 224.958216 47.8888 
+L 228.958216 49.8888 
+L 224.958216 51.8888 
 " style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
    </g>
    <g id="text_6">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="484.29" y="42.618527" transform="rotate(-0 484.29 42.618527)">Both freeze</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="418.725" y="39.051345" transform="rotate(-0 418.725 39.051345)">Both freeze</text>
    </g>
    <g id="text_7">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="484.29" y="58.19554" transform="rotate(-0 484.29 58.19554)">S#16, IWR frames</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(374.2075 56.3667)">OPS on the pin, S#16;</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(367.595625 66.3417)">IWR on the Pi's command</text>
    </g>
-   <g id="patch_12">
-    <path d="M 398.128384 46.008 
-Q 407.565987 46.008 415.885556 46.008 
+   <g id="patch_15">
+    <path d="M 350.695727 49.8888 
+Q 354.555988 49.8888 357.298216 49.8888 
 " style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
-    <path d="M 411.885556 44.008 
-L 415.885556 46.008 
-L 411.885556 48.008 
+    <path d="M 353.298216 47.8888 
+L 357.298216 49.8888 
+L 353.298216 51.8888 
 " style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
    </g>
    <g id="text_8">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start" x="12.78" y="117.906047" transform="rotate(-0 12.78 117.906047)">OPS hardware</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 42.432706)">Saves: OPS and IWR on</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 52.234269)">every shot, whatever</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 62.859269)">the IWR's rules say</text>
    </g>
    <g id="text_9">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="177.39" y="111.918527" transform="rotate(-0 177.39 111.918527)">OPS speed &gt; 25 mph</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start; fill: #5f5e5a" x="104.85" y="91.1147" transform="rotate(-0 104.85 91.1147)">Limits: needs the detector board; a loud bay fires it; 2.9 ms later for every metre of air</text>
    </g>
    <g id="text_10">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="177.39" y="127.49554" transform="rotate(-0 177.39 127.49554)">its own threshold</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start" x="9.99" y="142.323006" transform="rotate(-0 9.99 142.323006)">OPS's own speed</text>
    </g>
    <g id="text_11">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="330.84" y="111.918527" transform="rotate(-0 330.84 111.918527)">OPS dumps</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="162.045" y="128.864145" transform="rotate(-0 162.045 128.864145)">Outbound &gt; 25 mph</text>
    </g>
    <g id="text_12">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="330.84" y="127.495208" transform="rotate(-0 330.84 127.495208)">S#6: 26 / 111 ms</text>
-   </g>
-   <g id="patch_13">
-    <path d="M 244.678384 115.308 
-Q 254.115987 115.308 262.435556 115.308 
-" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
-    <path d="M 258.435556 113.308 
-L 262.435556 115.308 
-L 258.435556 117.308 
-" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(112.02125 146.546375)">the OPS's own threshold,</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(129.54625 156.1545)">in 4.3 ms blocks</text>
    </g>
    <g id="text_13">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="484.29" y="111.918527" transform="rotate(-0 484.29 111.918527)">IWR not frozen</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="290.385" y="128.864145" transform="rotate(-0 290.385 128.864145)">OPS freezes itself</text>
    </g>
    <g id="text_14">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="484.29" y="127.49554" transform="rotate(-0 484.29 127.49554)">needs its own trigger</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(251.5725 146.546375)">S#6: 26 ms before,</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(264.764375 156.1545)">111 ms after</text>
    </g>
-   <g id="patch_14">
-    <path d="M 398.128384 115.308 
-Q 407.565987 115.308 415.885556 115.308 
+   <g id="patch_16">
+    <path d="M 222.355727 139.7016 
+Q 226.215988 139.7016 228.958216 139.7016 
 " style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
-    <path d="M 411.885556 113.308 
-L 415.885556 115.308 
-L 411.885556 117.308 
+    <path d="M 224.958216 137.7016 
+L 228.958216 139.7016 
+L 224.958216 141.7016 
 " style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
    </g>
    <g id="text_15">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start" x="12.78" y="187.206047" transform="rotate(-0 12.78 187.206047)">IWR self-trigger</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="418.725" y="128.864145" transform="rotate(-0 418.725 128.864145)">Pi gets the data</text>
    </g>
    <g id="text_16">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="177.39" y="181.218527" transform="rotate(-0 177.39 181.218527)">Club crosses tee bin</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(387.20625 146.9545)">111 ms and the</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(392.42125 156.1545)">transfer later</text>
+   </g>
+   <g id="patch_17">
+    <path d="M 350.695727 139.7016 
+Q 354.555988 139.7016 357.298216 139.7016 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+    <path d="M 353.298216 137.7016 
+L 357.298216 139.7016 
+L 353.298216 141.7016 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
    </g>
    <g id="text_17">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="177.39" y="196.79554" transform="rotate(-0 177.39 196.79554)">or ball leaves (fallback)</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 136.734569)">Saves: the OPS only.</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 147.359569)">Nothing freezes the IWR</text>
    </g>
    <g id="text_18">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="330.84" y="181.218527" transform="rotate(-0 330.84 181.218527)">Pi gets notice</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #5f5e5a" transform="translate(104.85 180.9275)">Limits: reads speed only, so anything over 25 mph in its beam fires it: a practice swing, a club with no ball.</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #5f5e5a" transform="translate(104.85 191.3275)">When it fires against impact is not measured; OPS firmware 1.3.2 or later</text>
    </g>
    <g id="text_19">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="330.84" y="196.79554" transform="rotate(-0 330.84 196.79554)">delay unmeasured</text>
-   </g>
-   <g id="patch_15">
-    <path d="M 244.678384 184.608 
-Q 254.115987 184.608 262.435556 184.608 
-" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
-    <path d="M 258.435556 182.608 
-L 262.435556 184.608 
-L 258.435556 186.608 
-" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start" x="9.99" y="232.098697" transform="rotate(-0 9.99 232.098697)">IWR self-trigger</text>
    </g>
    <g id="text_20">
-    <text style="font-weight: 700; font-size: 10px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="484.29" y="181.218527" transform="rotate(-0 484.29 181.218527)">S! -&gt; OPS freeze</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="162.045" y="218.676945" transform="rotate(-0 162.045 218.676945)">Club crosses the bin</text>
    </g>
    <g id="text_21">
-    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #444441" x="484.29" y="196.79554" transform="rotate(-0 484.29 196.79554)">0.17 ms measured</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(118.62875 236.7673)">or the ball leaves and</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(135.678125 245.1923)">is seen again</text>
    </g>
-   <g id="patch_16">
-    <path d="M 398.128384 184.608 
-Q 407.565987 184.608 415.885556 184.608 
+   <g id="text_22">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="290.385" y="218.676945" transform="rotate(-0 290.385 218.676945)">Board tells the Pi</text>
+   </g>
+   <g id="text_23">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(252.646875 235.9923)">UART notice; delay</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(247.199375 245.496675)">not measured (#388)</text>
+   </g>
+   <g id="patch_18">
+    <path d="M 222.355727 229.5144 
+Q 226.215988 229.5144 228.958216 229.5144 
 " style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
-    <path d="M 411.885556 182.608 
-L 415.885556 184.608 
-L 411.885556 186.608 
+    <path d="M 224.958216 227.5144 
+L 228.958216 229.5144 
+L 224.958216 231.5144 
 " style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+   </g>
+   <g id="text_24">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="418.725" y="218.676945" transform="rotate(-0 418.725 218.676945)">Pi sends S!</text>
+   </g>
+   <g id="text_25">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(377.39375 236.7673)">OPS freezes 0.17 ms</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(395.965 245.559175)">later, S#16</text>
+   </g>
+   <g id="patch_19">
+    <path d="M 350.695727 229.5144 
+Q 354.555988 229.5144 357.298216 229.5144 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+    <path d="M 353.298216 227.5144 
+L 357.298216 229.5144 
+L 353.298216 231.5144 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+   </g>
+   <g id="text_26">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 221.624673)">Saves: IWR and OPS,</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 231.859869)">but only the moments</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 243.308306)">the rules fire on</text>
+   </g>
+   <g id="text_27">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: start; fill: #5f5e5a" x="104.85" y="270.7403" transform="rotate(-0 104.85 270.7403)">Limits: reads at most 29 bins (1.36 m) round the tee; fired -12 to +15 ms from launch on 57 of 71 swings (fw 1.0.4)</text>
+   </g>
+   <g id="text_28">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif" transform="translate(9.99 311.468919)">Not built:</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif" transform="translate(9.99 321.948606)">OPS speed</text>
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif" transform="translate(9.99 334.268919)">freezes the IWR</text>
+   </g>
+   <g id="text_29">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="162.045" y="308.489745" transform="rotate(-0 162.045 308.489745)">OPS speed trigger</text>
+   </g>
+   <g id="text_30">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(114.29 325.8051)">does its pin move on its</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(114.690625 335.0051)">own trigger? not known</text>
+   </g>
+   <g id="text_31">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="290.385" y="308.489745" transform="rotate(-0 290.385 308.489745)">Pi sees the pin</text>
+   </g>
+   <g id="text_32">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(250.82625 325.8051)">one wire to a Pi pin,</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(253.33 335.0051)">as the sound edge</text>
+   </g>
+   <g id="patch_20">
+    <path d="M 222.355727 319.3272 
+Q 226.215988 319.3272 228.958216 319.3272 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+    <path d="M 224.958216 317.3272 
+L 228.958216 319.3272 
+L 224.958216 321.3272 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+   </g>
+   <g id="text_33">
+    <text style="font-weight: 700; font-size: 9.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; text-anchor: middle; fill: #2c2c2a" x="418.725" y="308.489745" transform="rotate(-0 418.725 308.489745)">Pi freezes the IWR</text>
+   </g>
+   <g id="text_34">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(383.08875 326.5801)">the command the</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #444441" transform="translate(383.245 335.0051)">sound path sends</text>
+   </g>
+   <g id="patch_21">
+    <path d="M 350.695727 319.3272 
+Q 354.555988 319.3272 357.298216 319.3272 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+    <path d="M 353.298216 317.3272 
+L 357.298216 319.3272 
+L 353.298216 321.3272 
+" style="fill: none; stroke: #5f5e5a; stroke-linecap: round"/>
+   </g>
+   <g id="text_35">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 311.871106)">Would save: OPS with</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 322.062473)">S#6, and the IWR without</text>
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #2c2c2a" transform="translate(487.08 332.621067)">its own rules (#494)</text>
+   </g>
+   <g id="text_36">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #5f5e5a" transform="translate(104.85 360.5531)">Limits: freezes the IWR on anything that fires the OPS. The 48 ms ring holds the shot only if the pin</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', 'Arial', 'Helvetica', sans-serif; fill: #5f5e5a" transform="translate(104.85 370.9531)">moves within 18 ms after impact, and not long before it</text>
    </g>
   </g>
  </g>
  <defs>
-  <clipPath id="pb1e508a896">
-   <rect x="7.2" y="7.2" width="558" height="216.216"/>
+  <clipPath id="p92b602827f">
+   <rect x="7.2" y="7.2" width="613.8" height="365.904"/>
   </clipPath>
  </defs>
 </svg>
