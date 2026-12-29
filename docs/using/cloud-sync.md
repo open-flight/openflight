@@ -133,8 +133,10 @@ While raw uploads are on:
 - Sessions upload **unfiltered**: raw radar entries such as
   `rolling_buffer_capture` and `rejected_capture` are included. `kld7_buffer` (deprecated hardware) is
   still dropped.
-- The server saves each shot's **IWR6843 L3 dump** to
-  `<session-log-dir>/iwr6843/` (normally only done under `--debug`). After a
+- The server reads each shot's **IWR6843 L3 dump** back from the board and
+  saves it to `<session-log-dir>/iwr6843/` (normally only done under
+  `--debug`). The readback takes about 7 s a shot on the default profile, and
+  the radar is not armed meanwhile. After a
   session uploads, its dumps upload one by one. FlightWeb matches each dump to
   its shot by `shot_number`.
 - `status` shows `Raw upload: on` and how many dump files are still queued.

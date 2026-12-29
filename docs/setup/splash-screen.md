@@ -92,6 +92,8 @@ openflight_args=(
     --iwr6843-tilt-deg 5.5
     --iwr6843-radar-height-m 0.229
     --iwr6843-ball-height-m 0.021
+    # --iwr6843-self-trigger          # Experimental: the board triggers itself; needed for measured club path.
+    # --iwr6843-ball-detector follow  # With the self-trigger: needed for measured launch angles.
     --battery geekworm
 )
 ```

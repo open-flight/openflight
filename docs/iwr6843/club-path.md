@@ -8,13 +8,23 @@ The horizontal plane: where the ball started and where the club was going. Both
 come from the same pre-impact frames, and both depend on a correctly set
 target-line reference.
 
-The numbers on the shot are the board's (`club_path.status` is `onboard`). The
-host estimates this page describes, TX2 horizontal launch and the host club
-path with its `accepted` and `rejected_*` statuses, run only on `--debug`
-readbacks and are logged for comparison. The separation test below therefore
-needs `--debug` sessions.
+The numbers on the shot are the board's: in the session log's `shot_detected`
+entry, `experimental_club_path_deg` with `experimental_club_path_status` set
+to `onboard`. The host estimates this page describes, TX2 horizontal launch
+and the host club path with its `accepted` and `rejected_*` statuses, run only
+on `--debug` readbacks and are logged for comparison. The separation test
+below therefore needs `--debug` sessions.
 
 ## Horizontal Ball Launch
+
+The shot's horizontal launch is the board's: the horizontal angle of its ball
+fit, with `--iwr6843-azimuth-offset-deg` added. The board's own zero is
+`azimuth_offset_rad` from the [azimuth calibration](azimuth-check.md). A
+launch measured without a locked ball, or one the fit is not certain of, is
+left off the shot ([launch angle](../how-it-works/launch-angle.md#when-the-shot-shows-an-estimate-instead)).
+
+The rest of this section is the host's TX2 estimate, which is logged on
+`--debug` readbacks and never put on the shot.
 
 TX2 measures horizontal ball launch from phase relative to the TX1/TX3 phase
 center. The IWR6843LEVM TX2 baseline is one-half wavelength; OpenFlight applies
@@ -46,16 +56,22 @@ uv run python scripts/analysis/evaluate_iwr_horizontal_models.py \
 ```
 
 The value is subtracted in phase space before conversion to degrees. Omitting
-it reports horizontal launch relative to the board's uncalibrated RF phase
-zero, which can create a consistent left/right bias even when the enclosure is
-aimed correctly. This is separate from `--iwr6843-azimuth-offset-deg`, which is
-the geometric target-line correction used by the experimental club-path fit.
+it leaves the host's estimate relative to the board's uncalibrated RF phase
+zero, which can create a consistent left/right bias in the logged number even
+when the enclosure is aimed correctly. It does not change the shot. This is
+separate from `--iwr6843-azimuth-offset-deg`, the geometric target-line
+correction added to the board's horizontal launch and club path.
 
 ## Club Path
 
-Club path is the horizontal direction the club head travels through impact,
-measured from the six pre-impact frames the firmware retains. Positive is
-in-to-out, negative out-to-in, following TrackMan. **Right-handed only.**
+Club path is the horizontal direction the club head travels through impact.
+On the shot it is the board's fit of position against time over the newest
+club-track points before the fire (up to 8). The host estimate on `--debug`
+readbacks searches six pre-impact frames for the club and fits the path over
+the four before the impact frame, plus that frame. Positive is in-to-out,
+negative out-to-in, following TrackMan. **Right-handed only.**
+
+The fixture figures below are the host estimate's.
 
 Measured on a first-principles fixture across ±12°, absolute error grows with
 angle rather than staying flat: 0.034° at 4°, 0.092° at 8°, and 0.297° at
@@ -105,8 +121,9 @@ Cartesian coordinates and reports `path = atan2(v_y, v_x)`, so absolute
 azimuth enters *additively* rather than cancelling out: a constant
 per-element phase error from the shipped array calibration (measured on a
 different board than the one it ships on) shifts the reported path by a
-constant. `--iwr6843-azimuth-offset-deg` is what absorbs that shift, not a
-convenience for aiming.
+constant. The azimuth calibration's `azimuth_offset_rad` removes that shift on
+the board; `--iwr6843-azimuth-offset-deg` then adds the unit's aim relative to
+the target line.
 
 ### Why this can't be the ball
 
@@ -116,7 +133,7 @@ ball's flight — the club and ball share overlapping radial speed ranges, so
 without the window the tracker would lock onto the ball. Second, even inside
 that window the OPS club-speed cross-check rejects a ball track: a ball's
 radial speed against club-speed bounds produces a projection factor of about
-1.26, which falls outside the accepted 0.4–0.95 window.
+1.26, which falls outside the accepted 0.70–1.20 window.
 
 ### Validate with a separation test
 
@@ -133,7 +150,7 @@ It passes when the group means are ordered correctly and each adjacent gap
 exceeds the within-group spread. Exit status is non-zero when they do not
 separate.
 
-A session can fail for three distinct reasons, and the report names which one
+A session can fail for four distinct reasons, and the report names which one
 fired because each needs a different fix from the operator:
 
 - **Groups out of order** — the swings themselves may not have been distinct
@@ -144,6 +161,8 @@ fired because each needs a different fix from the operator:
   max residual measured on the fixture above; a gap this small is below
   instrument precision at any sample size, so more shots won't fix it —
   re-check the geometry (mount, tee range, azimuth offset) instead.
+- **A gap does not exceed the within-group spread** — the two groups overlap;
+  swing more consistently within each block, or hit more shots.
 
 The 0.3° floor sits at the measured residual, not comfortably above it —
 for the intended use (in-to-out vs. out-to-in, which typically differ by
@@ -152,16 +171,24 @@ separation should know the floor isn't a wide safety margin.
 
 ### Reading `club_path.status` in the session log
 
+The `club_path` object in an `iwr6843_capture` entry is the host estimate from
+a `--debug` readback, with one of the statuses below. The board's club path is
+on the shot instead (`shot_detected`: `experimental_club_path_status` is
+`onboard`).
+
 | Status | What it means |
 |---|---|
-| `onboard` | The board's club path, the one on the shot |
 | `accepted` | Club path measured; `confidence` reflects fit quality |
 | `rejected_requires_three_tx` | Capture wasn't a 3-TX dump; TX2 phase needs all three transmitters |
+| `rejected_no_impact_time` | No impact time to place the pre-impact window on |
 | `rejected_no_pre_impact_frames` | The capture contains no pre-impact window |
+| `rejected_no_impact_frame` | The capture does not hold the frame impact falls in |
+| `rejected_impact_contact_mismatch` | The tracked mover misses the tee by more than 0.20 m at impact |
 | `rejected_no_club_track` | No mover near the tee passed the club gates — check the tee range and that the radar sees the hitting area |
 | `rejected_club_speed_mismatch` | The tracked mover's speed does not match the OPS club speed, so it is probably hands or body, not the club |
 | `rejected_insufficient_snapshots` | Too few usable pre-impact samples |
 | `rejected_azimuth_fit` | The azimuth track was too noisy to fit |
-| `rejected_phase_wrap` | Phase swing far larger than physically possible; a broken track |
+| `rejected_phase_span` | Phase swing across the window far larger than physically possible; a broken track |
+| `..._recovered_impact` suffix | The ball estimate gave no impact time, so it came from the rolling prior |
 | `..._tdm_sign_fallback` suffix | The ball estimate was rejected, so the TDM sign came from the configured policy rather than measurement |
 

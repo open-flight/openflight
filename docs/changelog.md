@@ -351,7 +351,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shipped reference; `--iwr6843-cal` / `--cal` still override. The kiosk logs
   which one it loaded.
 
+### Deprecated
+- **The sound trigger (SEN-14262).** A build with the IWR6843 triggers itself
+  (`--iwr6843-self-trigger`), so the detector, its R17 resistor and its
+  wiring are no longer part of a new IWR6843 build. It stays supported for
+  existing builds and for a build without the IWR6843, and `--trigger sound`
+  is still the default. The reasons are on the sound trigger page
+  (`docs/build/sound-trigger.md`, "Why it is deprecated"): any loud sound
+  fires it, its sensitivity is soldered in, it fires late by the speed of
+  sound, it is the one solder joint in the build, and the board builds no
+  shot result on a sound edge. Docs only: no code changes, and nothing warns
+  at startup.
+
 ### Fixed
+- **IWR6843 docs brought up to date with firmware 1.1.0.** The pages still
+  said the Pi's LCMF-v1 estimate produces the launch angle. The board's
+  result packet is the shot's only IWR source; the board builds one only with
+  its self-trigger armed, and launch angles reach the shot only with a locked
+  ball (`--iwr6843-ball-detector follow`). `launch-angle.md` describes the
+  on-chip solve and keeps the July 2026 field report as history; the
+  developer pages gain the modules and CLI lines added since 1.0.5; the
+  reference pages gain the missing session-log entries, calibration keys and
+  radar configs. Checked against the code, not on a board.
 - **IWR6843 docs brought up to date with firmware 1.0.7.** The pages said
   things the code no longer does: the leave rule firing on the first step,
   the detect work running on the R4F only, the Pi's LCMF estimate as the

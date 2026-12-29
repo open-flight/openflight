@@ -12,9 +12,9 @@ How a swing becomes a row of numbers.
 | --- | --- | --- |
 | Ball speed | OPS243-A rolling-buffer I/Q, FFT mode extraction | Yes |
 | Club speed | Pre-impact window of the same capture | Yes |
-| Launch angle (vertical) | IWR6843, LCMF-v1 over the raw radar cube | Yes |
-| Launch direction (horizontal) | IWR6843, horizontal plane | Yes |
-| Club path | IWR6843, pre-impact frames | Reported, experimental |
+| Launch angle (vertical) | IWR6843 firmware, solved on the board and sent as a result packet | Yes, when measured; otherwise an estimate from the club and ball speed |
+| Launch direction (horizontal) | IWR6843 firmware, the same fit | Yes, when measured |
+| Club path | IWR6843 firmware, the club's track before impact | Reported, experimental |
 | Spin rate | OPS243-A amplitude-envelope demodulation | **No** — experimental |
 | Carry | RK4 ballistic simulation | Computed |
 
@@ -28,9 +28,9 @@ flowchart TD
     B -->|GATE, ~10 µs| C[OPS243-A HOST_INT]
     B -->|same edge, BCM17| D[Raspberry Pi]
     C --> E[Rolling buffer freezes<br/>4096 I + 4096 Q samples]
-    D --> F[IWR6843 dumps its<br/>rolling frame ring]
+    D --> F[IWR6843 firmware<br/>tracks club and ball]
     E --> G[RollingBufferProcessor<br/>FFT + mode extraction]
-    F --> H[LCMF-v1<br/>angle + club path]
+    F --> H[Result packet<br/>solved on the board]
     G --> I[Ball speed, club speed,<br/>spin candidate]
     H --> J[Launch angle, direction,<br/>club path]
     I --> K[Shot]
@@ -44,18 +44,24 @@ flowchart TD
     N --> Q[Session log<br/>JSONL]
 ```
 
-The important detail is that **one sound edge drives both radars**. The
+With the sound detector (deprecated, see
+[why](../build/sound-trigger.md#why-it-is-deprecated)), **one sound edge
+reaches both sides**. The
 SEN-14262's `GATE` output goes to the OPS243's `HOST_INT` pin in hardware — no
-software in the path, roughly 10 µs of latency — and to the Pi's BCM17, which
-asks the IWR6843 firmware to finish and dump its frame ring. Both captures
-therefore describe the same strike, and the OPS impact timestamp is what
-correlates them.
+software in the path, roughly 10 µs of latency — and to the Pi's BCM17. On
+this path the IWR6843 does not solve the shot: its firmware only builds a
+result when its own trigger is armed, so the launch angle is an estimate. With
+`--debug` the Pi reads the board's frame ring back and saves it.
 
-A build without the sound detector uses the experimental
+The
 [self-trigger](../iwr6843/wiring.md#without-a-sound-detector-self-trigger)
-instead: the IWR6843 firmware sees the club reach the ball and freezes its own
-ring, and the Pi sends `S!` to the OPS243 over its serial link, which freezes
-the OPS buffer. The rest of the chain is the same.
+(`--iwr6843-self-trigger`) replaces it and needs no sound detector: the IWR6843 firmware sees
+the club reach the ball and freezes its own ring, and the Pi sends `S!` to the
+OPS243 over its serial link, which freezes the OPS buffer. The firmware then
+tracks the ball, fits the launch and sends the Pi a result packet. This is the
+path that puts measured launch angles and club path on the shot; the OPS
+impact timestamp is what matches the two radars. See
+[how launch angle is measured](../how-it-works/launch-angle.md).
 
 ## Why Doppler
 
@@ -79,7 +85,8 @@ left at. The IWR6843 is a 60 GHz mmWave radar with multiple TX and RX antennas,
 so it can resolve angle as well as range and velocity — which is what launch
 angle, launch direction, and club path require.
 
-It needs custom firmware: the stock TI demo does not expose the raw radar cube.
+It needs OpenFlight's firmware, which tracks the club and the ball, triggers
+itself and solves the shot on the chip; the stock TI demo does none of that.
 A validated prebuilt image ships in the repository, so flashing does not require
 the TI toolchain.
 

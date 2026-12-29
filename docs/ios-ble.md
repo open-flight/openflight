@@ -146,8 +146,11 @@ enclosure pitch, so the saved value stays the TI antenna's angle relative to
 the enclosure; an unstable sensor fails the command with `409` and changes
 nothing. Otherwise the measured phone tilt is used directly.
 
-The applied value takes effect immediately, is broadcast on Socket.IO as
-`iwr6843_orientation_calibrated`, and is saved at
+The applied value is saved at once, but the shot's angles are the board's, and
+the board keeps the tilt it was started with: restart OpenFlight for the new
+tilt to reach it. With `--inclinometer` the difference is added to each shot's
+vertical launch and angle of attack straight away. The value is broadcast on
+Socket.IO as `iwr6843_orientation_calibrated`, and is saved at
 `~/.config/openflight/iwr6843_phone_orientation.json`. On startup the TI tilt
 comes from `--iwr6843-tilt-deg` if given, otherwise from this saved phone
 calibration, otherwise from the calibration JSON. Session logs record the
@@ -412,8 +415,9 @@ BLE is unauthenticated: any nearby device can connect and write the control
 characteristic. The protocol therefore exposes only reading state, selecting
 (club, active profile) and TI tilt calibration over Bluetooth. Calibration is
 the one BLE command that writes persisted configuration: a nearby device can
-send a well-formed measurement that replaces the TI mount tilt, takes effect
-immediately and survives restarts (unless `--iwr6843-tilt-deg` is passed). The
+send a well-formed measurement that replaces the TI mount tilt, is used from
+the next start (at once with `--inclinometer`) and survives restarts (unless
+`--iwr6843-tilt-deg` is passed). The
 Pi validates the measurement's internal consistency and range, but cannot tell
 whether it came from a phone held against the radar. A wrong tilt does not
 error; it produces plausible but wrong launch angles. Only enable `--ble` with

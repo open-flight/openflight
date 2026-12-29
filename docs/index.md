@@ -18,9 +18,9 @@ Everything here is open source, and every part is off the shelf.
 | --- | --- | --- |
 | Ball speed | OPS243-A | Rolling-buffer I/Q, FFT mode extraction |
 | Club speed | OPS243-A | Pre-impact window of the same capture |
-| Launch angle | IWR6843 | LCMF-v1 over the raw radar cube |
-| Launch direction | IWR6843 | Horizontal plane |
-| Club path | IWR6843 | Pre-impact frames |
+| Launch angle | IWR6843 | Solved on the board by its firmware; an estimate when the board has no measurement |
+| Launch direction | IWR6843 | Horizontal plane, from the same fit |
+| Club path | IWR6843 | The club's track before impact |
 | Spin rate | OPS243-A | **Experimental** — not used for carry by default |
 | Carry | Computed | RK4 trajectory with drag and Magnus |
 
@@ -38,7 +38,8 @@ Everything here is open source, and every part is off the shelf.
 
 - :material-flash-outline: **[Sound trigger wiring](build/sound-trigger.md)**
 
-    Wire the SEN-14262 to the OPS243-A. Do this first.
+    Deprecated. Wire the SEN-14262 to the OPS243-A: only for a build without
+    the IWR6843, or an existing build.
 
 - :material-angle-acute: **[IWR6843 operator guide](iwr6843/index.md)**
 
@@ -52,8 +53,10 @@ The hardware has real prerequisites — doing these out of order means redoing
 work.
 
 1. **[Parts list](get-started/parts.md)** — order everything before starting.
-2. **[Sound trigger wiring](build/sound-trigger.md)** — solder R17, then wire
-   `GATE` → `HOST_INT`. The rolling-buffer capture depends on this.
+2. **[Sound trigger wiring](build/sound-trigger.md)** (deprecated) — only
+   for a build without the IWR6843: solder R17, then wire `GATE` →
+   `HOST_INT`. A build with the IWR6843 skips this step and uses the
+   self-trigger.
 3. **[Raspberry Pi setup](setup/raspberry-pi.md)** — through the one-time
    rolling-buffer flash-persist step. Confirm you can capture with the OPS243
    alone before adding anything else.
@@ -88,8 +91,16 @@ work.
     build — their software support is retained for existing builds only. See
     [Legacy (K-LD7)](legacy/index.md).
 
+!!! warning "The sound trigger is deprecated"
+
+    A build with the IWR6843 triggers itself (`--iwr6843-self-trigger`), so
+    don't buy or wire the SEN-14262 sound detector for one. It stays supported
+    for existing builds and for a build without the IWR6843. See
+    [why it is deprecated](build/sound-trigger.md#why-it-is-deprecated).
+
 !!! info "The IWR6843 needs custom firmware"
 
-    The stock TI demo doesn't expose the raw radar cube OpenFlight needs. A
+    OpenFlight's firmware tracks the club and the ball, triggers itself and
+    solves the shot on the chip, which the stock TI demo cannot do. A
     validated prebuilt image ships in `firmware/releases/`, so flashing it does
     not require the TI toolchain.

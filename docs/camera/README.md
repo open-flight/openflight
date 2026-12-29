@@ -21,7 +21,8 @@ Required hardware:
 - InnoMaker OV9281 monochrome global-shutter camera.
 - Correct Pi 5 camera ribbon cable for the selected CAM/DISP connector.
 - Rigid, focusable camera mount.
-- Shared sound-trigger wiring on BCM17 when using OPS and IWR6843 capture.
+- Shared sound-trigger wiring on BCM17 when using OPS and IWR6843 capture
+  (not needed with the IWR6843 self-trigger).
 
 Power the Pi off before connecting or disconnecting the ribbon cable. Confirm
 that the cable contacts face the correct direction for both the Pi connector
@@ -318,7 +319,8 @@ scripts/start-kiosk.sh \
 ```
 
 When capture is enabled, OpenFlight keeps a rolling pre-trigger frame buffer and freezes it
-from the same sound-trigger event used by the radar pipeline.
+from the same trigger the radar pipeline uses: the sound edge, or the IWR6843's own fire with
+`--iwr6843-self-trigger`.
 
 ## Shot Replay
 

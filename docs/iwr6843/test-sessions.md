@@ -34,9 +34,12 @@ board's file. The full table and load order are in
 
 `calibrate.py` logs a diagnostic session and writes no calibration (the name
 predates the [azimuth calibration](azimuth-check.md)). Stop the kiosk first so
-it releases BCM17 and both serial ports. The command uses the same OPS trigger, OPS processing, TI
-capture as the server; the host's LCMF estimate is logged beside the board's
-numbers and is not what the shot carries. It triggers on the sound detector
+it releases BCM17 and both serial ports. The command uses the same OPS
+trigger, OPS processing and TI capture as the server. Unlike the kiosk it
+reads every capture back and reports the host's LCMF-v1 angle (with the
+[OPS-guided second pass](low-confidence-recovery.md)); the board's own result,
+which is what a kiosk shot carries, is not written to
+`calibration_session.jsonl`. It triggers on the sound detector
 unless you pass `--self-trigger` (see
 [Builds Without A Sound Detector](#builds-without-a-sound-detector)).
 
@@ -134,11 +137,13 @@ written under `~/openflight_sessions/iwr6843_calibration/<timestamp>/` unless
 
 The terminal reports:
 
-- OPS ball and club speed.
+- OPS ball speed.
 - TI launch angle or rejection reason.
-- Track RMS and inlier count.
+- Track RMS.
 - Estimated ball-start range.
 - A radar-consistency tilt candidate.
+
+Club speed and the inlier count are in `calibration_session.jsonl`.
 
 The tilt candidate is not source-of-truth launch-angle calibration, and on
 current data it cannot recommend a tilt at all. It reports the tilt where the
@@ -159,7 +164,11 @@ turnaround.
 
 ## Launch-Angle Estimator Limitations
 
-The vertical launch angle comes from two channel models, `two8` and
+This section is about the host's LCMF-v1 estimate, which `calibrate.py`
+reports and the kiosk logs on `--debug` readbacks. It is not what the shot
+carries; the board's own fit is covered in the last paragraph.
+
+The host's vertical launch angle comes from two channel models, `two8` and
 `four4_path_tdm`. When they agree within 8° the estimate is their mean; when
 they disagree the estimator selects the one whose objective has the sharper
 minimum (its curvature) and reports the result at reduced confidence. Three
@@ -251,6 +260,13 @@ A session JSONL can only replay TI captures saved while `--debug` was active. A
 standalone dump needs `--ball-speed-mph` because OPS speed is not stored in the
 TI binary dump.
 
+`replay.py` takes its ranges from the antenna, not from the enclosure front:
+pass the tape plus the array depth (a 1.575 m tape is `--tee-m 1.602` with the
+27 mm default), and the same for `--net-m`. Its `--cal` defaults to the
+reference calibration, so pass
+`--cal ~/.config/openflight/iwr6843_calibration.json` when the session ran on
+this board's. It runs plain LCMF-v1, without the OPS-guided second pass.
+
 Each session that saves dumps also writes `manifest_<session id>.json` into the
 dump folder, so the setup travels with the captures. It holds:
 
@@ -258,8 +274,10 @@ dump folder, so the setup travels with the captures. It holds:
   tilt with where it came from;
 - the IWR6843 and OPS243 firmware, the trigger settings and the kiosk's command line;
 - copies of the calibration JSON and the cfg, as they were for this session;
-- `not_measured`: the values that were defaults, not measured on this setup.
-  The kiosk also warns about them at startup.
+- `not_measured`: the array depth, the tilt and the range correction when
+  they were defaults, not measured on this setup. The kiosk also warns about
+  them at startup. The tee and net distances and a defaulted radar height are
+  not checked.
 
 Share the manifest with the dumps: two sessions are only comparable when their
 manifests match.
@@ -271,7 +289,8 @@ self-trigger fired from. The rule (`source` range or leave, `cause` crossing
 or end), the frame, the destination and tee bins, the noise floor and
 threshold at the fire, the band, and the club points. The session log's
 `iwr6843_capture` entry repeats it as `fire_record` (null when the board did
-not fire since its rearm, or on older firmware), and `triggerLog fire` prints
+not fire since its rearm, on older firmware, or when the kiosk ran without
+`--debug` and read no dump back), and `triggerLog fire` prints
 it on the board. The replay starts its trigger noise floor from it, so a false
 trigger replays as it fired.
 
@@ -355,7 +374,8 @@ when it can be replayed and compared, so check these first.
   (`--iwr6843-self-trigger`, or the sound trigger).
 - Measure the setup and pass it: the tee distance from the enclosure face
   (`--iwr6843-tee-m`), the net distance, the radar height and the tilt. The
-  manifest lists anything left at its default under `not_measured`.
+  manifest's `not_measured` names a defaulted array depth, tilt or range
+  correction; it does not check the tee, the net or the radar height.
 - Keep one tee distance and one setup for the whole session.
 
 **During the session**

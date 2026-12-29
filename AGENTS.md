@@ -29,4 +29,6 @@ starts in production; assume it unless told otherwise.
   `uv run python scripts/hardware-test/test_rolling_buffer_persist.py --setup`,
   power-cycle, then `--test`.
 - The sound trigger (SEN-14262 GATE → OPS243 HOST_INT) runs at 3.3 V with a
-  resistor in R17; see `docs/build/sound-trigger.md`.
+  resistor in R17; see `docs/build/sound-trigger.md`. It is deprecated, kept
+  for existing builds and builds without the IWR6843: an IWR6843 build
+  triggers itself (`--iwr6843-self-trigger`).

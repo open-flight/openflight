@@ -76,12 +76,15 @@ argument to:
 --iwr6843-config config/iwr6843_l3dump_dense_45f2ms_53bin_iq8.cfg
 ```
 
-To test dense sampling while retaining the wide profile's late-flight window,
-use the experimental profile:
+The experimental wide-late profile is a shorter dense movie (14 pre / 10
+impact / 12 ball frames):
 
 ```text
 --iwr6843-config config/iwr6843_l3dump_dense_36f2ms_53bin_iq8_wide_late.cfg
 ```
+
+Its cfg keeps the wide profile's late-flight window, but the kiosk places
+every profile's windows on the tee itself, so under the kiosk it does not.
 
 Passing `--iwr6843-config` explicitly keeps the selected profile visible in the
 launch command and session log.
@@ -144,11 +147,12 @@ and no RF faults:
 active=1 ... rf_faults=0
 ```
 
-Then hit a ball. A usable result shows on the shot with its angle source
-`radar` (the board's result; the log's `IWR6843 onboard` line names the
-verdict). A shot may still
-appear in the UI with an estimated angle when the TI capture completes but the
-ball track does not meet the acceptance gates.
+Then hit a ball. With `--iwr6843-self-trigger` and the ball locked by
+`--iwr6843-ball-detector follow`, a usable result shows on the shot with its
+angle source `radar` (the board's result; the log's `IWR6843 onboard` line
+names the verdict). The angle stays estimated when the board's fit gave none,
+when no ball was locked (the trigger row says `vertical_launch fallback`), and
+on a sound-trigger build, where the board builds no shot result at all.
 
 In debug mode, verify that the session contains an `iwr6843_capture` entry, a
 `temperature_report` object, and a `capture_path` pointing to the saved
@@ -163,7 +167,9 @@ test suite. Stop the kiosk first; the suite owns the TI UART.
 uv run python scripts/hardware-test/test_iwr_firmware.py
 ```
 
-It exercises every command the firmware registers on its CLI and prints one
+It exercises every OpenFlight command the firmware registers on its CLI (the
+three HWA smoke-test commands, `hwastats`, `hwatest` and `hwareal`, are not
+covered) and prints one
 `PASS`, `FAIL`, or `SKIP` line per check, grouped into sections:
 
 | Section | What it proves | Hands-off? |
@@ -196,20 +202,24 @@ envelope, then checks that the firmware's own detector locked on the same bin:
 ```text
 PASS  ball-detect/stationary return: expected=1.575m expected_bin=34 detected_bin=35
       detected_range=1.64m baseline=328441 occupied=2841977 ratio=8.65x
-      (searched bins 28-40) setup=ideal: Ready
+      (searched bins 28-40) setup=close: Usable; move OpenFlight about 28 cm back for best results
 PASS  ball-detect/firmware detector locks on the placed ball: firmware bin=35
       ratio=7.65x, scan bin=35 (offset +0), range=1.64m
 ```
+
+The `setup=` advice is judged on the tape distance (the radar's range less
+0.123 m: array depth, range bias and the typical correction): under 1.50 m is
+`too-close`, to 1.70 m `close`, 1.70-2.00 m `ideal`, to 2.30 m `far`, beyond
+that `too-far`. The advice points at 1.80 m.
 
 Bins are global range-FFT bins (46.9 mm; bin 34 is 1.59 m). The self-trigger
 works from the MTI residual, which removes a stationary ball, so this is the
 check that proves the radar sees a ball at the tee at all, and where.
 `--swing` runs it first and arms the swing checks on the detected bin. Repeat
 it a few times: a detected bin that wanders by one is the hand-measured tee
-range; one that is always off by the same amount is the range conversion. A
-`setup=too-far` line with "move OpenFlight about 65 cm closer" is the ten
-captures that started this: the club at 2.2-2.4 m and a tee configured at
-1.575 m.
+range; one that is always off by the same amount is the range conversion. The
+check exists because of ten captures with the club at 2.2-2.4 m and a tee
+configured at 1.575 m.
 
 To make the firmware aim the trigger at the detected ball rather than the
 configured tee, arm the detector with follow on before `triggerCfg`:
@@ -220,7 +230,7 @@ ball cfg 1 1
 
 With no ball locked it falls back to the configured tee and counts the
 frames in `stats` (`trig dest=... source=fallback locked=- lead=0 fallback=N`).
-Firmware 1.0.6 takes a lead as the eighth value: `ball cfg 1 1 - - - 2` aims
+Firmware 1.0.6 takes a lead as the sixth value: `ball cfg 1 1 - - - 2` aims
 2 bins short of the locked ball (the kiosk: `--iwr6843-follow-lead-bins 2`).
 
 ## Check the tape against the radar { #check-the-tape-against-the-radar }
@@ -252,7 +262,7 @@ depth.
 | --- | --- |
 | No `range_correction_m` | The trigger aims at tape + depth + bias + the typical 0.03 m; the log says so once at startup |
 | `range_correction_m` set | The trigger aims at tape + depth + bias + correction, no offset |
-| Banner: "The radar sees the ball +3 bins from the tee tape" | The ball detector locked more than a bin from that bin: check the tape, the depth and the correction |
+| Banner: "Ball +3 bins off the tee tape: check the tape and range correction" | The ball detector locked more than a bin from that bin: check the tape, the depth and the correction |
 
 Every shot's `iwr6843_capture` entry in the session log carries
 `trigger_aim`: the trigger and tape bins, the locked bin, the leads, the
@@ -285,9 +295,6 @@ not 14 or 15):
     Likely failure:
       swing visible but the configured energy statistic peaked at 3.44x floor, under snr 6; peak reached 38.30x and would have crossed
 ```
-`--swing` runs it first and arms the swing checks on the detected bin. Repeat
-it a few times: a detected bin that wanders by one is the hand-measured tee
-range; one that is always off by the same amount is the range conversion.
 
 `--list` prints every check without opening a port. `--json path` writes the
 results for a report. The suite exits 1 on any `FAIL`; `SKIP` lines (older
@@ -307,14 +314,18 @@ the swing and prints it under `shot evidence (after the fire)`:
 ```text
 clubtrack active=0 why=idle count=6 ... speed=22.34 fit=6 residual=0.11 ...
 delivery points=5 az=5 el=5 speed=22.40 radial=22.20 path=2.70 attack=0.00 residualmm=0.80 conf=0.58 valid=spa
- angle az=-0.20 el=0.00 coh=1.00 peak=8.1 psi=3.50 valid=ae estimates=5
-range impact fired=1 why=fired offsetms=3.22 t=23216 pending=2 passed=0 fired_n=1
+ angle az=-0.20 el=0.00 coh=1.00 peak=8.1 psi=3.50 conf=0.80 valid=ae estimates=5
+impactfit verdict=... t=23216 spreadus=122 dtrigus=17 ...
 shot state=result since=14 impact=23216 source=range origin=1.36,0.00,0.00 club=6 post=9 transitions=6
-balltrack armed=1 confirmed=1 done=1 why=lost count=7 origin=29.00 bin=60.03 impact=20000 acq=1 slow=0 fast=0 lost=4 post=9
-launch points=5 speed=61.00 radial=60.40 doppler=7 hla=2.00 vla=12.10 residualmm=5.60 conf=0.71 valid=shv
+balltrack armed=1 confirmed=1 done=1 why=lost count=7 origin=29.00 bin=60.03 impact=20000 acq=1 slow=0 fast=0 lost=4 rec=0 post=9
+launch points=5 speed=61.00 radial=60.40 doppler=7 hla=2.00 vla=12.10 residualmm=5.60 conf=0.71 angles=6 rms=3.10 why=ok valid=shv
 ballangles held=7 settled=7 realiased=1 added=1 missing=0 doppler=60.52
 result v2 shot=1 verdict=valid valid=0x1ff quality=0x3ff impact=23216 source=range club=6 ball=7 smash=1.50 ready=1
 ```
+
+The sample is abbreviated (`...`), with the fields firmware 1.1.0 prints. The
+`range impact` and `leave` lines of `triggerLog track` are not in the block:
+the suite keeps the `impactfit` line instead.
 
 Read it as a chain of evidence. `delivery valid=spa` means speed, path and
 attack were all measured (angles came through); `valid=s` alone means the
@@ -328,13 +339,18 @@ practice swing, or the ball was not where the destination bin said).
 `result verdict=` is the firmware's own VALID / PARTIAL / INVALID call, and
 `triggerLog result` also prints the packet `shot_result.py` parses.
 
-The server reads that packet itself after every capture, self- or
-sound-triggered. The shot's launch angles, club path and attack angle are
-the packet's usable values. The shot record carries the whole packet as
-`iwr6843_onboard`, and the kiosk shows a "TI onboard" strip under the Live
-tiles with MEASURED / ESTIMATED on each metric. Only `--debug` (or raw cloud
-uploads) reads the ring back; then the log line `IWR6843 onboard <verdict>: ball ... vs OPS ...`
-puts the firmware's numbers beside the host LCMF-v1's, which are never
+The server asks for that packet itself after every capture. Only a
+self-triggered capture has one: on a sound edge the board's shot machine has
+not run. The shot's club path and attack angle are the packet's usable
+values, and so are its launch angles when the ball was locked
+(`--iwr6843-ball-detector follow`); measured from the configured tee they are
+flagged `fallback` and left off the shot. The shot record carries the whole
+packet as `iwr6843_onboard`, and the kiosk shows a "TI onboard" strip under
+the Live tiles with MEASURED / ESTIMATED on each metric. For every shot with a
+packet the log prints a block starting
+`IWR6843 onboard shot <n> v2: <verdict>, impact <source>, club N pts / ball N pts`
+with one row per metric. Only `--debug` (or raw cloud uploads) reads the ring
+back; the rows then also show the host LCMF-v1's numbers, which are never
 published.
 While the ball detector is on (`--iwr6843-ball-detector on` or `follow`;
 the kiosk's default is `off`), the kiosk's setup banner

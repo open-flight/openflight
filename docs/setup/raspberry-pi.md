@@ -12,7 +12,7 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
 - MicroSD Card (32GB+; see [how much storage recordings take](#how-much-storage-recordings-take) before picking a size)
 - 27W USB-C Power Supply (official Pi 5 PSU recommended)
 - OPS243-A Doppler Radar + USB cable
-- SparkFun SEN-14262 sound detector (wired per the [Sound Trigger Wiring Guide](../build/sound-trigger.md)); optional with an IWR6843 running the experimental [self-trigger](../iwr6843/wiring.md#without-a-sound-detector-self-trigger)
+- SparkFun SEN-14262 sound detector (wired per the [Sound Trigger Wiring Guide](../build/sound-trigger.md)); deprecated, and not needed with an IWR6843 running the [self-trigger](../iwr6843/wiring.md#without-a-sound-detector-self-trigger)
 
 **Optional:**
 - TI IWR6843LEVM (its micro-USB cable comes in the kit) — measured launch angle and experimental club path; see the [IWR6843 Operator Guide](../iwr6843/index.md)
@@ -162,9 +162,12 @@ Do it in this order, and confirm each step works before starting the next:
    are passed on the command line and a wrong one silently biases the launch
    angle instead of erroring, so measure rather than estimate.
 
-Re-flashing is only needed if the image in `firmware/releases/` changes. A
-software update alone does not require it — compare the release filename against
-what you flashed.
+Re-flashing is needed when a software update brings a newer image in
+`firmware/releases/`: the kiosk is built for the release `firmware/VERSION`
+names (1.1.0 today). At startup it logs the flashed version and warns when it
+is older, naming the image to flash; `uv run openflight-firmware query` asks
+the board directly. Older firmware still runs, without the features the
+warning lists.
 
 > [!WARNING]
 > A **WiFi-equipped OPS243-A cannot use the GPIO UART.** Its WiFi module already

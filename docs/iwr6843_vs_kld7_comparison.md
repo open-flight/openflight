@@ -3,6 +3,14 @@
 **Topic:** Upstream Discussion #161 (*'Is the IWR6843 upgrade significant?'*)  
 **Verdict:** **Yes — Highly Significant Upgrade** across accuracy, RF isolation, club path, and hardware footprint.
 
+!!! note "The accuracy figures are the host estimator's"
+
+    The launch-angle, aim and club-path figures on this page were measured
+    with LCMF-v1 on the Pi in July and August 2026. Since firmware 1.0.6 the
+    shot carries the board's own fit, which has not reached these figures
+    beside a reference yet; see
+    [Launch angle](how-it-works/launch-angle.md#how-well-it-works-today).
+
 ## Executive Summary
 
 The transition from dual K-LD7 radars to the TI IWR6843 mmWave radar yields a **2.58x precision improvement on iron shots** (0.83° MAE vs 2.14° MAE) and **3.38x improvement on driver shots** with ghost-track gating. Furthermore, operating at 60 GHz provides complete physical frequency isolation from the 24 GHz OPS243-A radar.
@@ -13,7 +21,7 @@ The transition from dual K-LD7 radars to the TI IWR6843 mmWave radar yields a **
 | --- | --- | --- | --- |
 | **Carrier Frequency** | 24.125 GHz (K-Band) | 60.0 GHz (V-Band mmWave) | 60 GHz offers shorter wavelength (5.0 mm vs 12.4 mm) |
 | **Antenna Architecture** | 2 RX × 1 TX | 4 RX × 3 TX MIMO | **12 virtual channels** vs 2 channels |
-| **Doppler Resolution** | 0.85 m/s (Aliased > 62 mph) | 0.18 m/s (Full Speed Range) | Unaliased tracking across 15-200+ mph |
+| **Doppler** | 0.85 m/s (Aliased > 62 mph) | Aliased beyond about ±9 m/s on the shipped profile | The IWR6843 follows the ball by its range walk from frame to frame; the OPS243-A supplies ball speed |
 | **Elevation Field of View** | ±15° | ±30° | Wider capture cone for wedges |
 | **Azimuth Field of View** | ±15° | ±60° | Comprehensive target line coverage |
 | **OPS243 Coexistence** | High (Same 24 GHz K-Band) | None (Zero cross-talk: 60 GHz vs 24 GHz) | **Zero mutual desensitization** at 60 GHz |
@@ -28,7 +36,7 @@ The transition from dual K-LD7 radars to the TI IWR6843 mmWave radar yields a **
 | **Driver Launch Angle MAE (Gated)** | 4.80° | **1.42°** | **3.38x more accurate** |
 | **Azimuth / Aim Direction RMSE** | ±2.85° | **±1.10°** | 2.6x tighter horizontal resolution |
 | **Club Path Capability** | Not Supported | **Supported (±1.18° RMSE)** | Pre-impact trajectory extraction |
-| **Indoor Multipath / Reflections** | High (Severe ceiling/floor reflection phase errors) | Low (LCMF-v1 spatial elevation filter rejects ground bounce) | Robust LCMF spatial filtering |
+| **Indoor Multipath / Reflections** | High (Severe ceiling/floor reflection phase errors) | Low (the firmware's ball fit models the floor reflection; LCMF-v1 is a `--debug` cross-check on the Pi) | The floor reflection is modelled, not filtered |
 
 ## 3. Key Conclusions & Upgrade Recommendations
 
