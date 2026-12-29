@@ -1,8 +1,12 @@
-.PHONY: test lint format dev build-ui start docs docs-build
+.PHONY: test test-ui lint format dev build-ui start docs docs-build
 
 ## Run Python tests
 test:
 	uv run pytest tests/ -v
+
+## Run UI unit tests (Vitest)
+test-ui:
+	cd ui && npm run test
 
 ## Run all linters (Python + UI)
 lint:

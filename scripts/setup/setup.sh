@@ -7,6 +7,7 @@
 #   - OPS243-A rolling buffer flash config
 #   - K-LD7 device naming + FTDI low-latency rules
 #   - Optional battery-provider telemetry
+#   - Optional OPS243-A idle at boot (until OpenFlight starts)
 #   - Optional charging for a RECHARGEABLE Pi 5 RTC backup battery
 #   - Optional LIS3DH inclinometer: I2C, and a check that +Y points at the ball
 #   - BlueZ config for the BLE phone app (no pairing prompts)
@@ -129,21 +130,15 @@ elif ! command -v ffmpeg &> /dev/null; then
     warn "FFmpeg not found. It is required only for on-demand camera shot replay."
 fi
 
-# Check for Python 3.9+
+# Check the system Python: OpenFlight is built for the latest Raspberry Pi OS
+# shellcheck source=../require-python.sh
+source "$SCRIPT_DIR/../require-python.sh"
 log "Checking Python version..."
-if command -v python3 &> /dev/null; then
-    PYTHON_VERSION=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
-    PYTHON_MAJOR=$(echo "$PYTHON_VERSION" | cut -d. -f1)
-    PYTHON_MINOR=$(echo "$PYTHON_VERSION" | cut -d. -f2)
-
-    if [ "$PYTHON_MAJOR" -ge 3 ] && [ "$PYTHON_MINOR" -ge 9 ]; then
-        log "Python $PYTHON_VERSION found ✓"
-    else
-        error "Python 3.9+ required, found $PYTHON_VERSION"
-        exit 1
-    fi
+if openflight_python_meets_min python3; then
+    log "Python $(openflight_python_version python3) found ✓"
 else
-    error "Python 3 not found. Please install Python 3.9+"
+    error "Python $OPENFLIGHT_MIN_PYTHON+ required, found $(openflight_python_version python3 2>/dev/null || echo none)"
+    openflight_python_install_hint
     exit 1
 fi
 
@@ -296,6 +291,23 @@ if [ "$PLATFORM" == "pi" ] && [ "$DEPS_ONLY" == "false" ] && [ "$INTERACTIVE" ==
         fi
     else
         info "Skipped. Run later with: ./scripts/battery/geekworm/setup.sh"
+    fi
+
+    # --- Idle the OPS243-A at boot ---
+    echo ""
+    if confirm "Idle the OPS243-A radar at boot until OpenFlight starts? (saves ~0.9 W; matters most on battery)" "N"; then
+        read -r -p "$(echo -e "${BLUE}[OpenFlight]${NC} Radar port (e.g. /dev/ttyAMA0 for the GPIO UART; Enter for USB auto-detect): ")" ops_port
+        # A port never contains whitespace; dropping it keeps a stray space or CR out of the unit.
+        ops_port="${ops_port//[[:space:]]/}"
+        ops_idle_args=()
+        [ -n "$ops_port" ] && ops_idle_args=(--port "$ops_port")
+        if "$SCRIPT_DIR/install_ops_idle_service.sh" "${ops_idle_args[@]}"; then
+            log "OPS243-A boot idle service installed ✓"
+        else
+            warn "The idle service did not install. See docs/setup/rolling-buffer.md → Idle While OpenFlight Is Not Running."
+        fi
+    else
+        info "Skipped. Run later with: ./scripts/setup/install_ops_idle_service.sh [--port PORT]"
     fi
 
     # --- RTC backup battery charging (Pi 5) ---

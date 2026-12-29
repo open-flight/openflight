@@ -34,3 +34,11 @@ def test_all_openconnect_codes_from_ogs_clubsync_map_to_real_clubs():
     ]
     for code in codes:
         assert gspro_code_to_club(code) is not ClubType.UNKNOWN, code
+
+
+def test_opengolfsim_plugin_club_ids_map_to_clubs():
+    """The OGS OpenConnect plugin sends OGS ids ('7I'), not GSPro codes ('I7')."""
+    assert gspro_code_to_club("7I") is ClubType.IRON_7
+    assert gspro_code_to_club("3W") is ClubType.WOOD_3
+    assert gspro_code_to_club("5H") is ClubType.HYBRID_5
+    assert gspro_code_to_club("WP") is ClubType.UNKNOWN

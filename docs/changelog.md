@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Per-profile club visibility.** Each profile can now hide clubs it doesn't
+  carry from the club picker, via a new clubs button (🏌) on its card in the
+  Profiles panel. Pick which clubs show and save; the picker filters down to
+  just those clubs for that profile, and empty club-family tabs are hidden.
+  Existing profiles are unaffected until customized (all clubs remain
+  visible by default). Backed by a new `enabled_clubs` key in the profile's
+  existing open `settings` dict and a new `set_profile_clubs` socket event.
+- **The OPS243 idles while OpenFlight is not running.** OpenFlight sends
+  `PI` when it shuts down, so the radar stops sampling and powers its RF down
+  (about 0.6 W instead of 1.5 W) instead of running until power is removed.
+  `scripts/setup/install_ops_idle_service.sh` adds an optional boot service
+  that idles it from power-up until OpenFlight first starts, and
+  `scripts/setup/setup.sh` offers to install it. See
+  [Idle While OpenFlight Is Not Running](setup/rolling-buffer.md#idle-while-openflight-is-not-running).
+- **Session log keeps the OPS I/Q of rejected triggers.** A sound or OPS
+  hardware trigger rejected as not a shot (no outbound speed) used to leave
+  only its `trigger_event`; its samples now go to a `rejected_capture` entry,
+  at most 200 per session (~10 MB), so false triggers and missed shots can be
+  replayed. Cloud sync uploads them only in raw mode.
 - **`scripts/setup/setup.sh` offers the low-battery shutdown.** Answering yes
   to the Geekworm X1202/X1206 question now also asks whether to install
   `openflight-battery-guard.service` (default yes). A failed Geekworm step,
@@ -51,9 +70,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [OPS243 internal trigger and firmware updates](reference/ops243-firmware-history.md).
 
 ### Changed
+- **OpenFlight requires Python 3.13 and the latest Raspberry Pi OS (Trixie).**
+  Keep your OS updated. Setup and the kiosk's camera start stop on an older one.
+- **Camera capture runs in its own process.** At high frame rates its per-frame
+  callbacks no longer compete with the radar math for the Python GIL. The process
+  is pinned with `--camera-cpu-core` (default `2,3`), restarts automatically after
+  a crash, hang or failed start, and `--camera-in-process` keeps the old behavior.
+- **Geekworm X120x setup uses Raspberry Pi's own overlay and taskbar.** On
+  kernel 6.18.65 or later, `scripts/battery/geekworm/setup.sh` writes
+  `dtoverlay=geekworm-x120x`, which also reports Charging/Discharging, and
+  replaces the two generic overlays earlier versions wrote. On an older kernel
+  it warns to `apt full-upgrade`; only the taskbar needs it. The stock `wfplug-batt` reads the
+  battery from 1.12, so OpenFlight's patched taskbar package and its patch are
+  removed.
+- **OPS243 shots are handed over sooner.** The sound trigger returns an accepted
+  capture at once and runs the post-dump clock sync and re-arm on a helper thread,
+  about 1.35 s of serial work that no longer delays the shot.
+- **Per-shot compute is faster with unchanged results.** Ballistics, OPS243 FFT
+  windows and the multitaper fade search are batched or unrolled, and
+  `scripts/analysis/bench_compute.py` times the compute path on the current
+  machine.
 - **The interactive setup can configure an OPS243 on the Pi GPIO UART.**
   Pass `--ops-port /dev/ttyAMA0` to `scripts/setup/setup.sh`; the selected
   device is used for both rolling-buffer setup and post-power-cycle verification.
+- **Parts list: tools and a resistor kit.** A new "Tools You Need" section
+  names the soldering iron (heat-set inserts and the one `R17` joint) and the
+  long driver the case screws need. The `R17` row links a resistor kit, the
+  OPS243 row gives its order code, and the battery note says to decide before
+  assembling.
 - **Parts list: the Raspberry Pi Touch Display 2 is the core display.** Its
   200 mm DSI ribbon and the female/male header jumpers are listed with it. The
   cheaper Hosyond 7" DSI panel is the alternative, with the screen front to print
@@ -86,6 +130,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Electron Kiosk Shell](electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 ### Fixed
+- **Camera analysis handles flickering lights.** Club analysis removes frame-to-frame
+  lighting flicker first, by frame or by row, and the startup lighting check uses
+  the brightest phase across several frames instead of one random frame.
+- **The UI gets the current state when it connects, with python-socketio
+  5.19.1 too.** The server broadcast that state from its connect handler, and
+  that release no longer delivers a broadcast to a client whose connect handler
+  is still running. On a fresh install the UI then got no simulator or battery
+  status until the next update of each, and was not told that the server runs
+  in mock or debug mode. The state is now addressed to the connecting client.
+- **GSPro no longer shows unmeasured club fields as zero.** Shots send club speed,
+  plus club path only when it was measured, instead of the full club schema with
+  zero defaults.
 - **Simulator output tags estimated launch angles as estimated.** When the
   server fills in a launch angle before the sim fan-out, the resolver tagged
   it, and the carry built on it, as measured. It now reads the angle's source,

@@ -189,3 +189,14 @@ class TestBuildUploadBody:
         )
         with pytest.raises(flt.BodyTooLargeError):
             flt.build_upload_body(result, max_gzip_bytes=1_000_000, max_inflated_bytes=1)
+
+
+class TestRejectedCaptureUpload:
+    def test_rejected_capture_uploads_only_in_raw_mode(self):
+        """Raw I/Q of a rejected trigger is as heavy as a shot's: dropped from
+        a normal upload, kept when raw uploads are on."""
+        lines = [_line("rejected_capture", i_samples=[1, 2], q_samples=[3, 4])]
+
+        assert flt.filter_session_lines(lines, device_id="dev-1").kept_lines == []
+        kept = flt.filter_session_lines(lines, device_id="dev-1", raw_mode=True).kept_lines
+        assert [json.loads(line)["type"] for line in kept] == ["rejected_capture"]

@@ -3,7 +3,7 @@ name = "openflight"
 version = "0.2.0"
 description = "DIY golf launch monitor using OPS243-A Doppler radar"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.13"
 license = { text = "AGPL-3.0-or-later" }
 authors = [
     { name = "OpenFlight Contributors" }
@@ -93,17 +93,18 @@ dev = [
     "pylint>=3.3.9",
     "pre-commit>=4.0.0",
     "pytest>=9.0.3",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.1.0",
 ]
 # Documentation site. Zensical is pre-1.0, so pin the minor to keep CI and
 # local builds on the same renderer.
 docs = [
-    "zensical>=0.0.57,<0.1",
+    "zensical>=0.0.57,<0.2",
 ]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]
@@ -152,3 +153,5 @@ max-line-length = 100
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+addopts = "--basetemp=.pytest_temp"
+tmp_path_retention_policy = "none"

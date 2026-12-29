@@ -43,9 +43,17 @@ jobs:
               }
             }
 
+            // Template checkboxes are not content: an unticked box says nothing,
+            // and the "No visible UI change" box (either state) is an opt-out,
+            // not a description of the testing done.
+            const UNCHECKED_BOX = /^\s*[-*]\s+\[ \]\s.*$/gm;
+            const NO_VISIBLE_CHANGE_BOX =
+              /^\s*[-*]\s+\[([ xX])\]\s+\**No visible UI change\b.*$/gim;
             const stripped = (text) =>
               text
                 .replace(/<!--[\s\S]*?-->/g, "") // drop HTML comments
+                .replace(NO_VISIBLE_CHANGE_BOX, "")
+                .replace(UNCHECKED_BOX, "")
                 .replace(/\s+/g, " ")
                 .trim();
 
@@ -70,9 +78,10 @@ jobs:
             }
 
             // PRs that change the UI must include at least one image
-            // (screenshot) of the change. Escape hatch: the
-            // "no-screenshots-needed" label, for UI changes with no visible
-            // effect (e.g. pure refactors).
+            // (screenshot) of the change. Escape hatch for UI changes with no
+            // visible effect (e.g. pure refactors): the "no-screenshots-needed"
+            // label, or the template's ticked "No visible UI change" box, which
+            // contributors without label permissions (forks) can set.
             const labels = (context.payload.pull_request.labels || []).map(
               (l) => l.name
             );
@@ -103,16 +112,23 @@ jobs:
                 visibleBody
               );
 
+            const noVisibleChangeTicked = [
+              ...visibleBody.matchAll(NO_VISIBLE_CHANGE_BOX),
+            ].some((m) => m[1] !== " ");
+
             if (!uiChanged) {
               core.info("No UI changes detected; screenshot check skipped.");
             } else if (labels.includes("no-screenshots-needed")) {
               core.info('Screenshot check skipped: "no-screenshots-needed" label is present.');
+            } else if (noVisibleChangeTicked) {
+              core.info('Screenshot check skipped: "No visible UI change" box is ticked.');
             } else if (!hasImage) {
               failures.push(
                 "This PR changes the UI (ui/src/) but the description contains no " +
                   "images.\n\nAdd screenshots of the UI changes (drag and drop them " +
                   'into the "Manual (human) testing" section). If the change has no ' +
-                  'visible effect, add the "no-screenshots-needed" label and explain ' +
+                  'visible effect, tick the "No visible UI change" box in the ' +
+                  'template (or add the "no-screenshots-needed" label) and explain ' +
                   "why in the PR description."
               );
             } else {

@@ -51,6 +51,11 @@ The wake script supports these environment variables:
 The OpenFlight server also supports OPENFLIGHT_BACKLIGHT_PATH. If you set
 it, set the same path for both the server and the wake service.
 
+The server offers Sleep Screen only while systemd reports
+`openflight-screen-wake.service` as active. If you installed the service
+under another name, set OPENFLIGHT_SCREEN_WAKE_SERVICE for the server to
+that unit name.
+
 ## Install
 
 Install the evdev dependency if necessary:
@@ -82,7 +87,9 @@ Check status:
 
 ## Usage
 
-Use the Sleep Screen option in OpenFlight's shutdown dialog.
+Use the Sleep Screen option in OpenFlight's shutdown dialog. The option
+appears only while the wake service is running; without it, a sleeping
+screen could not be woken by touch.
 
 The application and radar remain running while the backlight is off.
 
@@ -93,6 +100,8 @@ Wait one second, then double tap the touchscreen to restore the backlight.
 - Not all touchscreens continue reporting events with the backlight off.
 - The default backlight path is Raspberry Pi hardware-specific.
 - The example service runs as root for input-device and backlight access.
-- A touchscreen without a functioning wake service may require manual
-  backlight restoration or a system restart.
+- The server checks that the wake service is running, not that the
+  touchscreen keeps reporting touches with the backlight off. On hardware
+  where it does not, a sleeping screen may still need manual backlight
+  restoration or a system restart.
 - This feature does not suspend the Raspberry Pi or stop OpenFlight.

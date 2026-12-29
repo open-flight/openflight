@@ -131,7 +131,7 @@ openflight-cloud raw off    # back to filtered shot summaries only
 While raw uploads are on:
 
 - Sessions upload **unfiltered**: raw radar entries such as
-  `rolling_buffer_capture` are included. `kld7_buffer` (deprecated hardware) is
+  `rolling_buffer_capture` and `rejected_capture` are included. `kld7_buffer` (deprecated hardware) is
   still dropped.
 - The server saves each shot's **IWR6843 L3 dump** to
   `<session-log-dir>/iwr6843/` (normally only done under `--debug`). After a
@@ -188,5 +188,5 @@ exists.
 
 ## See also
 
-- [`docs/openflight-cloud-uploader-spec.md`](../reference/cloud-uploader-spec.md)
+- [`docs/reference/cloud-uploader-spec.md`](../reference/cloud-uploader-spec.md)
   — the wire contract this client implements (endpoints, status codes, caps).

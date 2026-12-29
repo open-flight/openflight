@@ -169,7 +169,7 @@ Build the upload body by transforming the session `.jsonl`:
 2. **Keep only allowlisted entry types** (filter by each line's `type`):
    ```
    KEEP:  session_start, session_end, shot_detected, trigger_event, session_error
-   DROP:  rolling_buffer_capture, iq_blocks, iq_reading, reading_accepted,
+   DROP:  rolling_buffer_capture, rejected_capture, iq_blocks, iq_reading, reading_accepted,
           ops_clock_sync, shot_camera, config_change, and ANYTHING not on the keep list
    ```
    Use an **allowlist, not a blocklist** — a future heavy entry type the session

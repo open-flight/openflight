@@ -4,7 +4,7 @@ A single file lists every connector; the server streams to all that are
 ``enabled`` — but only when the sim feature is turned on at launch (``--sim``).
 
 A connector's ``type`` is the *product*: gspro (OpenConnect V1 on 921),
-opengolfsim (reached via its Developer API on 3111, which speaks OpenConnect),
+opengolfsim (OpenConnect V1 on 921, via OGS's OpenConnect plugin),
 or partee (the PAR-TEE phone app, which listens for OpenConnect on 921).
 All ride the shared OpenConnect codec; they differ only in name + default port.
 """

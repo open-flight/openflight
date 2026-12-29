@@ -32,11 +32,13 @@ Every PR must describe the manual testing a human performed. Be specific:
 
 If this PR changes the UI (ui/src/), you MUST include screenshots of the
 change (drag and drop images here). The PR Checks workflow fails without
-them. For UI changes with no visible effect, add the "no-screenshots-needed"
-label and explain why.
+them. For UI changes with no visible effect, tick the box below and explain
+why.
 
 "Tests pass" is not manual testing — describe what YOU verified by hand.
 -->
+
+- [ ] No visible UI change, so no screenshots needed (say why in this section)
 
 ## Checklist
 

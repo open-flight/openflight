@@ -21,7 +21,7 @@ cp config/sim.example.json config/sim.json
       "type": "opengolfsim",
       "enabled": false,
       "host": "127.0.0.1",
-      "port": 3111,
+      "port": 921,
       "device_id": "OpenFlight"
     },
     {

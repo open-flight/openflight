@@ -143,7 +143,7 @@ covers casting it.
 and title toggle it. When on, new shots can fire an animation; tap the brand
 mark to turn it off.
 
-Touch and type conventions for the Pi kiosk are in [`AGENTS.md`](./AGENTS.md).
+Touch and type conventions for the Pi kiosk are enforced in code: `useDragScroll` (spread it onto the scroller) and `tests/kiosk-conventions.test.ts` (rem type).
 
 ## Languages
 
