@@ -8,7 +8,7 @@
 The assembly instructions and build photos now live in the documentation site:
 
 **→ [docs/build/enclosure.md](../../docs/build/enclosure.md)**
-(published at <https://openflight.dev/docs/build/enclosure/>)
+(published at <https://open-flight.github.io/openflight/build/enclosure/>)
 
 ## What's in this directory
 

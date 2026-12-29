@@ -88,6 +88,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The interactive setup can configure an OPS243 on the Pi GPIO UART.**
   Pass `--ops-port /dev/ttyAMA0` to `scripts/setup/setup.sh`; the selected
   device is used for both rolling-buffer setup and post-power-cycle verification.
+- **Parts list: tools and a resistor kit.** A new "Tools You Need" section
+  names the soldering iron (heat-set inserts and the one `R17` joint) and the
+  long driver the case screws need. The `R17` row links a resistor kit, the
+  OPS243 row gives its order code, and the battery note says to decide before
+  assembling.
 - **Parts list: the Raspberry Pi Touch Display 2 is the core display.** Its
   200 mm DSI ribbon and the female/male header jumpers are listed with it. The
   cheaper Hosyond 7" DSI panel is the alternative, with the screen front to print
@@ -120,6 +125,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Electron Kiosk Shell](electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 ### Fixed
+- **Calculated spin is labeled estimated in simulator output.** Spin produced by
+  `--calculated-spin` keeps its RPM value but no longer appears measured in the
+  simulator badges or session-log provenance, including derived backspin and sidespin.
 - **Camera analysis handles flickering lights.** Club analysis removes frame-to-frame
   lighting flicker first, by frame or by row, and the startup lighting check uses
   the brightest phase across several frames instead of one random frame.
