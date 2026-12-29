@@ -76,7 +76,8 @@ The largest step, and itself ordered: [wiring](../iwr6843/wiring.md) →
 → [start and verify](../iwr6843/verify.md).
 
 **Verify:** [the first capture](../iwr6843/verify.md#verify-the-first-capture)
-returns a sane launch angle.
+returns a sane launch angle. A measured angle needs the board's self-trigger
+and `--iwr6843-ball-detector follow`; a sound-trigger build shows an estimate.
 
 ## 6. Put it in the case
 

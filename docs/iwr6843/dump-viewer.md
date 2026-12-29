@@ -125,9 +125,9 @@ line) are drawn as blue "ball dropped" crosses without a line, and the chips
 count them apart ("ball pts 9 · 5 dropped"): they show what the tracker tried,
 not what the board reports.
 
-A fifth row, **retain**, appears only with the retention mirror on: why each
-frame keeps the range bins it does (`tee`, `club`, `approach`, `impact`,
-`ballsearch`, `ballfollow`).
+A fifth row, **retain**, is drawn only for a replay that carries the retention
+mirror: why each frame keeps the range bins it does. The viewer has no control
+that turns the mirror on, so the row does not appear today.
 
 ## Label a Capture
 

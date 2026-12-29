@@ -289,14 +289,18 @@ scripts/start-kiosk.sh \
 At startup, OpenFlight prints the raw enclosure pitch, calibrated pitch,
 configured IWR tilt, and effective IWR tilt. It then samples the LIS3DH at 10 Hz.
 
+The IWR6843 measures the launch on the board, with the tilt it was sent at
+startup: the configured IWR tilt plus the enclosure pitch read as it started.
+
 For each shot, OpenFlight:
 
 1. Selects the newest stable LIS3DH snapshot timestamped before impact.
 2. Rejects snapshots after motion, sensor errors, or more than two seconds old.
-3. Adds calibrated enclosure pitch to the configured IWR tilt.
-4. Uses a per-shot copy of the IWR calibration so shared calibration is never
-   mutated.
-5. Continues with the configured IWR tilt if correction cannot be applied.
+3. Adds calibrated enclosure pitch to the configured IWR tilt: the effective
+   tilt for this shot.
+4. Adds the difference between that and the board's startup tilt to the
+   board's vertical launch and angle of attack.
+5. Leaves the board's angles as they are if correction cannot be applied.
 
 ## Session Logging
 
@@ -313,7 +317,8 @@ Each `shot_detected` entry records:
 - X, Y, Z, and gravity magnitude.
 - Reading timestamp and age at impact.
 - Stability/application status.
-- Configured and effective IWR tilt.
+- Configured and effective IWR tilt, and the tilt the board was started with
+  (`board_iwr_tilt_deg`).
 
 Common statuses are `stable`, `moving`, `stale`, `sensor_error`, and
 `no_stable_preimpact_reading`.

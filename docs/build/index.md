@@ -12,7 +12,7 @@ it is done and verified.
 - :material-numeric-1-circle-outline: **[Sound trigger wiring](sound-trigger.md)**
 
     Solder R17, wire `GATE` → `HOST_INT`. Everything downstream depends on this
-    trigger path.
+    trigger path, unless the build uses the experimental IWR6843 self-trigger.
 
 - :material-numeric-2-circle-outline: **[Connecting the OPS243 to the Pi](ops243-uart.md)**
 

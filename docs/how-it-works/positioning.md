@@ -60,26 +60,32 @@ Full procedure: **[mounting, aiming, and measuring](../iwr6843/mounting.md)**.
 ## Target line reference
 
 Club path and launch direction are reported relative to a target line, which the
-system cannot infer. Two flags set the reference:
+system cannot infer. One flag sets the reference:
 
 - `--iwr6843-azimuth-offset-deg` — azimuth of the radar boresight relative to
   the target line. Positive means boresight points right of the target line.
-  With `0`, club path is reported relative to boresight rather than the target.
-- `--iwr6843-horizontal-phase-reference-rad` — the static target-line phase from
-  horizontal aim calibration.
+  It is added to the board's horizontal launch and club path; with `0` both
+  are reported relative to boresight rather than the target.
+
+`--iwr6843-horizontal-phase-reference-rad` only moves the host's TX2
+horizontal proxy, which is logged with `--debug` and never put on the shot.
 
 See [horizontal launch and club path](../iwr6843/club-path.md#set-the-target-line-reference).
 
 ## Indoor considerations
 
 Indoors, the floor produces a strong ground-bounce return that arrives just
-after the direct path. The launch-angle estimator models this multipath
-explicitly rather than trying to filter it out — which is why the net distance
-matters as an input, not just as a safety consideration.
+after the direct path. The IWR6843's ball fit does not filter it out: it
+scores every ball point against the direct return and against its floor
+reflection. That is why the antenna height and the ball height are inputs.
 
-Nets beyond the roughly 11-foot FSK range wrap need de-aliasing; far-flight
-frames are unwrapped and kept rather than dropped. Nets at or inside the wrap
-are unaffected.
+The net distance is an input too, not just a safety consideration: when
+hitting into a net (`--iwr6843-flight net`) ball tracks are kept 0.25 m short
+of it.
+
+On the deprecated K-LD7 (`--net-distance`), nets beyond the roughly 11-foot
+FSK range wrap need de-aliasing; far-flight frames are unwrapped and kept
+rather than dropped. Nets at or inside the wrap are unaffected.
 
 ## Related
 

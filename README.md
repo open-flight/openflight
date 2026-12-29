@@ -64,7 +64,7 @@ angle and experimental club path.
 
 > **⚠️ The K-LD7 angle radars are deprecated.** The supported angle radar is now the **TI IWR6843**. Don't buy K-LD7s for a new build; their software support remains for existing builds only. See the [full parts list](docs/get-started/parts.md) for details and links.
 
-> **The IWR6843 needs custom firmware** — the stock TI demo doesn't expose the raw radar cube OpenFlight needs. A validated prebuilt image ships in `firmware/releases/`, so flashing it doesn't require the TI toolchain. See the [IWR6843 Operator Guide](docs/iwr6843/index.md).
+> **The IWR6843 needs custom firmware** — OpenFlight's firmware tracks the club and the ball, triggers itself and solves the shot on the chip, which the stock TI demo cannot do. A validated prebuilt image ships in `firmware/releases/`, so flashing it doesn't require the TI toolchain. See the [IWR6843 Operator Guide](docs/iwr6843/index.md).
 
 ## Getting Started
 
@@ -115,6 +115,8 @@ scripts/start-kiosk.sh
 # With the IWR6843 angle radar (OPS243 on the Pi GPIO UART).
 # Geometry values are examples — measure your own unit; the defaults come from
 # the old enclosure. See docs/iwr6843/mounting.md#measure-the-geometry.
+# Measured launch angle and club path also need --iwr6843-self-trigger
+# (experimental); launch angles need --iwr6843-ball-detector follow as well.
 scripts/start-kiosk.sh --iwr6843 \
   --ops-port /dev/ttyAMA0 \
   --iwr6843-tee-m 1.575 --iwr6843-net-m 4.064 \
@@ -134,8 +136,8 @@ scripts/start-kiosk.sh --mock
 scripts/start-kiosk.sh --battery geekworm
 ```
 
-The IWR6843 example values are not universal. Measure the geometry from the
-antenna center and follow the [operator guide](docs/iwr6843/mounting.md#measure-the-geometry);
+The IWR6843 example values are not universal. Tape the tee and net distances from the enclosure front (the software adds the array depth), measure the radar height to the
+antenna center, and follow the [operator guide](docs/iwr6843/mounting.md#measure-the-geometry);
 wrong values bias the result instead of producing an obvious startup error.
 
 Then open http://localhost:8080 or use the touchscreen. Footer tabs switch
@@ -207,7 +209,7 @@ IWR6843 (optional) ── angle + club path ───────────┤
 
 1. **Sound trigger fires** — SEN-14262 detects club impact, triggers OPS243-A HOST_INT
 2. **OPS243-A dumps buffer** — I/Q data is analyzed for ball speed, club speed, and an experimental spin candidate
-3. **IWR6843 correlates** — The optional angle radar uses the same impact edge for launch angle and experimental club path
+3. **IWR6843 solves the shot** — With its self-trigger armed (`--iwr6843-self-trigger`, experimental), the optional angle radar tracks club and ball on the board and sends a result packet with launch angle and experimental club path; the Pi then freezes the OPS243-A with `S!`. With the sound detector alone the IWR6843 adds no angles
 4. **Carry computed** — The ballistic model uses trusted measurements and fills missing inputs with documented fallbacks
 5. **UI updates** — Shot data emitted via WebSocket to the React frontend
 

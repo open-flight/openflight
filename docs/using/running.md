@@ -37,8 +37,14 @@ scripts/start-kiosk.sh
 
 ### With the angle radar
 
-Adds launch angle, launch direction, and club path. The OPS243 must already be
-on the Pi GPIO UART — the IWR6843 needs the USB bus.
+Adds the IWR6843. Measured launch angle, launch direction and club path come
+from the board's own shot result, which it builds only with its self-trigger
+armed (`--iwr6843-self-trigger`, experimental); launch angles also need the
+ball locked (`--iwr6843-ball-detector follow`). With the sound detector alone
+the board sends no result and the launch angle stays an estimate. See
+[launch angle](../how-it-works/launch-angle.md#when-the-shot-shows-an-estimate-instead).
+The OPS243 must already be on the Pi GPIO UART — the IWR6843 needs the USB
+bus.
 
 ```bash
 scripts/start-kiosk.sh \

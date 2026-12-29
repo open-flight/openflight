@@ -47,6 +47,11 @@ The UI is at **`http://localhost:8080`** on the Pi, or
     The geometry values are examples. **Measure your own** — see
     [mounting and geometry](../iwr6843/mounting.md).
 
+    Measured launch angle and club path come from the board's own result,
+    which needs its self-trigger (`--iwr6843-self-trigger`, experimental);
+    launch angles also need `--iwr6843-ball-detector follow`. See
+    [running OpenFlight](../using/running.md#with-the-angle-radar).
+
 === "Swing speed only"
 
     ```bash
@@ -74,7 +79,8 @@ Every flag is listed in the [CLI reference](../reference/cli.md).
    [radar positioning](../how-it-works/positioning.md).
 2. Hit a ball.
 3. The UI should show ball speed, club speed, smash factor, and carry —
-   plus launch angle and club path if the IWR6843 is running.
+   plus launch angle and club path if the IWR6843 is running with its
+   self-trigger.
 
 If nothing appears, the trigger is the usual cause. Clap near the sound detector
 and watch for the GATE LED; then check the

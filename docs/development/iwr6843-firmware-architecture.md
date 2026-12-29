@@ -51,16 +51,20 @@ assembled by the SDK's `generateMetaImage.sh` / `MulticoreImageGen`:
 |---|---|---|
 | MSS `l3_dump_mss.xer4f` | `firmware/iwr6843/makefile` (`SOURCES`: `l3_dump.c` and the `l3_*.c` modules) | TI ARM CGT 20.2.7, SYS/BIOS 6.73, mmWave SDK 3.06 |
 | BSS `xwr6xxx_radarss_rprc.bin` | TI's prebuilt radar firmware | — |
-| DSS `l3_dump_dss.xe674` | `firmware/iwr6843/dss/makefile` (`dss_main.c`, the shared `l3_dsp_ipc.c`, `l3_bin_score.c`, `l3_iq16_stats.c`, and `solve/`) | TI C6000 CGT 8.3.3, DSPLIB |
+| DSS `l3_dump_dss.xe674` | `firmware/iwr6843/dss/makefile` (`dss_main.c`, the shared `l3_dsp_ipc.c`, `l3_bin_score.c`, `l3_iq16_stats.c`, `track_select.c`, and `solve/`) | TI C6000 CGT 8.3.3, DSPLIB |
 
 Build in the SDK container:
 
 ```bash
-make -C firmware docker-build RELEASE_NAME=l3_dump_dsp_link_test.bin
+make -C firmware docker-build
 ```
 
-`build-native` cleans and rebuilds the MSS objects, links the DSS, and writes
-the meta-image and its sha256. The build defines select the production data
+That writes `firmware/releases/openflight_iwr6843_v<VERSION>.bin` and refuses
+to overwrite an image that exists. A test image takes its own
+`RELEASE_NAME=`, with `ALLOW_OVERWRITE=1` when the name is taken.
+
+`build-native` cleans and rebuilds the MSS objects, links the DSS, writes the
+meta-image and prints its sha256. The build defines select the production data
 path: `HWA_CHAINED_SNAPSHOT_RING`, `L3_RING_IQ8`, `L3_IQ8_EDMA_PACK`,
 `N_TX=3`.
 
@@ -226,14 +230,18 @@ When the range impact or the leave fallback fires, in this order:
    on it.
 3. **Drain the angle queue** on the detect task (§10), then recompute the
    delivery from the complete angles.
-4. **`l3_shotObserve`** → `l3_shot_update`: the shot machine declares impact,
+4. **Fire record** (`l3_fire.c`): the state it fired from is copied (the rule,
+   the frame, the destination and its source, the floor and threshold, the
+   band, the club points), for the dump and `triggerLog fire`. The swing's
+   near-miss record is dropped: it fired.
+5. **`l3_shotObserve`** → `l3_shot_update`: the shot machine declares impact,
    freezes the club trajectory, the delivery and the ball's position, and
    arms the ball tracker at the ball's bin with the post-impact floor frozen.
-5. A leave fire seeds the ball track with the points the fallback was
+6. A leave fire seeds the ball track with the points the fallback was
    confirmed on (up to four); a club rule firing while a candidate waits
    seeds it with the candidate's two.
 
-Steps 3–4 run after the freeze request, so the fire's latency is unchanged.
+Steps 3–5 run after the freeze request, so the fire's latency is unchanged.
 
 ## 8. The post-impact pipeline
 
@@ -247,6 +255,20 @@ Each kept post frame (`l3_considerBallTrack`):
   first point; its points' angles are estimated inline.
 - **Hypotheses** (`l3_ball_hyp.c`, off by default: `L3_BALL_HYPOTHESES=0`)
   for the ball found rather than assumed.
+- **Ball angles settled** (`l3_ball_angles.c`): every ball point's channels
+  are kept, and at RESULT each held point's angles are estimated again with
+  the speed the whole track gives. The board's ball speed is made from the
+  settled points' Doppler (`l3_ball_angles_speed`).
+- **Outward search and ball line** (`l3_outward.c`, `l3_ball_line.c`), on
+  request after the result (`triggerLog outward`, which the kiosk sends on
+  every self-triggered shot): the frozen ring's burst-MTI energy from the tee
+  outward is searched for a line that leaves the tee at a ball's speed and
+  keeps going. No such line is the no-ball verdict. A line whose points share
+  one Doppler replaces the live ball track (`l3_ball_track_adopt_line`), unless
+  the live launch already has its vertical angle and either moves at the
+  line's speed or the line has too few coherent points. After an adoption the
+  impact fit and the ball fit run again and the result is rebuilt; the kiosk
+  reads it a second time.
 - **Ball fit** (`l3_ball_fit.c`): at RESULT the ball's direction is fitted
   from the departing track's points, anchored at the tee (the ball track
   origin's slant range and bearing at `teeBallHeightM - radarHeightM`), with
@@ -390,6 +412,9 @@ source-structure tests.
 | `l3_impact.c` | Range-only impact: crossing and approach-end rules |
 | `l3_leave.c` | Ball-leave fallback |
 | `l3_nearmiss.c` | What each swing that did not fire came closest to, per rule (`triggerLog nearmiss`) |
+| `l3_fire.c` | The fire record: the trigger's state at the fire, carried in the dump (`triggerLog fire`) |
+| `l3_notice.c` | The notice queue: lines from the detect task written whole, `Triggered` first |
+| `l3_window.c` | The range-FFT window's coefficients for the HWA (`captureCfg window`) |
 | `l3_ball.c` | Ball-placement detector with a scalable cadence; angle-due clock |
 | `l3_angle.c` | Angle estimation; steering-rotor table |
 | `l3_angle_queue.c` | The club's pending angles: push, peek/finish, drain, apply by timestamp |
@@ -399,6 +424,11 @@ source-structure tests.
 | `l3_impact_fit.c` | Impact from the tracks either side of the band |
 | `l3_launch.c` | Launch from the ball's departure |
 | `l3_ball_fit.c` | Tee-anchored ball direction (HLA/VLA) with an uncertainty gate; board, at RESULT |
+| `l3_ball_angles.c` | Ball points' channels kept until RESULT, where their angles are settled with the track's speed |
+| `l3_outward.c` | The outward line search on the frozen ring: the no-ball verdict (`triggerLog outward`) |
+| `l3_ball_line.c` | The ball search at RESULT: the outward line's points, judged on their Doppler, adopted as the ball track |
+| `l3_ball_anchor.c`, `l3_ball_recover.c` | The impact anchor the ball search back-projects to; the frames an adopted hypothesis missed |
+| `l3_zone.c` | The swing zone box around the tee; host-only, not wired into the trigger |
 | `l3_track_kf.c` | Club EKF + RTS smoother and filtered delivery; host/viewer only |
 | `l3_result.c` | Shot result packet with confidences |
 | `l3_profile.c`, `l3_timing.c` | Per-stage costs; latency and throughput |
@@ -428,13 +458,14 @@ commands; new diagnostics are sub-modes.
 | Command | Purpose |
 |---|---|
 | `sensorStart` / `sensorStop` | Configure and start / stop |
-| `captureCfg`, `phaseCaptureCfg`, `captureFormat`, `iq8Scale` | The capture plan and format |
+| `captureCfg`, `phaseCaptureCfg`, `captureFormat`, `iq8Scale` | The capture plan and format; `captureCfg` sub-modes `adaptive`, `window <none\|hann>`, `retain`, `retainPolicy` |
 | `l3dump`, `l3sparse`, `l3track`, `l3release` | Read the frozen ring (whole, sparse, tracked cells); rearm |
 | `triggerCfg <bin> <snr> <on>` | The self-trigger |
-| `trackCfg ...` | The tracker; sub-modes `cal`, `elem`, `impact`, `impactFit`, `ballSnr`, `subbin`, **`dsp ping\|probe [bins]\|status\|hw`**, **`detectCore [dss\|verify]`**, `fitGeom` |
+| `trackCfg ...` | The tracker; sub-modes `cal`, `elem`, `impact` (with `impact minPoints`), `leave`, `impactFit`, `ballSnr`, `subbin`, **`dsp ping\|probe [bins]\|status\|hw`**, **`detectCore [dss\|verify]`**, `fitGeom` |
 | `ball [status] \| scan \| cfg` | The ball-placement detector |
 | `triggerLog [trace\|track\|shot\|fire\|nearmiss\|result\|outward\|perf\|timing\|frames\|cal\|clear]` | Diagnostics; `perf` includes the angle queue and detect core |
-| `stats`, `hwastats`, `debugCfg` | Health counters (`detect dropped= stale= ... stale_read=`), HWA state, streamed decisions |
+| `stats`, `hwastats`, `debugCfg` | Health counters (`detect dropped= stale= ... stale_read=`), HWA state, streamed decisions; `stats version` names the flashed image |
+| `hwatest`, `hwareal` | HWA smoke tests (the release build sets `ENABLE_HWA_SMOKE=1`) |
 
 ## 14. Verification strategy
 

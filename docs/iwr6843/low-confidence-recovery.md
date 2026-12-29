@@ -22,8 +22,8 @@ radar/OPS observables:
 Near-duplicate RANSAC lines are collapsed before at most eight candidates pass
 through unchanged LCMF. A dual-model result outranks a single-model result. A
 single-model recovery remains available when no corroborated candidate
-survives, but its existing `single_channel` flag keeps UI confidence lower.
-Results at or below 2 degrees are rejected as collapsed spatial solutions.
+survives, and is marked by its `single_channel` flag.
+Results below 2 degrees are rejected as collapsed spatial solutions.
 
 TrackMan launch angle is never passed to candidate generation or ranking.
 
@@ -48,9 +48,10 @@ that result is not claimed here because it changed with the random seed.
 - A speed-consistent accepted result remains unchanged.
 - A credible OPS-matched candidate is reported as `accepted_ops_guided`.
 - A one-model candidate is reported as `accepted_ops_guided_single_channel`.
-- If no candidate survives, an accepted baseline remains visible as
-  `accepted_track_speed_warning`; a rejected baseline remains rejected.
-- Any recovery exception preserves the baseline rather than losing the shot.
+- If no candidate survives, or the search fails, an accepted baseline is kept
+  as `accepted_track_speed_warning` when its track is within 40% of the OPS
+  speed and withheld as `rejected_track_speed` beyond that. A rejected
+  baseline remains rejected.
 
 ## Validation
 
@@ -79,10 +80,16 @@ recovery rather than the radar claiming unsupported certainty.
 - Recovery adds processing only to suspicious shots; on the August 14 Mac
   replay those shots required approximately 2-3 seconds beyond baseline.
 
-Treat the `ops_guided_single_channel` status as a lower-confidence measured
+Treat the `accepted_ops_guided_single_channel` status as a lower-confidence measured
 angle, not equivalent evidence to a corroborated LCMF result.
 
 ## Offline Usage
+
+The script below replays an earlier, prior-based recovery, not the OPS-guided
+pass above. It learns a session prior from the accepted captures (it needs at
+least 8, `--min-prior-shots`), retries only the rejected ones and accepts
+dual-model results only. The OPS-guided pass runs in the kiosk on `--debug`
+readbacks and in `scripts/iwr6843/calibrate.py`.
 
 ```bash
 uv run python scripts/analysis/replay_iwr6843_low_confidence.py \

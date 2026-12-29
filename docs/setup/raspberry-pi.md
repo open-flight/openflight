@@ -162,9 +162,12 @@ Do it in this order, and confirm each step works before starting the next:
    are passed on the command line and a wrong one silently biases the launch
    angle instead of erroring, so measure rather than estimate.
 
-Re-flashing is only needed if the image in `firmware/releases/` changes. A
-software update alone does not require it — compare the release filename against
-what you flashed.
+Re-flashing is needed when a software update brings a newer image in
+`firmware/releases/`: the kiosk is built for the release `firmware/VERSION`
+names (1.1.0 today). At startup it logs the flashed version and warns when it
+is older, naming the image to flash; `uv run openflight-firmware query` asks
+the board directly. Older firmware still runs, without the features the
+warning lists.
 
 > [!WARNING]
 > A **WiFi-equipped OPS243-A cannot use the GPIO UART.** Its WiFi module already

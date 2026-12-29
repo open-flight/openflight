@@ -42,7 +42,7 @@ OpenFlight measures a golf shot with two radars and a Raspberry Pi:
 - An **OPS243-A** 24 GHz Doppler radar gives ball speed and club speed from a
   raw I/Q capture, triggered by a sound sensor that hears the strike.
 - A **TI IWR6843** 60 GHz mmWave radar gives launch angle, launch direction,
-  and club path from the raw radar cube.
+  and club path, solved on the board by OpenFlight's firmware.
 - A **ballistic simulator** turns those into carry.
 
 Shots are streamed to a React UI and, optionally, to GSPro, OpenGolfSim, or

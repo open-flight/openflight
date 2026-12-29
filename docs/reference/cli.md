@@ -76,7 +76,7 @@ The supported angle radar.
 | `--iwr6843-flight` | choices: `net`, `range`, `course`; default `net` | net clamps tracks at the net. range or course keeps returns past it and measures the late-window descent after the shot is published |
 | `--iwr6843-self-trigger` | flag | Freeze the IWR ring when the firmware club track is predicted to cross the tee's range and send S! to the OPS, instead of the sound-gate edge. Disconnect the SEN-14262 GATE from HOST_INT. Requires --iwr6843 and --trigger sound |
 | `--iwr6843-full-capture` | flag | Transfer all samples and TX channels instead of selected cells; about 7 seconds for the default profile. Requires `--debug`, which turns it on by itself. The firmware tracker stays configured, so the onboard result is unchanged. |
-| `--no-iwr6843-onboard-track` | flag | Select cells on the Pi instead of onboard; still transfers selected samples unless `--iwr6843-full-capture` is set. |
+| `--no-iwr6843-onboard-track` | flag | Do not send the rig's tracker limits (`trackCfg`: loop period, bin size, net clamp, club gate) to the board. It no longer changes what is transferred: the ring is read back only under `--debug`, always in full. |
 | `--iwr6843-ball-detector` | choices: `off`, `on`, `follow`; default `off` | Firmware ball-placement detector: `on` locks the ball for the onboard shot machine and drives the kiosk setup banner; `follow` also aims the self-trigger at the locked ball; `off` keeps the configured tee bin |
 | `--iwr6843-setup-poll-s` | float; default `1.0` | Seconds between `ball status` polls for the setup banner |
 | `--iwr6843-follow-lead-bins` | int 0-8; default `0` | With `--iwr6843-ball-detector follow`: aim the self-trigger this many range bins (4.7 cm each) short of the locked ball. Needs firmware 1.0.6; 0 sends the same `ball cfg` as older firmware takes |
@@ -96,7 +96,7 @@ The supported angle radar.
 | `--iwr6843-capture-timeout` | float; default `16.0` | Maximum seconds an OPS shot waits for its TI UART dump |
 | `--iwr6843-output-dir` | — | Raw TI dump directory when --debug or raw cloud uploads are enabled (default: <session-log-dir>/iwr6843) |
 | `--iwr6843-azimuth-offset-deg` | float | Azimuth of the radar boresight relative to the target line, in degrees. Positive means boresight points right of the target line. Added to the measured club path and horizontal launch; 0 reports them relative to boresight. |
-| `--iwr6843-horizontal-phase-reference-rad` | float | Static target-line phase measured by horizontal aim calibration. Subtracted from the TX2 horizontal proxy before angle conversion. |
+| `--iwr6843-horizontal-phase-reference-rad` | float | Static target-line phase measured by horizontal aim calibration. Subtracted from the TX2 horizontal proxy before angle conversion. The proxy is a `--debug` diagnostic, so this flag does not change the shot; the board's lateral zero is `azimuth_offset_rad` in the calibration JSON. |
 
 Self-trigger mode uses serial messages; no microphone or trigger GPIO is required,
 and the trigger pin is left unallocated. The firmware extracts club targets of
