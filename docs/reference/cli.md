@@ -72,6 +72,8 @@ The supported angle radar.
 | `--iwr6843-net-m` | float; default `4.6` | Antenna-center to net range in metres (default: 4.6) |
 | `--iwr6843-tilt-deg` | float | Override mount tilt from the TI calibration JSON |
 | `--iwr6843-radar-height-m` | float | Override antenna-center height from the TI calibration JSON |
+| `--iwr6843-array-depth-m` | float | Depth in metres of the antenna array behind the radar front's face, at antenna height. Added to the kiosk's tape readings, not to `--iwr6843-tee-m` or `--iwr6843-net-m` (default: the calibration's `array_depth_m`, else 0.027) |
+| `--iwr6843-array-above-edge-m` | float | Height in metres of the antenna center above the bottom edge of the radar front; with the tilt it gives the front's lean for the kiosk's tape readings (default: the calibration's `array_above_edge_m`, else 0.0453) |
 | `--iwr6843-ball-height-m` | float; default `0.04` | Ball-center height above the floor/mat (default: 0.040) |
 | `--iwr6843-tx-order` | choices: `auto`, `normal`, `reversed`; default `auto` | TI TDM chirp order; auto reads the chirp masks from the cfg |
 | `--iwr6843-capture-timeout` | float; default `16.0` | Maximum seconds an OPS shot waits for its TI UART dump |

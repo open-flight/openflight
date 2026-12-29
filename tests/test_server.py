@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import sys
 import threading
 from datetime import datetime
@@ -117,10 +118,48 @@ class TestIwr6843Geometry:
                     "ball_height_m": 0.04,
                     "radar_height_m": 0.057,
                     "mat_offset_m": 0.0,
+                    # No tilt: the array depth alone.
+                    "front_to_antenna_m": 0.027,
                     "camera_height_m": 0.093,
                 },
             )
         ]
+
+    def test_front_to_antenna_follows_the_launch_options_and_the_tilt(self, monkeypatch):
+        runtime, config, _emitted, _changes = self._install_runtime(monkeypatch)
+        monkeypatch.setattr(server_module, "inclinometer_service", None)
+        runtime.calibration.tilt_rad = math.radians(10.0)
+
+        def front_to_antenna():
+            return server_module._iwr6843_geometry_payload()["front_to_antenna_m"]
+
+        # The stock front at its 10 degree lean: 27 mm + 8 mm.
+        assert front_to_antenna() == pytest.approx(0.035, abs=1e-4)
+
+        config.update({"array_depth_m": 0.016, "array_above_edge_m": 0.060})
+        assert front_to_antenna() == pytest.approx(0.016 + 0.060 * 0.17633, abs=1e-4)
+
+    def test_front_to_antenna_uses_the_inclinometer_when_it_is_stable(self, monkeypatch):
+        runtime, _config, _emitted, _changes = self._install_runtime(monkeypatch)
+        runtime.calibration.tilt_rad = math.radians(10.0)
+        selection = SimpleNamespace(snapshot=SimpleNamespace(calibrated_pitch_deg=5.0))
+        service = SimpleNamespace(snapshot_for_impact=lambda _timestamp: selection)
+        monkeypatch.setattr(server_module, "inclinometer_service", service)
+
+        def front_to_antenna():
+            return server_module._iwr6843_geometry_payload()["front_to_antenna_m"]
+
+        assert front_to_antenna() == pytest.approx(0.027 + 0.0453 * 0.26795, abs=1e-4)
+
+        # Moving, stale or failing: the configured tilt, as for a shot.
+        selection.snapshot = None
+        assert front_to_antenna() == pytest.approx(0.035, abs=1e-4)
+
+        def fail(_timestamp):
+            raise OSError("i2c")
+
+        service.snapshot_for_impact = fail
+        assert front_to_antenna() == pytest.approx(0.035, abs=1e-4)
 
     def test_empty_update_confirms_the_start_up_values(self, monkeypatch):
         runtime, _config, _emitted, _changes = self._install_runtime(monkeypatch)
@@ -959,7 +998,13 @@ class TestIWR6843ShotIntegration:
             capture_timeout_s=12.0,
             azimuth_offset_deg=1.5,
             horizontal_phase_reference_rad=-0.5,
+            array_depth_m=0.016,
         )
+
+        # The radar front's measures reach the config the kiosk's offset is built from.
+        assert server_module.iwr6843_runtime_config["array_depth_m"] == 0.016
+        assert server_module.iwr6843_runtime_config["array_depth_source"] == "flag"
+        assert server_module.iwr6843_runtime_config["array_above_edge_m"] == 0.0453
 
         assert server_module.iwr6843_runtime.azimuth_offset_deg == 1.5
         assert server_module.iwr6843_runtime.horizontal_phase_reference_rad == -0.5

@@ -1139,12 +1139,47 @@ def _iwr6843_mat_offset_m() -> float:
     return float(iwr6843_runtime_config.get("mat_offset_m", 0.0))
 
 
+def _iwr6843_effective_tilt_deg() -> float:
+    """Antenna-face tilt from vertical now, as a shot would use it.
+
+    The configured tilt (command line, phone or calibration) plus the
+    inclinometer's enclosure pitch when it has a stable reading.
+    """
+    tilt_deg = math.degrees(iwr6843_runtime.calibration.tilt_rad)
+    if inclinometer_service is not None:
+        try:
+            snapshot = inclinometer_service.snapshot_for_impact(time.time()).snapshot
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("[SERVER] Could not read the inclinometer", exc_info=True)
+            snapshot = None
+        if snapshot is not None:
+            tilt_deg += snapshot.calibrated_pitch_deg
+    return tilt_deg
+
+
+def _iwr6843_front_to_antenna_m() -> float:
+    """What a tape from the radar front's bottom edge needs to reach the antenna."""
+    from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+        ARRAY_ABOVE_EDGE_M,
+        ARRAY_DEPTH_M,
+        front_edge_to_antenna_m,
+    )
+
+    return front_edge_to_antenna_m(
+        _iwr6843_effective_tilt_deg(),
+        float(iwr6843_runtime_config.get("array_depth_m", ARRAY_DEPTH_M)),
+        float(iwr6843_runtime_config.get("array_above_edge_m", ARRAY_ABOVE_EDGE_M)),
+    )
+
+
 def _iwr6843_geometry_payload() -> dict:
     """Return the per-setup geometry the TI estimator is using now.
 
     Heights are above the mat, as the estimator wants them. ``mat_offset_m``
     is how far the mat sits above the surface the unit stands on; the radar
     and camera heights given at start-up are above that surface.
+    ``front_to_antenna_m`` turns a tape from the bottom edge of the radar
+    front into range from the antenna, at the unit's current tilt.
     """
     if iwr6843_runtime is None:
         return {"available": False}
@@ -1159,6 +1194,7 @@ def _iwr6843_geometry_payload() -> dict:
         "ball_height_m": calibration.tee_ball_height_m,
         "radar_height_m": calibration.radar_height_m,
         "mat_offset_m": _iwr6843_mat_offset_m(),
+        "front_to_antenna_m": round(_iwr6843_front_to_antenna_m(), 4),
     }
     if "mount_height_m" in camera_capture_config:
         payload["camera_height_m"] = float(camera_capture_config["mount_height_m"])
@@ -1722,11 +1758,19 @@ def init_iwr6843(
     azimuth_offset_deg: float = 0.0,
     horizontal_phase_reference_rad: float | None = None,
     save_dumps: bool = False,
+    array_depth_m: float | None = None,
+    array_above_edge_m: float | None = None,
 ) -> bool:
-    """Initialize GPIO-triggered TI capture and the frozen LCMF-v1 estimator."""
+    """Initialize GPIO-triggered TI capture and the frozen LCMF-v1 estimator.
+
+    ``array_depth_m`` and ``array_above_edge_m`` place the antenna array in the
+    radar front, for the kiosk's tape readings (None: the calibration's, else
+    the openflight-enclosure#12 front's).
+    """
     global iwr6843_runtime, iwr6843_runtime_config  # pylint: disable=global-statement
     try:
         from .iwr6843 import Calibration
+        from .iwr6843.calibration import resolve_array_above_edge_m, resolve_array_depth_m
         from .iwr6843.monitor import IWR6843CaptureMonitor, tx_order_from_config
         from .iwr6843.runtime import IWR6843Runtime
 
@@ -1738,6 +1782,10 @@ def init_iwr6843(
                 f"{Path(config_path).name} ({configured_order})"
             )
 
+        array_depth_m, array_depth_source = resolve_array_depth_m(array_depth_m, calibration_path)
+        array_above_edge_m, array_above_edge_source = resolve_array_above_edge_m(
+            array_above_edge_m, calibration_path
+        )
         calibration = Calibration.load(calibration_path)
         calibration.tee_range_m = tee_range_m
         calibration.tee_ball_height_m = ball_height_m
@@ -1788,6 +1836,10 @@ def init_iwr6843(
             "trigger_pin_bcm": trigger_pin,
             "tee_slant_range_m": tee_range_m,
             "net_range_m": net_range_m,
+            "array_depth_m": array_depth_m,
+            "array_depth_source": array_depth_source,
+            "array_above_edge_m": array_above_edge_m,
+            "array_above_edge_source": array_above_edge_source,
             "tx_order": resolved_order,
             "tdm_sign_policy": iwr6843_runtime.tdm_sign_policy,
             "tilt_deg": math.degrees(calibration.tilt_rad),
@@ -1808,6 +1860,14 @@ def init_iwr6843(
             "(port=%s, BCM%d, estimator=LCMF-v1, firmware boundary freeze)",
             capture_monitor.port,
             trigger_pin,
+        )
+        logger.info(
+            "[SERVER] IWR6843 array %.1f mm behind the radar front (%s), "
+            "%.1f mm above its bottom edge (%s)",
+            array_depth_m * 1000.0,
+            array_depth_source,
+            array_above_edge_m * 1000.0,
+            array_above_edge_source,
         )
         return True
     except Exception as error:  # pylint: disable=broad-exception-caught
@@ -5670,6 +5730,26 @@ def main():
         help="Override antenna-center height from the TI calibration JSON",
     )
     parser.add_argument(
+        "--iwr6843-array-depth-m",
+        type=float,
+        default=None,
+        help=(
+            "Depth in metres of the antenna array behind the radar front's face, at antenna "
+            "height. Added to the kiosk's tape readings, not to --iwr6843-tee-m or "
+            "--iwr6843-net-m (default: the calibration's array_depth_m, else 0.027)"
+        ),
+    )
+    parser.add_argument(
+        "--iwr6843-array-above-edge-m",
+        type=float,
+        default=None,
+        help=(
+            "Height in metres of the antenna center above the bottom edge of the radar front. "
+            "With the tilt it gives how far the front leans back from the edge the kiosk's "
+            "distances are taped from (default: the calibration's array_above_edge_m, else 0.0453)"
+        ),
+    )
+    parser.add_argument(
         "--iwr6843-ball-height-m",
         type=float,
         default=0.040,
@@ -5846,6 +5926,17 @@ def main():
         parser.error("--iwr6843 and horizontal --kld7 cannot both own club path")
     if args.inclinometer and not args.iwr6843:
         parser.error("--inclinometer requires --iwr6843")
+    if args.iwr6843:
+        from .iwr6843.calibration import (  # pylint: disable=import-outside-toplevel
+            resolve_array_above_edge_m,
+            resolve_array_depth_m,
+        )
+
+        try:
+            resolve_array_depth_m(args.iwr6843_array_depth_m, args.iwr6843_cal)
+            resolve_array_above_edge_m(args.iwr6843_array_above_edge_m, args.iwr6843_cal)
+        except ValueError as error:
+            parser.error(f"IWR6843 radar front (flag or calibration): {error}")
     if args.iwr6843 and args.mock:
         parser.error("--iwr6843 cannot be used with --mock")
     if args.camera_shot_analysis and args.mock:
@@ -6059,6 +6150,8 @@ def main():
             capture_timeout_s=args.iwr6843_capture_timeout,
             tilt_deg=args.iwr6843_tilt_deg,
             radar_height_m=args.iwr6843_radar_height_m,
+            array_depth_m=args.iwr6843_array_depth_m,
+            array_above_edge_m=args.iwr6843_array_above_edge_m,
             ball_height_m=args.iwr6843_ball_height_m,
             azimuth_offset_deg=args.iwr6843_azimuth_offset_deg,
             horizontal_phase_reference_rad=args.iwr6843_horizontal_phase_reference_rad,

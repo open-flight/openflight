@@ -33,9 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mat height from the surface the unit stands on, and the tee height from the
   mat; the dialog's **i** button shows a numbered diagram of where each one is
   taped, **No net** under the net's value sets the furthest distance for an open
-  range, and **Use these measures** confirms them, changed or not. The kiosk turns
+  range, **Driver tee** under the tee height sets 38 mm (1.5 in), and
+  **Use these measures** confirms them, changed or not. The kiosk turns
   them into `tee-m`, `net-m` and `ball-height-m`, and the mat height moves the
-  antenna and camera heights to the mat. The first shot locks them for the
+  antenna and camera heights to the mat. The server gives the distance from
+  the front's bottom edge to the antenna, from the tilt in use (inclinometer
+  included) and the new `--iwr6843-array-depth-m` and
+  `--iwr6843-array-above-edge-m`, or `array_depth_m` and `array_above_edge_m`
+  in the calibration JSON. The first shot locks them for the
   session, so every shot of a session shares one geometry; **Clear session**
   or deleting the last shot unlocks them once no profile has shots left, and the menu's **Radar setup** block shows them and offers
   **Edit setup** while they are unlocked. Each shot records the measures it

@@ -16,6 +16,12 @@ export interface Iwr6843Geometry {
   radar_height_m?: number;
   /** Mat surface above the surface the unit stands on. */
   mat_offset_m?: number;
+  /**
+   * Horizontal distance from the bottom edge of the radar front, where the
+   * distances are taped, to the antenna center. The server works it out from
+   * its launch options and the tilt it uses now.
+   */
+  front_to_antenna_m?: number;
   /** Camera lens above the mat, when high-speed capture is running. */
   camera_height_m?: number;
 }

@@ -1,15 +1,10 @@
 import type { MessageKey } from '../../i18n/en';
 import type { Iwr6843Geometry, Iwr6843GeometryUpdate } from '../../stores/useGeometryStore';
 
-/**
- * Horizontal distance from the bottom edge of the radar front
- * (`Front-Radar-No-Fill`) to the IWR6843 antenna center: 27 mm behind the
- * front face at antenna height (docs/iwr6843/mounting.md) plus 8 mm for the
- * front's 10° lean over the 45 mm below the antenna.
- */
-export const RADAR_FRONT_TO_ANTENNA_M = 0.035;
 /** Golf ball radius (42.67 mm diameter), rounded as in the setup docs. */
 export const BALL_RADIUS_M = 0.021;
+/** Mat to the bottom of the ball on a typical driver tee: 1.5 in. */
+export const DRIVER_TEE_HEIGHT_M = 0.038;
 /** The antenna and camera must stay at least this far above the mat (server rule). */
 export const MIN_HEIGHT_ABOVE_MAT_M = 0.005;
 /** Float error the server accepts at that minimum (_IWR6843_HEIGHT_TOLERANCE_M). */
@@ -38,11 +33,11 @@ export interface FieldSpec {
   stepLabels: readonly [string, string];
   format: (metres: number) => string;
   /**
-   * Offers one tap to the maximum, for a bay without this limit. The text
-   * takes `{max}`. Used for the net: on an open range nothing stops the ball,
-   * and a net far beyond its first metres of flight is the same as no net.
+   * Offers one tap to a common value; the label takes `{value}`. On the net it
+   * is the maximum: on an open range nothing stops the ball, and a net far
+   * beyond its first metres of flight is the same as no net.
    */
-  maxShortcut?: MessageKey;
+  shortcut?: { label: MessageKey; value: number };
 }
 
 const cm = (m: number) => `${Math.round(m * 100)} cm`;
@@ -78,6 +73,7 @@ export const GEOMETRY_FIELDS: readonly FieldSpec[] = [
     steps: [0.001, 0.01],
     stepLabels: ['1 mm', '10 mm'],
     format: mm,
+    shortcut: { label: 'geometry.driverTee', value: DRIVER_TEE_HEIGHT_M },
   },
   {
     field: 'netGap',
@@ -88,7 +84,7 @@ export const GEOMETRY_FIELDS: readonly FieldSpec[] = [
     steps: [0.1, 1],
     stepLabels: ['10 cm', '1 m'],
     format: (m) => `${m.toFixed(1)} m`,
-    maxShortcut: 'geometry.noNet',
+    shortcut: { label: 'geometry.noNet', value: 45 },
   },
 ];
 
@@ -154,6 +150,11 @@ function unitHeights(geometry: Iwr6843Geometry) {
   };
 }
 
+/** From the edge the distances are taped from to the antenna, as the server has it. */
+function frontToAntenna(geometry: Iwr6843Geometry): number {
+  return geometry.front_to_antenna_m ?? 0;
+}
+
 /** The taped measures that give the server's current geometry. */
 export function measuresFromGeometry(geometry: Iwr6843Geometry): SetupMeasures {
   const ballHeight = geometry.ball_height_m ?? BALL_RADIUS_M;
@@ -161,10 +162,10 @@ export function measuresFromGeometry(geometry: Iwr6843Geometry): SetupMeasures {
   const tee = geometry.tee_m ?? 1.5;
   const horizontal = Math.sqrt(Math.max(tee * tee - vertical * vertical, 0));
   return {
-    ballGap: round(Math.max(horizontal - RADAR_FRONT_TO_ANTENNA_M - BALL_RADIUS_M, 0.1), 2),
+    ballGap: round(Math.max(horizontal - frontToAntenna(geometry) - BALL_RADIUS_M, 0.1), 2),
     matOffset: round(geometry.mat_offset_m ?? 0, 3),
     teeHeight: round(Math.max(ballHeight - BALL_RADIUS_M, 0), 3),
-    netGap: round(Math.max((geometry.net_m ?? 4.6) - RADAR_FRONT_TO_ANTENNA_M, 1), 1),
+    netGap: round(Math.max((geometry.net_m ?? 4.6) - frontToAntenna(geometry), 1), 1),
   };
 }
 
@@ -175,10 +176,10 @@ export function geometryFromMeasures(
 ): Required<Iwr6843GeometryUpdate> {
   const radarAboveMat = unitHeights(geometry).radar - measures.matOffset;
   const ballHeight = BALL_RADIUS_M + measures.teeHeight;
-  const horizontal = RADAR_FRONT_TO_ANTENNA_M + measures.ballGap + BALL_RADIUS_M;
+  const horizontal = frontToAntenna(geometry) + measures.ballGap + BALL_RADIUS_M;
   return {
     tee_m: round(Math.hypot(horizontal, ballHeight - radarAboveMat), 3),
-    net_m: round(RADAR_FRONT_TO_ANTENNA_M + measures.netGap, 3),
+    net_m: round(frontToAntenna(geometry) + measures.netGap, 3),
     ball_height_m: round(ballHeight, 3),
     mat_offset_m: round(measures.matOffset, 3),
   };

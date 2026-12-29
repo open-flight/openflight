@@ -20,6 +20,7 @@ describe('GeometrySummary', () => {
           radar_height_m: 0.037,
           mat_offset_m: 0.02,
           camera_height_m: 0.073,
+          front_to_antenna_m: 0.035,
         }}
         onEdit={noop}
       />

@@ -476,6 +476,8 @@ function AppContent() {
           }}
           onEditGeometry={() => {
             setMenuOpen(false);
+            // The unit may have been moved: get the front-to-antenna distance at its tilt now.
+            socketService.requestIwr6843Geometry();
             setGeometryOpen(true);
           }}
         />

@@ -282,6 +282,11 @@ class SocketService {
     this.socket?.emit('set_camera_capture_settings', settings);
   }
 
+  /** Ask for the bay geometry again: the front-to-antenna distance follows the unit's tilt. */
+  requestIwr6843Geometry() {
+    this.socket?.emit('get_iwr6843_geometry');
+  }
+
   /**
    * Ask the server to apply new bay geometry. Resolves with the server's
    * answer to this request alone, or a failure when there is no connection

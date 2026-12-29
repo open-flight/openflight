@@ -176,12 +176,15 @@ export function GeometryDialog({
         <>
           <div className="geometry-modal__fields">
             {GEOMETRY_FIELDS.map((spec) => {
+              const { shortcut } = spec;
               const [small, large] = spec.steps;
               const [smallLabel, largeLabel] = spec.stepLabels;
               const change = (step: number) =>
                 setEdits((previous) =>
                   editMeasure(previous, spec.field, stepGeometry(measures[spec.field], step, spec), current)
                 );
+              const applyShortcut = (value: number) =>
+                setEdits((previous) => editMeasure(previous, spec.field, value, current));
               return (
                 <div className="geometry-modal__row" key={spec.field}>
                   <span className="geometry-modal__marker" aria-hidden="true">
@@ -210,14 +213,14 @@ export function GeometryDialog({
                     </button>
                     <span className="geometry-modal__reading">
                       <output className="geometry-modal__value">{spec.format(measures[spec.field])}</output>
-                      {spec.maxShortcut ? (
+                      {shortcut ? (
                         <button
                           type="button"
                           className="geometry-modal__shortcut"
-                          disabled={saving || measures[spec.field] === spec.max}
-                          onClick={() => setEdits((previous) => editMeasure(previous, spec.field, spec.max, current))}
+                          disabled={saving || measures[spec.field] === shortcut.value}
+                          onClick={() => applyShortcut(shortcut.value)}
                         >
-                          {t(spec.maxShortcut, { max: spec.format(spec.max) })}
+                          {t(shortcut.label, { value: spec.format(shortcut.value) })}
                         </button>
                       ) : null}
                     </span>
@@ -287,8 +290,10 @@ function GeometryHelp({ onBack }: { onBack: () => void }) {
                 <span className="geometry-modal__label">{t(spec.label)}</span>
                 <span className="geometry-modal__hint">
                   {t(spec.hint)}
-                  {spec.maxShortcut ? (
-                    <span className="geometry-modal__tip">{t(spec.maxShortcut, { max: spec.format(spec.max) })}</span>
+                  {spec.shortcut ? (
+                    <span className="geometry-modal__tip">
+                      {t(spec.shortcut.label, { value: spec.format(spec.shortcut.value) })}
+                    </span>
                   ) : null}
                 </span>
               </span>

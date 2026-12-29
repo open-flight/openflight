@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { GeometryDialog } from './GeometryDialog';
 import { GeometryDiagram } from './GeometryDiagram';
 import {
+  DRIVER_TEE_HEIGHT_M,
   GEOMETRY_FIELDS,
   changedGeometry,
   editMeasure,
@@ -28,6 +29,7 @@ const ON_THE_MAT: Iwr6843Geometry = {
   radar_height_m: 0.057,
   mat_offset_m: 0,
   camera_height_m: 0.093,
+  front_to_antenna_m: 0.035,
 };
 
 const answer = (): Promise<Iwr6843GeometryResult> => Promise.resolve({ ok: true, geometry: ON_THE_MAT });
@@ -52,6 +54,13 @@ describe('stepGeometry', () => {
 });
 
 describe('taped measures and server geometry', () => {
+  it("adds the server's front-to-antenna distance, not one of its own", () => {
+    const otherFront = { ...ON_THE_MAT, front_to_antenna_m: 0.02 };
+    const taped = { ballGap: 1.5, matOffset: 0, teeHeight: 0, netGap: 10 };
+    expect(geometryFromMeasures(taped, otherFront).net_m).toBe(10.02);
+    expect(measuresFromGeometry({ ...otherFront, ...geometryFromMeasures(taped, otherFront) })).toEqual(taped);
+  });
+
   it('turns the taped measures into antenna-center geometry', () => {
     const geometry = geometryFromMeasures({ ballGap: 1.5, matOffset: 0.011, teeHeight: 0.01, netGap: 10 }, ON_THE_MAT);
 
@@ -225,21 +234,24 @@ describe('GeometryDialog', () => {
   });
 });
 
-describe('the open-range shortcut on the net', () => {
+describe('the one-tap shortcuts', () => {
   const net = GEOMETRY_FIELDS.find((spec) => spec.field === 'netGap')!;
 
-  it('is offered on the net row only, with the distance it sets', () => {
-    expect(GEOMETRY_FIELDS.filter((spec) => spec.maxShortcut).map((spec) => spec.field)).toEqual(['netGap']);
+  it('are offered on the tee and net rows, with the value each sets', () => {
+    expect(GEOMETRY_FIELDS.filter((spec) => spec.shortcut).map((spec) => spec.field)).toEqual(['teeHeight', 'netGap']);
 
     const html = renderDialog(ON_THE_MAT).replace(/<!-- -->/g, '');
     expect(html).toContain('class="geometry-modal__shortcut">No net: 45.0 m</button>');
-    expect(html.match(/geometry-modal__shortcut/g)).toHaveLength(1);
+    expect(html).toContain('class="geometry-modal__shortcut">Driver tee: 38 mm</button>');
+    expect(html.match(/geometry-modal__shortcut/g)).toHaveLength(2);
   });
 
-  it('is switched off once the net is already at the maximum', () => {
+  it('are switched off once the measure has that value', () => {
     const farNet = geometryFromMeasures({ ...measuresFromGeometry(ON_THE_MAT), netGap: net.max }, ON_THE_MAT);
     const html = renderDialog({ ...ON_THE_MAT, ...farNet }).replace(/<!-- -->/g, '');
+    const teed = renderDialog({ ...ON_THE_MAT, ball_height_m: 0.059 }).replace(/<!-- -->/g, '');
 
+    expect(teed).toContain('class="geometry-modal__shortcut" disabled="">Driver tee: 38 mm</button>');
     expect(html).toContain('>45.0 m</output>');
     expect(html).toContain('class="geometry-modal__shortcut" disabled="">No net: 45.0 m</button>');
   });
@@ -251,12 +263,22 @@ describe('the open-range shortcut on the net', () => {
     expect(geometryUpdate(measures, ON_THE_MAT)).toEqual({ net_m: 45.035 });
   });
 
-  it('is explained next to measure 4 in the diagram view', () => {
+  it('raises the ball to a driver tee without moving it along the floor', () => {
+    const measures = { ...measuresFromGeometry(ON_THE_MAT), teeHeight: DRIVER_TEE_HEIGHT_M };
+    const update = geometryUpdate(measures, ON_THE_MAT);
+
+    expect(measuresProblem(measures, ON_THE_MAT)).toBeNull();
+    expect(update.ball_height_m).toBe(0.059);
+    expect(measuresFromGeometry({ ...ON_THE_MAT, ...update })).toEqual(measures);
+  });
+
+  it('are explained next to their measures in the diagram view', () => {
     const html = renderToString(
       <GeometryDialog geometry={ON_THE_MAT} initialHelpOpen onClose={noop} onApply={answer} />
     ).replace(/<!-- -->/g, '');
 
     expect(html).toContain('to the net<span class="geometry-modal__tip">No net: 45.0 m</span>');
+    expect(html).toContain('<span class="geometry-modal__tip">Driver tee: 38 mm</span>');
     expect(html).not.toContain('geometry-modal__shortcut');
   });
 });
