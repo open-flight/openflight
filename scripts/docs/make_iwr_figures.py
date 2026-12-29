@@ -416,13 +416,20 @@ ax.text(0.1, 0.12, 'measure these four timestamps per shot to split the delay', 
 save(fig, 'trigger-delay-chain')
 
 # K data coverage
-cols = ['2 ms\ndefault', 'reference\nmonitor', 'tee near\n1.8-2.0 m', 'non-shots', 'fire\nrecord', 'misses\nvisible', 'distance\nsweep', 'adaptive\n2 ms']
-rows = [('Repo recordings, Aug-Sep\n(sound, 83 dumps)', [0.5, 0.5, 0.5, 0, 0, 1, 0, 0]),
-        ('Hugo 2026-11-01\n(self-trigger, 124)', [1, 1, 0, 1, 0, 0, 0, 0]),
-        ('Robin Nov 21-25\n(self-trigger, 35)', [1, 1, 0.5, 0.5, 0, 0, 0.5, 0]),
+# The sets shared in #383 (dump counts from its table; frame period read from the dump headers).
+cols = ['2 ms\ndefault', 'reference\nmonitor', 'tee at\n1.8-2.0 m', 'non-shots', 'fire\nrecord', 'misses\nvisible', 'distance\nsweep', 'adaptive\n2 ms']
+rows = [('Repo recordings, Aug-Sep (sound, 83)', [0.5, 0.5, 0.5, 0.5, 0, 1, 0, 0]),
+        ('Hugo, studio, 1 Nov (124)', [1, 1, 0, 1, 0, 0, 0, 0]),
+        ('Robinante, range, 27 Nov (93)', [1, 0.5, 1, 1, 0, 0, 0, 0]),
+        ('Max, range, 3 Dec (60)', [1, 0, 1, 1, 0, 0, 1, 0]),
+        ('Mathijs, range, 4 Dec (115)', [1, 0, 1, 1, 0, 0, 0, 0]),
+        ('Swisscanuck, studio, 10 Dec (26)', [1, 1, 0, 0.5, 1, 0, 0, 0]),
+        ('meiguopiwang, range, 11 Dec (97)', [1, 0, 1, 1, 1, 0, 0, 0]),
+        ('Cobae, garage, 15 Dec (17)', [1, 0, 0, 0.5, 1, 0.5, 0, 0]),
+        ('Hugo, studio, 25 Dec (108)', [1, 1, 1, 1, 1, 0.5, 0.5, 0]),
         ('Needed next', [1, 1, 1, 1, 1, 1, 1, 1])]
 M = np.array([r[1] for r in rows])
-fig, ax = plt.subplots(figsize=(10, 3.4))
+fig, ax = plt.subplots(figsize=(10, 5.6))
 cmap = matplotlib.colors.ListedColormap(['#F7C1C1', '#FAC775', '#97C459'])
 ax.imshow(M, cmap=cmap, vmin=0, vmax=1, aspect='auto')
 for i in range(M.shape[0]):
@@ -430,10 +437,34 @@ for i in range(M.shape[0]):
         ax.text(j, i, {0: 'no', 0.5: 'partly', 1: 'yes'}[M[i, j]], ha='center', va='center', fontsize=8.5)
 ax.set_xticks(range(len(cols))); ax.set_xticklabels(cols, fontsize=8.5); ax.xaxis.tick_top()
 ax.set_yticks(range(len(rows))); ax.set_yticklabels([r[0] for r in rows], fontsize=8.5)
-ax.axhline(2.5, color='white', lw=4)
+ax.axhline(len(rows) - 1.5, color='white', lw=4)
 for s in ax.spines.values(): s.set_visible(False)
 ax.tick_params(length=0)
 save(fig, 'data-coverage')
+
+# K2 firmware 1.0.7's fire rules against the rules before, replayed on the nine shared sets.
+# (fires with a ball before, with 1.0.7, captures with a ball; the same three without a known ball)
+# From the replay recheck of 2026-12-26: 715 captures, cold replay at each session's settings.
+rule_sets = [('Sound-frozen, Aug-Sep', 54, 53, 71, 0, 0, 5), ('Hugo, studio, 1 Nov', 38, 34, 40, 27, 10, 84),
+             ('Robinante, range, 27 Nov', 22, 20, 36, 17, 5, 57), ('Max, range, 3 Dec', 28, 26, 29, 6, 3, 31),
+             ('Mathijs, range, 4 Dec', 34, 28, 36, 29, 9, 79), ('Swisscanuck, studio, 10 Dec', 22, 19, 22, 0, 0, 4),
+             ('meiguopiwang, range, 11 Dec', 47, 35, 59, 11, 1, 37), ('Cobae, garage, 15 Dec', 12, 11, 13, 4, 3, 4),
+             ('Hugo, studio, 25 Dec', 35, 31, 38, 35, 15, 70)]
+fig, axes = plt.subplots(1, 2, figsize=(10.5, 5.2), sharey=True)
+for ax, (first, title) in zip(axes, [(1, 'Captures with a ball that fire\n(more is better)'), (4, 'Captures without a known ball that fire\n(fewer is better)')]):
+    for i, row in enumerate(rule_sets):
+        y = len(rule_sets) - 1 - i
+        before, now, total = row[first], row[first + 1], row[first + 2]
+        ax.barh(y + 0.19, 100*before/total, height=0.34, color=C['gray'], alpha=0.55)
+        ax.barh(y - 0.19, 100*now/total, height=0.34, color=C['ops'])
+        ax.text(max(before, now)/total*100 + 2, y, f'{before} to {now} of {total}', va='center', fontsize=8.5)
+    ax.set_xlim(0, 135); ax.set_xticks([0, 25, 50, 75, 100]); ax.spines['bottom'].set_bounds(0, 100)
+    ax.set_xlabel('share of the set that fires in replay (%)', x=0.37); ax.set_title(title, fontsize=9.5, x=0.37)
+    ax.tick_params(axis='y', length=0)
+axes[0].set_yticks(range(len(rule_sets))); axes[0].set_yticklabels([r[0] for r in reversed(rule_sets)], fontsize=9)
+axes[1].legend(handles=[Patch(color=C['gray'], alpha=0.55, label='rules before 1.0.7'), Patch(color=C['ops'], label='firmware 1.0.7')], fontsize=8.5, frameon=False, loc='lower right')
+fig.tight_layout()
+save(fig, 'rules-1-0-7-per-set')
 
 # L roadmap
 fig, ax = plt.subplots(figsize=(11, 4.8)); ax.axis('off'); ax.set_xlim(0, 11); ax.set_ylim(0, 4.8)
