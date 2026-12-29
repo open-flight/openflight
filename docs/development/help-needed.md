@@ -187,8 +187,12 @@ together with the camera, so you would not need to enter it? The ball is a
 static return in front of the radar before every shot, and the camera can see
 where it sits. What would help:
 
-- **A ball-range measurement from the IWR's own frames** at address, checked
-  against a tape on real rigs, with the mat and the golfer's feet nearby.
+- **A ball-range measurement from the IWR's own frames** at address. The
+  firmware has a first version: its ball detector finds the resting ball, and
+  `--iwr6843-ball-detector on` shows on the kiosk how far the ball sits from
+  the taped tee, while `follow` aims the self-trigger at it. It is off by
+  default and still needs checking against a tape on real rigs, with the mat
+  and the golfer's feet nearby.
 - **The camera's view of the ball** as a second estimate, or as a check on
   the radar's.
 - **Height and net distance** too, if they can be inferred, so a session

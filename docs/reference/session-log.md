@@ -32,7 +32,7 @@ Written by `src/openflight/session_logger.py`.
 | --- | --- |
 | `session_start` | Session opens. Carries the session metadata block. |
 | `session_end` | Session closes. Carries the summary. |
-| `connection` | A radar connects — port, firmware, negotiated baud. |
+| `connection` | A radar connects — port, firmware, negotiated baud. For the IWR6843 the firmware field is a fixed label; the flashed version is in `session_start` (`config.iwr6843.firmware`). |
 | `ops_clock_sync` | OPS243 clock synchronisation summary. |
 | `config_change` | Runtime configuration changed, with its source. |
 | `error` | An error, with optional context. |
@@ -41,17 +41,19 @@ Written by `src/openflight/session_logger.py`.
 
 | Type | Written when |
 | --- | --- |
-| `shot_detected` | A shot is measured. Ball speed, club speed, spin, angles, carry. |
+| `shot_detected` | A shot is measured. Ball speed, club speed, spin, angles, carry. With the IWR6843: `iwr6843_onboard` (the board's whole result packet: verdict, impact source, point counts, quality, and each metric with value, confidence and its `measured` / `implausible` / `fallback` flags), `launch_angle_vertical_source` and `launch_angle_horizontal_source` (`radar` or `estimated`), `experimental_club_path_deg` and `experimental_attack_angle_deg` with their `_status` (`onboard`), `club_speed_source` (`iwr6843` when the board filled an OPS gap), `iwr6843_ops_check` and `practice_swing`. |
 
 ### Capture data
 
 | Type | Written when |
 | --- | --- |
-| `trigger_event` | Trigger accepted or rejected, with latency. |
+| `trigger_event` | Trigger accepted or rejected, with latency. `trigger_type` stays `sound` under the IWR6843 self-trigger: a self-trigger session is recognised by `session_start`'s `config.iwr6843.self_trigger`, and the rule that fired is in `iwr6843_onboard.impact_source`. |
 | `rolling_buffer_capture` | Raw OPS243 I/Q samples — 4,096 each. |
 | `rejected_capture` | Raw OPS243 I/Q of a trigger rejected as not a shot (`reason` as in its `trigger_event`, which it precedes). At most 200 per session; `session_end` stats count `rejected_captures_logged` and `rejected_captures_skipped`. |
 | `camera_capture` | High-speed camera clip metadata and its correlated shot. |
-| `iwr6843_capture` | IWR6843 L3 dump for a shot. |
+| `iwr6843_capture` | One per shot with `--iwr6843`, whether or not a dump was saved: trigger timing (`trigger_delta_ms`), the saved dump's `capture_path` (only with `--debug` or raw uploads; otherwise null with `capture_bytes` 0), `capture_error`, the host diagnostics `measurement` and `club_path` (debug only, never on the shot), `temperature_report`, `fire_record` (which rule fired; read from the dump, so debug only), `trigger_aim` and the `no_ball` verdict. The board's result itself is on the shot: `shot_detected.iwr6843_onboard`. |
+| `iwr_ops_comparison` | The board's ball and club speed against the OPS243's for one shot, and whether each agrees within a tolerance that widens as the board's confidence drops. The two are never averaged: the OPS stays the validator. |
+| `late_window` | Open-flight late looks measured after the shot was published (`--iwr6843-flight range` or `course`). |
 | `iwr6843_near_miss` | Swings the IWR6843's self-trigger did not fire on (firmware 1.0.7): what its rules came closest to, newest first, each with `rule`, `range_why`, `leave_why`, the club's and ball's points, bins and SNR against what was needed, and `age_ms` of armed time. `source` says what asked the board: `shot` (a shot the IWR did not capture, under `shot_number`; every swing the board holds, and an empty `records` means the radar tracked nothing), `capture` (after the capture `capture_sequence`; the swings recorded since the read before) or `stop` (the same, when the kiosk stops). `recorded` is the board's count of swings since it started. |
 | `kld7_buffer` | K-LD7 frame timing and selected angle metadata (deprecated hardware). |
 

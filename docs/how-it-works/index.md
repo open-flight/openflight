@@ -25,8 +25,8 @@ each stage.
 
 - :material-angle-acute: **[Launch angle](launch-angle.md)**
 
-    LCMF-v1 over the IWR6843 raw radar cube, and the July 2026 TrackMan
-    baseline.
+    How the IWR6843's own ball fit puts a launch angle on the shot, and the
+    July 2026 LCMF-v1 field report.
 
 - :material-chart-bell-curve: **[Ballistics & carry](ballistics.md)**
 
@@ -40,13 +40,15 @@ each stage.
 
 ## In one paragraph
 
-A sound detector hears the strike and sends one electrical edge to two places at
-once: the OPS243's `HOST_INT` pin, which freezes its rolling buffer of raw I/Q
-samples, and the Pi's BCM17, which asks the IWR6843 to dump its rolling frame
-ring. OpenFlight then does its own signal processing on both captures — an FFT
-over short windows for speed, and LCMF-v1 over the radar cube for angle — merges
-them on the OPS impact timestamp, and runs the result through a ballistic
-simulation to get carry.
+A sound detector (deprecated) hears the strike and sends one electrical edge to the
+OPS243's `HOST_INT` pin, which freezes its rolling buffer of raw I/Q samples.
+With `--iwr6843-self-trigger` the IWR6843 takes the detector's place: its
+firmware watches the club reach the ball, freezes its own frame ring and has
+the Pi freeze the OPS243 with `S!`. OpenFlight runs an FFT over short windows
+of the OPS capture for speed. The IWR6843's firmware works out launch angles
+and club delivery on the board and sends them as one result packet. The two are
+merged on the OPS impact timestamp and run through a ballistic simulation to
+get carry.
 
 ## What is trusted
 
@@ -55,7 +57,7 @@ Not every number the system produces is used for physics.
 | Measurement | Status |
 | --- | --- |
 | Ball speed, club speed | Trusted |
-| Launch angle, launch direction | Trusted within the estimator's stated limits |
+| Launch angle, launch direction | Measured when the IWR6843 self-triggers on a locked ball and its fit is certain enough; otherwise an estimate from the club and ball speed, labelled as one. See [Launch angle](launch-angle.md#when-the-shot-shows-an-estimate-instead) |
 | Club path | Reported, experimental |
 | Spin rate | **Experimental** — recorded, not used for carry by default |
 

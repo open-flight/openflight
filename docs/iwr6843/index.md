@@ -14,7 +14,9 @@ The production system uses two radars:
 
 Two ways to trigger a shot:
 
-- **Sound detector.** The detector sends the same impact edge to both
+- **Sound detector (deprecated; see
+  [why](../build/sound-trigger.md#why-it-is-deprecated)).** The detector sends
+  the same impact edge to both
   systems. The OPS243 freezes its rolling buffer directly. The Raspberry Pi
   receives that edge on BCM17 and reads the firmware's result. The frame ring
   is read back only with `--debug`. The board's own shot result (launch
@@ -57,7 +59,7 @@ Flash one configurable firmware image, then select a runtime profile:
 | Frames and spacing | 24 at 2 ms | 24 at 3 ms | 64 at 2 ms: 24 pre, 7 impact, 33 ball | 45 at 2 ms | 36 at 2 ms | 51 at 2 ms | 54 at 2 ms |
 | Saved window | 53 bins, Hann range window | 53 bins | 53 bins processed; 16 (pre) / 24 (impact) / 16 (ball) bins stored where the trackers say | 53 bins | 53 bins | 53 bins | 32 bins (pre) / 53 bins (impact, ball) |
 | Storage | IQ16 | IQ16 | Retained IQ16 | Fixed-scale IQ8 | Fixed-scale IQ8 | Fixed-scale IQ8 | Fixed-scale IQ8 |
-| Complete dump | about 733,000 bytes | about 733,000 bytes | 622,080 bytes of retained bins in L3 | 687,194 bytes | 549,764 bytes | 778,814 bytes | 776,240 bytes |
+| Complete dump | about 733,000 bytes | about 733,000 bytes | 622,080 bytes of retained bins in L3 | about 688,000 bytes | about 551,000 bytes | about 780,000 bytes | about 777,000 bytes |
 | Choose it for | Start here: the self-trigger was proven on it | Boards whose firmware lacks `captureCfg window`, or a longer 72 ms movie | Full-precision onboard processing with a 128 ms movie (66 ms of ball); the onboard result is the product, the dump is diagnostic | 54 ms ball phase at 2 ms | Testing slower-shot late-flight coverage | 66 ms ball phase at 2 ms | 72 ms ball phase at 2 ms, if trigger reliability is separately validated |
 
 The **adaptive 2 ms Hann** profile
@@ -95,10 +97,14 @@ errors, but the 53-bin dense profile still needs source-of-truth TrackMan MAE
 validation; its horizontal and club metrics remain experimental.
 
 The **dense/wide-late experimental** profile keeps the earlier 36-frame dense
-movie and leaves every ball frame in bins 47-99. The standard dense profile's
-last 14 ball frames shift outward to bins 64-116. Use the wide-late profile to
-test whether that outward shift, rather than IQ8 storage, causes reduced
-accuracy on slower shots. It has not been validated against TrackMan.
+movie. As written, its cfg leaves every ball frame in bins 47-99, where the
+standard dense cfg moves its last 14 ball frames out to bins 64-116. The kiosk
+does not send those starts: for every profile it places the impact and ball
+windows 4 bins short of the tee and the second half of the ball frames 26 bins
+further out. Under the kiosk the wide-late profile therefore differs from the
+dense one only in its frame counts (14 pre / 10 impact / 12 ball), and it
+cannot test the outward shift on its own. It has not been validated against
+TrackMan.
 
 The **dense/51-frame experimental** profile
 (`config/iwr6843_l3dump_dense_51f2ms_53bin_iq8.cfg`) extends the same 2 ms, 8
@@ -114,8 +120,9 @@ range window from 53 bins to 32 bins to free enough L3 for a 54-frame, 108 ms
 movie (8 pre, 10 impact, 36 ball at 2 ms) — a 72 ms ball phase fitting the
 786,432-byte L3 arena with 10,560 bytes to spare. Unlike every other profile
 in this table, this one can change more than measurement accuracy: the
-pre-impact frames feed the on-chip leave detector, so narrowing that window
-reduces the detector's range coverage and can degrade trigger reliability.
+pre-impact frames feed the on-chip self-trigger (the club track, and the
+ball-leave fallback), so narrowing that window reduces its range coverage and
+can degrade trigger reliability.
 It is **not the default and must not be promoted to default** until a range
 session of at least 40 shots confirms its trigger rate is comparable to the
 51-frame profile over a comparable session; that validation has not been
@@ -161,7 +168,8 @@ The kiosk, `calibrate.py`, `azimuth_check.py`, `zone_report.py`,
 `test_iwr_firmware.py` and the dump viewer load the first of these
 (`replay.py` uses only `--cal`, which defaults to the reference):
 
-1. `--iwr6843-cal` (kiosk) or `--cal` (scripts).
+1. `--iwr6843-cal` (kiosk) or `--cal` (scripts). `test_iwr_firmware.py` and
+   the dump viewer take no `--cal` and start at step 2.
 2. `~/.config/openflight/iwr6843_calibration.json`, this board's own file,
    written by the [azimuth calibration](azimuth-check.md).
 3. `config/iwr6843_calibration_reference.json`, the shipped reference. It is
@@ -178,12 +186,12 @@ You need:
 - An OPS243 radar connected through either the Pi GPIO UART or a separately
   powered USB hub.
 - A trigger, one of:
-    - a configured SparkFun SEN-14262 sound detector or the equivalent
-      supported trigger: complete the
-      [sound-trigger wiring guide](../build/sound-trigger.md) first; or
     - nothing extra, for the self-trigger: the OPS243's serial link (UART or
       USB) carries `S!`. If a sound detector is fitted, disconnect its GATE
-      from OPS `HOST_INT`, or both will trigger the OPS.
+      from OPS `HOST_INT`, or both will trigger the OPS; or
+    - the deprecated sound trigger, on an existing build: a configured
+      SparkFun SEN-14262 sound detector or the equivalent supported trigger,
+      wired per the [sound-trigger wiring guide](../build/sound-trigger.md).
 - A stable Pi power supply and stable power for every USB-connected radar.
 - Access to the IWR6843 boot-mode switch and RESET button.
 - Measurements for radar-to-ball distance, radar-to-net distance, radar height,

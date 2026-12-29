@@ -4,14 +4,122 @@ icon: lucide/angle
 
 # Launch Angle
 
-*Field report — updated 22 July 2026.*
+How OpenFlight measures launch angle with the TI IWR6843. The first part
+describes today's kiosk on firmware 1.1.0. The second part is the July 2026
+field report, kept for its TrackMan results and the reasoning behind the
+design.
 
-!!! note "Capture numbers are from the July 2026 firmware"
+| | |
+| --- | --- |
+| Angle sensor | **TI IWR6843**, firmware 1.1.0 |
+| Speed sensor | **OPS243** |
+| Solver | **The board's own ball fit**, sent to the Pi as one result packet |
+| LCMF-v1 on the Pi | Logged beside the board's numbers with `--debug`; never on the shot |
 
-    The frame counts, timing, payload and TX2 role below describe the
-    firmware of the time. Today's capture profiles (24 frames at 2 ms by
-    default), the horizontal launch from TX2 and the self-trigger are in the
-    [IWR6843 operator guide](../iwr6843/index.md#choose-a-profile).
+## How it is measured today
+
+![Where the numbers on the shot come from](../assets/shot-metric-sources.svg)
+
+The board works the shot out itself. The Pi reads one result packet and
+decides what goes on the shot.
+
+1. **Record.** The board keeps a rolling movie in its L3 memory. The default
+   profile is 24 frames 2 ms apart (48 ms: 9 before impact, 7 around it, 8 of
+   ball), three transmitters, and a 53-bin range window (2.48 m) placed on
+   the tee. The other profiles are in
+   [How the IWR6843 works](iwr6843.md#capture-modes-in-time).
+2. **Fire.** With `--iwr6843-self-trigger` the board fires when the club
+   reaches the ball's range, or when the ball is seen leaving
+   ([the three rules](iwr6843.md#how-the-self-trigger-works)). It freezes its
+   ring after the post-impact frames and notifies the Pi, which freezes the
+   OPS243 with `S!`.
+3. **Track the ball.** On every frame after the fire the board scores 16
+   range bins (12 following the predicted ball, 4 for the club) and follows
+   the departing ball. Each ball point has a range, a Doppler speed and the
+   antenna channels its angles are made from.
+4. **Settle the track at the result.** Since firmware 1.0.6 two things happen
+   once the frames are in:
+    - Each point's angles are estimated again with the speed the whole track
+      gives. A point's angles need its speed to within about 9 m/s, and a
+      track's first points do not have that.
+    - The kiosk asks the board to search its frozen ring for a line that
+      leaves the tee and keeps going (`triggerLog outward`). A line whose
+      points share one Doppler speed replaces the live track, unless the live
+      launch already has its vertical angle and either moves at the line's
+      speed or the line has fewer than 6 such points.
+5. **Fit the direction.** Over the ~30 ms a ball track spans, gravity moves
+   the ball about 3 mm, so the path is a straight line from the tee. Each
+   point's range says how far along the line it is. The two launch angles are
+   found by a grid search that scores each point's measured direction against
+   the direct return and against its floor reflection, the nearer counting.
+   The search runs from -2° to 60° vertically and ±45° horizontally.
+6. **Send the result.** One packet carries every metric with a value, a
+   confidence from 0 to 1 and flags, and a verdict: valid, partial or
+   invalid.
+7. **Put it on the shot.** The kiosk copies vertical and horizontal launch
+   from the packet, adds the inclinometer's tilt correction to the vertical
+   and `--iwr6843-azimuth-offset-deg` to the horizontal, and marks them as
+   measured by radar. Ball speed stays the OPS243's.
+
+### When the shot shows an estimate instead
+
+Whenever the board's angle is missing or withheld, the shot carries a
+vertical launch angle estimated from the club and the ball speed, labelled as
+an estimate. Horizontal launch is left empty rather than estimated.
+
+| Case | Why |
+| --- | --- |
+| No self-trigger | On the sound trigger alone the board's shot machine does not run, so there is no result packet. |
+| No locked ball | The result is only trusted when the ball detector locked the ball (`--iwr6843-ball-detector follow`). Otherwise the configured tee stood in, the angle is flagged `fallback`, and the trigger row says `vertical_launch fallback`. |
+| The fit gave no angle | Fewer than 4 points with usable angles (`few_angles`), too much scatter (`scatter`), a best direction on the search limit (`grid_edge`), or a vertical angle the geometry cannot pin to within 4° (`uncertain`). Horizontal launch needs its own uncertainty inside 4° as well. |
+| Verdict invalid or value implausible | Nothing from an invalid result is copied. |
+
+### What the board needs from the setup
+
+| Input | Flag or source | Used for |
+| --- | --- | --- |
+| Tee tape | `--iwr6843-tee-m` (the array depth is added) | where the capture windows, the trigger and the ball search sit |
+| Antenna and ball height | calibration JSON or `--iwr6843-radar-height-m`, `--iwr6843-ball-height-m` | the tee anchor and the floor reflection in the fit (`trackCfg fitGeom`) |
+| Tilt | `--iwr6843-tilt-deg`, a saved phone calibration or the calibration JSON, plus the inclinometer | 1:1 on the vertical angle |
+| Element phase and gain, azimuth offset | calibration JSON | each point's angles |
+| Net distance | `--iwr6843-net-m` | ball tracks are kept 0.25 m short of the net |
+
+[Mounting, aiming and measuring](../iwr6843/mounting.md) is the procedure.
+
+### LCMF-v1 today
+
+The estimator the field report below describes still exists on the Pi, as a
+comparison. With `--debug` the kiosk reads the frozen ring back after every
+shot (about 7 s on the default profile), saves the dump, runs LCMF-v1 and the
+TX2 horizontal proxy on it and logs both beside the board's numbers:
+
+```
+[SERVER] IWR6843 host LCMF-v1 launch: 14.20° (31 snapshots/8 frames, component std 0.80°)
+```
+
+Neither goes on the shot, so a debug session shows what a kiosk shows.
+
+### How well it works today
+
+The board's fit has not matched the July numbers below. In the one reference
+session on firmware 1.0.6 (25 December, 62 shots beside a TrackMan) the
+board's result was never `valid` and its launch angle was usable once, and
+firmware 1.0.7 and 1.1.0 have not been run beside a reference
+([#500](https://github.com/open-flight/openflight/issues/500)). The causes
+and the numbers are in
+[Why launch angles are often missing](iwr6843.md#why-launch-angles-are-often-missing).
+
+## The July 2026 field report
+
+*Field report, updated 22 July 2026.*
+
+!!! note "This part describes July 2026"
+
+    Everything from here on is the report as it stood in July: 12 and then 18
+    frames, a sound trigger into the Pi, a raw dump drained after every shot,
+    and LCMF-v1 on the Pi putting its angle on the shot. None of that is how
+    a shot is measured today. The TrackMan results are LCMF-v1's and do not
+    describe the board's fit.
 
 **How we measure launch angle with a 60 GHz radar.** A plain-language guide to
 the OPS243 + TI IWR6843 pipeline, the late-flight algorithm we call LCMF-v1,
@@ -27,7 +135,7 @@ without hiding quality.
 
 **Explain it like I’m five**
 
-## We watch the ball several times, keep the clearest pictures, and ask five judges where it is going.
+### We watch the ball several times, keep the clearest pictures, and ask five judges where it is going.
 
 The OPS radar tells us how fast the ball is moving. The TI radar takes a short movie made of radio echoes. We find the little streak that moves away from the tee, keep the clearest moments from each frame, and pay extra attention to the later part of the flight because the ball is farther from the club, golfer, and impact mess.
 
@@ -39,7 +147,7 @@ Five slightly different physics models each estimate launch angle. We average th
 
 **Where we are**
 
-## The short version
+### The short version
 
 | Value | Meaning |
 | --- | --- |
@@ -52,7 +160,7 @@ For Iron/Wedge shots, the current pipeline is inside the 1° target on the shots
 
 **State the problem**
 
-## We need ball and club direction in a brutally short window
+### We need ball and club direction in a brutally short window
 
 OpenFlight has to measure vertical launch, horizontal launch, and eventually useful club-delivery signals while the ball is only a few feet from the radar. Indoors, a fast driver can hit a net or screen tens of milliseconds after impact. That leaves very little clean flight, and the earliest echoes are exactly where the club, hands, tee, ball, floor reflection, and impact noise overlap.
 
@@ -64,7 +172,7 @@ The K-LD7 taught us the core lesson: one transmitter, a slower frame cadence, co
 
 **Why this radar**
 
-## The IWR6843 gives us enough raw evidence to model the mess
+### The IWR6843 gives us enough raw evidence to model the mess
 
 We selected TI’s IWR6843 because it can capture coherent complex radar data across multiple receive channels at a much faster cadence than the K-LD7 setup. The IWR6843LEVM board was the practical evaluation platform: available hardware, known antenna geometry, TI tooling, and enough on-chip L3 memory to hold a compact radar cube from the shot.
 
@@ -79,23 +187,23 @@ We created and uploaded custom firmware that turns the TI board into a short “
 
 **OPS + IWR6843**
 
-## Two radars, each doing the job it is best at
+### Two radars, each doing the job it is best at
 
 The one-chip goal was useful while learning the TI sensor, but it is no longer the product direction. OPS speed has been highly consistent and does not need to be replaced. The TI board is now focused on the measurements its antenna array can add: vertical launch angle today, and eventually aim direction and club path.
 
-### OPS243
+#### OPS243
 
 Measures ball and club radial speed from its rolling buffer. This remains the speed authority.
 
-### TI IWR6843
+#### TI IWR6843
 
 Stores a 72 ms coherent radar movie across eight virtual vertical antenna channels.
 
-### OpenFlight UI
+#### OpenFlight UI
 
 Combines OPS speed with TI launch angle. If TI has no read, the shot still appears with an estimated angle.
 
-### Why the TI chip changed the problem
+#### Why the TI chip changed the problem
 
 The K-LD7 could usually see only one or two useful frames before the indoor net stopped the ball. It also had coarse range resolution and only a two-element angle view, so a clean ball echo and a floor reflection could blend into one believable but wrong angle.
 
@@ -111,31 +219,31 @@ The custom firmware saves a compact, high-detail radar movie: 12 snapshots of th
 
 **LCMF-v1**
 
-## What the algorithm actually does
+### What the algorithm actually does
 
 **LCMF** means **Late-Flight Complex Multipath Fusion**. “Late-flight” means it favors the cleaner second half of the captured ball flight. “Complex” means it keeps both amplitude and phase from every antenna. “Multipath” means direct and floor-reflected echoes are modeled together. “Fusion” means no single model gets to decide the answer.
 
-### Freeze both buffers
+#### Freeze both buffers
 
 The same impact edge timestamps the OPS shot and starts the TI dump. Matching is normally within a few milliseconds.
 
-### Find the outward streak
+#### Find the outward streak
 
 Static clutter is removed. The tracker follows a target moving outward through range over time rather than trusting aliased Doppler speed.
 
-### Balance the frames
+#### Balance the frames
 
 Keep snapshots with strength score ≥ 8 and range ≤ 4.7 m, then retain at most the strongest four from each frame. One noisy frame cannot dominate.
 
-### Use OPS speed as the guide
+#### Use OPS speed as the guide
 
 The independently measured OPS ball speed defines the candidate trajectory. TI’s local range-walk velocity handles the small timing correction between transmitters.
 
-### Ask five physics models
+#### Ask five physics models
 
 Two models compare the eight antenna channels across all balanced snapshots. Three inspect the direct and reflected range structure in the chronological late half.
 
-### Fuse and report
+#### Fuse and report
 
 Each model receives exactly 20% weight. Their mean is the LCMF angle. The production path favors measured setup geometry and the same estimator rules for every club.
 
@@ -147,7 +255,7 @@ Each model receives exactly 20% weight. Their mean is the LCMF angle. The produc
 
 **Real captured shots**
 
-## Which frames are selected, and why late flight helps
+### Which frames are selected, and why late flight helps
 
 The gray marks below are usable snapshots along three real TrackMan-paired ball tracks. Orange circles are the strongest four retained from each frame. Teal dots are the chronological late half used by the three fast-time models. Frame numbers wrap because the radar memory is a ring; the horizontal time axis is the true order.
 
@@ -159,7 +267,7 @@ This selection is deliberately boring: no club-specific timing window, no TrackM
 
 **Setup calibration**
 
-## The radar is accurate only if the setup geometry is honest
+### The radar is accurate only if the setup geometry is honest
 
 The biggest lesson from the first two validation sessions is simple: the algorithm can follow the ball, but it needs the real-world setup described correctly. Mount tilt, radar height, tee distance, ball height, mat height, and net distance all affect where the radar expects the direct and floor-reflected echoes to appear.
 
@@ -172,14 +280,14 @@ When those inputs are right, the same LCMF-v1 estimator produces a centered resu
 | Mat and ball height | An elevated mat changes the ball height relative to the radar and the floor reflection. | Store ball height and mat/surface height separately. |
 | Net or screen distance | Defines how much clean late flight exists before impact with the screen or net. | Log it per session and use it when selecting late frames. |
 
-### What remains true
+#### What remains true
 
 - learnedThe estimator is extracting stable ball-angle information from the TI radar movie.
 - not solvedWe still need to make these setup measurements easy enough for normal builders, not just people who lived inside the test sessions.
 
 **TrackMan validation**
 
-## Two TrackMan sessions are the current accuracy baseline
+### Two TrackMan sessions were the July accuracy baseline
 
 The headline below combines two indoor TrackMan validation sessions. Driver and Mis Hits are separated so the main number describes Iron/Wedge launch-angle performance rather than hiding known edge cases.
 
@@ -193,13 +301,13 @@ The headline below combines two indoor TrackMan validation sessions. Driver and 
 
     **How to read absolute error:** MAE is the average distance from TrackMan, ignoring sign. p50 means half the covered shots were closer than that error. Bias keeps the sign and tells us whether the whole group is systematically high or low.
 
-### Current 18-frame firmware confirmation
+#### 18-frame firmware confirmation (22 July)
 
 A third indoor TrackMan session on July 22 tested the production firmware in this report: 3 TX, 12 loops, 18 frames, 4 ms spacing, and moving 53-bin windows. Twenty shots had matched OpenFlight and TI captures and therefore formed the valid radar denominator; five additional TrackMan swings had no corresponding OpenFlight capture and were not counted as estimator misses.
 
 Using the physically measured 12.4° mount geometry, the matched group produced approximately **0.68° launch-angle MAE**. An earlier block in the same session independently suggested about 12.3°; applying that geometry to the later good-shot block produced approximately 0.47° MAE. That temporal result is encouraging, but it remains diagnostic rather than the headline because the tilt candidate was inferred inside the same session. The conservative conclusion is that denser, cropped firmware preserved sub-1° vertical accuracy while adding more frames and the third transmitter.
 
-### Iron/Wedge breakdown by club
+#### Iron/Wedge breakdown by club
 
 The 9-iron table excludes a same-day experimental transmitter-order test from the headline. That experiment is useful firmware evidence, but it should not be mixed into the normal production score.
 
@@ -210,7 +318,7 @@ The 9-iron table excludes a same-day experimental transmitter-order test from th
 | 7-iron | 21 | 18 | 85.7% | **0.91°** | 0.49° | 1.15° | 1.88° | -0.06° |
 | 5-iron | 22 | 18 | 81.8% | **0.82°** | 0.69° | 1.31° | 1.84° | -0.25° |
 
-### Driver separated
+#### Driver separated
 
 | Group | Shots | Covered | Coverage | MAE | p50 | p75 | p90 | Bias |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -222,7 +330,7 @@ The 9-iron table excludes a same-day experimental transmitter-order test from th
 
     **Driver is not the same failure as irons.** The second-session driver misses were mostly false acceptance of slow/ghost tracks. Raw replay showed the real fast ball in the frames, so the immediate fix is an OPS-vs-TI speed gate and a low-confidence fast-track recovery path.
 
-### Mis Hits separated
+#### Mis Hits separated
 
 | Group | Shots | Covered | Coverage | MAE | p50 | p75 | p90 | Bias |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -235,7 +343,7 @@ These groups are still product-critical because real golfers hit them. They are 
 
 **Next steps**
 
-## Increase coverage, add club data, and harden the setup inputs
+### Increase coverage, add club data, and harden the setup inputs
 
 The strict LCMF-v1 gate is doing the right thing for accuracy, but it leaves some real ball flights unreported. The first validation session already had strong strict coverage after the setup geometry was cleaned up. The second session showed the more practical product problem: a relaxed pass can recover no-reads, but those reads should enter the UI as measured lower-confidence angles rather than being mixed into the high-confidence lane.
 
@@ -251,7 +359,7 @@ The product answer should not be “lower the bar and call everything high confi
 | Second-session relaxed RMS ≤ 0.58 | **42 / 49 · 85.7%** | **1.00°** | 0.71° | 1.32° | 2.06° | 5 | 2 dots |
 | Second-session relaxed RMS ≤ 0.70 | **45 / 49 · 91.8%** | **1.09°** | 0.78° | 1.56° | 2.50° | 8 | 2 dots, lab-only first |
 
-### Recommended confidence contract
+#### Confidence contract proposed in July
 
 1. **Strict pass:** if normal LCMF-v1 accepts, show the radar launch angle as the primary measured value with full confidence.
 2. **Relaxed pass:** if strict LCMF no-reads but a relaxed replay passes RMS, snapshot, frame, component-spread, and OPS-speed checks, show the radar angle with a two-dot confidence marker.
@@ -261,7 +369,7 @@ The product answer should not be “lower the bar and call everything high confi
 
     **Why this is honest:** a two-dot radar read is still better than hiding useful evidence, but it tells the golfer and the engineering team that the ball track was recovered under looser rules. That preserves trust while improving coverage.
 
-### Driver-specific guardrail
+#### Driver-specific guardrail
 
 Driver needs an additional speed sanity check before any confidence badge. The worst driver misses were accepted TI tracks around 55–57 mph while OPS measured roughly 152–158 mph. Raw-frame replay showed the fast ball was present, so the immediate fix is to withhold any TI angle when its tracked speed is far below OPS speed, then optionally try an OPS-guided fast-track recovery as a low-confidence read.
 
@@ -270,7 +378,7 @@ Driver needs an additional speed sanity check before any confidence badge. The w
 | Reject TI track speed below about 65–70% of OPS ball speed | Catches obvious slow ghost tracks before they reach the UI. | Turns bad measured angles into estimates instead of false confidence. |
 | Try OPS-guided fast-track recovery after rejection | Offline replay recovered 3 of 4 bad driver shots with about 2.6° MAE. | Potential two-dot driver reads, but needs more truth data before shipping as normal confidence. |
 
-### Club data and setup hardening
+#### Club data and setup hardening
 
 - club**Keep club speed with OPS, but start collecting club-delivery evidence.** A split pre-impact/post-impact firmware mode may expose attack angle and club path research signals without pretending the TI board is the club-speed authority.
 - aim**Add TX2 for horizontal launch and shank classification.** Far-right shots should eventually be recognized as far-right shots, not forced through a purely vertical interpretation.
@@ -278,7 +386,7 @@ Driver needs an additional speed sanity check before any confidence badge. The w
 
 **DIY setup variables**
 
-## Ball placement is a product variable, not just a measurement chore
+### Ball placement is a product variable, not just a measurement chore
 
 Commercial radar systems usually solve tee placement with a prescribed setup window and alignment aids. Photometric systems solve it by forcing the ball into a camera-observed hitting zone. OpenFlight sits in the DIY middle: we want the accuracy of a measured geometry, but builders may move between a marked home mat, an unmarked simulator bay, and a range mat where the ball can drift shot to shot.
 
@@ -286,7 +394,7 @@ Commercial radar systems usually solve tee placement with a prescribed setup win
 
     **July 17 replay result:** when ball placement is disciplined, fixed tee distance is best. When placement wanders more than about 6–9 inches, radar-computed or blended tee distance starts beating a stale fixed setting.
 
-### How sensitive is tee distance?
+#### How sensitive is tee distance?
 
 We reran second-session Iron/Wedge shots with tee distance shifted by ±6 inches. On the clean Iron/Wedge group, the original fixed tee distance scored **0.84° MAE**. A six-inch mistake roughly doubled or tripled the error.
 
@@ -296,7 +404,7 @@ We reran second-session Iron/Wedge shots with tee distance shifted by ±6 inches
 | Saved distance | 37 / 46 | **0.84°** | 0.59° | 1.18° | 1.69° | +0.01° |
 | Saved distance + 6 in | 37 / 46 | **2.05°** | 1.98° | 2.87° | 3.57° | +1.81° |
 
-### Radar-estimated tee range
+#### Radar-estimated tee range
 
 The TI track can be extrapolated backward toward impact to estimate where the ball started in range. On July 17, using an effective impact point near 12.5 ms inside the stored radar cube, the radar-derived start range centered very close to the measured tee distance:
 
@@ -307,7 +415,7 @@ The TI track can be extrapolated backward toward impact to estimate where the ba
 
 That is good enough for a **setup sanity check**. It is not yet good enough to blindly replace the tee distance shot by shot. On the clean group, per-shot radar tee range increased MAE from **0.84°** to **1.22°**. The per-shot estimate is useful evidence; the raw value is still noisy.
 
-### Wild-placement simulation
+#### Wild-placement simulation
 
 To model unmarked ranges and multi-golfer use, we simulated true ball placement wandering around the saved tee distance. The comparison below uses the clean Iron/Wedge validation subset.
 
@@ -320,7 +428,7 @@ To model unmarked ranges and multi-golfer use, we simulated true ball placement 
 | Random ±18 in | Per-shot radar | **1.30°** | 2.59° | 1.30° |
 | Constant setup error ±6–12 in | Rolling 20-shot median | **0.90–1.00°** | 1.64–3.35° | 1.05–1.42° |
 
-### Recommended app settings
+#### App settings proposed in July
 
 | Mode | Use when | Behavior |
 | --- | --- | --- |
@@ -328,7 +436,7 @@ To model unmarked ranges and multi-golfer use, we simulated true ball placement 
 | Radar assisted | Recommended default for DIY setups. | Use saved distance for LCMF, but warn when the rolling radar estimate says the ball is consistently closer or farther. |
 | Radar computed | Range bay, no marker, multiple golfers, or intentionally flexible hitting area. | Use a gated blend of per-shot radar estimate and rolling median. Prefer rolling median for stable setup errors; prefer per-shot only when placement is clearly moving. |
 
-### Other rig and user variables to test next
+#### Other rig and user variables to test next
 
 - tilt**Mount angle.** The validation data strongly suggests tilt accuracy is one of the most important setup inputs. We need deliberate TrackMan A/B runs at 10.4°, 11.2°, and 12.0°.
 - height**Mat height above radar floor.** A one-inch elevated mat can move early-flight geometry by multiple degrees and late-flight geometry by roughly 0.5–1.0°. The app should store surface offset separately from ball/tee height.
@@ -341,7 +449,7 @@ To model unmarked ranges and multi-golfer use, we simulated true ball placement 
 
 **Why it is working**
 
-## Four improvements compound
+### Four improvements compound
 
 - time**More frames.** The ball is observed repeatedly instead of asking one or two moments to carry the whole answer.
 - range**A real trajectory.** Fine range bins let us follow the ball moving outward and use never-aliasing range walk instead of trusting Doppler alone.
@@ -351,7 +459,7 @@ To model unmarked ranges and multi-golfer use, we simulated true ball placement 
 
 **Limits and next experiment**
 
-## What could still prevent a 1° product
+### What could still prevent a 1° product
 
 - validation**More independent data.** July 17 was a strong step, but confidence thresholds and driver recovery still need another truth session before we call them production behavior.
 - coverage**Strict no-reads.** The UI fallback makes the product complete, but 87.4% strict radar coverage on Iron/Wedge shots is not the finish line. A two-dot relaxed lane can recover useful reads without pretending they are equal to strict reads.
@@ -362,13 +470,13 @@ To model unmarked ranges and multi-golfer use, we simulated true ball placement 
 
 **Technical deep dive**
 
-## How the current TI angle pipeline works
+### How the July TI angle pipeline worked
 
 This section is for contributors who want the engineering map without reading every replay script. The public story is “record a short radar movie and let five models vote.” The technical story is a synchronized OPS + TI capture, a ring-buffer unwrap, a range-walk tracker, balanced snapshot selection, five independent angle estimators, and strict quality gates before the value reaches the shot record.
 
 The key hardware unlock is the IWR6843’s on-chip **L3 RAM**. Instead of streaming every chirp over a slow UART connection in real time, the firmware writes the radar cube into local memory while the shot is happening. That lets the board preserve high-rate complex antenna data during the tiny post-impact window, then drain it slowly after the ball is gone. In plain English: L3 RAM lets us capture the important 72 ms at radar speed, then analyze it at Pi speed.
 
-### End-to-end signal chain
+#### End-to-end signal chain
 
 | Stage | What happens | Why it exists |
 | --- | --- | --- |
@@ -379,7 +487,7 @@ The key hardware unlock is the IWR6843’s on-chip **L3 RAM**. Instead of stream
 | LCMF replay | Static clutter is removed, the outward ball track is found, snapshots are selected, and five angle models are fused. | Separates the ball from impact clutter, floor reflection, and wrong tracks. |
 | Shot merge | The server adds TI launch angle when strict gates pass. Otherwise the UI can still show the normal estimate. | Keeps the product usable while making measured radar reads auditable. |
 
-### Current custom firmware capture
+#### The July custom firmware capture
 
 The current firmware is optimized for vertical launch angle. Internally we still call this the Variant B baseline, but externally it is simply the custom rolling-buffer firmware.
 
@@ -393,7 +501,7 @@ The current firmware is optimized for vertical launch angle. Internally we still
 | Per-frame evidence | 16 chirp pairs per frame | More chirps improve per-frame stability; fewer chirps could buy more frames for faster balls. |
 | Payload | 786,452 bytes per shot, drained in about 7.6 seconds | Large enough for rich offline evidence; slow enough that future compression/range gating matters. |
 
-### What the five LCMF models do
+#### What the five LCMF models do
 
 LCMF does not trust a single angle estimate. It asks five models with different failure modes, then gives each model equal weight. That keeps the estimator explicit and reduces the temptation to choose whichever model happened to win one session.
 
@@ -406,7 +514,7 @@ LCMF does not trust a single angle estimate. It asks five models with different 
 | Fast-time model C | Snapshot strength, range shape, and late-frame consistency | Provides a third range-domain vote so one noisy frame cannot dominate the result. |
 | Fusion | 20% weight per model | Produces the final LCMF launch angle and exposes model spread as a quality signal. |
 
-### Deeper model notes
+#### Deeper model notes
 
 All five models sweep candidate launch angles through the same geometry: measured tee range, radar height, ball height, mount tilt, OPS ball speed, and the tracked TI range samples. For each candidate angle, the software predicts where the direct ball echo and the floor-reflected “image ball” echo should appear. The models differ in which part of the raw radar evidence they trust most.
 
@@ -418,7 +526,7 @@ All five models sweep candidate launch angles through the same geometry: measure
 
 The fusion step is deliberately boring: take the five component launch angles and average them with equal 20% weights. We do not let a single model “win” because each one fails differently. The channel models can be fooled by array manifold errors or calibration drift. The fast-time models can be fooled by range-window contamination or weak late frames. Agreement across both families is the useful signal.
 
-### Quality gates and confidence ingredients
+#### Quality gates and confidence ingredients
 
 - tracker**Outward range track.** The ball candidate must move away from the radar in a physically plausible way.
 - speed**OPS agreement.** OPS ball speed guides the expected trajectory and should reject slow ghost tracks, especially for driver.
@@ -427,7 +535,7 @@ The fusion step is deliberately boring: take the five component launch angles an
 - spread**Component disagreement.** If the five models disagree too much, the shot should be withheld or shown as low confidence.
 - metadata**Session geometry.** Tilt, radar height, tee distance, ball height, mat height, net distance, firmware identity, and TX order must be stored with the shot.
 
-### How it connects to OpenFlight
+#### How it connects to OpenFlight
 
 The server flag --iwr6843 enables the TI capture monitor alongside the existing OPS rolling-buffer monitor. OPS still creates the shot and owns speed/carry inputs. The TI monitor captures and processes the raw IWR6843 dump, then the server merges a measured launch angle into the shot when LCMF passes quality gates. When TI does not pass, the shot still appears using the existing estimated launch angle path.
 
@@ -435,7 +543,7 @@ This split is intentional: OPS provides the stable product backbone, while TI ad
 
 **Firmware roadmap**
 
-## We stopped saving the empty parts of the radar movie
+### We stopped saving the empty parts of the radar movie
 
 The original roadmap asked whether the chip could calculate range on-board, retain only the useful evidence, add the third transmitter for aim, and still preserve a rolling history around impact. The answer is now mostly yes. The latest firmware computes the complete range picture for every chirp, then stores a smaller moving crop that follows the part of the hitting area where the club and ball can physically appear.
 
@@ -451,31 +559,31 @@ The original roadmap asked whether the chip could calculate range on-board, reta
 
 *The planned 18-frame capture.* Six dense pre-impact frames keep the near-tee corridor, six early-flight frames shift outward, and six late-flight frames finish just beyond the home net distance. One frame may already be armed when impact arrives, so firmware records the actual crop used by every frame rather than asking the Pi to assume the schedule.
 
-### Develop the full range picture
+#### Develop the full range picture
 
 The Hardware Accelerator, or HWA, performs a 128-point range FFT for every chirp. That preserves the existing 4.7 cm range resolution while moving repetitive math off the CPU.
 
 Real ADC tests, corner reflectors, and ball captures confirmed that the HWA can process the live signal and preserve the complex phase and amplitude needed for angle estimation.
 
-### Store a moving 53-bin crop
+#### Store a moving 53-bin crop
 
 Instead of saving all 128 bins, EDMA copies 53 complex bins from the HWA into L3. The target crop moves through bins 20–72, 32–84, and 47–99 as the ball leaves the tee.
 
 A geometry replay of 196 TrackMan-recorded trajectories, from sand wedge through driver, retained every modeled ball point that the previous fixed 80-bin capture could have retained. Hardware ball validation is next.
 
-### Freeze on a clean frame boundary
+#### Freeze on a clean frame boundary
 
 The ring continuously overwrites old history, like the OPS speed buffer. Impact tells the Pi to request a freeze; firmware then records a deliberate number of post-impact frames before stopping on a completed HWA/EDMA boundary.
 
 Repeated clap, corner-reflector, and ball tests proved that the ring can freeze, dump, rearm, and capture again without relying on a seven-second host-side delay.
 
-### Reinvest the saved memory
+#### Reinvest the saved memory
 
 The next candidate records **3 TX, 12 loops, 18 frames, and 4 ms spacing**. That is 20% more per-transmitter looks, 50% more frames, and a denser view of the club approaching impact.
 
 The linker proves it uses 549,504 of 786,432 L3 bytes, leaving 236,928 bytes for safety and future capture modes. Repeated home captures proved freeze, transfer, decode, and rearm; the July 22 TrackMan session confirmed approximately 0.68° vertical MAE on the matched capture group.
 
-### Where the L3 budget went
+#### Where the L3 budget went
 
 The first reduction proved the idea with a fixed 80-bin crop. The moving 53-bin version goes further, then spends part of the savings on better time resolution rather than merely producing the smallest file.
 
@@ -487,7 +595,7 @@ The first reduction proved the idea with a fixed 80-bin crop. The moving 53-bin 
 | Moving range crop | 3 TX · 10 loops · 12 frames · 53 bins | 305,280 B | Smallest current ring while retaining the modeled flight corridor. |
 | Production capture | 3 TX · 12 loops · 18 frames · 53 bins | 549,504 B | Reinvests memory in stronger, denser club and ball evidence while preserving sub-1° vertical MAE. |
 
-### Four words that make the firmware easier to follow
+#### Four words that make the firmware easier to follow
 
 | Word | Plain-language meaning |
 | --- | --- |
@@ -496,7 +604,7 @@ The first reduction proved the idea with a fixed 80-bin crop. The moving 53-bin 
 | Range bin | One approximately 4.7 cm distance slice between the radar and the net. |
 | Complex I/Q | The amplitude and phase evidence retained for tracking speed and angle. The crop preserves both. |
 
-### What is proven, and what is not
+#### What is proven, and what is not
 
 | Finding | Status | Evidence |
 | --- | --- | --- |
@@ -512,7 +620,7 @@ The first reduction proved the idea with a fixed 80-bin crop. The moving 53-bin 
 
     **What cropping could miss:** a badly entered tee or net distance, unusual trigger timing, an extreme mishit, or an unexpected reflection could place useful energy outside the saved corridor. That is why the three windows are 2.48 m wide, overlap heavily, and record their actual starting bin in every frame. Runtime tee/net-aware presets come only after the fixed schedule passes TrackMan.
 
-### What remains
+#### What remains
 
 | Work | Question it answers | Next proof |
 | --- | --- | --- |
@@ -525,7 +633,7 @@ The first reduction proved the idea with a fixed 80-bin crop. The moving 53-bin 
 | Club and room presets | Should driver favor cadence while wedges favor deeper evidence, and should the crop follow net distance? | Only after one global configuration establishes an unbiased baseline. |
 | Production calibration | Can multiple boards share one estimator? | Per-unit phase/gain calibration, enclosure tests, and eventual custom-PCB validation. |
 
-### Recommended validation order
+#### Recommended validation order
 
 1. Repeat the 549,542-byte production capture in an independent bay with geometry measured before scoring.
 2. Separate trigger coverage, matched-capture coverage, estimator coverage, and accuracy in the session report.

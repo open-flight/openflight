@@ -15,7 +15,8 @@ The array's element phase/gain and its range bias come from the reference
 board's solve (`config/iwr6843_calibration_reference.json`) and cannot be
 redone by users yet
 ([#384](https://github.com/open-flight/openflight/issues/384)). `--save`
-keeps them and adds only the fitted `azimuth_offset_rad`.
+keeps them and adds the fitted `azimuth_offset_rad`, with an `azimuth_check`
+note of the fit it came from.
 
 !!! tip "Testing? Run with `--debug`"
 
@@ -128,8 +129,9 @@ To keep the fitted offset, save it as this board's calibration:
 uv run python scripts/iwr6843/azimuth_check.py ~/bench/az_20261009/manifest.json --save
 ```
 
-That writes `~/.config/openflight/iwr6843_calibration.json` (the shipped
-reference with the fitted `azimuth_offset_rad` added), keeping any earlier
+That writes `~/.config/openflight/iwr6843_calibration.json` (the calibration
+the check started from, this board's file if there is one and else the shipped
+reference, with the fitted `azimuth_offset_rad` added), keeping any earlier
 one as `iwr6843_calibration.json.prev`. The kiosk, `calibrate.py` and the
 next bench check load it on their own; there is nothing to pass.
 `--iwr6843-cal` (kiosk) and `--cal` (scripts) still override it, and without

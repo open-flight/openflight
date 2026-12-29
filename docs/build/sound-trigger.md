@@ -2,12 +2,50 @@
 
 Step-by-step instructions for wiring the sound trigger that enables spin detection in rolling buffer mode.
 
+!!! warning "The sound trigger is deprecated"
+
+    A build with the IWR6843 does not need it: the radar's firmware detects
+    the strike itself and freezes both radars' captures
+    (`--iwr6843-self-trigger`; see
+    [builds without a sound detector](../iwr6843/wiring.md#without-a-sound-detector-self-trigger)).
+    Do not buy or wire the SEN-14262 for a new IWR6843 build. This guide stays
+    for existing builds and for a build without the IWR6843, which still needs
+    a trigger. See [why it is deprecated](#why-it-is-deprecated).
+
 > **Parts needed:** See the [Parts List](../get-started/parts.md#sound-trigger-for-rolling-buffer-mode) for what to buy.
 
 > **Running the OPS243 on the Pi GPIO UART instead of USB?** This trigger
 > wiring is unchanged — `GATE` still drives `HOST_INT` directly. See
 > [Connecting the OPS243 to the Pi](ops243-uart.md)
 > for the data and power side.
+
+## Why it is deprecated
+
+The detector hears the strike; it does not see it. That has limits no
+software can remove:
+
+- **Any loud sound fires it.** A neighbouring bay, a dropped club or a clap
+  looks the same as a strike on the `GATE` line. OpenFlight can only reject
+  the capture afterwards.
+- **Its sensitivity is soldered in.** The gain that suits one room is wrong in
+  another, and changing it means changing the R17 resistor.
+- **It fires late.** Sound takes about 6 ms to travel 2 m, so the edge marks
+  when the sound reached the microphone, not impact, and the delay changes
+  with where the unit stands.
+- **It needs a soldering iron.** R17 is the one solder joint in the build, and
+  it is there only because a 5 V part runs at 3.3 V here.
+
+There is also a limit in today's firmware: the IWR6843 builds its shot result
+only when it triggers itself, so a sound-trigger build gets no measured launch
+angle or club path (see
+[when the shot shows an estimate](../how-it-works/launch-angle.md#when-the-shot-shows-an-estimate-instead)).
+
+The IWR6843 self-trigger fires on the club reaching the ball, or on the ball
+leaving. It is still being tested on real rigs; see
+[Help needed](../development/help-needed.md#test-the-iwr6843-self-trigger).
+A build without the IWR6843 can also use the OPS243's
+[internal hardware trigger](../hardware-trigger.md), which needs OPS243
+firmware 1.3.2 or newer.
 
 ## Overview
 

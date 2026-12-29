@@ -146,8 +146,22 @@ trackCfg elem <index> <phaseRad> <gain>
 trackCfg impact <horizonS> [endM [endMinMps [endOnRelease [minPoints]]]]
 trackCfg impact minPoints <0|3..8>
 trackCfg leave default | <confirmFrames> [confirmHits [confirmBins [confirmSnr]]]
+trackCfg impactFit <bandBins>
+trackCfg ballSnr <snr>
+trackCfg fitGeom <radarHeightM> <teeBallHeightM>
 captureCfg adaptive <enabled> <approachBins> <marginBins>
+captureCfg window <none|hann>
 ```
+
+Four of these set up the stages around the rules, and the kiosk sends them at
+every start:
+
+| Line | Sets | Kiosk |
+|---|---|---|
+| `trackCfg impactFit <bandBins>` | The tee band's width in range bins, 0 to 64. 0 turns the band off, and with it the ball-leave rule | `--iwr6843-tee-band-bins` (default 6) |
+| `trackCfg ballSnr <snr>` | The ball tracker's threshold over its floor, apart from `triggerCfg`'s. 0 restores the firmware's default (2.5) | `--iwr6843-ball-snr` |
+| `trackCfg fitGeom <radarHeightM> <teeBallHeightM>` | The antenna and resting-ball heights for the ball fit's tee anchor and floor reflection, 0.02 to 0.6 m. 0 keeps that value's default (0.152 and 0.04 m). Takes effect at the next `triggerCfg`. Firmware 1.0.5 | the calibration's heights |
+| `captureCfg window <none\|hann>` | The range FFT's window from the next arm, with the sensor stopped (`l3_window.c`) | the cfg file; the default profile sets `hann` |
 
 `snr` is the club-target threshold over the running noise floor (default 1 on
 the kiosk). `on` of 0 turns the self-trigger off and any other value turns it
@@ -219,9 +233,10 @@ backswing make one. It takes the place of a weak record before it, so weak
 ones never fill more than every other slot.
 
 `agems` counts armed frames only, so it stops while a capture is read back.
-The kiosk asks for the log when the OPS or sound trigger gives it a shot the
-IWR did not capture, and writes the answer to the session log as an
-`iwr6843_near_miss` entry. The replay keeps the same log
+The kiosk reads the log at start, after every capture and at stop
+([#492](https://github.com/open-flight/openflight/issues/492)), and when the
+OPS or sound trigger gives it a shot the IWR did not capture. Each new record
+goes to the session log as an `iwr6843_near_miss` entry. The replay keeps the same log
 (`ReplayResult.near_misses`, with each record's capture frame), and the dump
 viewer shows it as a chip next to the board's fire. The state is 224 B of
 HS-RAM (3.4 KB left).
@@ -462,8 +477,9 @@ After impact the floor is frozen at impact: the lower of the fallback's median
 beyond the band and the trigger's floor from before the club came through
 (`l3_scan_post_floor`, `l3_swing_floor`). The median alone stood on the
 resting club, feet or mat past the band and hid the departing ball. When the detect task is behind (a newer frame
-landed before this one was taken) it sheds the ball detector, the map chunk
-and the pre-impact angle estimate; `stats` counts them as `shed=`. At the
+landed before this one was taken) it sheds the ball detector (with its
+ball-angle refresh) and the band map chunk; the club's angle snapshot is still
+taken and queued. `stats` counts them as `shed=`. At the
 kiosk's settings the labelled swings fire on 32 of 34 with 25 good launches;
 the replay records `scored_bins` per frame and a labelled test holds the plan
 to 29 and 16. Wider spans measured better in the replay (the whole window: 34
@@ -483,19 +499,20 @@ floor x snr, strongest first, at most eight) with a sub-bin range centroid
 over the peak and its neighbours, SNR, coherence (|lag-1 autocorrelation| /
 energy), the aliased Doppler readout and a 0..1 confidence from the margin
 over threshold and the coherence. Angle fields exist on every target and read
-invalid until azimuth and elevation estimation lands. The trigger reads its
+invalid on a freshly extracted one: the angles are estimated later, from the
+associated target's channel snapshot (`l3_angle.c`). The trigger reads its
 statistic and floor from this layer, so the two never disagree about what a
 bin is worth.
 
-`l3_club_track.c` keeps the persistent trajectory the trigger's own
-`trackBin`/`trackAge` is not: the last 32 clubhead observations as a ring.
+`l3_club_track.c` keeps the persistent trajectory the trigger front end does
+not: the last 32 clubhead observations as a ring.
 Each frame's targets (the same observations the trigger just scored, ranked
 by `l3_obs_extract` against the trigger's floor) are associated by predicting
 where the club should be, `lastBin + velocity x elapsed frames`, and scoring
 every target inside a 3-bin gate by range error, Doppler continuity (wrapped
 across the alias span) and quality (1 - confidence), so the shaft, hands and
 body cannot steal the track just by being stronger. A frame with nothing in
-the gate coasts the prediction; two in a row drop the track. A least-squares
+the gate coasts the prediction, up to two in a row; the third drops the track. A least-squares
 fit of range bin against time over the held points gives a club speed that
 does not depend on the aliased Doppler. `triggerLog track` prints the status
 line (`clubtrack active= count= bin= dest= dist= vel= speed= fit= residual=
@@ -694,8 +711,8 @@ at a region edge. A Gaussian-shaped lobe is fitted exactly; the unwindowed
 128-point range FFT's sinc-squared lobe is not a parabola in any domain, and
 the log fit's worst error on it is 0.17 bin (8 mm) against 0.28 for the
 linear parabola, which `tests/test_iwr6843_firmware_iq16_stats.py` pins. A
-Hann window on the HWA (`windowEn`, a waveform decision for the profile
-work) would make it almost exact. On the five recorded swings the two
+Hann window on the HWA makes it almost exact, and the default profile sets
+one (`captureCfg window hann`, `l3_window.c`). On the five recorded swings the two
 estimators give the same speeds to 0.3 m/s and the same fit residuals to
 half a millimetre; parabolic is the default because it is the exact fit
 for a smooth lobe and its bias is characterised, where the centroid's
@@ -1004,7 +1021,7 @@ a frame, so both cores are always asked for exactly the same bins:
   seq, epoch, and a count that matches the bins marked:
   `l3_dsp_result_check`), then merges it (`l3_dsp_result_merge`)
 - `dss`: the detect task blocks on the reply (the CLI and notices run
-  meanwhile) for at most 6 ms, two frames. A DSS that fails a frame has the
+  meanwhile) for at most 6 ms: three frames at 2 ms, two at 3 ms. A DSS that fails a frame has the
   MSS score it (a `fallback`); three in a row latch the MSS until `dss` or
   `verify` is chosen again, and queue the notice `dsp detect latched to mss`
 - `verify`: the request goes first, the MSS scores the same bins while the
@@ -1172,7 +1189,7 @@ same compiled modules the board runs. It computes the per-bin observations
 exactly as `l3_verticalResidual` does in `l3_dump.c` (vertical TX pair, all
 RX, burst-MTI residual, energy, strongest loop, loop 0, lag-1
 autocorrelation), takes the watch region from `l3_trig_region`, feeds
-`l3_trig_update`, `l3_obs_extract` and `l3_track_update` frame by frame, and
+`l3_trig_observe`, `l3_obs_extract` and `l3_track_update` frame by frame, and
 reports what the board would have decided: the fired frame, every trajectory
 point, the longest unbroken run of points, acquisitions, coasts and drops,
 the share of steps that closed on the destination, and the fitted speed.
@@ -1207,8 +1224,9 @@ when it indexes a frame (`l3_trig_region`). The host side does the same:
 ### Ball placement detector
 
 ```text
-ball                 status: state, bin, ratio, confidence, reason, window
-ball status          the same plus a balldbg line: centroid, width, persistence
+ball | ball status   the status line (state, bin, ratio, confidence, reason,
+                     window), a balldbg line (centroid, width, persistence)
+                     and a ballangle line
 ball scan <bin> <n>  static power of n global bins, pre frames averaged
 ball cfg <enable> <follow> [minRatio stableUpdates buildUpdates followLeadBins]
 ```
@@ -1263,8 +1281,8 @@ LOCKED     the candidate held still for stableUpdates (3): the
 
 The status reports a confidence (contrast x width x persistence x range
 stability, 0..1), a delta-weighted centroid across the ball's cluster for a
-sub-bin range, the width of the rise, how many of the last 50 updates saw
-the ball, and why the last update did not lock: `no_delta`, `too_wide`,
+sub-bin range, the width of the rise, how many of the last 13 updates saw
+the ball (the time span of 50 updates at the original two-frame cadence), and why the last update did not lock: `no_delta`, `too_wide`,
 `unstable` or `gone`. With `follow` set, the self-trigger aims at the locked
 ball's bin instead of the configured tee; with no ball locked it falls back
 to the tee, motion only, and counts the frames (`trig dest= source=
@@ -1401,6 +1419,21 @@ matching host-parser change and regression tests in the same commit.
 | `firmware/iwr6843/l3_shot.c`, `l3_shot.h` | Shot state machine with the frozen impact record |
 | `firmware/iwr6843/l3_ball_track.c`, `l3_ball_track.h` | Post-impact ball tracker and launch fit (ball speed, HLA, VLA) |
 | `firmware/iwr6843/l3_ball_angles.c`, `l3_ball_angles.h` | Every ball point's channels kept until RESULT, where each held point's angles are estimated again with the launch's speed naming the TDM alias |
+| `firmware/iwr6843/l3_scan.c`, `l3_scan.h` | Scan plan: which range bins a frame scores, before and after impact |
+| `firmware/iwr6843/l3_band.c`, `l3_band.h` | Tee band around the ball and its per-bin noise map; targets inside it are dropped |
+| `firmware/iwr6843/l3_leave.c`, `l3_leave.h` | Ball-leave fallback rule and its confirmation |
+| `firmware/iwr6843/l3_nearmiss.c`, `l3_nearmiss.h` | What each swing that did not fire came closest to (`triggerLog nearmiss`) |
+| `firmware/iwr6843/l3_fire.c`, `l3_fire.h` | Fire record: the trigger's state at the fire, carried in the dump (`triggerLog fire`) |
+| `firmware/iwr6843/l3_notice.c`, `l3_notice.h` | Notice queue: lines from the detect task written whole, `Triggered` first |
+| `firmware/iwr6843/l3_impact_fit.c`, `l3_impact_fit.h` | Impact time from the club-in, club-out and ball-out tracks either side of the band |
+| `firmware/iwr6843/l3_ball_fit.c`, `l3_ball_fit.h` | Tee-anchored ball direction (HLA, VLA) against the direct return and the floor reflection, with an uncertainty gate |
+| `firmware/iwr6843/l3_launch.c`, `l3_launch.h` | Launch: the ball's fitted departure walked back to impact |
+| `firmware/iwr6843/l3_outward.c`, `l3_outward.h` | Outward line search on the frozen ring: the no-ball verdict (`triggerLog outward`) |
+| `firmware/iwr6843/l3_ball_line.c`, `l3_ball_line.h` | Ball search at RESULT: the ball's points from the outward line, judged on their Doppler, adopted as the ball track |
+| `firmware/iwr6843/l3_ball_anchor.c`, `l3_ball_anchor.h` | Impact anchor (where and when) that the ball search back-projects to |
+| `firmware/iwr6843/l3_ball_recover.c`, `l3_ball_recover.h`, `l3_ball_hyp.c` | Ball hypotheses and the frames a chosen one missed; compiled out of the board image (`L3_FEATURE_DEFS`), kept in the host build |
+| `firmware/iwr6843/l3_window.c`, `l3_window.h` | Range-FFT window coefficients for the HWA (`captureCfg window`) |
+| `firmware/iwr6843/l3_zone.c`, `l3_zone.h` | Swing zone box around the tee; host-only, not wired into the trigger |
 | `firmware/iwr6843/l3_result.c`, `l3_result.h` | Measurements with confidence, shot validation, the versioned result packet |
 | `firmware/iwr6843/l3_profile.c`, `l3_profile.h` | Per-stage cycle counters for `triggerLog perf` |
 | `firmware/iwr6843/l3_timing.c`, `l3_timing.h` | Per-frame detect timing: latency, throughput and slot reuse margin (`triggerLog timing`) |
@@ -1774,7 +1807,7 @@ The runtime config controls the capture without rebuilding firmware:
 | Config command | Purpose |
 |---|---|
 | `frameCfg` | TDM loop count and RF frame period |
-| `captureFormat iq16\|iq8` | L3 sample representation |
+| `captureFormat iq16\|iq8\|compact16\|adaptive16` | L3 sample representation |
 | `iq8Scale 16\|32\|64\|128\|256` | Fixed power-of-two IQ8 quantization scale used by EDMA packing |
 | `phaseCaptureCfg` | Pre/impact/ball window starts, widths, counts, and stride |
 
@@ -1868,7 +1901,7 @@ Also check:
 | VM returns to the Debian installer | ISO remains attached | Eject the ISO from the UTM CD/DVD drive and reboot |
 | `check-installers` reports missing files | Installer name or location differs | Use the exact filenames under `firmware/ti_installers/` |
 | Build cannot find `/opt/ti/...` | Tool installation did not complete or uses a custom root | Run `install-ti-tools-native` or pass `TI_ROOT=/custom/ti` |
-| Link fails with L3 overflow | Ring or scratch allocation exceeds 768 KiB | Reduce frames, loops, TX count, or saved bins and inspect the map file |
+| Link fails with L3 overflow | Ring allocation exceeds 768 KiB (the IQ16 scratch is in DATA_RAM and overflows that region instead) | Reduce frames, loops, TX count, or saved bins and inspect the map file |
 | Probe receives no ROM response | Wrong CP2105 interface or RESET timing | Use Enhanced/UARTA, type `READY`, then RESET only when prompted |
 | Flash fails after erase | Image transfer was interrupted | Leave flash mode enabled and rerun the full flash command; the ROM bootloader remains available |
 | No CLI after flashing | Board remains in flash mode or was not reset | Restore functional switches and press RESET |

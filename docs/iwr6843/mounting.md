@@ -59,8 +59,8 @@ further "move OpenFlight". Its advice points at 1.8 m, so a 1.575 m tee reads
 
 !!! danger "Measure your own unit. The defaults are from the old enclosure."
 
-    The defaults (`tee-m` 1.575, `net-m` 4.6, radar height 0.1524 m, tilt
-    10.40°, ball height 0.040 m) were measured on the validated rig, in the old
+    The defaults (`tee-m` 1.575, `net-m` 4.6, radar height 0.1524 m and tilt
+    10.0° from the reference calibration, ball height 0.040 m) were measured on the validated rig, in the old
     enclosure on a stand. On the current case they are wrong: a unit on its
     feet has its antenna about 0.050 m up, not 0.1524. Wrong geometry does not
     raise an error, it just gives biased launch angles or no ball tracks at

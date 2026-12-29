@@ -11,8 +11,8 @@ it is done and verified.
 
 - :material-numeric-1-circle-outline: **[Sound trigger wiring](sound-trigger.md)**
 
-    Solder R17, wire `GATE` → `HOST_INT`. Everything downstream depends on this
-    trigger path.
+    Deprecated: only for a build without the IWR6843, which triggers itself.
+    Solder R17, wire `GATE` → `HOST_INT`.
 
 - :material-numeric-2-circle-outline: **[Connecting the OPS243 to the Pi](ops243-uart.md)**
 
