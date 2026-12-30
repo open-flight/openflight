@@ -1,6 +1,6 @@
 import { useI18n } from '../../i18n/useI18n';
 import type { Iwr6843Geometry } from '../../stores/useGeometryStore';
-import { GEOMETRY_FIELDS, measuresFromGeometry } from './geometryFields';
+import { GEOMETRY_FIELDS, formatMeasure, measuresFromGeometry } from './geometryFields';
 
 interface GeometrySummaryProps {
   geometry: Iwr6843Geometry;
@@ -19,7 +19,7 @@ export function GeometrySummary({ geometry, onEdit }: GeometrySummaryProps) {
       {GEOMETRY_FIELDS.map((spec) => (
         <div className="menu-sheet__status-row" key={spec.field}>
           <span className="menu-sheet__status-label">{t(spec.label)}</span>
-          <span className="menu-sheet__status-value">{spec.format(measures[spec.field])}</span>
+          <span className="menu-sheet__status-value">{formatMeasure(spec, measures[spec.field], t)}</span>
         </div>
       ))}
       {geometry.locked ? (

@@ -5,6 +5,12 @@ import type { Iwr6843Geometry, Iwr6843GeometryUpdate } from '../../stores/useGeo
 export const BALL_RADIUS_M = 0.021;
 /** Mat to the bottom of the ball on a typical driver tee: 1.5 in. */
 export const DRIVER_TEE_HEIGHT_M = 0.038;
+/**
+ * From this net distance on the dialog says "No net". The radar samples out to
+ * 6 m (4 Msps on a 100 MHz/us chirp) and the net only clips the ball track
+ * 0.25 m short of it, so a net this far and no net give the same result.
+ */
+export const NO_NET_M = 7;
 /** The antenna and camera must stay at least this far above the mat (server rule). */
 export const MIN_HEIGHT_ABOVE_MAT_M = 0.005;
 /** Float error the server accepts at that minimum (_IWR6843_HEIGHT_TOLERANCE_M). */
@@ -32,12 +38,10 @@ export interface FieldSpec {
   steps: readonly [number, number];
   stepLabels: readonly [string, string];
   format: (metres: number) => string;
-  /**
-   * Offers one tap to a common value; the label takes `{value}`. On the net it
-   * is the maximum: on an open range nothing stops the ball, and a net far
-   * beyond its first metres of flight is the same as no net.
-   */
+  /** Offers one tap to a common value; the label may take `{value}`. */
   shortcut?: { label: MessageKey; value: number };
+  /** Shown instead of a number once the measure is at its maximum. */
+  atMax?: MessageKey;
 }
 
 const cm = (m: number) => `${Math.round(m * 100)} cm`;
@@ -80,13 +84,19 @@ export const GEOMETRY_FIELDS: readonly FieldSpec[] = [
     label: 'geometry.net',
     hint: 'geometry.netHint',
     min: 1,
-    max: 45,
+    max: NO_NET_M,
     steps: [0.1, 1],
     stepLabels: ['10 cm', '1 m'],
     format: (m) => `${m.toFixed(1)} m`,
-    shortcut: { label: 'geometry.noNet', value: 45 },
+    shortcut: { label: 'geometry.noNet', value: NO_NET_M },
+    atMax: 'geometry.noNet',
   },
 ];
+
+/** A measure as the kiosk shows it; `t` translates the wording at the maximum. */
+export function formatMeasure(spec: FieldSpec, metres: number, t: (key: MessageKey) => string): string {
+  return spec.atMax && metres >= spec.max ? t(spec.atMax) : spec.format(metres);
+}
 
 /** The number a measure carries in the dialog's rows and in the help diagram. */
 export function geometryMarker(field: keyof SetupMeasures): number {
@@ -165,7 +175,8 @@ export function measuresFromGeometry(geometry: Iwr6843Geometry): SetupMeasures {
     ballGap: round(Math.max(horizontal - frontToAntenna(geometry) - BALL_RADIUS_M, 0.1), 2),
     matOffset: round(geometry.mat_offset_m ?? 0, 3),
     teeHeight: round(Math.max(ballHeight - BALL_RADIUS_M, 0), 3),
-    netGap: round(Math.max((geometry.net_m ?? 4.6) - frontToAntenna(geometry), 1), 1),
+    // A start-up net past the maximum reads as no net, and steps down from there.
+    netGap: round(Math.min(Math.max((geometry.net_m ?? 4.6) - frontToAntenna(geometry), 1), NO_NET_M), 1),
   };
 }
 

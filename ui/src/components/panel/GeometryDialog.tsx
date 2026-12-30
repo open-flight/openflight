@@ -8,6 +8,7 @@ import {
   GEOMETRY_FIELDS,
   editMeasure,
   editedMeasures,
+  formatMeasure,
   geometryMarker,
   geometryUpdate,
   measuresFromGeometry,
@@ -212,8 +213,8 @@ export function GeometryDialog({
                       −{smallLabel}
                     </button>
                     <span className="geometry-modal__reading">
-                      <output className="geometry-modal__value">{spec.format(measures[spec.field])}</output>
-                      {shortcut ? (
+                      <output className="geometry-modal__value">{formatMeasure(spec, measures[spec.field], t)}</output>
+                      {shortcut && !(spec.atMax && measures[spec.field] >= spec.max) ? (
                         <button
                           type="button"
                           className="geometry-modal__shortcut"
@@ -290,7 +291,7 @@ function GeometryHelp({ onBack }: { onBack: () => void }) {
                 <span className="geometry-modal__label">{t(spec.label)}</span>
                 <span className="geometry-modal__hint">
                   {t(spec.hint)}
-                  {spec.shortcut ? (
+                  {spec.shortcut && !spec.atMax ? (
                     <span className="geometry-modal__tip">
                       {t(spec.shortcut.label, { value: spec.format(spec.shortcut.value) })}
                     </span>

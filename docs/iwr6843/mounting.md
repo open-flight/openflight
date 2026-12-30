@@ -92,10 +92,12 @@ the CAD puts the antenna center:
     from the bottom edge of the radar front to the near side of the ball and
     to the net, the mat's height above the surface the unit stands on, and
     the tee height above the mat. The **i** button in that dialog shows a
-    diagram of where each measure is taped. On an open range, tap **No net**
-    under the net's value: it sets the furthest distance. The net only tells
-    the radar where to stop following the ball, which it does for about the
-    first 5.5 m, so any net further than 6 m gives the same result. For a
+    diagram of where each measure is taped. On an open range, or
+    with a net more than 7 m away, tap **No net** under the net's value. The
+    radar itself reaches 6 m at most, and in practice follows the ball for
+    about the first 3 to 6 m, depending on where the tee is. The net only
+    stops it from following the ball into the net, so past that reach it
+    changes nothing. For a
     driver, tap **Driver tee** under the tee height: it sets 38 mm (1.5 in)
     from the mat to the bottom of the ball; step from there if your tee
     differs. The kiosk works out `tee-m`, `net-m` and `ball-height-m` from

@@ -24,7 +24,7 @@ const noop = () => {};
 const ON_THE_MAT: Iwr6843Geometry = {
   available: true,
   tee_m: 1.556,
-  net_m: 10.035,
+  net_m: 5.035,
   ball_height_m: 0.021,
   radar_height_m: 0.057,
   mat_offset_m: 0,
@@ -56,18 +56,18 @@ describe('stepGeometry', () => {
 describe('taped measures and server geometry', () => {
   it("adds the server's front-to-antenna distance, not one of its own", () => {
     const otherFront = { ...ON_THE_MAT, front_to_antenna_m: 0.02 };
-    const taped = { ballGap: 1.5, matOffset: 0, teeHeight: 0, netGap: 10 };
-    expect(geometryFromMeasures(taped, otherFront).net_m).toBe(10.02);
+    const taped = { ballGap: 1.5, matOffset: 0, teeHeight: 0, netGap: 5 };
+    expect(geometryFromMeasures(taped, otherFront).net_m).toBe(5.02);
     expect(measuresFromGeometry({ ...otherFront, ...geometryFromMeasures(taped, otherFront) })).toEqual(taped);
   });
 
   it('turns the taped measures into antenna-center geometry', () => {
-    const geometry = geometryFromMeasures({ ballGap: 1.5, matOffset: 0.011, teeHeight: 0.01, netGap: 10 }, ON_THE_MAT);
+    const geometry = geometryFromMeasures({ ballGap: 1.5, matOffset: 0.011, teeHeight: 0.01, netGap: 5 }, ON_THE_MAT);
 
     // 35 mm front-to-antenna + 1.5 m + 21 mm ball radius, and the ball center
     // 31 mm above the mat against the antenna 46 mm above it.
     expect(geometry.tee_m).toBeCloseTo(Math.hypot(1.556, 0.031 - 0.046), 3);
-    expect(geometry).toMatchObject({ net_m: 10.035, ball_height_m: 0.031, mat_offset_m: 0.011 });
+    expect(geometry).toMatchObject({ net_m: 5.035, ball_height_m: 0.031, mat_offset_m: 0.011 });
   });
 
   it('reads back the measures that gave the geometry', () => {
@@ -79,7 +79,7 @@ describe('taped measures and server geometry', () => {
   });
 
   it('flags a net in front of the ball and a mat above the radar', () => {
-    const fine = { ballGap: 1.5, matOffset: 0, teeHeight: 0, netGap: 10 };
+    const fine = { ballGap: 1.5, matOffset: 0, teeHeight: 0, netGap: 5 };
     expect(measuresProblem(fine, ON_THE_MAT)).toBeNull();
     expect(measuresProblem({ ...fine, netGap: 1.5 }, ON_THE_MAT)).toBe('netTooClose');
     expect(measuresProblem({ ...fine, matOffset: 0.055 }, ON_THE_MAT)).toBe('radarBelowMat');
@@ -87,7 +87,7 @@ describe('taped measures and server geometry', () => {
 
   it('flags measures the server would reject', () => {
     // A ball 10 cm from the front is 0.156 m from the antenna, under the 0.5 m minimum.
-    expect(measuresProblem({ ballGap: 0.1, matOffset: 0, teeHeight: 0, netGap: 10 }, ON_THE_MAT)).toBe('outOfRange');
+    expect(measuresProblem({ ballGap: 0.1, matOffset: 0, teeHeight: 0, netGap: 5 }, ON_THE_MAT)).toBe('outOfRange');
   });
 
   it('sends only the values that changed', () => {
@@ -178,7 +178,7 @@ describe('GeometryDialog', () => {
     expect(html).toContain('aria-label="Radar setup"');
     expect(html).toContain('>150 cm</output>');
     expect(html).toContain('>0 mm</output>');
-    expect(html).toContain('>10.0 m</output>');
+    expect(html).toContain('>5.0 m</output>');
     expect(html).toContain('>+<!-- -->1 cm</button>');
     expect(html).toContain('>−<!-- -->10 mm</button>');
     expect(html).toContain('Bottom edge of the radar front to the near side of the ball');
@@ -241,7 +241,7 @@ describe('the one-tap shortcuts', () => {
     expect(GEOMETRY_FIELDS.filter((spec) => spec.shortcut).map((spec) => spec.field)).toEqual(['teeHeight', 'netGap']);
 
     const html = renderDialog(ON_THE_MAT).replace(/<!-- -->/g, '');
-    expect(html).toContain('class="geometry-modal__shortcut">No net: 45.0 m</button>');
+    expect(html).toContain('class="geometry-modal__shortcut">No net</button>');
     expect(html).toContain('class="geometry-modal__shortcut">Driver tee: 38 mm</button>');
     expect(html.match(/geometry-modal__shortcut/g)).toHaveLength(2);
   });
@@ -252,15 +252,25 @@ describe('the one-tap shortcuts', () => {
     const teed = renderDialog({ ...ON_THE_MAT, ball_height_m: 0.059 }).replace(/<!-- -->/g, '');
 
     expect(teed).toContain('class="geometry-modal__shortcut" disabled="">Driver tee: 38 mm</button>');
-    expect(html).toContain('>45.0 m</output>');
-    expect(html).toContain('class="geometry-modal__shortcut" disabled="">No net: 45.0 m</button>');
+    // The value already says it: no distance the radar cannot reach, no second "No net".
+    expect(html).toContain('geometry-modal__value">No net</output>');
+    expect(html).not.toContain('>No net</button>');
+  });
+
+  it('reads a start-up net past the reach of the radar as no net, and leaves it alone', () => {
+    const farNet = { ...ON_THE_MAT, net_m: 40.635 };
+    const measures = measuresFromGeometry(farNet);
+
+    expect(measures.netGap).toBe(net.max);
+    expect(geometryUpdate(measures, farNet)).toEqual({});
+    expect(stepGeometry(measures.netGap, -1, net)).toBe(6);
   });
 
   it('sets a net the server accepts', () => {
     const measures = { ...measuresFromGeometry(ON_THE_MAT), netGap: net.max };
 
     expect(measuresProblem(measures, ON_THE_MAT)).toBeNull();
-    expect(geometryUpdate(measures, ON_THE_MAT)).toEqual({ net_m: 45.035 });
+    expect(geometryUpdate(measures, ON_THE_MAT)).toEqual({ net_m: 7.035 });
   });
 
   it('raises the ball to a driver tee without moving it along the floor', () => {
@@ -277,7 +287,7 @@ describe('the one-tap shortcuts', () => {
       <GeometryDialog geometry={ON_THE_MAT} initialHelpOpen onClose={noop} onApply={answer} />
     ).replace(/<!-- -->/g, '');
 
-    expect(html).toContain('to the net<span class="geometry-modal__tip">No net: 45.0 m</span>');
+    expect(html).toContain('to the net; past 7 m, use No net');
     expect(html).toContain('<span class="geometry-modal__tip">Driver tee: 38 mm</span>');
     expect(html).not.toContain('geometry-modal__shortcut');
   });

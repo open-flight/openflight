@@ -32,8 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or SSH. Ball and net are taped from the bottom edge of the radar front, the
   mat height from the surface the unit stands on, and the tee height from the
   mat; the dialog's **i** button shows a numbered diagram of where each one is
-  taped, **No net** under the net's value sets the furthest distance for an open
-  range, **Driver tee** under the tee height sets 38 mm (1.5 in), and
+  taped, **No net** under the net's value is for an open range or a net past 7 m,
+  beyond what the radar can see, **Driver tee** under the tee height sets 38 mm (1.5 in), and
   **Use these measures** confirms them, changed or not. The kiosk turns
   them into `tee-m`, `net-m` and `ball-height-m`, and the mat height moves the
   antenna and camera heights to the mat. The server gives the distance from
