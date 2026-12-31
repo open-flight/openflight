@@ -16,14 +16,20 @@ The SparkFun SEN-14262 sound detector listens for club impact and triggers the O
 The wiring is simple — three wires off the detector, plus the radar's ground
 return:
 
+<!-- --8<-- [start:trigger-wiring] -->
 ```
 SEN-14262 GATE → OPS243-A HOST_INT (J3 Pin 3)
-SEN-14262 VCC  → Raspberry Pi 3.3V
-SEN-14262 GND  → Raspberry Pi GND
-OPS243-A GND   → Raspberry Pi GND (J3 Pin 10, shared rail)
+SEN-14262 VCC  → Raspberry Pi 3.3V (pin 1)
+SEN-14262 GND  → Raspberry Pi GND (pin 9)
+OPS243-A GND   → Raspberry Pi GND (J3 Pin 10 → pin 6)
 ```
+<!-- --8<-- [end:trigger-wiring] -->
 
-![Sound trigger wiring: the SEN-14262 sound detector runs on 3.3V from Raspberry Pi header pin 1 with ground on pin 6, its GATE output drives HOST_INT on OPS243 J3 pin 3, and OPS243 ground on J3 pin 10 returns to the Pi.](../assets/sound-trigger-wiring.svg)
+![Sound trigger wiring: the SEN-14262 sound detector runs on 3.3V from Raspberry Pi header pin 1 with ground on pin 9, its GATE output drives HOST_INT on OPS243 J3 pin 3, and OPS243 ground on J3 pin 10 returns to Pi pin 6.](../assets/sound-trigger-wiring.svg)
+
+These pins fit the [header map](ops243-uart.md#2-wire-it) the OPS243 uses on
+the Pi's header. An IWR6843 build adds one wire, a splice from `GATE` to pin
+11: see [Connecting the OPS243 to the Pi](ops243-uart.md#2-wire-it).
 
 *The OPS243 keeps its micro-USB connection for data and power here; only the
 trigger and ground are wired by hand. To take the radar off USB as well, see
@@ -67,8 +73,8 @@ The two pins this guide needs:
 ### Step 2: Connect Power
 
 1. Connect **SEN-14262 VCC** → **Pi 3.3V** (physical pin 1)
-2. Connect **SEN-14262 GND** → **Pi GND** (physical pin 6)
-3. Connect **OPS243-A GND (J3 Pin 10)** → same **Pi GND** rail
+2. Connect **SEN-14262 GND** → **Pi GND** (physical pin 9)
+3. Connect **OPS243-A GND (J3 Pin 10)** → **Pi GND** (physical pin 6)
 
 All three boards must share a common ground.
 
@@ -96,9 +102,20 @@ SEN-14262               Raspberry Pi           OPS243-A
 
 - [ ] R17 resistor soldered on SEN-14262 board
 - [ ] SEN-14262 VCC → Pi 3.3V (pin 1)
-- [ ] SEN-14262 GND → Pi GND (pin 6)
+- [ ] SEN-14262 GND → Pi GND (pin 9)
 - [ ] SEN-14262 GATE → OPS243-A HOST_INT (J3 Pin 3)
-- [ ] OPS243-A GND (J3 Pin 10) → Pi GND (shared ground)
+- [ ] OPS243-A GND (J3 Pin 10) → Pi GND (pin 6)
+
+---
+
+## Quick Test: Visual
+
+Power on the Pi, which powers the detector. Make a loud sound near the
+SEN-14262. The onboard LED should flash briefly, then turn off. If the LED stays
+on constantly, you need a lower-value resistor in R17.
+
+This only proves the detector hears the sound. The software test below proves
+the radar receives the trigger, and it needs the one-time setup first.
 
 ---
 
@@ -109,21 +126,17 @@ persistent flash before `HOST_INT` triggers will work.
 
 **→ [Rolling buffer setup](../setup/rolling-buffer.md)**
 
-Come back here for the trigger tests below once that is done.
+Come back here for the software test below once that is done.
 
 ---
 
-## Testing
+## Full Test: Software
 
-### Quick Test: Visual
-
-Make a loud sound near the SEN-14262. The onboard LED should flash briefly, then turn off. If the LED stays on constantly, you need a lower-value resistor in R17.
-
-### Full Test: Software
-
+<!-- --8<-- [start:trigger-test] -->
 ```bash
 uv run python scripts/hardware-test/test_sound_trigger_hardware.py
 ```
+<!-- --8<-- [end:trigger-test] -->
 
 You should see:
 ```

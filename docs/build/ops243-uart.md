@@ -69,17 +69,28 @@ on the board before counting.
 
 | OPS243 J3 | Signal | Pi physical pin | Pi signal |
 |---|---|---|---|
-| Pin 9 | `5V` | 2 or 4 | 5V |
+| Pin 9 | `5V` | 4 | 5V |
 | Pin 10 | `GND` | 6 (or any GND) | GND |
 | Pin 7 | `TxD` (out) | 10 | GPIO15 / `RXD0` |
 | Pin 6 | `RxD` (in) | 8 | GPIO14 / `TXD0` |
 | Pin 3 | `HOST_INT` | 11, through the `GATE` splice | sound detector `GATE` and GPIO17 |
 
+**Splice the trigger's `GATE`.** The trigger wiring gains one wire: the sound detector's `GATE` still drives J3
+pin 3, and now also goes to Pi pin 11 (GPIO17), which the IWR6843 listens on. `GATE` has to reach two places, so its single jumper becomes a
+three-way splice, with three wires joined at one point:
+
+- one wire from the sound detector's `GATE`;
+- one to the OPS243's J3 pin 3 (`HOST_INT`);
+- one to Pi pin 11.
+
+Solder the three wires together and cover the joint with heat-shrink, or use a
+secure three-way connector. Do not rely on twisted wires.
+
 ![OPS243 UART wiring with the SEN-14262 sound trigger: the radar, drawn with its J3 pins pointing up and the micro-USB to their left, runs from the Raspberry Pi 5 header with 5V on J3 pin 9 to Pi pin 4, ground on J3 pin 10 to Pi pin 6, and a crossed UART pair on J3 pins 7 and 6 to Pi pins 10 and 8. The sound detector runs on 3.3V from Pi pin 1 with ground on Pi pin 9, and its GATE output is spliced to J3 pin 3 (HOST_INT) and Pi pin 11 (GPIO17). The Pi is rotated so its USB ports face up and the header runs down its left edge; of its two ribbon connectors, CAM/DISP 1, nearer the USB ports, takes the camera and CAM/DISP 0, below it, takes the Touch Display 2.](../assets/ops243-uart-wiring.svg)
 
 *The diagram picks physical pin 4 for 5V, pin 6 for the radar's ground and pin
-9 for the sound detector's; any 5V and any GND pin work as long as all boards
-share the same ground rail. For orientation it also labels the two ribbon
+9 for the sound detector's; any free 5V and GND pins work as long as all boards
+share the same ground rail. Pin 2 is the screen's 5V and pin 14 its ground. For orientation it also labels the two ribbon
 connectors: a camera on CAM/DISP 1 needs `dtoverlay=ov9281,cam1` in
 `/boot/firmware/config.txt`, and the Touch Display 2 on CAM/DISP 0 is detected
 automatically.*
@@ -110,11 +121,11 @@ Never connect 5V to a GPIO signal pin.
 ### Wiring checklist
 
 - [ ] OPS243 micro-USB unplugged
-- [ ] J3 pin 9 → Pi pin 2 or 4 (5V)
+- [ ] J3 pin 9 → Pi pin 4 (5V)
 - [ ] J3 pin 10 → Pi GND, shared with the sound detector
 - [ ] J3 pin 7 → Pi pin 10 (GPIO15 / RXD0)
 - [ ] J3 pin 6 → Pi pin 8 (GPIO14 / TXD0)
-- [ ] J3 pin 3 → SEN-14262 `GATE` (unchanged)
+- [ ] SEN-14262 `GATE` spliced to J3 pin 3 and Pi pin 11 (GPIO17)
 - [ ] No 5V on any GPIO signal pin
 
 ## 3. Prepare the Pi UART
@@ -156,9 +167,11 @@ later steps against a broken transport just produces confusing output.
 
 ### 4a. Transport, baud, and trigger path
 
+<!-- --8<-- [start:uart-diagnose] -->
 ```bash
 uv run python scripts/hardware-test/diagnose.py --ops-port /dev/ttyAMA0
 ```
+<!-- --8<-- [end:uart-diagnose] -->
 
 This is the whole migration check in one command. It verifies the environment
 (device present, no serial console, OPS USB not enumerated), connects and

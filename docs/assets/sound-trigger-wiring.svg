@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="680" height="750" viewBox="0 0 680 750" role="img">
 <title>Sound trigger wiring</title>
-<desc>The SEN-14262 sound detector runs on 3.3V from Raspberry Pi header pin 1 and ground on pin 6, and its GATE output drives Host Interrupt on J3 pin 3 of the OPS243, whose ground on J3 pin 10 returns to the Pi.</desc>
+<desc>The SEN-14262 sound detector runs on 3.3V from Raspberry Pi header pin 1 and ground on pin 9, and its GATE output drives Host Interrupt on J3 pin 3 of the OPS243, whose ground on J3 pin 10 returns to Pi pin 6.</desc>
 <style>
   .ts { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 12px; fill: #3d3d3a; }
   .th { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 500; fill: #3d3d3a; }
@@ -82,7 +82,7 @@
 <rect x="361.6" y="401" width="6" height="6" fill="#2A2A2A"/><rect x="361.6" y="413" width="6" height="6" fill="#2A2A2A"/>
 <text class="ts" x="148" y="437" text-anchor="middle" dominant-baseline="central" fill="#FFFFFF">1</text>
 <text class="ts" x="170.8" y="437" text-anchor="middle" dominant-baseline="central" fill="#FFFFFF">6</text>
-<text class="ts" x="364.6" y="437" text-anchor="middle" dominant-baseline="central" fill="#FFFFFF">39</text>
+<text class="ts" x="193.6" y="437" text-anchor="middle" dominant-baseline="central" fill="#FFFFFF">9</text>
 <rect x="146" y="466" width="60" height="34" rx="3" fill="#F2F2EE" stroke="#0E5730" stroke-width="1"/>
 <text class="ts" x="176" y="483" text-anchor="middle" dominant-baseline="central" fill="#1A1A1A">Wifi/BT</text>
 <text class="th" x="296" y="462" text-anchor="middle" dominant-baseline="central" fill="#FFFFFF">Raspberry Pi 5</text>
@@ -108,21 +108,21 @@
 <rect x="196" y="610" width="38" height="20" rx="2" fill="#2A2A2A"/>
 <rect x="248" y="610" width="38" height="20" rx="2" fill="#2A2A2A"/>
 
-<path d="M244 128 L285 128 L285 350 L148 350 L148 416" fill="none" stroke="#E8811F" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M244 146 L302 146 L302 368 L170.8 368 L170.8 404" fill="none" stroke="#1B1B1B" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M244 128 L285 128 L285 338 L148 338 L148 416" fill="none" stroke="#E8811F" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M244 146 L302 146 L302 368 L193.6 368 L193.6 416" fill="none" stroke="#1B1B1B" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M244 110 L340 110 L340 320 L568 320 L568 205" fill="none" stroke="#E8C21F" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M470 205 L470 300 L364.6 300 L364.6 416" fill="none" stroke="#1B1B1B" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M470 205 L470 353 L310 353 A8 8 0 0 0 294 353 L170.8 353 L170.8 404" fill="none" stroke="#1B1B1B" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="148" cy="416" r="6" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>
 <circle cx="170.8" cy="404" r="6" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>
-<circle cx="364.6" cy="416" r="6" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="193.6" cy="416" r="6" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>
 
 <path d="M40 668 L64 668" stroke="#E8811F" stroke-width="3.4" stroke-linecap="round"/>
 <text class="ts" x="72" y="668" dominant-baseline="central">3.3V — SEN VCC to Pi pin 1</text>
 <path d="M40 692 L64 692" stroke="#1B1B1B" stroke-width="3.4" stroke-linecap="round"/>
-<text class="ts" x="72" y="692" dominant-baseline="central">GND — SEN GND to Pi pin 6</text>
+<text class="ts" x="72" y="692" dominant-baseline="central">GND — SEN GND to Pi pin 9</text>
 <path d="M360 668 L384 668" stroke="#E8C21F" stroke-width="3.4" stroke-linecap="round"/>
 <text class="ts" x="392" y="668" dominant-baseline="central">GATE — SEN GATE to J3 pin 3</text>
 <path d="M360 692 L384 692" stroke="#1B1B1B" stroke-width="3.4" stroke-linecap="round"/>
-<text class="ts" x="392" y="692" dominant-baseline="central">GND — J3 pin 10 to Pi pin 39</text>
+<text class="ts" x="392" y="692" dominant-baseline="central">GND — J3 pin 10 to Pi pin 6</text>
 <text class="ts" x="40" y="724" dominant-baseline="central">J3 pin 1 is at the right end of the header. Pin 1 is GPIO; ground is pin 10.</text>
 </svg>

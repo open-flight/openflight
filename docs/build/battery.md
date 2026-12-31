@@ -61,8 +61,17 @@ the V2.0 adapter voltage can damage it.
 
 ## Install The Hardware
 
-1. Shut down the Pi and remove all power.
-2. Install all four matching cells with the polarity shown on the UPS holder.
+!!! danger "The UPS powers the Pi from its own button and cells"
+
+    Once the Pi sits on the UPS, the UPS powers it from underneath, and its
+    power button turns on the Pi and every board wired to it. Unplugging the
+    adapter does not turn it off: the cells keep it running. A press of that
+    button while you are still connecting boards can destroy the Pi.
+
+1. Shut down the Pi and remove all power, including unplugging the Pi's own
+   USB-C supply.
+2. Without pressing the UPS power button, install all four matching cells with
+   the polarity shown on the UPS holder.
 3. Mount the Pi squarely on the UPS and verify that every pogo pin is centered
    and compressed against its Pi pad.
 4. Connect the external adapter to either the UPS USB-C input or the supported
@@ -79,6 +88,23 @@ Poor pogo-pin contact can produce missing I2C data, incorrect charger state,
 undervoltage warnings, or a shutdown a few seconds after power-on. Power down
 before reseating the boards.
 
+### Screws For The X1202 And Pi
+
+Four M2.5 screws hold the stack to inserts in the enclosure's rear wall. On the
+X1202 they are not all the same length. Two of the four positions line up with
+the Pi's own mounting holes, so those two screws pass through **both the Pi and
+the UPS** before they reach the shell. The other two pass through the UPS only.
+
+| Qty | Passes through | Approximate length |
+|---|---|---|
+| 2 | Pi, the gap between the boards, and UPS | M2.5 × 12 mm |
+| 2 | UPS only | M2.5 × 6 mm |
+
+Treat these lengths as a starting point. Buy an M2.5 assortment covering
+6-12 mm and dry-fit before tightening: a screw should reach 3-4 mm into its
+insert without bottoming out. Tighten all four evenly so the pogo pins stay
+compressed. The X1206 has not been checked; measure its stack the same way.
+
 ## Configure Raspberry Pi OS
 
 Run the checked-in setup script from the OpenFlight repository root:
@@ -87,18 +113,22 @@ Update Raspberry Pi OS first. Raspberry Pi's kernel ships the overlay for
 these boards from 6.18.65 (`uname -r` shows the version), and the taskbar's
 battery plugin reads them from `wfplug-batt` 1.12:
 
+<!-- --8<-- [start:ups-update] -->
 ```bash
 sudo apt update && sudo apt full-upgrade
 sudo reboot
 ```
+<!-- --8<-- [end:ups-update] -->
 
 Then run the setup:
 
+<!-- --8<-- [start:ups-setup] -->
 ```bash
 sudo scripts/battery/geekworm/setup.sh
 sudo reboot
 scripts/battery/geekworm/setup.sh --verify
 ```
+<!-- --8<-- [end:ups-setup] -->
 
 The script is safe to rerun. It performs these changes:
 

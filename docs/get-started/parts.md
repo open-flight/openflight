@@ -338,8 +338,8 @@ Independent of each other; add the ones you want.
 | Inclinometer | LIS3DH and its Qwiic-to-Dupont cable, so the rig can sit on uneven ground | $15 |
 | Camera | InnoMaker OV9281, experimental vision work only | $30 |
 | RTC battery | correct log times offline (rechargeable only) | $5 |
-| **Battery power, [X1202](power.md#route-2-the-geekworm-x1202-x1206-ups-hat)** | HAT $48, four 18650s $24, 12 V adapter $15, panel DC jack $8, the lead into the board $2-3, and a 12 mm button with leads $6 — $104 in all. It **replaces** the $14 supply in step 1, so the net add is | **+$90** |
-| Battery power, [X1206](power.md#route-2-the-geekworm-x1202-x1206-ups-hat) instead | the same list with a $52 HAT and four 21700s at $32 | +$102 |
+| **Battery power, [X1202](power.md#route-2-the-geekworm-x1202-x1206-ups-hat)** | HAT $48, four 18650s $24, 12 V adapter $15, panel DC jack $8, the lead into the board $2-3, and a 12 mm button with leads $6. The $14 supply in step 1 stays: it powers the Pi for bench testing before the UPS goes in | **+$104** |
+| Battery power, [X1206](power.md#route-2-the-geekworm-x1202-x1206-ups-hat) instead | the same list with a $52 HAT and four 21700s at $32 | +$116 |
 
 ### Worked totals
 
@@ -348,8 +348,8 @@ Independent of each other; add the ones you want.
 | **Base build — OPS243 only, in its case** | **~$545** |
 | + angle radar | ~$717 |
 | + inclinometer, camera and RTC battery | ~$767 |
-| **Everything, battery powered (X1202)** | **~$857** |
-| Everything, with the X1206 instead | ~$869 |
+| **Everything, battery powered (X1202)** | **~$871** |
+| Everything, with the X1206 instead | ~$883 |
 
 > **The battery line includes its own wiring.** A UPS HAT cannot be powered in
 > a closed case without a DC adapter, a panel jack and the leads that join
@@ -359,7 +359,7 @@ Independent of each other; add the ones you want.
 > **If you can live with a supply that does not detach**, the same HAT will run
 > on the official 27 W supply from step 1 instead. Both boards take 5 V 5 A on
 > their own USB-C socket, so the adapter, the panel jack and the leads come out
-> of the list: **+$78** rather than +$90 on the X1202, and no barrel plug in the
+> of the list: **+$78** rather than +$104 on the X1202, and no barrel plug in the
 > build to get backwards. Nothing unplugs at the case and the cells charge more
 > slowly, so it is a trade rather than an upgrade —
 > [both sides of it are here](power.md#route-2b-the-same-ups-on-a-captive-usb-c-supply).
@@ -373,8 +373,8 @@ carried unchanged until the v3 set is priced against the insert decision in
 Cell prices are estimates: ~$6 each for an 18650 (a Samsung 35E, Molicel P28A
 or LG MJ1 sells for about that) and ~$8 each for a 21700 (a Samsung 50E or
 Molicel P42A sells for $6-9). With the X1206 the HAT is $52 at Geekworm list
-and its four cells come to $32, so the battery line is $116 gross and
-+$102 net, and the full build reaches ~$869. Nothing else
+and its four cells come to $32, so the battery line is +$116, and the
+full build reaches ~$883. Nothing else
 changes: the X1206 V2.0 carries its four 21700 holders on the board, uses the
 same power-button header, and takes the same 12 V adapter.
 

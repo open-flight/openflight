@@ -1,26 +1,38 @@
 # Raspberry Pi Setup Guide
 
-Complete guide for setting up OpenFlight on a Raspberry Pi 5 with the 7" touchscreen display.
+Complete guide for setting up OpenFlight on a Raspberry Pi 5.
 
 ## Prerequisites
 
 Make sure you have all the hardware. See the **[Parts List](../get-started/parts.md)** for what to buy.
 
-**Required:**
+**Required for this guide:**
+
 - Raspberry Pi 5 (4GB+ recommended)
-- Raspberry Pi Touch Display 2 (or the cheaper Hosyond 7" DSI display; see the [parts list](../get-started/parts.md#core-components))
 - MicroSD Card (32GB+; see [how much storage recordings take](#how-much-storage-recordings-take) before picking a size)
 - 27W USB-C Power Supply (official Pi 5 PSU recommended)
-- OPS243-A Doppler Radar + USB cable
-- SparkFun SEN-14262 sound detector (wired per the [Sound Trigger Wiring Guide](../build/sound-trigger.md))
+- Another computer, to flash the card and connect to the Pi over SSH
+
+**Set up in their own guides:**
+
+- OPS243-A Doppler Radar + USB cable: [rolling buffer setup](rolling-buffer.md)
+- SparkFun SEN-14262 sound detector: [Sound Trigger Wiring Guide](../build/sound-trigger.md)
+- Raspberry Pi Touch Display 2: [Connect The Touch Display 2](#connect-the-touch-display-2)
 
 **Optional:**
+
 - TI IWR6843LEVM (its micro-USB cable comes in the kit) — measured launch angle and experimental club path; see the [IWR6843 Operator Guide](../iwr6843/index.md)
 - Geekworm X1202 or X1206 UPS HAT — portable Pi 5 power using four separately purchased 18650 or 21700 cells; see the [battery monitoring overview](../using/battery.md) and [Geekworm operator guide](../build/battery.md)
 - InnoMaker OV9281 global-shutter camera (~$30) — experimental vision work; see [Camera and YOLO Experiments](../development/camera-yolo.md)
 
 **Optional (deprecated):**
+
 - K-LD7 + FTDI adapter (×2) — for launch angle and club path (see [Parts List](../get-started/parts.md)). **Deprecated** — superseded by a more capable radar chip; don't buy for a new build. Supported for existing builds only.
+
+You do not need any display to set up the Pi. Enable SSH when you
+[flash the card](#1-install-raspberry-pi-os-and-dependencies) and work from
+another computer. An HDMI monitor works too, if you prefer. The Touch Display 2
+is covered in [Connect The Touch Display 2](#connect-the-touch-display-2).
 
 ## Setup
 
@@ -30,6 +42,12 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
     OpenFlight is built for the **latest Raspberry Pi OS** (Trixie, Python 3.13).
 
 Use Raspberry Pi Imager to flash **Raspberry Pi OS (64-bit) Trixie** to your SD card.
+
+Before it writes the card, use Imager's customisation settings to set a
+hostname, a username and password, and your Wi-Fi, and to **enable SSH**. Then
+the Pi needs no screen, keyboard or mouse: once it boots, connect from another
+computer with `ssh <username>@<hostname>.local` and run every command in this
+guide there.
 
 <details markdown="1">
 <summary>Tip: no microSD card reader? Flash through the Pi itself</summary>
@@ -60,9 +78,11 @@ On the first boot, before cloning OpenFlight, you'll likely need a few dependenc
 
 Run the following command:
 
+<!-- --8<-- [start:pi-apt-deps] -->
 ```bash
 sudo apt update && sudo apt install -y swig liblgpio-dev python3-dev
 ```
+<!-- --8<-- [end:pi-apt-deps] -->
 
 The UI/Electron kiosk shell needs **Node.js 22.12 or newer** to *install*
 Electron. Raspberry Pi OS `apt` Node is often 18 or 20 and will print
@@ -71,17 +91,23 @@ still start: `start-kiosk.sh` falls back to system Chromium until Node is
 upgraded and `npm install` in `ui/` succeeds. Install Node 22 LTS before a
 first UI build or to actually run the Electron shell:
 
+<!-- --8<-- [start:pi-node] -->
 ```bash
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt-get install -y nodejs
 node -v   # should report v22.12.0 or later
 ```
+<!-- --8<-- [end:pi-node] -->
 
 If `./scripts/setup/setup.sh` updates `~/.bashrc`, you may need to run `source ~/.bashrc` (or open a new terminal) so your current shell picks up the new environment variables immediately without needing to reboot or re-login.
 
 ### 2. Run the setup script
 
-Plug in the OPS243-A (and the K-LD7 adapters if you have them), then:
+If no hardware is connected yet, use `./scripts/setup/setup.sh --deps-only` in
+place of the last line below. It installs everything and skips the questions;
+run the full script once your hardware is connected. Anything already
+connected, such as the OPS243-A or legacy K-LD7 adapters, can stay plugged in
+for a full run.
 
 ```bash
 cd ~
@@ -95,16 +121,24 @@ configuration with prompts:
 
 1. **Dependencies** — Python venv, packages, UI build, test run
 2. **OPS243-A radar** — saves rolling buffer mode to the radar's flash
-   (you'll be asked to unplug/replug the radar once)
+   (you'll be asked to unplug/replug the radar once). This prompt defaults to
+   yes, so answer no if the radar is not plugged in
 3. **K-LD7 radars** (deprecated; if you have them) — identifies each radar by
    plugging them in one at a time, so OpenFlight always knows which is which
 4. **Geekworm UPS** (optional) — enables native X1202/X1206 battery and
-   external-power telemetry, Pi power settings, and desktop battery support
-5. **RTC battery charging** (optional, rechargeable battery only) — keeps the
+   external-power telemetry, Pi power settings, and desktop battery support,
+   and offers to power the Pi off when the battery runs low
+5. **OPS243-A idle at boot** (optional) — keeps the radar idle until
+   OpenFlight starts; see
+   [Idle While OpenFlight Is Not Running](rolling-buffer.md#idle-while-openflight-is-not-running)
+6. **RTC battery charging** (optional, rechargeable battery only) — keeps the
    clock running while unplugged; see [RTC Backup Battery](#rtc-backup-battery)
-6. **Auto-start on boot** — optional systemd service
-7. **Desktop shortcut** — optional
-8. **FlightWeb cloud sync** — optional uploader and device linking
+7. **LIS3DH inclinometer** (optional) — see the
+   [inclinometer guide](../build/inclinometer.md)
+8. **Bluetooth for the iPhone app** — stops repeated pairing prompts
+9. **Auto-start on boot** — optional systemd service
+10. **Desktop shortcut** — optional
+11. **FlightWeb cloud sync** — optional uploader and device linking
 
 Every step can be skipped and the script is **safe to re-run** any time —
 it picks up where you left off.
@@ -224,6 +258,80 @@ reboot. Run the device wizard, then follow the legacy guide:
 The wizard also installs the required FTDI low-latency rule. See
 [Legacy K-LD7 Setup](../legacy/index.md) for mounting and startup, and
 [K-LD7 Troubleshooting](../legacy/troubleshooting.md) for serial failures.
+
+### Connect The Touch Display 2
+
+With the Pi powered off:
+
+1. Fit the 200 mm Standard–Mini ribbon
+   ([SC1131](../get-started/parts.md#core-components)): the narrow end into the
+   Pi's `CAM/DISP 0` connector, the wide end into the display. The ribbon in
+   the display's box is too short for the case.
+2. Power it through two female/male jumpers instead of plugging its power
+   cable straight onto the header. That cable's plug would sit across pins 2,
+   4 and 6 and cover the 5V and ground pins the OPS243 needs.
+    - Push the female end of one jumper onto pin 2 (5V), and another onto
+      pin 14 (GND).
+    - With a multimeter, you can check the jumpers before connecting the
+      display: with the Pi on, the 5V jumper's male end reads about +5 V
+      against the ground jumper's. Power off again afterwards.
+    - Push their male ends into the display cable's plug: the 5V jumper into
+      the socket for the red wire, the ground jumper into the socket for the
+      black wire.
+3. Power on. The display is detected automatically, with no configuration.
+
+The [header map](../build/ops243-uart.md#2-wire-it) shows where these pins sit
+among the other boards.
+
+### Rotate The Touch Display 2
+
+The Touch Display 2 is a portrait panel, so a new install starts in portrait.
+The enclosure holds it in landscape. Rotate it from a terminal, over SSH or on
+the Pi itself, so you need neither the touchscreen nor a mouse. These commands
+are for the Raspberry Pi OS desktop, which runs on Wayland.
+
+1. Find the display's name, usually `DSI-1` or `DSI-2`. The `export` line lets
+   the commands reach the desktop from an SSH session:
+
+    ```bash
+    export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-0
+    wlr-randr
+    ```
+
+2. Rotate it now, using that name:
+
+    ```bash
+    wlr-randr --output DSI-2 --transform 270
+    ```
+
+    In the enclosure, 270 is the right way up. 90 is landscape too, but upside
+    down.
+
+3. Make it permanent. The desktop applies `~/.config/kanshi/config` when you
+   log in, and that file starts out empty:
+
+    ```bash
+    mkdir -p ~/.config/kanshi
+    cat > ~/.config/kanshi/config <<'EOF'
+    profile {
+        output DSI-2 transform 270
+    }
+    EOF
+    ```
+
+    This replaces the file. If you have already added to it, put the `output`
+    line in your own profile instead.
+
+4. Unplug any HDMI monitor and reboot. A profile only applies when the screens
+   connected are exactly the ones it lists.
+
+**Check:** the screen comes up in landscape after the reboot, and touch follows
+the picture.
+
+With a mouse, **Preferences > Control Centre > Screens**, then right-click the
+display and choose **Orientation > Right**, does the same. Raspberry Pi's
+[display documentation](https://www.raspberrypi.com/documentation/accessories/display.html#change-display-orientation)
+has more detail.
 
 ### Desktop Launcher And Startup Splash
 
