@@ -52,7 +52,9 @@ unplugging the USB cable when the script asks:
     ./scripts/start-kiosk.sh
     ```
 
-    A speed-only build goes on to [stage 5](final-power.md).
+    The screen is still off, so watch the shots from your other computer, at
+    `http://<hostname>.local:8080`. A speed-only build goes on to
+    [stage 5](final-power.md).
 
 ## Move the OPS243 to the Pi's header
 

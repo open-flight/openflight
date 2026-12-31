@@ -9,6 +9,9 @@ The same printed set covers every build: the radar front carries mounts for the
 OPS243 and the IWR6843, so an OPS-only build prints the same parts and leaves
 the IWR mounts empty.
 
+Shut the Pi down and unplug its power before handling the boards. With a UPS,
+keep clear of its power button: the cells can still power everything.
+
 The enclosure repository has its own order:
 
 1. [Required hardware](https://github.com/open-flight/openflight-enclosure/blob/main/docs/hardware.md):
@@ -18,19 +21,26 @@ The enclosure repository has its own order:
 3. [Assembly](https://github.com/open-flight/openflight-enclosure/blob/main/docs/assembly.md):
    inserts, boards, cables, then the fronts.
 
-Come back here once the fronts are on.
+When the assembly guide has you connect the cables to the Pi, before any front
+goes on, include the screen:
+[reconnect its ribbon and jumpers](../../setup/raspberry-pi.md#connect-the-touch-display-2)
+the same way as in stage 1. There is no room to do it once the fronts are on.
 
-With a UPS or the DC module, shut down and unplug the adapter before handling
-the boards. Connect the screen last, in its front:
-[reconnect it](../../setup/raspberry-pi.md#connect-the-touch-display-2) the same
-way as in stage 1.
+Come back here once the fronts are on.
 
 > The older [IARC case](../../build/enclosure.md) page describes the housing this
 > replaced. It is kept for existing builds; do not print it for a new one.
 
 **Check:** the unit sits square behind the ball, and nothing shifts when you
-pick it up and set it down again. Every earlier check still passes with the case
-closed.
+pick it up and set it down again. With the case closed, the earlier checks for
+your build still pass:
+
+- the sound detector's GATE LED flashes on a clap, if you can see it;
+- with the OPS243 on USB, the trigger test from stage 2 reports
+  `TRIGGER RECEIVED`; on the Pi's header, the UART diagnostic reports
+  230,400 baud;
+- with an IWR6843, its serial ports appear;
+- with an inclinometer or camera, its stage 4 check still passes.
 
 !!! abstract "Where things stand"
 

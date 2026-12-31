@@ -39,13 +39,23 @@ cd openflight
 That installs everything and skips the script's questions about hardware,
 auto-start and the rest. Nothing else is connected yet, and you run the full
 script once, at [stage 8](software.md), when everything is. Afterwards, open a
-new terminal so your shell picks up the new `PATH`.
+new terminal so your shell picks up the new `PATH`, and go back to the
+OpenFlight folder. Every command in this walkthrough runs from there,
+including after a reboot:
+
+```bash
+cd ~/openflight
+```
 
 **Check:** the server starts in mock mode:
 
 ```bash
 ./scripts/start-kiosk.sh --mock
 ```
+
+The screen is not connected yet, so open the UI from your other computer, at
+`http://<hostname>.local:8080`, using the hostname you set when you flashed the
+card. Stop the server with Ctrl+C.
 
 ## Test the screen
 

@@ -34,6 +34,12 @@ packages:
 
 --8<-- "camera/README.md:camera-extra"
 
+A camera on `CAM/DISP 1` also needs this line in `/boot/firmware/config.txt`:
+
+```bash
+echo 'dtoverlay=ov9281,cam1' | sudo tee -a /boot/firmware/config.txt
+```
+
 Reboot, then **check** that it is detected:
 
 --8<-- "camera/README.md:camera-detect"

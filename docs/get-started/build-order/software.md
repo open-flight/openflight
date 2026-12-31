@@ -4,7 +4,9 @@ Set up how OpenFlight starts, using the exact launch command that worked in
 [stage 7](first-shot.md). A speed-only build with the OPS243 on USB, no UPS and
 no camera needs no options. Any other build does: the OPS243's port on the Pi's
 header, the IWR6843 and its measured geometry, the inclinometer's zero offset,
-`--battery geekworm` for a UPS, and `--camera-capture` for the camera.
+`--battery geekworm` for a UPS, `--camera-capture` for the camera, and `--ble`
+for the iPhone app. Leave out `--debug`: it was for checking the first capture,
+and it writes a radar dump for every shot.
 
 ## Run the full setup script
 
@@ -28,7 +30,9 @@ It asks these questions, in this order:
 - **Rechargeable RTC battery:** yes only if one is fitted. Never a CR2032.
 - **LIS3DH inclinometer:** optional. It was set up and calibrated at stage 7,
   and answering yes again is harmless.
-- **Bluetooth:** yes if you use the iPhone app.
+- **Bluetooth:** yes if you use the iPhone app. This only sets up the Pi: add
+  `--ble` to your launch options too, or OpenFlight does not advertise to the
+  app.
 - **Start automatically on boot** and **desktop shortcut:** yes to either or
   both, then add your options as below.
 - **Cloud sync:** yes if you use [FlightWeb](../../using/cloud-sync.md).

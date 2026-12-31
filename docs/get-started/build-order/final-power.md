@@ -53,8 +53,14 @@ lead from the 27 W supply to the module.
 ## Check everything on the new power
 
 Whichever route you took, the Pi boots on its new supply, and the earlier
-checks still pass: the GATE LED on a clap, the OPS243 diagnostic, and the TI
-serial ports.
+checks for your build still pass:
+
+- the sound detector's GATE LED flashes on a clap;
+- with the OPS243 on USB, the trigger test from stage 2 reports
+  `TRIGGER RECEIVED`; on the Pi's header, the UART diagnostic reports
+  230,400 baud;
+- with an IWR6843, its serial ports appear;
+- with an inclinometer or camera, its stage 4 check still passes.
 
 !!! abstract "Where things stand"
 

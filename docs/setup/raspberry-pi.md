@@ -319,6 +319,7 @@ are for the Raspberry Pi OS desktop, which runs on Wayland.
     EOF
     ```
 
+    Use the name `wlr-randr` showed in place of `DSI-2`, here and in step 2.
     This replaces the file. If you have already added to it, put the `output`
     line in your own profile instead.
 
