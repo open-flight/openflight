@@ -58,7 +58,8 @@ checks for your build still pass:
 - the sound detector's GATE LED flashes on a clap;
 - with the OPS243 on USB, the trigger test from stage 2 reports
   `TRIGGER RECEIVED`; on the Pi's header, the UART diagnostic reports
-  230,400 baud;
+  230,400 baud. On an IWR6843 build, read only its OPS243 lines: its K-LD7
+  checks can mistake the TI radar for a K-LD7 and report a failure;
 - with an IWR6843, its serial ports appear;
 - with an inclinometer or camera, its stage 4 check still passes.
 
