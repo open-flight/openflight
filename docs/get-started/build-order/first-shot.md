@@ -34,6 +34,9 @@ Then start OpenFlight with your measurements, replacing the example values as
 
 --8<-- "iwr6843/verify.md:iwr-start"
 
+You can also leave out `--iwr6843-port`: OpenFlight then finds the radar by
+checking each USB serial port for its firmware.
+
 **Check:** [the first capture](../../iwr6843/verify.md#verify-the-first-capture)
 returns a sane launch angle, or, for a speed-only build, shots show ball speed
 and club speed. Keep the command that worked: stage 8 needs it.
