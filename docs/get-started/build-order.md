@@ -4,114 +4,90 @@ icon: lucide/list-ordered
 
 # Build Order
 
-The hardware has genuine prerequisites. Each step below assumes the previous one
+The hardware has genuine prerequisites. Each stage below assumes the previous one
 is done **and verified** — the point of the order is that when something breaks,
 only one thing changed.
+
+Work through the stages in order. Each page gives you a few steps, a check, a
+summary of where things stand, and a link to the next stage. The component
+guides it links to cover every option; the stage pages tell you which parts to
+do now.
+
+Skip what your build does not include. A speed-only build, for example, skips
+stage 3 and the inclinometer in stage 4.
+
+!!! warning "Build and test everything on the bench first"
+
+    Stages 1 to 5 happen on the bench, with every board loose and easy to reach.
+    Nothing goes into the case until each of them has passed its check. Once
+    the boards are screwed in and the fronts are on, a loose wire or a missed
+    setting means taking the case apart again.
+
+    The exception is the IWR6843: it can be wired and flashed on the bench, but
+    its real test needs it mounted and measured, so that waits for stage 7.
 
 !!! tip "Verify at every step"
 
     The most common way to lose an afternoon is to wire everything, turn it on,
-    and get nothing. Each step here ends with a check that produces visible
-    output. Do not move on until it passes.
+    and get nothing. Each stage ends with a check that produces visible output.
+    Do not move on until it passes.
 
-## 0. Order the parts
+## Before you start: order the parts and start printing
 
-**→ [Parts list](parts.md)**
+**→ [Parts list](parts.md)** ·
+**→ [Enclosure print list](https://github.com/open-flight/openflight-enclosure/blob/main/docs/choosing-a-variant.md)**
 
 Some items ship slowly. Order everything before you start, including the R17
-resistor (47 kΩ, and a 33 kΩ as backup) for the sound detector.
+resistor (47 kΩ, and a 33 kΩ as backup) for the sound detector, and the
+heat-set inserts and screws from the enclosure's
+[required hardware](https://github.com/open-flight/openflight-enclosure/blob/main/docs/hardware.md)
+list for the variant you print.
 
-## 1. Wire the sound trigger
+The case prints take many hours and depend on nothing else, so start them now.
+They are needed at stage 6.
 
-**→ [Sound trigger wiring](../build/sound-trigger.md)**
+## The stages
 
-Solder the R17 gain resistor, then wire `GATE` → `HOST_INT` and the shared
-ground. This is the one soldering job in the build.
+<div class="grid cards" markdown>
 
-**Verify:** the GATE LED flashes when you clap and goes out again. If it stays
-lit, fit a lower-value R17.
+- :material-numeric-1-circle-outline: **[Set up the Pi](build-order/pi.md)**
 
-## 2. Set up the Raspberry Pi
+    Install Raspberry Pi OS and OpenFlight, and check the screen works.
 
-**→ [Raspberry Pi setup](../setup/raspberry-pi.md)**
+- :material-numeric-2-circle-outline: **[Sound trigger and OPS243](build-order/trigger-and-ops.md)**
 
-Install the OS and dependencies, run the setup script.
+    Wire the trigger and set up the radar. Ends with a working speed-only
+    launch monitor.
 
-**Verify:** the server starts in mock mode — `scripts/start-kiosk.sh --mock`.
+- :material-numeric-3-circle-outline: **[IWR6843: wire and flash](build-order/iwr6843.md)**
 
-## 3. Persist rolling-buffer mode
+    The angle radar, on the bench. Its real test comes after the case.
 
-**→ [Rolling buffer setup](../setup/rolling-buffer.md)**
+- :material-numeric-4-circle-outline: **[Inclinometer and camera](build-order/extras.md)**
 
-One time, per radar. The OPS243 must hold rolling-buffer mode in flash or
-hardware triggers will not work.
+    Optional. Bench checks only; both are mounted and calibrated later.
 
-**Verify:** `test_rolling_buffer_persist.py --test` reports triggers when you
-clap.
+- :material-numeric-5-circle-outline: **[Final power](build-order/final-power.md)**
 
-!!! success "You now have a working launch monitor"
+    The UPS or DC module goes in last, once the wiring is done.
 
-    Ball speed, club speed, and carry all work from here. Everything below adds
-    angles. Play with it at this stage before continuing — it confirms the whole
-    trigger and capture path is sound.
+- :material-numeric-6-circle-outline: **[Into the case](build-order/case.md)**
 
-## 4. Connect the OPS243 to the Pi
+    Mount everything, connect every cable, then the screen.
 
-**→ [Connecting the OPS243 to the Pi](../build/ops243-uart.md)**
+- :material-numeric-7-circle-outline: **[Measure and first shot](build-order/first-shot.md)**
 
-Required before the IWR6843, which needs the USB bus and real current. Do this
-migration on its own; adding the TI radar at the same time makes any failure
-ambiguous.
+    Measure the IWR6843, calibrate the inclinometer, and hit a ball.
 
-**Verify:** the diagnostic reports `230400 baud` and roughly 22 KB/s. A pass
-reporting 19,200 is treated as a failure on purpose — it means the radar never
-received the `I5` command, so check the Pi pin 8 → J3 pin 6 wire.
+- :material-numeric-8-circle-outline: **[Finish the software](build-order/software.md)**
 
-## 5. Add the IWR6843 angle radar
+    The full setup script, auto-start and the desktop shortcut.
 
-**→ [IWR6843 operator guide](../iwr6843/index.md)**
-
-The largest step, and itself ordered: [wiring](../iwr6843/wiring.md) →
-[flashing](../iwr6843/flashing.md) → [mounting and geometry](../iwr6843/mounting.md)
-→ [start and verify](../iwr6843/verify.md).
-
-**Verify:** [the first capture](../iwr6843/verify.md#verify-the-first-capture)
-returns a sane launch angle.
-
-## 6. Put it in the case
-
-**→ [openflight-enclosure](https://github.com/open-flight/openflight-enclosure)**
-
-Itself ordered:
-[choose a variant](https://github.com/open-flight/openflight-enclosure/blob/main/docs/choosing-a-variant.md)
-→ [required hardware](https://github.com/open-flight/openflight-enclosure/blob/main/docs/hardware.md)
-→ [print](https://github.com/open-flight/openflight-enclosure/blob/main/docs/printing.md)
-→ [assemble](https://github.com/open-flight/openflight-enclosure/blob/main/docs/assembly.md).
-
-Not an extra. Nothing measures repeatably until the boards are held in a
-fixed, repeatable arrangement, and the same printed set covers both builds:
-the radar front carries mounts for the OPS243 and the IWR6843, so an OPS-only
-build prints the same parts and leaves the IWR mounts empty.
-
-> The older [IARC case](../build/enclosure.md) page describes the housing this
-> replaced. It is kept for existing builds; do not print it for a new one.
-
-**Verify:** the unit sits square behind the ball, and nothing shifts when you
-pick it up and set it down again.
-
-## Optional extras
-
-Any order, once the above works.
-
-| Add-on | Guide | Why |
-| --- | --- | --- |
-| Inclinometer | [LIS3DH](../build/inclinometer.md) | Compensates enclosure tilt so the IWR6843 angle stays honest if the unit is bumped |
-| Battery | [Geekworm X1202/X1206](../build/battery.md) | Portable operation with real telemetry and low-battery warnings |
-| Simulators | [Connectors](../using/simulator/index.md) | Stream shots to GSPro, OpenGolfSim, PAR-TEE, E6 |
-| Cloud sync | [Cloud sync](../using/cloud-sync.md) | Push filtered sessions to FlightWeb |
-| Log shipping | [Observability](../using/observability.md) | Query sessions in Grafana Cloud |
+</div>
 
 ## When something does not work
 
 Start at the **[troubleshooting symptom index](../troubleshooting/index.md)**,
 which routes by what you are seeing rather than by which component you suspect.
+[Reference and troubleshooting](build-order/reference.md) lists every
+component's guide, for the options and detail the walkthrough leaves out.

@@ -49,21 +49,10 @@ Everything here is open source, and every part is off the shelf.
 ## Build order
 
 The hardware has real prerequisites — doing these out of order means redoing
-work.
-
-1. **[Parts list](get-started/parts.md)** — order everything before starting.
-2. **[Sound trigger wiring](build/sound-trigger.md)** — solder R17, then wire
-   `GATE` → `HOST_INT`. The rolling-buffer capture depends on this.
-3. **[Raspberry Pi setup](setup/raspberry-pi.md)** — through the one-time
-   rolling-buffer flash-persist step. Confirm you can capture with the OPS243
-   alone before adding anything else.
-4. **[Connect the OPS243 to the Pi](build/ops243-uart.md)** (GPIO UART) —
-   required before the IWR6843, which needs the USB bus.
-5. **[IWR6843 operator guide](iwr6843/index.md)** — wire, flash, mount, aim,
-   and measure the geometry.
-6. Optional: **[inclinometer](build/inclinometer.md)**,
-   **[battery](using/battery.md)**, **[simulator connectors](using/simulator/index.md)**,
-   **[cloud sync](using/cloud-sync.md)**.
+work. Order the [parts](get-started/parts.md) and start the case prints first,
+then follow the **[build order](get-started/build-order.md)**: eight stages,
+each with a few steps and a check, built and tested on the bench before
+anything goes into the case.
 
 ## Once it's running
 
