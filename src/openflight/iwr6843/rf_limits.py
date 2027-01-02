@@ -16,6 +16,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from openflight.iwr6843 import firmware_host as fw
+from openflight.iwr6843.radio_regions import (  # noqa: F401  (re-exported)
+    PROFILE_CFG_BACKOFF_FIELD,
+    backoff_code,
+    parse_rf_stats,
+    with_backoff,
+)
 
 # The SDK CLI's conversions for a 60 GHz device (ti/utils/cli/src/cli_mmwave.c):
 # frequency codes are in units of 2.7 GHz / 2^26, slope codes in units of
@@ -23,36 +29,6 @@ from openflight.iwr6843 import firmware_host as fw
 _FREQ_SCALE_GHZ = 2.7
 _SLOPE_SCALE = 2.7e3 * 900.0
 _CODE_ONE = 1 << 26
-
-# Back-off codes carry one byte per transmitter, 1 dB a step.
-BACKOFF_DB_CHOICES = (3, 6)
-PROFILE_CFG_BACKOFF_FIELD = 6
-
-
-def backoff_code(backoff_db: int) -> int:
-    """The ``profileCfg`` TX power field for the same back-off on every transmitter."""
-    if not 0 <= backoff_db <= 0xFF:
-        raise ValueError(f"TX back-off must be 0..255 dB, got {backoff_db}")
-    return backoff_db | (backoff_db << 8) | (backoff_db << 16)
-
-
-def with_backoff(lines: Iterable[str], backoff_db: int) -> list[str]:
-    """The cfg lines with every ``profileCfg`` set to ``backoff_db`` on all transmitters.
-
-    The file on disk is not touched: the host sets the value on the way to
-    the board. Raises ValueError for a ``profileCfg`` too short to hold it.
-    """
-    code = str(backoff_code(backoff_db))
-    rewritten = []
-    for line in lines:
-        fields = line.split()
-        if fields and fields[0] == "profileCfg":
-            if len(fields) <= PROFILE_CFG_BACKOFF_FIELD:
-                raise ValueError(f"profileCfg has no TX power field: {line!r}")
-            fields[PROFILE_CFG_BACKOFF_FIELD] = code
-            line = " ".join(fields)
-        rewritten.append(line)
-    return rewritten
 
 
 def sdk_cfg(lines: Iterable[str]) -> fw.RfCfg:
@@ -100,15 +76,6 @@ def sdk_cfg(lines: Iterable[str]) -> fw.RfCfg:
         if int(chirp[3]) != int(profile[1]) or any(float(v) != 0.0 for v in chirp[4:8]):
             cfg.chirpVariation = 1
     return cfg
-
-
-def parse_rf_stats(text: str) -> dict[str, str]:
-    """The ``key=value`` fields of the board's ``stats rf`` line; empty without one."""
-    for line in text.splitlines():
-        if "profile=" in line:
-            pairs = (field.split("=", 1) for field in line.split() if "=" in field)
-            return dict(pairs)
-    return {}
 
 
 @dataclass(frozen=True)

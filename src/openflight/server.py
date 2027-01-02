@@ -1728,6 +1728,8 @@ def init_iwr6843(
     no_ball_practice: bool = False,
     array_depth_m: float | None = None,
     array_depth_source: str = "default",
+    radio_decision=None,
+    tx_backoff_db: int = 3,
 ) -> bool:
     """Initialize GPIO-triggered TI capture and the frozen LCMF-v1 estimator.
 
@@ -1843,7 +1845,9 @@ def init_iwr6843(
                 math.degrees(calibration.tilt_rad),
                 enclosure_pitch_deg,
             )
+        radio = _iwr6843_radio_setup(radio_decision, tx_backoff_db)
         capture_monitor = IWR6843CaptureMonitor(
+            **({"radio": radio} if radio is not None else {}),
             config_path=config_path,
             output_dir=output_dir,
             port=port,
@@ -1931,6 +1935,13 @@ def init_iwr6843(
             "club_min_points": club_min_points,
             "leave_confirm": None if leave_confirm is None else list(leave_confirm),
             "trigger_rules": dict(getattr(capture_monitor, "trigger_rules", None) or {}),
+            # The country whose radio rules are in force and what the board
+            # said it transmits (None when no country was resolved).
+            "radio": (
+                None
+                if radio_decision is None
+                else _iwr6843_radio_entry(radio_decision, tx_backoff_db, capture_monitor)
+            ),
             "veto_no_ball": veto_no_ball,
             "no_ball_practice": no_ball_practice,
             "board_calibration": board_calibration.to_dict(),
@@ -1982,6 +1993,10 @@ def init_iwr6843(
         )
         iwr6843_runtime = None
         iwr6843_runtime_config = {"enabled": False, "error": str(error)}
+        if radio_decision is not None:
+            iwr6843_runtime_config["radio"] = _iwr6843_radio_entry(
+                radio_decision, tx_backoff_db, None
+            )
         return False
 
 
@@ -6145,6 +6160,96 @@ def _add_iwr6843_ball_snr_argument(parser):
     )
 
 
+# What fires the OPS243 when the radio rules keep the IWR6843 off and the
+# session asked the IWR6843 to fire it: the OPS243's own speed trigger.
+RADIO_OFF_OPS_TRIGGER = "speed"
+
+
+def _add_iwr6843_radio_arguments(parser):
+    """Add the country whose radio rules the IWR6843 is set up for."""
+    from .iwr6843.radio_regions import (  # pylint: disable=import-outside-toplevel
+        DEFAULT_TX_BACKOFF_DB,
+        TX_BACKOFF_DB_CHOICES,
+        country_argument,
+    )
+
+    parser.add_argument(
+        "--iwr6843-country",
+        type=country_argument,
+        default=None,
+        metavar="CODE",
+        help="Two-letter country whose radio rules the IWR6843 is set up for "
+        "(default: the Raspberry Pi's Wi-Fi country). Without a country, or with one "
+        "whose rule no setting fits, the IWR6843 is not started",
+    )
+    parser.add_argument(
+        "--iwr6843-tx-backoff-db",
+        type=int,
+        choices=TX_BACKOFF_DB_CHOICES,
+        default=DEFAULT_TX_BACKOFF_DB,
+        help="IWR6843 transmit power back-off in dB, set on every cfg sent "
+        f"(default: {DEFAULT_TX_BACKOFF_DB})",
+    )
+
+
+def _iwr6843_radio_decision(args):
+    """Which country's radio rules the IWR6843 runs under, and whether it may start."""
+    from .iwr6843.radio_regions import host_decision  # pylint: disable=import-outside-toplevel
+
+    decision = host_decision(args.iwr6843_country)
+    logger.info(
+        "[SERVER] IWR6843 radio country: %s (from %s), status %s, rules of %s: %s",
+        decision.country or "none",
+        decision.source,
+        decision.status,
+        decision.rules_version,
+        decision.reason,
+    )
+    return decision
+
+
+def _run_without_iwr6843(args, decision) -> None:
+    """Start as a build without the IWR6843: the radio rules keep it off.
+
+    The OPS243 keeps working. A session that asked the IWR6843 to fire it
+    falls back to the OPS243's own speed trigger, because no S! will come.
+    """
+    global iwr6843_runtime_config
+    message = f"IWR6843 not started: {decision.reason}"
+    logger.warning("[SERVER] %s", message)
+    print(message)
+    iwr6843_runtime_config = {"enabled": False, "error": message, "radio": decision.as_dict()}
+    args.iwr6843 = False
+    args.inclinometer = False
+    if args.iwr6843_self_trigger:
+        args.iwr6843_self_trigger = False
+        if args.trigger == "sound":
+            args.trigger = RADIO_OFF_OPS_TRIGGER
+            logger.warning(
+                "[SERVER] The OPS243 uses its %s trigger: there is no IWR6843 to fire it",
+                RADIO_OFF_OPS_TRIGGER,
+            )
+
+
+def _iwr6843_radio_setup(decision, backoff_db: int):
+    """What the driver applies to every cfg; None when no country was resolved."""
+    if decision is None:
+        return None
+    from .iwr6843.radio_regions import radio_setup  # pylint: disable=import-outside-toplevel
+
+    return radio_setup(decision, backoff_db)
+
+
+def _iwr6843_radio_entry(decision, backoff_db: int, capture_monitor) -> dict:
+    """The session log's radio entry: the country, its rule group, what the board said."""
+    return {
+        **decision.as_dict(),
+        "tx_backoff_db": backoff_db,
+        "board_checked": getattr(capture_monitor, "radio_checked", None),
+        "board": dict(getattr(capture_monitor, "radio_stats", None) or {}),
+    }
+
+
 def _add_iwr6843_trigger_rule_arguments(parser):
     """Add how strict the firmware's fire rules are (#491)."""
     parser.add_argument(
@@ -6667,6 +6772,7 @@ def main():
         "and records the late-window looks (default: net)",
     )
     _add_iwr6843_tilt_argument(parser)
+    _add_iwr6843_radio_arguments(parser)
     parser.add_argument(
         "--iwr6843-radar-height-m",
         type=float,
@@ -6952,6 +7058,17 @@ def main():
         parser.error("--iwr6843-no-ball-practice requires --iwr6843-self-trigger")
     if self_trigger_config is not None and args.trigger != "sound":
         parser.error("--iwr6843-self-trigger drives the OPS with S!; use --trigger sound")
+    # The radio rules of the country decide whether the IWR6843 starts at all.
+    radio_decision = None
+    if args.iwr6843:
+        try:
+            radio_decision = _iwr6843_radio_decision(args)
+        except (OSError, ValueError) as error:
+            parser.error(f"radio rules: {error}")
+        if not radio_decision.transmit:
+            _run_without_iwr6843(args, radio_decision)
+            self_trigger_config = None
+    radio_off = radio_decision is not None and not radio_decision.transmit
     _warn_short_self_trigger_pre_trigger(args, self_trigger_config)
     if args.camera_capture and (
         args.camera_capture_width <= 0
@@ -7006,7 +7123,7 @@ def main():
         configured_startup_components(
             mock=args.mock,
             camera=args.camera_capture,
-            iwr6843=args.iwr6843,
+            iwr6843=args.iwr6843 or radio_off,
             inclinometer=args.inclinometer,
             kld7=args.kld7,
             kld7_horizontal=args.kld7_horizontal,
@@ -7148,6 +7265,8 @@ def main():
         else:
             startup_status.ready("inclinometer", "Inclinometer connected")
 
+    if radio_off:
+        startup_status.skip("ti", "TI radar off: no radio settings for this country")
     if args.iwr6843:
         startup_status.start("ti", "Connecting TI radar")
         iwr_output_dir = (
@@ -7194,6 +7313,8 @@ def main():
             no_ball_practice=args.iwr6843_no_ball_practice,
             array_depth_m=iwr6843_array_depth_m,
             array_depth_source=iwr6843_array_depth_source,
+            radio_decision=radio_decision,
+            tx_backoff_db=args.iwr6843_tx_backoff_db,
         ):
             calibration = iwr6843_runtime.calibration
             ball_speed_correction_distance_ft = (

@@ -120,6 +120,43 @@ describe('RadarSettingsCard', () => {
     expect(setting(iwr, 'Watches')).toBe('—');
   });
 
+  it('shows the radio country and settings, and a dash from an older server', () => {
+    const radio = {
+      country: 'SE',
+      name: 'Sweden',
+      source: 'wifi',
+      status: 'ok',
+      group: 'srd_20dbm_10dbm',
+      profile: 'wide',
+      transmit: true,
+      notice: null,
+      reason: 'configured for the limits of Sweden; not measured',
+      rules_version: '2027-01-02',
+      tx_backoff_db: 3,
+      board_checked: false,
+    };
+    const withRadio = { ...selfTriggered, iwr6843: { ...selfTriggered.iwr6843!, radio } };
+    const iwr = radarHtml(renderToStaticMarkup(<RadarSettingsCard radars={withRadio} />), 'IWR6843 (TI angle radar)');
+
+    expect(setting(iwr, 'Radio country')).toBe('Sweden (SE), from the Pi&#x27;s Wi-Fi country');
+    expect(setting(iwr, 'Radio settings')).toBe('wide, TX back-off 3 dB, not checked by the board; not measured');
+
+    const off = {
+      ...selfTriggered,
+      iwr6843: {
+        ...selfTriggered.iwr6843!,
+        enabled: false,
+        radio: { ...radio, country: null, name: null, source: 'none', transmit: false, profile: null },
+      },
+    };
+    const offHtml = radarHtml(renderToStaticMarkup(<RadarSettingsCard radars={off} />), 'IWR6843 (TI angle radar)');
+    expect(setting(offHtml, 'Radio country')).toBe('Not set');
+    expect(setting(offHtml, 'Radio settings')).toBe('Radar off');
+
+    const older = radarHtml(renderToStaticMarkup(<RadarSettingsCard radars={selfTriggered} />), 'IWR6843 (TI angle radar)');
+    expect(setting(older, 'Radio country')).toBe('—');
+  });
+
   it('explains which way each sensitivity setting goes', () => {
     const html = renderToStaticMarkup(<RadarSettingsCard radars={selfTriggered} />);
 

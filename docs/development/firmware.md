@@ -1412,7 +1412,8 @@ every 2 or 3 ms gives 0, because no pause reaches 2 ms.
 
 The shipped cfgs carry a TX back-off of 0, so the board refuses each of them
 under `wide` as it is on disk. The host has to set the back-off on the way to
-the board (`rf_limits.with_backoff`); the kiosk does not do that yet.
+the board: the kiosk does, from the country's radio rules
+(`radio_regions.py`, `--iwr6843-tx-backoff-db`).
 
 Every number comes from the cfg. Nothing is measured, and a cfg that passes is
 configured for the profile's limits, no more. The check does not cover:

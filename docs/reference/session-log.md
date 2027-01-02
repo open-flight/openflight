@@ -30,7 +30,7 @@ Written by `src/openflight/session_logger.py`.
 
 | Type | Written when |
 | --- | --- |
-| `session_start` | Session opens. Carries the session metadata block. |
+| `session_start` | Session opens. Carries the session metadata block. With `--iwr6843`, `config.iwr6843.radio` says which country's radio rules are in force: `country`, `name`, `source` (`flag` or `wifi`), `status`, `group`, `profile`, `rules_version`, `tx_backoff_db`, whether the board checked the profile (`board_checked`; false on firmware before 1.2.0) and the board's `stats rf` fields (`board`). It is there also when the rules kept the IWR6843 off (`transmit` false, with the `reason`). Read from the cfg; not measured. |
 | `session_end` | Session closes. Carries the summary. |
 | `connection` | A radar connects — port, firmware, negotiated baud. For the IWR6843 the firmware field is a fixed label; the flashed version is in `session_start` (`config.iwr6843.firmware`). |
 | `ops_clock_sync` | OPS243 clock synchronisation summary. |

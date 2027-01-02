@@ -44,6 +44,15 @@ from openflight.iwr6843.monitor import (
     self_trigger_from_flags,
     tx_order_from_config,
 )
+from openflight.iwr6843.radio_regions import (
+    DEFAULT_TX_BACKOFF_DB,
+    TX_BACKOFF_DB_CHOICES,
+    RadioRulesError,
+    RadioSetup,
+    country_argument,
+    host_decision,
+    radio_setup,
+)
 from openflight.iwr6843.runtime import IWR6843Runtime
 from openflight.iwr6843.shot import process_dump
 from openflight.rolling_buffer.monitor import (
@@ -181,8 +190,37 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--tilt-sweep-half-width-deg", type=float, default=3.0)
     parser.add_argument("--tilt-sweep-step-deg", type=float, default=1.0)
+    parser.add_argument(
+        "--country",
+        type=country_argument,
+        default=None,
+        metavar="CODE",
+        help="Two-letter country whose radio rules the IWR6843 is set up for "
+        "(default: the Raspberry Pi's Wi-Fi country), as on the kiosk",
+    )
+    parser.add_argument(
+        "--tx-backoff-db",
+        type=int,
+        choices=TX_BACKOFF_DB_CHOICES,
+        default=DEFAULT_TX_BACKOFF_DB,
+        help=f"IWR6843 transmit power back-off in dB (default: {DEFAULT_TX_BACKOFF_DB})",
+    )
     parser.add_argument("--debug", action="store_true", help="Verbose logs")
     return parser
+
+
+def _radio(args) -> tuple[RadioSetup, dict]:
+    """The radio settings for this session, and what the session file records of them.
+
+    Raises ValueError where the kiosk would leave the IWR6843 off: a calibration
+    session has nothing to record without it.
+    """
+    try:
+        decision = host_decision(args.country)
+    except RadioRulesError as exc:
+        raise ValueError(f"radio rules: {exc}") from exc
+    setup = radio_setup(decision, args.tx_backoff_db)
+    return setup, {**decision.as_dict(), "tx_backoff_db": setup.backoff_db}
 
 
 def _resolve_tx_order(config_path: str, requested: str) -> str:
@@ -286,6 +324,7 @@ def main() -> int:
             args.array_depth_m, resolve_calibration_path(args.cal)
         )
         self_trigger = _self_trigger_config(args, array_depth_m)
+        radio, radio_entry = _radio(args)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
@@ -330,6 +369,7 @@ def main() -> int:
             "ops_pre_trigger_segments": _pre_trigger_segments(args),
             "tilt_sweep": not args.no_tilt_sweep,
             "raw_dump_saved": args.debug,
+            "radio": radio_entry,
         }
     )
 
@@ -342,6 +382,7 @@ def main() -> int:
         # The kiosk's capture windows: placed on the tee, not the cfg's fixed ones.
         tee_range_m=tee_range_m,
         self_trigger=self_trigger,
+        radio=radio,
         # The self-trigger's club track runs on the board, which gets this
         # board's calibration as on the kiosk.
         board_calibration=(

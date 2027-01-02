@@ -219,6 +219,32 @@ export interface Ops243Settings {
   trigger_source: string | null;
 }
 
+/**
+ * Which country's radio rules the IWR6843 is set up for (radio_regions.py).
+ * The country is the start command's or the Raspberry Pi's Wi-Fi country.
+ */
+export interface RadioCountry {
+  /** ISO 3166-1 alpha-2; null when no country is set. */
+  country: string | null;
+  name: string | null;
+  /** "flag", "wifi" or "none". */
+  source: string;
+  /** "ok", "unverified", "pending" or "blocked". */
+  status: string;
+  group: string | null;
+  /** Settings profile sent to the board; null when the radar stays off. */
+  profile: string | null;
+  transmit: boolean;
+  /** What to tell the player; null when there is nothing to say. */
+  notice: string | null;
+  reason: string;
+  rules_version: string;
+  docs_url?: string | null;
+  tx_backoff_db?: number | null;
+  /** Whether the board checked the profile; false on firmware before 1.2.0. */
+  board_checked?: boolean | null;
+}
+
 /** IWR6843 (TI angle radar) settings in force. Set by the start command. */
 export interface Iwr6843Settings {
   enabled: boolean;
@@ -233,6 +259,8 @@ export interface Iwr6843Settings {
   /** Ball tracker threshold; null with the IWR enabled means the firmware default. */
   ball_snr: number | null;
   error: string | null;
+  /** Absent from a server older than the radio country. */
+  radio?: RadioCountry | null;
 }
 
 export interface RadarSettings {

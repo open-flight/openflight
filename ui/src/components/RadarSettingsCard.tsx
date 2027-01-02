@@ -36,6 +36,23 @@ function iwrState(iwr: Iwr6843Settings | null | undefined): string | null {
   return iwr.error ? `Not running: ${iwr.error}` : 'Not enabled';
 }
 
+function iwrRadioCountry(iwr: Iwr6843Settings | null | undefined): string | null {
+  const radio = iwr?.radio;
+  if (!radio) return null;
+  if (!radio.country) return 'Not set';
+  const from = radio.source === 'wifi' ? "the Pi's Wi-Fi country" : 'the start command';
+  return `${radio.name ?? radio.country} (${radio.country}), from ${from}`;
+}
+
+function iwrRadioSettings(iwr: Iwr6843Settings | null | undefined): string | null {
+  const radio = iwr?.radio;
+  if (!radio) return null;
+  if (!radio.transmit || !radio.profile) return 'Radar off';
+  const backoff = known(radio.tx_backoff_db) ? `, TX back-off ${radio.tx_backoff_db} dB` : '';
+  const checked = radio.board_checked === false ? ', not checked by the board' : '';
+  return `${radio.profile}${backoff}${checked}; not measured`;
+}
+
 function iwrSelfTrigger(iwr: Iwr6843Settings | null | undefined): string | null {
   if (!iwr?.enabled || typeof iwr.self_trigger !== 'boolean') return null;
   return iwr.self_trigger ? 'On' : 'Off';
@@ -88,6 +105,8 @@ export function RadarSettingsCard({ radars }: { radars: RadarSettings | null | u
           <dl className="radar-settings__list">
             <Setting label="State" value={iwrState(iwr)} />
             <Setting label="Firmware" value={iwr?.firmware || null} />
+            <Setting label="Radio country" value={iwrRadioCountry(iwr)} />
+            <Setting label="Radio settings" value={iwrRadioSettings(iwr)} />
             <Setting label="Self-trigger" value={iwrSelfTrigger(iwr)} />
             <Setting
               label="Trigger SNR"

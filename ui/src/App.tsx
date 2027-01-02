@@ -13,6 +13,7 @@ import { socketService } from './services/socketService';
 import { DebugPanel } from './components/DebugPanel';
 import { DisplayMode } from './components/DisplayMode';
 import { SimShotBadges } from './components/SimShotBadges';
+import { RadioBanner } from './components/RadioBanner';
 import { SetupBanner } from './components/SetupBanner';
 import { OnboardMetrics } from './components/OnboardMetrics';
 import { ShotProcessingArea } from './components/ShotProcessingArea';
@@ -367,6 +368,7 @@ function AppContent() {
         </div>
       )}
 
+      {currentView === 'live' ? <RadioBanner radio={triggerStatus.radars?.iwr6843?.radio} /> : null}
       {currentView === 'live' ? <SetupBanner status={iwrSetup} /> : null}
 
       {showShutdown ? (

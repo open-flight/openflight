@@ -1,0 +1,610 @@
+# Radio rules for the IWR6843, by country.
+#
+# The kiosk looks the country up here at every start and sets the radar up for
+# the limits of its group. Nothing in this file is a measurement, and a row
+# here is not an approval of any kind: it records which rule text was read and
+# which settings profile is configured for it.
+#
+# Do not add a country without a primary source that has been read. A country
+# that is not listed is treated as blocked.
+#
+# status:
+#   ok          the rule was read in the regulator's own text and a profile fits
+#   unverified  listed as using a shared rule; the national text was not read
+#   pending     the rule was read; the profile it needs is not usable yet
+#   blocked     no profile fits, the band is not open, or the rule was not read
+
+rules_version = "2027-01-02"
+
+# The settings profiles the firmware checks (firmware/iwr6843/l3_rf_limits.h).
+# A test fails when these numbers and the header's differ.
+[profiles.wide]
+band_ghz = [57.0, 64.0]
+min_backoff_db = 3
+
+[profiles.paused]
+band_ghz = [57.0, 61.5]
+min_backoff_db = 3
+off_ms_per_33 = 16.5
+min_off_ms = 2.0
+
+# The rules, as limits. max_tx_dbm is the transmitter's own (conducted) power.
+[groups.srd_20dbm_10dbm]
+profile = "wide"
+rule = "57-64 GHz: 100 mW EIRP and 10 dBm transmit power"
+band_ghz = [57.0, 64.0]
+max_eirp_dbm = 20.0
+max_tx_dbm = 10.0
+
+[groups.srd_20dbm]
+profile = "wide"
+rule = "57-64 GHz: 100 mW EIRP"
+band_ghz = [57.0, 64.0]
+max_eirp_dbm = 20.0
+
+# Countries that allow more than the group above. The radar is set up the same.
+[groups.srd_generous]
+profile = "wide"
+rule = "Higher limits than 100 mW EIRP"
+band_ghz = [57.0, 64.0]
+max_eirp_dbm = 20.0
+
+[groups.fds_paused]
+profile = "paused"
+rule = "57.0-61.56 GHz: 20 dBm EIRP if the transmitter is off 16.5 ms in every 33 ms, counting gaps of 2 ms or more"
+band_ghz = [57.0, 61.56]
+max_eirp_dbm = 20.0
+off_ms_per_33 = 16.5
+min_off_ms = 2.0
+
+[countries.AT]
+name = "Austria"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.BE]
+name = "Belgium"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.BG]
+name = "Bulgaria"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.CY]
+name = "Cyprus"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.CZ]
+name = "Czechia"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.DE]
+name = "Germany"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.DK]
+name = "Denmark"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.EE]
+name = "Estonia"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.ES]
+name = "Spain"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.FI]
+name = "Finland"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.FR]
+name = "France"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.GR]
+name = "Greece"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.HU]
+name = "Hungary"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.IE]
+name = "Ireland"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.IT]
+name = "Italy"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.LT]
+name = "Lithuania"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.LU]
+name = "Luxembourg"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.LV]
+name = "Latvia"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.MT]
+name = "Malta"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.NL]
+name = "Netherlands"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.PL]
+name = "Poland"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.PT]
+name = "Portugal"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.RO]
+name = "Romania"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.SE]
+name = "Sweden"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.SI]
+name = "Slovenia"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.SK]
+name = "Slovakia"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "EU Implementing Decision 2025/105, band 74a"
+url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+checked = "2027-01-02"
+note = "Binding on EU member states. CEPT lists the country as implemented."
+
+[countries.CH]
+name = "Switzerland"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "OFCOM RIR1008-31, edition 3.0"
+url = "https://www.ofcomnet.ch/api/rir/1008/31"
+checked = "2027-01-02"
+note = "Licence exempt."
+
+[countries.LI]
+name = "Liechtenstein"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "OFCOM RIR1008-31, edition 3.0"
+url = "https://www.ofcomnet.ch/api/rir/1008/31"
+checked = "2027-01-02"
+note = "The same interface regulation covers Liechtenstein, under a general authorisation."
+
+[countries.NO]
+name = "Norway"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "Fribruksforskriften § 8 (27)"
+url = "https://lovdata.no/dokument/SF/forskrift/2012-01-19-77"
+checked = "2027-01-02"
+note = "The text ties the use to standard EN 305 550."
+
+[countries.AU]
+name = "Australia"
+group = "srd_20dbm_10dbm"
+status = "ok"
+rule = "57-64 GHz: 100 mW EIRP, 10 mW transmitter power, 13 dBm per MHz"
+source = "LIPD Class Licence 2025, item 23 and clause 3"
+url = "https://www.legislation.gov.au/F2025L01047/asmade/2025-09-05/text/original/pdf"
+checked = "2027-01-02"
+note = "Adds a power density limit; so do the United Kingdom and Bosnia and Herzegovina. See 'What the radar transmits'."
+
+[countries.ZA]
+name = "South Africa"
+group = "srd_20dbm"
+status = "ok"
+source = "ICASA Radio Frequency Spectrum Regulations, Annexure B (Gazette 48643, 2023)"
+url = "https://www.icasa.org.za/uploads/files/Notice-to-amend-Annexure-B-of-the-Radio-Frequency-Spectrum.pdf"
+checked = "2027-01-02"
+note = "The same text says all radio apparatus must be type-approved by ICASA. This setting is not that."
+
+[countries.AE]
+name = "United Arab Emirates"
+group = "srd_20dbm"
+status = "ok"
+source = "UWB and SRD Regulations, version 5.0 (2023)"
+url = "https://tdra.gov.ae/-/media/About/regulations-and-ruling/EN/UWB-and-SRD-Regulations-50.ashx"
+checked = "2027-01-02"
+note = "Class authorisation, on a non-interference basis."
+
+[countries.SG]
+name = "Singapore"
+group = "srd_20dbm"
+status = "ok"
+source = "IMDA TS SRD, issue 1 revision 3 (2023), Table 1 row 39b"
+url = "https://www.imda.gov.sg/-/media/imda/files/regulation-licensing-and-consultations/ict-standards/telecommunication-standards/radio-comms/imdatssrd.pdf"
+checked = "2027-01-02"
+note = "The 'radar gun' exclusion in that table is on the 24 GHz row, not this one."
+
+[countries.GB]
+name = "United Kingdom"
+group = "srd_20dbm_10dbm"
+status = "ok"
+rule = "57-64 GHz: 100 mW EIRP, 10 mW transmitter power, 13 dBm per MHz"
+source = "Ofcom IR 2030 (23 October 2026), entry IR2030/1/45"
+url = "https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/interface-requirements/ir-2030.pdf"
+checked = "2027-01-02"
+note = "Adds a power density limit, like Australia. See 'What the radar transmits'."
+
+[countries.RS]
+name = "Serbia"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "RATEL rulebook of 29.10.2024, annex 1 table 1.1 row n1"
+url = "https://www.ratel.rs/storage/upload/2024/11/Pravilnik-o-uslovima-dodele-i-koriscenja-radiofrekvencijskog-spektra-po-rezimu-ospteg-ovlascenja-.pdf"
+checked = "2027-01-02"
+note = "No station registration needed. The 2025 amendments were not read."
+
+[countries.AL]
+name = "Albania"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "AKEP frequency use plan, section 7.7, band 74a"
+url = "https://akep.al/wp-content/uploads/2023/09/PPF-i-ndryshuar.pdf"
+checked = "2027-01-02"
+note = "The plan reproduces the EU decision of 2019. The national sentence on licence exemption was not found."
+
+[countries.BA]
+name = "Bosnia and Herzegovina"
+group = "srd_20dbm_10dbm"
+status = "ok"
+rule = "57-64 GHz: 100 mW EIRP, 10 mW transmitter power, 13 dBm per MHz"
+source = "Rule 81/2017, Official Gazette 4/18, annex II row 33"
+url = "https://sluzbenilist.ba/page/akt/tAb1DAP1Jg8="
+checked = "2027-01-02"
+note = "Adds a power density limit, like Australia. Not checked for a later amendment."
+
+[countries.IS]
+name = "Iceland"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "Fjarskiptastofa frequency table (file of 2 October 2026)"
+url = "https://island.is/s/fjarskiptastofa/tidniheimildir"
+checked = "2027-01-02"
+note = "The table gives the band to non-specific short-range devices under the EU decision and its amendments. It has no limits of its own."
+
+[countries.MD]
+name = "Moldova"
+group = "srd_20dbm_10dbm"
+status = "ok"
+source = "National frequency table 2025, note RN035"
+url = "https://www.arcom.md/files/doc/snmfr/TNABF_RO_2025.pdf"
+checked = "2027-01-02"
+note = "Short-range devices are allowed as a secondary use with the limits of ERC 70-03. The annex of decision 126/2009 was not read."
+
+[countries.HR]
+name = "Croatia"
+group = "srd_20dbm_10dbm"
+status = "unverified"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "Listed as 'limited implementation', with no explanation. Croatia's own table gives the band to non-specific devices under a general licence; the licence with the limits was not found. Croatia is also bound by EU Decision 2025/105."
+
+[countries.TR]
+name = "Türkiye"
+group = "srd_20dbm_10dbm"
+status = "unverified"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "Listed as implemented. National text not read."
+
+[countries.AD]
+name = "Andorra"
+group = "srd_20dbm_10dbm"
+status = "unverified"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "Listed as implemented. National text not read."
+
+[countries.MC]
+name = "Monaco"
+group = "srd_20dbm_10dbm"
+status = "unverified"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "Listed as implemented. National text not read."
+
+[countries.MK]
+name = "North Macedonia"
+group = "srd_20dbm_10dbm"
+status = "unverified"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "Listed as implemented. National text not read."
+
+[countries.SM]
+name = "San Marino"
+group = "srd_20dbm_10dbm"
+status = "unverified"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "Listed as implemented. National text not read."
+
+[countries.VA]
+name = "Vatican City"
+group = "srd_20dbm_10dbm"
+status = "unverified"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "Listed as implemented. National text not read."
+
+[countries.ME]
+name = "Montenegro"
+group = "srd_20dbm_10dbm"
+status = "unverified"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "Listed as implemented since the October 2026 edition. National text not read."
+
+[countries.NZ]
+name = "New Zealand"
+group = "srd_generous"
+status = "ok"
+rule = "57-71 GHz: 13 dBW (20 W) EIRP"
+source = "General User Radio Licence for Short Range Devices, Notice 2022"
+url = "https://gazette.govt.nz/notice/id/2022-go3100"
+checked = "2027-01-02"
+note = "In force since 1 August 2022. A second row at 25 dBW has a special condition."
+
+[countries.MY]
+name = "Malaysia"
+group = "srd_generous"
+status = "unverified"
+rule = "57-64 GHz: 10 W EIRP, as indexed"
+source = "MCMC Class Assignment No. 2 of 2025"
+url = "https://www.mcmc.gov.my/skmmgovmy/media/General/pdf2/Class-Assignment-No-2-of-2025.pdf"
+checked = "2027-01-02"
+note = "The regulator's site could not be opened for this check. The category is for communication devices; whether a radar counts is not settled."
+
+[countries.US]
+name = "United States"
+group = "fds_paused"
+status = "pending"
+source = "47 CFR 15.255(c)(2)(ii)"
+url = "https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-15/subpart-C/subject-group-ECFR2f2e5828339709e/section-15.255"
+checked = "2027-01-02"
+note = "Without pauses the limit for a radar is -10 dBm conducted and 10 dBm EIRP."
+
+[countries.CA]
+name = "Canada"
+group = "fds_paused"
+status = "pending"
+source = "RSS-210 issue 11 (2024), Annex J.3.2(b)(ii)"
+url = "https://ised-isde.canada.ca/site/spectrum-management-telecommunications/en/devices-and-equipment/radio-equipment-standards/radio-standards-specifications-rss/rss-210-licence-exempt-radio-apparatus-category-i-equipment"
+checked = "2027-01-02"
+note = "Same wording as the US rule. The standard requires certification of equipment."
+
+[countries.BR]
+name = "Brazil"
+group = "fds_paused"
+status = "pending"
+rule = "57.0-61.56 GHz: above 3 and below 20 dBm EIRP if the transmitter is off 16.5 ms in every 33 ms, counting gaps of 2 ms or more"
+source = "Anatel Ato 14448, item 17.2.2.2, as replaced by Ato 14158 (2025)"
+url = "https://informacoes.anatel.gov.br/legislacao/atos-de-certificacao-de-produtos/2025/2070-ato-14158"
+checked = "2027-01-02"
+note = "Mandatory since 6 April 2026. Before that, only fixed sensors were allowed."
+
+[countries.MX]
+name = "Mexico"
+group = "fds_paused"
+status = "pending"
+source = "IFT Acuerdo P/IFT/210824/297 (DOF 10 September 2024), Tabla 1"
+url = "https://dof.gob.mx/nota_detalle.php?codigo=5738654&fecha=10/09/2024"
+checked = "2027-01-02"
+note = "Names FMCW radar as a field disturbance sensor. Equipment must be homologated. Not checked against the regulator that replaced the IFT in 2025."
+
+[countries.JP]
+name = "Japan"
+status = "blocked"
+rule = "None fits"
+source = "Radio Equipment Regulations (無線設備規則), article 49-14, item 12"
+url = "https://laws.e-gov.go.jp/law/325M50080000018"
+checked = "2027-01-02"
+note = "Japan allows FMCW sensors at 57-64 GHz only up to 13 dBm radiated power, and requires an approved transmission-time limiter. No setting of this board fits."
+
+[countries.CN]
+name = "China"
+status = "blocked"
+rule = "None found"
+source = "Radar radio management provisions (雷达无线电管理规定, MIIT 2025 No. 22), in force 1 January 2026"
+checked = "2027-01-02"
+note = "China's radar rules list no licence-exempt radar band between 57 and 71 GHz."
+
+[countries.IN]
+name = "India"
+status = "blocked"
+rule = "None found"
+source = "Secondary summaries of G.S.R. 1047(E) of 2018"
+checked = "2027-01-02"
+note = "We found only 61.0-61.5 GHz as licence-exempt in India, and could not read the official text."
+
+[countries.TW]
+name = "Taiwan"
+status = "blocked"
+rule = "None fits"
+source = "NCC LP0002, section 4.13"
+url = "https://www.rootlaw.com.tw/Attach/L-Doc/A040410001019700-1130206-1000-001.pdf"
+checked = "2027-01-02"
+note = "Taiwan's rule for 57-66 GHz excludes field disturbance sensors that are not fixed installations."
+
+[countries.KR]
+name = "South Korea"
+status = "blocked"
+rule = "Not read"
+source = "MSIT notice 2026-69 (in force 19 November 2026)"
+checked = "2027-01-02"
+note = "We could not read South Korea's current technical standard for this band."
+
+[countries.GE]
+name = "Georgia"
+status = "blocked"
+rule = "None found"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "CEPT lists the 57-64 GHz short-range rule as not implemented in Georgia."
+
+[countries.UA]
+name = "Ukraine"
+status = "blocked"
+rule = "None found"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "CEPT lists the 57-64 GHz short-range rule as not implemented in Ukraine."
+
+[countries.AZ]
+name = "Azerbaijan"
+status = "blocked"
+rule = "None found"
+source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
+url = "https://docdb.cept.org/document/845"
+checked = "2027-01-02"
+note = "CEPT lists the 57-64 GHz short-range rule as not implemented in Azerbaijan."

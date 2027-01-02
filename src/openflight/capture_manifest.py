@@ -55,6 +55,7 @@ _IWR6843_KEYS = (
     "full_capture",
     "ball_detector",
     "board_calibration",
+    "radio",
     "config",
     "calibration",
     "output_dir",
