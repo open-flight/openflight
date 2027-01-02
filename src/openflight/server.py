@@ -1719,7 +1719,7 @@ def _ops_trigger_kwargs(args) -> dict:
 
 # --iwr6843-ops-freeze: the OPS243's own trigger freezes the IWR6843 through the
 # Pi (#494). "message": OPS firmware 1.3.3 says when it triggers, and the Pi
-# freezes the IWR on that, near impact, with the cfg's own capture plan.
+# freezes the IWR a moment after that, with nearly all of the ring after it.
 # "data": older firmware sends nothing before its dump, which starts once the
 # post-trigger part of its buffer has filled, so the freeze comes after the
 # ball has left and the plan is turned to keep the frames before it.
@@ -1731,12 +1731,19 @@ def _ops_trigger_kwargs(args) -> dict:
 # boundary), how much club approach should stay in the ring, how much ball
 # flight the angle needs (eight 2 ms frames), and what the board records after
 # the freeze (monitor.HOST_FREEZE_POST_FRAMES at 2 ms).
+# When impact comes after the OPS's trigger, measured on 14 shots at a 50 mph
+# threshold (2027-01-02): 6-37 ms, median 27.
 _OPS_FREEZE_ON_MESSAGE = "message"
 _OPS_FREEZE_ON_DATA = "data"
 _OPS_FREEZE_MESSAGE_LAG_MS = 12.0
 _OPS_FREEZE_CHAIN_MS = 5.0
 _OPS_FREEZE_CLUB_MS = 6.0
 _OPS_FREEZE_BALL_MS = 16.0
+# The host estimator's last resort: one antenna channel along a line guessed
+# from the OPS's ball speed. On 2027-01-02 it gave an angle to six hits frozen
+# this way (the four whose impact time is known had the ball in 0-4 frames) and
+# to practice swings, which have no ball.
+_OPS_FREEZE_UNTRUSTED_STATUSES = ("accepted_ops_guided_single_channel",)
 _HARDWARE_PRE_TRIGGER_SEGMENTS = 6
 
 
@@ -1759,9 +1766,8 @@ def ops_freeze_lead_window_ms(
 ) -> tuple[float, float]:
     """How long before impact the OPS may fire for the IWR's ring to hold the shot.
 
-    ``signal_ms`` is how long after its trigger the OPS sends what the Pi
-    freezes on: _OPS_FREEZE_MESSAGE_LAG_MS for its trigger message, the
-    post-trigger window for its data.
+    For a freeze on the OPS's data. ``signal_ms`` is how long after its
+    trigger the OPS sends it: the post-trigger window.
     (earliest, latest) in ms before impact; negative is after it. Earlier than
     ``earliest`` the freeze lands before the ball has flown
     _OPS_FREEZE_BALL_MS; later than ``latest`` impact has left the ring.
@@ -1774,32 +1780,18 @@ def ops_freeze_lead_window_ms(
 
 def _ops_freeze_kept_before_ms(config_path: str, mode: str) -> float | None:
     """How far back the IWR's ring reaches from a host freeze on this cfg."""
-    from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
-        kept_before_freeze_s,
-        read_capture_config,
-    )
+    from .iwr6843.monitor import host_freeze_reach_s  # pylint: disable=import-outside-toplevel
 
-    if mode == _OPS_FREEZE_ON_MESSAGE:
-        summary = read_capture_config(config_path)
-        if summary.frame_period_s is None or summary.pre_frames is None:
-            return None
-        return summary.pre_frames * summary.frame_period_s * 1000.0
-    kept_s = kept_before_freeze_s(config_path)
-    return None if kept_s is None else kept_s * 1000.0
+    reach = host_freeze_reach_s(config_path, late=mode != _OPS_FREEZE_ON_MESSAGE)
+    return None if reach is None else reach[0] * 1000.0
 
 
 def _ops_freeze_after_ms(config_path: str, mode: str) -> float | None:
     """What the board still records after a host freeze on this cfg."""
-    from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
-        HOST_FREEZE_POST_FRAMES,
-        read_capture_config,
-    )
+    from .iwr6843.monitor import host_freeze_reach_s  # pylint: disable=import-outside-toplevel
 
-    summary = read_capture_config(config_path)
-    frames = summary.post_frames if mode == _OPS_FREEZE_ON_MESSAGE else HOST_FREEZE_POST_FRAMES
-    if summary.frame_period_s is None or frames is None:
-        return None
-    return frames * summary.frame_period_s * 1000.0
+    reach = host_freeze_reach_s(config_path, late=mode != _OPS_FREEZE_ON_MESSAGE)
+    return None if reach is None else reach[1] * 1000.0
 
 
 def _ops_freeze_error(args) -> str | None:
@@ -1872,19 +1864,33 @@ def _watch_ops_trigger(ops_monitor, capture_monitor) -> None:
         trigger.watch_trigger_message(lambda: capture_monitor.notify_trigger())
     else:
         trigger.watch_dump_start(lambda: capture_monitor.notify_trigger())
-    signal_ms = _OPS_FREEZE_MESSAGE_LAG_MS if on_message else trigger.post_trigger_ms
     kept_before_ms = iwr6843_runtime_config.get("kept_before_freeze_ms")
     after_ms = iwr6843_runtime_config.get("after_freeze_ms")
     if kept_before_ms is None or after_ms is None:
         return
-    earliest, latest = ops_freeze_lead_window_ms(signal_ms, kept_before_ms, after_ms)
+    if on_message:
+        from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
+            HOST_FREEZE_EARLY_WAIT_S,
+        )
+
+        wait_ms = HOST_FREEZE_EARLY_WAIT_S * 1000.0
+        freeze_ms = _OPS_FREEZE_MESSAGE_LAG_MS + wait_ms + _OPS_FREEZE_CHAIN_MS
+        logger.info(
+            "[IWR6843] OPS freeze: the Pi freezes the IWR %.0f ms after the OPS's trigger "
+            "message. The IWR then holds from about %.0f to %.0f ms after the OPS triggers; "
+            "impact came 6-37 ms after it on 14 measured shots",
+            wait_ms,
+            freeze_ms - kept_before_ms,
+            freeze_ms + after_ms,
+        )
+        return
+    earliest, latest = ops_freeze_lead_window_ms(trigger.post_trigger_ms, kept_before_ms, after_ms)
     log = logger.warning if latest > 0.0 else logger.info
     log(
-        "[IWR6843] OPS freeze: the Pi freezes the IWR on %s (S#%d: the OPS sends its data "
-        "%.0f ms after it triggers); the IWR's ring reaches %.0f ms back from the freeze "
+        "[IWR6843] OPS freeze: the Pi freezes the IWR on the start of the OPS's data "
+        "(S#%d: the OPS sends it %.0f ms after it triggers); the IWR's ring reaches %.0f ms back from the freeze "
         "and %.0f ms past it. It holds a shot the OPS fires on from %.0f ms before impact "
         "to %.0f ms %s it (estimates, not measured)%s",
-        "the OPS's trigger message" if on_message else "the start of the OPS's data",
         trigger.pre_trigger_segments,
         trigger.post_trigger_ms,
         kept_before_ms,
@@ -4204,6 +4210,14 @@ def _apply_host_metrics(shot: Shot, capture, measurement, club_path) -> None:
     elif measurement is None:
         logger.warning("[SERVER] IWR6843 capture had no LCMF measurement")
         _emit_iwr6843_trigger_status(shot, state="rejected", reason="no LCMF measurement")
+    elif measurement.status in _OPS_FREEZE_UNTRUSTED_STATUSES:
+        logger.warning(
+            "[SERVER] IWR6843 host LCMF-v1 angle %.2f° not shown: %s, which also measures "
+            "swings without a ball",
+            measurement.angle_deg,
+            measurement.status,
+        )
+        _emit_iwr6843_trigger_status(shot, state="rejected", reason=measurement.status)
     elif measurement.accepted:
         shot.launch_angle_vertical = measurement.angle_deg
         shot.launch_angle_vertical_source = "radar"

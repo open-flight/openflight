@@ -303,6 +303,19 @@ def tee_relative_config(lines: list[str], tee_bin: int, fft_size: int = 128) -> 
 # impact and one ball frame after it (capture_plan.c); every other frame of
 # the cfg's plan becomes a pre frame.
 HOST_FREEZE_POST_FRAMES = 2
+# A freeze on the OPS243's trigger message comes BEFORE impact: the OPS fires
+# on the downswing, 6-37 ms ahead (median 27 ms, 14 shots at a 50 mph
+# threshold, 2027-01-02), and the message takes 12 of those. The cfg's own
+# plan then ends, and moves its window out, too soon: it held the ball in 2
+# frames (median; 4 or fewer on 13 of the 14), where this one would have held
+# 12 or more on all 14. So nearly the whole ring goes after the freeze, and
+# the freeze waits. What that buys is ball flight, which the launch angle needs
+# all of: on 21 hits with 34 ms of it, hiding the last 4 ms left 9 angles
+# within 3 degrees of the whole capture's.
+HOST_FREEZE_EARLY_PRE_FRAMES = 2
+HOST_FREEZE_EARLY_WAIT_S = 0.008
+# Nearer the tee than the late plan's window: 42 of the 53 bins (2 m) for the ball.
+HOST_FREEZE_EARLY_BEFORE_TEE_BINS = 10
 # Where every frame's window starts, short of the tee: about 0.75 m of club
 # approach, which leaves 37 of the wide profiles' 53 bins (1.7 m) for the
 # ball. A choice, not a measurement.
@@ -312,26 +325,43 @@ HOST_FREEZE_BEFORE_TEE_BINS = 16
 _HOST_FREEZE_REFUSED_FORMATS = ("compact16", "adaptive16")
 
 
-def kept_before_freeze_s(config_path: str | Path) -> float | None:
-    """How far back the ring reaches from a host freeze, once
-    keep_before_freeze_config has rewritten the cfg's plan. None when the
-    cfg has no frame period or no phased plan."""
+def host_freeze_frames(total_frames: int, late: bool) -> tuple[int, int]:
+    """(frames before, frames after) a host freeze, of a plan's total."""
+    pre = total_frames - HOST_FREEZE_POST_FRAMES if late else HOST_FREEZE_EARLY_PRE_FRAMES
+    if pre < 1 or total_frames - pre < HOST_FREEZE_POST_FRAMES:
+        least = HOST_FREEZE_POST_FRAMES + (1 if late else HOST_FREEZE_EARLY_PRE_FRAMES)
+        raise ValueError(
+            f"{_PHASE_CAPTURE} holds {total_frames} frames; a host freeze needs at least {least}"
+        )
+    return pre, total_frames - pre
+
+
+def host_freeze_reach_s(config_path: str | Path, late: bool) -> tuple[float, float] | None:
+    """How far the ring reaches (back from, past) a host freeze, once
+    host_freeze_config has rewritten the cfg's plan. None when the cfg has
+    no frame period or no phased plan."""
     summary = read_capture_config(config_path)
     if summary.frame_period_s is None or None in (summary.pre_frames, summary.post_frames):
         return None
-    total = summary.pre_frames + summary.post_frames
-    return (total - HOST_FREEZE_POST_FRAMES) * summary.frame_period_s
+    pre, post = host_freeze_frames(summary.pre_frames + summary.post_frames, late)
+    return pre * summary.frame_period_s, post * summary.frame_period_s
 
 
-def keep_before_freeze_config(lines: list[str], tee_bin: int, fft_size: int = 128) -> list[str]:
-    """The cfg lines with the plan turned to hold what came before the freeze.
+def host_freeze_config(
+    lines: list[str], tee_bin: int, late: bool, fft_size: int = 128
+) -> list[str]:
+    """The cfg lines with the plan turned to what a host freeze can catch.
 
     The shipped plans keep most of the ring for after the freeze (the wide
     2 ms profile: 18 ms before, 30 ms after), which suits a freeze at
-    impact. A host freeze comes after the ball has left, so all but
-    HOST_FREEZE_POST_FRAMES of the plan's frames become pre frames, and
-    every frame keeps the same window: from HOST_FREEZE_BEFORE_TEE_BINS
-    short of the tee outward. The widths, the frame total and the frame
+    impact. A ``late`` one (the OPS243's data) comes after the ball has
+    left, so all but HOST_FREEZE_POST_FRAMES of the plan's frames become pre
+    frames. Otherwise (its trigger message) it comes before impact, by a
+    time that varies from swing to swing, so all but
+    HOST_FREEZE_EARLY_PRE_FRAMES go after it. Either way every frame keeps
+    the same window, from HOST_FREEZE_BEFORE_TEE_BINS (or
+    HOST_FREEZE_EARLY_BEFORE_TEE_BINS) short of the tee outward: a window
+    that moves out at a set time needs to know impact. The widths, the frame total and the frame
     period stay as configured. ``captureCfg adaptive`` is sent switched
     off, since the board keeps it from an earlier session and it would
     move the windows apart again.
@@ -349,20 +379,17 @@ def keep_before_freeze_config(lines: list[str], tee_bin: int, fft_size: int = 12
     values = [int(field) for field in fields]
     pre_bins, impact_bins, post_bins = values[1], values[4], values[7]
     total_frames = values[2] + values[5] + values[9]
-    if total_frames <= HOST_FREEZE_POST_FRAMES:
-        raise ValueError(
-            f"{_PHASE_CAPTURE} holds {total_frames} frames; a host freeze needs more than "
-            f"{HOST_FREEZE_POST_FRAMES}"
-        )
-    near = tee_bin - HOST_FREEZE_BEFORE_TEE_BINS
+    pre_frames, post_frames = host_freeze_frames(total_frames, late)
+    before_tee = HOST_FREEZE_BEFORE_TEE_BINS if late else HOST_FREEZE_EARLY_BEFORE_TEE_BINS
+    near = tee_bin - before_tee
     post_start = _window_start(near, post_bins, fft_size)
     rewritten_values = [
         _window_start(near, pre_bins, fft_size),
         pre_bins,
-        total_frames - HOST_FREEZE_POST_FRAMES,
+        pre_frames,
         _window_start(near, impact_bins, fft_size),
         impact_bins,
-        1,
+        post_frames - 1,
         post_start,
         post_bins,
         post_start,
@@ -372,9 +399,7 @@ def keep_before_freeze_config(lines: list[str], tee_bin: int, fft_size: int = 12
     rewritten = [line for line in lines if not line.strip().startswith(_ADAPTIVE_CAPTURE)]
     index = next(i for i, line in enumerate(rewritten) if line.strip().startswith(_PHASE_CAPTURE))
     rewritten[index] = " ".join([_PHASE_CAPTURE, *(str(value) for value in rewritten_values)])
-    rewritten.insert(
-        index, f"{_ADAPTIVE_CAPTURE} 0 {HOST_FREEZE_BEFORE_TEE_BINS} {CAPTURE_MARGIN_BINS}"
-    )
+    rewritten.insert(index, f"{_ADAPTIVE_CAPTURE} 0 {before_tee} {CAPTURE_MARGIN_BINS}")
     return rewritten
 
 
@@ -384,7 +409,8 @@ def _monotonic() -> float:
 
 
 def _pause(seconds: float) -> None:
-    """Wait between background samples. Tests replace this so startup does not sleep."""
+    """Wait between background samples, or before a host freeze. Tests replace this so
+    startup does not sleep."""
     time.sleep(seconds)
 
 
@@ -778,10 +804,8 @@ class IWR6843CaptureMonitor:
         # The freeze comes from the host, through notify_trigger: the trigger
         # pin is not opened, and the board is not asked for a result first,
         # which would only delay the freeze. Late means after the ball has
-        # left (the OPS243's dump starting): the plan then keeps the frames
-        # before the freeze (keep_before_freeze_config). Otherwise it comes
-        # near impact (the OPS243's trigger message) and the cfg's own plan
-        # fits, as it does for a sound edge.
+        # left (the OPS243's dump starting), otherwise before impact (its
+        # trigger message); host_freeze_config turns the plan to either.
         self.host_freeze = host_freeze
         self.host_freeze_late = host_freeze_late
         if save_dumps and not readback:
@@ -914,11 +938,11 @@ class IWR6843CaptureMonitor:
                     "a narrow window where the board's trackers point, and they run "
                     "only with the self-trigger"
                 )
-        if self.host_freeze and self.host_freeze_late:
-            lines = keep_before_freeze_config(cfg_lines, tee_bin)
+        if self.host_freeze:
+            lines = host_freeze_config(cfg_lines, tee_bin, self.host_freeze_late)
             logger.info(
-                "[IWR6843] Host freeze: the plan keeps the frames before the freeze "
-                "(tee bin %d): %s",
+                "[IWR6843] Host freeze: the plan keeps the frames %s the freeze (tee bin %d): %s",
+                "before" if self.host_freeze_late else "after",
                 tee_bin,
                 next(line for line in lines if line.startswith(_PHASE_CAPTURE)),
             )
@@ -1696,6 +1720,8 @@ class IWR6843CaptureMonitor:
         else:
             try:
                 logger.info("[IWR6843] Trigger #%d: reading track samples", sequence)
+                if self.host_freeze and not self.host_freeze_late:
+                    _pause(max(0.0, edge_timestamp + HOST_FREEZE_EARLY_WAIT_S - time.time()))
                 freeze_timestamp = time.time()
                 raw, noise_power, onboard_track = self._read_capture()
                 metadata = self._validate_dump(raw)
@@ -1866,8 +1892,8 @@ __all__ = [
     "IWR6843CaptureMonitor",
     "SelfTriggerConfig",
     "check_first_window_bin",
-    "keep_before_freeze_config",
-    "kept_before_freeze_s",
+    "host_freeze_config",
+    "host_freeze_reach_s",
     "measure_trigger_level",
     "read_capture_config",
     "self_trigger_bin",

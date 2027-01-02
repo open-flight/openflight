@@ -22,10 +22,12 @@ from openflight.clubs import ClubType
 from openflight.iwr6843.monitor import (
     DEFAULT_IWR6843_CONFIG,
     HOST_FREEZE_BEFORE_TEE_BINS,
+    HOST_FREEZE_EARLY_BEFORE_TEE_BINS,
+    HOST_FREEZE_EARLY_WAIT_S,
     IWR6843CaptureMonitor,
     SelfTriggerConfig,
-    keep_before_freeze_config,
-    kept_before_freeze_s,
+    host_freeze_config,
+    host_freeze_reach_s,
 )
 from openflight.launch_monitor import Shot
 from openflight.ops243 import OPS243Radar
@@ -45,14 +47,14 @@ def _phase_values(lines: list[str]) -> list[int]:
 
 
 def test_the_plan_keeps_all_but_two_frames_before_the_freeze():
-    values = _phase_values(keep_before_freeze_config([PHASE], 43))
+    values = _phase_values(host_freeze_config([PHASE], 43, late=True))
     pre_frames, impact_frames, ball_frames, stride = values[2], values[5], values[9], values[10]
     assert (pre_frames, impact_frames, ball_frames, stride) == (22, 1, 1, 1)
     assert pre_frames + impact_frames + ball_frames == 9 + 7 + 8
 
 
 def test_every_frame_keeps_the_same_window_short_of_the_tee():
-    values = _phase_values(keep_before_freeze_config([PHASE], 43))
+    values = _phase_values(host_freeze_config([PHASE], 43, late=True))
     start = 43 - HOST_FREEZE_BEFORE_TEE_BINS
     # pre, impact, post and late: the single ball frame reads the late start.
     assert [values[0], values[3], values[6], values[8]] == [start] * 4
@@ -60,8 +62,8 @@ def test_every_frame_keeps_the_same_window_short_of_the_tee():
 
 
 def test_the_window_stays_inside_the_fft():
-    near = _phase_values(keep_before_freeze_config([PHASE], 5))
-    far = _phase_values(keep_before_freeze_config([PHASE], 120))
+    near = _phase_values(host_freeze_config([PHASE], 5, late=True))
+    far = _phase_values(host_freeze_config([PHASE], 120, late=True))
     assert near[0] == 0
     assert far[0] == 128 - 53
 
@@ -69,7 +71,7 @@ def test_the_window_stays_inside_the_fft():
 def test_adaptive_windows_are_sent_switched_off():
     """The board keeps ``captureCfg adaptive`` from an earlier session."""
     lines = ["captureFormat iq16", "captureCfg adaptive 1 23 4", PHASE, "sensorStart"]
-    out = keep_before_freeze_config(lines, 43)
+    out = host_freeze_config(lines, 43, late=True)
     adaptive = [line for line in out if line.startswith("captureCfg adaptive")]
     assert adaptive == [f"captureCfg adaptive 0 {HOST_FREEZE_BEFORE_TEE_BINS} 4"]
     assert out.index(adaptive[0]) < next(i for i, x in enumerate(out) if x.startswith("phase"))
@@ -87,18 +89,50 @@ def test_adaptive_windows_are_sent_switched_off():
 )
 def test_a_plan_it_cannot_rewrite_is_refused(lines, message):
     with pytest.raises(ValueError, match=message):
-        keep_before_freeze_config(lines, 43)
+        host_freeze_config(lines, 43, late=True)
 
 
 def test_the_shipped_profiles_reach_44_and_66_ms_back():
-    assert kept_before_freeze_s(DEFAULT_IWR6843_CONFIG) == pytest.approx(0.044)
-    assert kept_before_freeze_s(WIDE_3MS_CONFIG) == pytest.approx(0.066)
+    assert host_freeze_reach_s(DEFAULT_IWR6843_CONFIG, True) == pytest.approx((0.044, 0.004))
+    assert host_freeze_reach_s(WIDE_3MS_CONFIG, True) == pytest.approx((0.066, 0.006))
+
+
+def test_a_freeze_before_impact_keeps_nearly_every_frame_for_after_it():
+    values = _phase_values(host_freeze_config([PHASE], 39, late=False))
+    assert (values[2], values[5], values[9], values[10]) == (2, 21, 1, 1)
+    start = 39 - HOST_FREEZE_EARLY_BEFORE_TEE_BINS
+    assert [values[0], values[3], values[6], values[8]] == [start] * 4
+
+
+@pytest.mark.parametrize("impact_after_ops_trigger_ms", [5.5, 24.1, 26.8, 27.9, 32.1, 36.9])
+def test_the_ball_stays_in_the_window_for_the_leads_measured_on_real_shots(
+    impact_after_ops_trigger_ms,
+):
+    """2027-01-02, ball at 1.79 m: the cfg's own plan had it in 4 frames or fewer on 13 of 14."""
+    message_ms, tee_bin, bin_m, ball_mps = 12.0, 38.8, 0.046875, 41.0
+
+    def ball_frames(values, freeze_ms):
+        starts = [values[0]] * values[2] + [values[3]] * values[5]
+        starts += [values[6]] * (values[9] // 2) + [values[8]] * (values[9] - values[9] // 2)
+        seen = 0
+        for index, start in enumerate(starts):
+            at_ms = freeze_ms + (index - values[2] + 0.5) * 2.0
+            flown_ms = at_ms - impact_after_ops_trigger_ms
+            ball_bin = tee_bin + ball_mps * flown_ms / 1000.0 / bin_m
+            seen += flown_ms > 1.0 and start < ball_bin < start + 52
+        return seen
+
+    ours = _phase_values(host_freeze_config([PHASE], 39, late=False))
+    assert ball_frames(ours, message_ms + HOST_FREEZE_EARLY_WAIT_S * 1000.0) >= 13
+    if impact_after_ops_trigger_ms > 20.0:
+        assert ball_frames([20, 53, 9, 35, 53, 7, 35, 53, 61, 8, 1], message_ms) <= 4
 
 
 def test_a_cfg_without_a_phased_plan_reaches_nowhere(tmp_path):
     config = tmp_path / "radar.cfg"
     config.write_text("frameCfg 0 2 12 0 2 1 0\nsensorStart\n", encoding="utf-8")
-    assert kept_before_freeze_s(config) is None
+    assert host_freeze_reach_s(config, True) is None
+    assert host_freeze_reach_s(config, False) is None
 
 
 # --- the capture monitor ---------------------------------------------------------------------
@@ -167,8 +201,8 @@ def test_a_host_freeze_sends_the_plan_that_keeps_the_frames_before_it(tmp_path, 
     assert "the host's freeze (no pin)" in caplog.text
 
 
-def test_a_freeze_near_impact_keeps_the_cfgs_own_plan(tmp_path):
-    """The trigger message comes near impact, as a sound edge does."""
+def test_a_freeze_on_the_trigger_message_waits_and_records_forward(tmp_path):
+    """The OPS fires on the downswing, before impact."""
     radar = _LinesRadar(_raw_dump())
     monitor = _host_freeze_monitor(tmp_path, radar, host_freeze_late=False)
     monitor.start()
@@ -179,8 +213,10 @@ def test_a_freeze_near_impact_keeps_the_cfgs_own_plan(tmp_path):
 
     (lines,) = radar.lines
     values = _phase_values(lines)
-    assert (values[2], values[5], values[9]) == (9, 7, 8)
+    assert (values[2], values[5], values[9]) == (2, 21, 1)
     assert capture is not None and capture.freeze_timestamp is not None
+    # time.time() against a sleep: a clock tick of slack.
+    assert capture.freeze_timestamp - capture.trigger_timestamp >= HOST_FREEZE_EARLY_WAIT_S - 0.002
     assert radar.result_reads == 0
 
 
@@ -532,9 +568,9 @@ def test_freezing_on_the_message_leaves_the_ops_its_own_split():
 @pytest.mark.parametrize(
     "config, mode, kept, after",
     [
-        (DEFAULT_IWR6843_CONFIG, "message", 18.0, 30.0),
+        (DEFAULT_IWR6843_CONFIG, "message", 4.0, 44.0),
         (DEFAULT_IWR6843_CONFIG, "data", 44.0, 4.0),
-        (WIDE_3MS_CONFIG, "message", 27.0, 45.0),
+        (WIDE_3MS_CONFIG, "message", 6.0, 66.0),
         (WIDE_3MS_CONFIG, "data", 66.0, 6.0),
     ],
 )
@@ -611,7 +647,7 @@ def _wire_message(monkeypatch, sends_trigger_message):
     monkeypatch.setattr(
         server_module,
         "iwr6843_runtime_config",
-        {"ops_freeze": "message", "kept_before_freeze_ms": 18.0, "after_freeze_ms": 30.0},
+        {"ops_freeze": "message", "kept_before_freeze_ms": 4.0, "after_freeze_ms": 44.0},
     )
     trigger = HardwareTriggeredCapture()
     capture_monitor = MagicMock()
@@ -628,8 +664,8 @@ def test_the_ops_trigger_message_freezes_the_iwr(monkeypatch, caplog):
     capture_monitor.notify_trigger.assert_called_once_with()
     (record,) = [r for r in caplog.records if "OPS freeze" in r.getMessage()]
     assert record.levelno == logging.INFO
-    assert "on the OPS's trigger message (S#6" in record.getMessage()
-    assert "from 31 ms before impact to 1 ms after it" in record.getMessage()
+    assert "8 ms after the OPS's trigger message" in record.getMessage()
+    assert "from about 21 to 69 ms after the OPS triggers" in record.getMessage()
 
 
 @pytest.mark.parametrize("sends_trigger_message", [False, None])
@@ -735,6 +771,22 @@ def test_the_host_pipelines_angles_go_on_the_shot(monkeypatch, caplog):
         "impact in the IWR's ring: 31 ms into its 48 ms" in caplog.text
     )
     assert "carried no onboard result" not in caplog.text
+
+
+def test_the_estimators_last_resort_is_not_shown(monkeypatch, caplog):
+    """It gave practice swings, with no ball, an angle on 2027-01-02."""
+    status = "accepted_ops_guided_single_channel"
+    result = SimpleNamespace(
+        capture=_capture(), measurement=_measurement(status=status), club_path=None
+    )
+    statuses = _ops_freeze_server(monkeypatch, result)
+    shot = _shot(impact_timestamp=1000.0)
+    with caplog.at_level(logging.WARNING, logger="openflight.server"):
+        server_module._process_iwr6843_angle(shot)
+
+    assert shot.launch_angle_vertical is None and shot.launch_angle_horizontal is None
+    assert statuses[-1] == {"state": "rejected", "reason": status}
+    assert "not shown" in caplog.text
 
 
 def test_a_withheld_angle_leaves_the_ops_shot_alone(monkeypatch, caplog):

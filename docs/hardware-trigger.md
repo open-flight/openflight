@@ -121,15 +121,17 @@ scripts/start-kiosk.sh --trigger hardware --iwr6843 --iwr6843-ops-freeze --debug
 
 With `--iwr6843-ops-freeze` the IWR6843 runs without its own trigger and the
 Pi freezes it on the OPS243's
-([#494](https://github.com/open-flight/openflight/issues/494)). Tried on a board
-with hand waves, not with shots. The flag takes what the Pi freezes on:
+([#494](https://github.com/open-flight/openflight/issues/494)). The first studio
+session (2027-01-02) fired on every shot but got few launch angles, because the
+IWR6843 stopped recording too soon. The capture plan below is the fix, and it
+has not been tried with shots yet. The flag takes what the Pi freezes on:
 
 | | `message` (when no value is given) | `data` |
 |---|---|---|
 | OPS243 firmware | 1.3.3 or newer; older is refused at start | 1.3.2 or newer |
-| The Pi freezes the IWR6843 | on the message the OPS243 sends when it triggers ([OmniPreSense's 1.3.3 note](https://github.com/omnipresense/OPS243-A_Firmware)) | when the OPS243's data starts arriving |
+| The Pi freezes the IWR6843 | 8 ms after the message the OPS243 sends when it triggers ([OmniPreSense's 1.3.3 note](https://github.com/omnipresense/OPS243-A_Firmware)) | when the OPS243's data starts arriving |
 | `--pre-trigger-segments` default | `6`, as without the flag | `25` on the wide 2 ms profile, `20` on the 3 ms one, so the data comes 30 or 51 ms after the trigger |
-| IWR6843 capture plan | the profile's own | turned to keep the frames before the freeze |
+| IWR6843 capture plan | turned to keep the frames after the freeze | turned to keep the frames before the freeze |
 | OPS243 data after its trigger | 111 ms | 30 or 51 ms |
 
 - The launch angle comes from the host pipeline, read back from the ring
@@ -139,6 +141,9 @@ with hand waves, not with shots. The flag takes what the Pi freezes on:
   readback here. It holds the cells the launch angle is measured from. Add
   `--iwr6843-full-capture` to save every sample instead: that takes 7 s, so
   wait for the ready tone between swings.
+- At the default limits that session got no triggers in five minutes (not
+  explained), and a magnitude limit of 15 fired on noise every 3 s. What worked
+  was `--trigger-speed 50 --trigger-magnitude 50`.
 - A shot that comes during a readback shows without a launch angle, and the
   kiosk says that the radar was still reading out the capture before it.
 - At start the kiosk logs what the two buffers can hold between them

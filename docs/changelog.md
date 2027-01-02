@@ -38,8 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Pi (#494).** `--trigger hardware --iwr6843 --iwr6843-ops-freeze`
   runs the IWR6843 without its own trigger. The Pi freezes it on the
   message OPS243 firmware 1.3.3 sends when its speed trigger trips
-  (`{"trigger_velocity_detected"`), with the profile's own capture plan and
-  the OPS243's `S#6`. `--iwr6843-ops-freeze data` is for firmware 1.3.2,
+  (`{"trigger_velocity_detected"`), 8 ms after it, with a capture plan that
+  keeps the frames after the freeze (44 of 48 ms on the wide 2 ms profile)
+  and the OPS243's `S#6`. `--iwr6843-ops-freeze data` is for firmware 1.3.2,
   which sends nothing before its data: the Pi freezes when that starts
   arriving, the capture plan is rewritten to keep the frames before the
   freeze (44 ms on the wide 2 ms profile, 66 ms on the 3 ms one), and
@@ -55,9 +56,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a readback freezes nothing; `--iwr6843-full-capture` asks for the 7 s one.
   A shot that lost its capture that way says so on the kiosk and in the
   session log, in every trigger mode.
-  No IWR6843 firmware change. Tried on a board with hand waves (28 of 28
-  froze), not with shots: when the OPS243 fires against impact is not measured, and that decides whether the ring holds
-  the shot.
+  The estimator's single-channel last resort is not shown in this mode: it
+  also gave practice swings an angle.
+  No IWR6843 firmware change. In the first studio session (26 hits) the
+  OPS243 fired 6-37 ms before impact and the profile's own plan stopped too
+  soon, with the ball in 2 frames at the median. The plan was changed for
+  that and has not been tried with shots since.
 - **IWR6843 docs: what each trigger path keeps.** The trigger paths section of
   `docs/how-it-works/iwr6843.md` has a redrawn figure of the paths (what
   starts each, what it freezes, what it saves, its limits) and two new ones:
