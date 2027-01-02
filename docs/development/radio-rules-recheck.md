@@ -68,6 +68,8 @@ wording is a change to report.
 | Countries | Source | Last seen |
 |---|---|---|
 | EU member states | [Implementing Decision (EU) 2025/105](https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj), Annex, band 74a. EUR-Lex may refuse automated reads; the [Publications Office copy](http://publications.europa.eu/resource/cellar/3285e58c-d933-11ef-be2a-01aa75ed71a1.0006.03/DOC_1) has the same text | 57-64 GHz, non-specific short-range devices, "100 mW e.i.r.p. and a maximum transmit power of 10 dBm", no other condition. One corrigendum (2025-03-26) |
+| Estonia | [Regulation 96, annex 4](https://www.riigiteataja.ee/aktilisa/1170/5202/4017/MKM_m15_Lisa4.pdf), sheet 4.32 | 57-64 GHz: e.i.r.p. 100 mW, output power 10 mW, 13 dBm/MHz. Adds the density limit to the EU decision |
+| Türkiye | [BTK technical criteria](https://www.btk.gov.tr/s3/web-btk-site/7708c26c-5161-4919-8b3d-daa31d4ac8fb/2026/07/b02b513d-09b2-4035-bc04-64f59d02f707.pdf), decision 2022/K-SYD/245, table 1 row 28 | 57-64 GHz: 100 mW e.i.r.p., 10 mW output power, TS EN 305 550 |
 | United Kingdom | [Ofcom IR 2030](https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/interface-requirements/ir-2030.pdf), entry IR2030/1/45. Ofcom refuses automated downloads: a person downloads it | Published 23 October 2026 (version 1.17). 57-64 GHz: "100 mW e.i.r.p.", "13 dBm/MHz e.i.r.p.", "10 dBm transmitter power", EN 305 550 |
 | Serbia | [RATEL rulebook of 29.10.2024](https://www.ratel.rs/storage/upload/2024/11/Pravilnik-o-uslovima-dodele-i-koriscenja-radiofrekvencijskog-spektra-po-rezimu-ospteg-ovlascenja-.pdf), annex 1 table 1.1 row n1. Check the [index page](https://www.ratel.rs/sr/evidentiranje-radio-stanica-po-rezimu-opsteg-ovlascenja) for amendments; the 2025 ones were not read | n1 57-64 GHz: "100 mW e.i.r.p.", "10 mW излазна снага предајника", SRPS EN 305 550 |
 | Albania | [AKEP frequency use plan](https://akep.al/wp-content/uploads/2023/09/PPF-i-ndryshuar.pdf), section 7.7 (EU decision 2019/1345), band 74a | "100 mW e.i.r.p. dhe energji maksimale transmetimi prej 10 dBm", from 1 January 2020. The national sentence that exempts the band from licensing was not found |
@@ -85,18 +87,19 @@ wording is a change to report.
 | United States | [47 CFR 15.255](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-15/subpart-C/subject-group-ECFR2f2e5828339709e/section-15.255)(c)(2). The eCFR versioner API shows the date of the last amendment | Last amended 2023-08-23. (i) 57.0-59.4 GHz: 20 dBm indoor, 30 dBm outdoor. (ii) 57.0-61.56 GHz: 3 dBm, or 20 dBm with 16.5 ms off per 33 ms. (iii) 57.0-64.0 GHz: 14 dBm with 25.5 ms off. Default: -10 dBm conducted, 10 dBm EIRP |
 | Canada | [RSS-210](https://ised-isde.canada.ca/site/spectrum-management-telecommunications/en/devices-and-equipment/radio-equipment-standards/radio-standards-specifications-rss/rss-210-licence-exempt-radio-apparatus-category-i-equipment), Annex J.3.2 | Issue 11, 2024-06-25. Same three cases as the US |
 | Brazil | [Ato 14158](https://informacoes.anatel.gov.br/legislacao/atos-de-certificacao-de-produtos/2025/2070-ato-14158) (2025), which replaced item 17 of [Ato 14448](https://informacoes.anatel.gov.br/legislacao/atos-de-certificacao-de-produtos/2017/1139-ato-14448) | Items 17.2.2.1 to 17.2.2.3. Mandatory from 2026-04-06. Upper limit written as below 20 dBm |
-| Mexico | [Acuerdo P/IFT/210824/297](https://dof.gob.mx/nota_detalle.php?codigo=5738654&fecha=10/09/2024), Tabla 1 | DOF 2024-09-10. Same three cases as the US. Check whether the regulator that replaced the IFT in 2025 has reissued it |
+| Mexico | [Acuerdo P/IFT/210824/297](https://dof.gob.mx/nota_detalle.php?codigo=5738654&fecha=10/09/2024), Tabla 1 | DOF 2024-09-10. Same three cases as the US. The telecom law of 2025-07-16 keeps the IFT's acts in force; check whether the new regulator (CRT) has reissued it |
 | Japan | [Radio Equipment Regulations](https://laws.e-gov.go.jp/law/325M50080000018), article 49-14, item 12 | FMCW at 57-64 GHz: 10 mW, 13 dBm EIRP, transmission-time limiter |
 | Taiwan | [LP0002](https://www.rootlaw.com.tw/Attach/L-Doc/A040410001019700-1130206-1000-001.pdf), section 4.13 | Non-fixed field disturbance sensors excluded |
 | China | Radar radio management provisions, MIIT 2025 No. 22 | In force 2026-01-01. No radar band between 57 and 71 GHz |
 | India | Gazette notifications on licence exemption (G.S.R. 1047(E) of 2018 and later) | Not read. Secondary summaries show only 61-61.5 GHz |
-| South Korea | MSIT notice on radio equipment that needs no report (2026-69) | Not read |
+| South Korea | [MSIT notice 2026-70](https://www.law.go.kr/행정규칙/신고하지아니하고개설할수있는무선국용무선설비의기술기준), article 10(4) item 6 | In force 2026-11-19. 57-66 GHz: every device must have its own identification code, except fixed point-to-point links. The power limits alone would fit |
+| Ukraine | [NKEK resolution 361 of 2024](https://nkek.gov.ua/static-objects/nkek/imported_content/66df13f5e5601.pdf), entry 145, as amended by resolution 343 of 2026-07-22 | 2024 text: 57-64 GHz up to 100 mW e.i.r.p., 10 mW for indoor and in-vehicle equipment. The amendment was not read, and CEPT lists the band as not implemented |
 
 ## National Texts Not Read Yet
 
 These countries are `unverified`. A person has to read each national rule
-before the status changes. Seven countries left this table on 2027-01-02,
-when their texts were downloaded by hand and read. The links were collected on 2027-01-02. "Opened"
+before the status changes. Eight countries left this table on 2027-01-02:
+seven from texts downloaded by hand, and Türkiye. The links were collected on 2027-01-02. "Opened"
 means the page loaded for Claude Code that day; "refused" means the site
 turned the download away, so open it in a browser.
 
@@ -107,11 +110,10 @@ and any condition on indoor use, fixed installation or radar.
 | Country | Regulator | Text to read | State on 2027-01-02 |
 |---|---|---|---|
 | Croatia | [HAKOM](https://www.hakom.hr) | [Frequency allocation table](https://www.hakom.hr/hr/tablica-namjene-rf-spektra/238), then the general licence itself through the [general-licence search](https://www.hakom.hr/hr/pretraga-opcih-dozvola/2923) | Opened. The table gives 57-64 GHz to non-specific devices under a general licence and points to ERC 70-03. The licence with the limits was not found. ERC 70-03 marks Croatia "limited" |
-| Türkiye | [BTK](https://www.btk.gov.tr) | [Licence-exempt radio page](https://btk.gov.tr/en/frekans-tahsisinden-muaf-telsiz-cihaz-ve-sistemleri) and its [technical criteria, annex 5](https://www.btk.gov.tr/s3/web-btk-site/uploads/pages/ftm-teknik-olcutler-ek-5.pdf) | Page opened, annex refused. The 2012 regulation is repealed; the one of 27.11.2018 (Official Gazette 30608) replaces it |
-| North Macedonia | [AEK](https://aek.mk) | The rulebook on frequencies used without approval, Official Gazette 62/2025, and its 2026 replacement, on [aek.mk](https://aek.mk) | Only a draft of 24.03.2026 was found: 100 mW e.i.r.p., 10 mW transmitter output. The adopted text was not found |
+| North Macedonia | [AEK](https://aek.mk) | The rulebook on frequencies used without approval, Official Gazette 62/2025, and its 2026 replacement, on [aek.mk](https://aek.mk) | The 2014 rulebook has no 57-64 GHz row. A draft of 24.03.2026 has one: 100 mW e.i.r.p., 10 mW transmitter output. The adopted text was not found |
 | Montenegro | [EKIP](https://www.ekip.me) | [Rulebook on frequencies used without approval](https://www.ekip.me/media/documents/general/1753436458_Pravilnik%20o%20radio-frekvencijama%20koje%20se%20mogu%20koristiti%20bez%20odobrenja%20za%20koriscenje%20radio-frekvencija.pdf), Official Gazette 077/25 | The site did not answer. Nothing read |
 | Monaco | Direction des Plateformes et des Ressources Numériques | [Sovereign ordinance 5.356 of 1974](https://legimonaco.mc/tnc/ordonnance/1974/05-02-5.356/index.html), article 4, and the ministerial order it refers to | Opened. Article 4 exempts low-power devices in categories a ministerial order sets. That order was not found |
-| San Marino | Settore Telecomunicazioni | [Delegated decree 68/2023](https://www.consigliograndeegenerale.sm/on-line/home/documento17139632.html) | Opened. It covers CB and PMR radios, not short-range devices. No 57-64 GHz text found |
+| San Marino | Settore Telecomunicazioni | [Delegated decree 68/2023](https://www.consigliograndeegenerale.sm/on-line/home/documento17139632.html) | Opened. It covers low-power radio sets for listed uses, in kHz and MHz bands. No 57-64 GHz text found |
 | Andorra | Not confirmed | No national text found. [CEPT's page for Andorra](https://docdb.cept.org/implementation/overview/2) | Ask the regulator |
 | Vatican City | Direzione delle Telecomunicazioni | No national text found | Ask the regulator |
 | Malaysia | [MCMC](https://www.mcmc.gov.my) | [Class Assignment No. 2 of 2025](https://www.mcmc.gov.my/skmmgovmy/media/General/pdf2/Class-Assignment-No-2-of-2025.pdf), the short-range device schedule | Refused. Nothing read |
@@ -140,3 +142,4 @@ End the run with a short report:
 |---|---|
 | 2027-01-02 | First run. 61 countries: 33 `ok`, 16 `unverified`, 4 `pending`, 8 `blocked`. Not read: Ofcom IR 2030, New Zealand's Gazette notice, Malaysia's class assignment, India, South Korea |
 | 2027-01-02 | Seven national texts downloaded by hand and read: United Kingdom, New Zealand, Serbia, Albania, Bosnia and Herzegovina, Iceland, Moldova. Now 40 `ok`, 9 `unverified`, 4 `pending`, 8 `blocked`. The files for Croatia, San Marino and Türkiye held no 57-64 GHz limits |
+| 2027-01-02 | Third pass. Türkiye read: now 41 `ok`, 8 `unverified`, 4 `pending`, 8 `blocked`. South Korea read and still `blocked`: devices need an identification code. Estonia adds a density limit. Ukraine's 2024 list contradicts CEPT; its 2026 amendment was not read |

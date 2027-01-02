@@ -53,7 +53,8 @@ EIRP is the power radiated in the antenna's strongest direction. 100 mW is
 
 | Countries | Rule | Source |
 |---|---|---|
-| Austria, Belgium, Bulgaria, Cyprus, Czechia, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden | 57-64 GHz: 100 mW EIRP and 10 dBm transmit power | [EU Implementing Decision 2025/105](https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj), band 74a |
+| Austria, Belgium, Bulgaria, Cyprus, Czechia, Denmark, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden | 57-64 GHz: 100 mW EIRP and 10 dBm transmit power | [EU Implementing Decision 2025/105](https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj), band 74a |
+| Türkiye | Same. The text ties the use to standard TS EN 305 550 | [BTK technical criteria](https://www.btk.gov.tr/s3/web-btk-site/7708c26c-5161-4919-8b3d-daa31d4ac8fb/2026/07/b02b513d-09b2-4035-bc04-64f59d02f707.pdf), table 1 row 28 |
 | Switzerland, Liechtenstein | Same | [OFCOM RIR1008-31](https://www.ofcomnet.ch/api/rir/1008/31), edition 3.0 |
 | Norway | Same. The text ties the use to standard EN 305 550 | [Fribruksforskriften](https://lovdata.no/dokument/SF/forskrift/2012-01-19-77) § 8 (27) |
 | Serbia | Same | [RATEL rulebook of 29.10.2024](https://www.ratel.rs/storage/upload/2024/11/Pravilnik-o-uslovima-dodele-i-koriscenja-radiofrekvencijskog-spektra-po-rezimu-ospteg-ovlascenja-.pdf), annex 1 table 1.1 row n1. The 2025 amendments were not read |
@@ -61,6 +62,7 @@ EIRP is the power radiated in the antenna's strongest direction. 100 mW is
 | Iceland | The national table gives 57-64 GHz to non-specific short-range devices under the EU decision and its amendments | [Fjarskiptastofa frequency table](https://island.is/s/fjarskiptastofa/tidniheimildir), file of 2026-10-02 |
 | Moldova | The national table allows short-range devices with the limits of ERC 70-03 (100 mW EIRP, 10 mW output power), as a secondary use | [National frequency table 2025](https://www.arcom.md/files/doc/snmfr/TNABF_RO_2025.pdf), note RN035 |
 | United Kingdom | Same, plus 13 dBm per MHz | [Ofcom IR 2030](https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/interface-requirements/ir-2030.pdf), published 23 October 2026, entry IR2030/1/45 |
+| Estonia | Same, plus 13 dBm per MHz | [Regulation 96](https://www.riigiteataja.ee/aktilisa/1170/5202/4017/MKM_m15_Lisa4.pdf), annex 4, sheet 4.32 |
 | Bosnia and Herzegovina | Same, plus 13 dBm per MHz | [Rule 81/2017](https://sluzbenilist.ba/page/akt/tAb1DAP1Jg8=), Official Gazette 4/18, annex II row 33 |
 | Australia | Same, plus 13 dBm per MHz | [LIPD Class Licence 2025](https://www.legislation.gov.au/F2025L01047/asmade/2025-09-05/text/original/pdf), item 23 and clause 3 |
 | South Africa | 57-64 GHz: 100 mW EIRP. The same text says all radio apparatus must be type-approved by ICASA | [Annexure B](https://www.icasa.org.za/uploads/files/Notice-to-amend-Annexure-B-of-the-Radio-Frequency-Spectrum.pdf), Gazette 48643 (2023) |
@@ -72,7 +74,7 @@ EIRP is the power radiated in the antenna's strongest direction. 100 mW is
 
 | Countries | Why | Source |
 |---|---|---|
-| Andorra, Monaco, Montenegro, North Macedonia, San Marino, Türkiye, Vatican City | Listed as having implemented the European rule (100 mW EIRP, 10 mW output power). National text not read | [CEPT ERC Recommendation 70-03](https://docdb.cept.org/document/845), edition of October 2026, band n1 |
+| Andorra, Monaco, Montenegro, North Macedonia, San Marino, Vatican City | Listed as having implemented the European rule (100 mW EIRP, 10 mW output power). National text not read, or not found: North Macedonia's 2014 rulebook has no such row and a draft of March 2026 has it; San Marino's Decree 68/2023 does not mention the band | [CEPT ERC Recommendation 70-03](https://docdb.cept.org/document/845), edition of October 2026, band n1 |
 | Croatia | Listed as "limited implementation", with no explanation. Croatia's own table gives the band to non-specific devices under a general licence; the licence with the limits was not found. Croatia is also bound by the EU decision | Same |
 | Malaysia | Indexed as 57-64 GHz, 10 W EIRP, for communication devices. The regulator's site could not be opened, and whether a radar counts is not settled | [Class Assignment No. 2 of 2025](https://www.mcmc.gov.my/skmmgovmy/media/General/pdf2/Class-Assignment-No-2-of-2025.pdf) |
 
@@ -88,7 +90,7 @@ It may use 20 dBm EIRP between 57.0 and 61.56 GHz if the transmitter is off for
 | United States | [47 CFR 15.255](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-15/subpart-C/subject-group-ECFR2f2e5828339709e/section-15.255)(c)(2)(ii) | |
 | Canada | [RSS-210 issue 11](https://ised-isde.canada.ca/site/spectrum-management-telecommunications/en/devices-and-equipment/radio-equipment-standards/radio-standards-specifications-rss/rss-210-licence-exempt-radio-apparatus-category-i-equipment), Annex J.3.2(b)(ii) | The standard requires certification of equipment |
 | Brazil | Ato 14448, item 17.2.2.2, as replaced by [Ato 14158](https://informacoes.anatel.gov.br/legislacao/atos-de-certificacao-de-produtos/2025/2070-ato-14158) (2025) | The upper limit is written as below 20 dBm. Mandatory since 2026-04-06 |
-| Mexico | [Acuerdo P/IFT/210824/297](https://dof.gob.mx/nota_detalle.php?codigo=5738654&fecha=10/09/2024), DOF 2024-09-10, Tabla 1 | Names FMCW radar as a field disturbance sensor. Equipment must be homologated. Not checked against the regulator that replaced the IFT in 2025 |
+| Mexico | [Acuerdo P/IFT/210824/297](https://dof.gob.mx/nota_detalle.php?codigo=5738654&fecha=10/09/2024), DOF 2024-09-10, Tabla 1 | Names FMCW radar as a field disturbance sensor. Equipment must be homologated. The telecom law of July 2025, which replaced the IFT, keeps its acts in force |
 
 ### The radar stays off (`blocked`)
 
@@ -98,8 +100,9 @@ It may use 20 dBm EIRP between 57.0 and 61.56 GHz if the transmitter is off for
 | Taiwan | The 57-66 GHz rule excludes field disturbance sensors that are not fixed | [LP0002](https://www.rootlaw.com.tw/Attach/L-Doc/A040410001019700-1130206-1000-001.pdf), section 4.13 |
 | China | The radar rules in force since 2026-01-01 list no radar band between 57 and 71 GHz | Radar radio management provisions, MIIT 2025 No. 22 |
 | India | Only 61-61.5 GHz appears as licence-exempt. Official text not read | Secondary summaries of G.S.R. 1047(E) of 2018 |
-| South Korea | The current technical standard could not be read | MSIT notice 2026-69 |
-| Georgia, Ukraine, Azerbaijan | Listed as not having implemented the European rule | [CEPT ERC Recommendation 70-03](https://docdb.cept.org/document/845), edition of October 2026 |
+| South Korea | Every device at 57-66 GHz must send its own identification code, and this radar does not | [MSIT notice 2026-70](https://www.law.go.kr/행정규칙/신고하지아니하고개설할수있는무선국용무선설비의기술기준), article 10(4) |
+| Ukraine | The sources disagree. A national list of 2024 opens 57-64 GHz, and CEPT lists it as not implemented. An amendment of July 2026 was not read | [NKEK resolution 361](https://nkek.gov.ua/static-objects/nkek/imported_content/66df13f5e5601.pdf), entry 145 |
+| Georgia, Azerbaijan | Listed as not having implemented the European rule | [CEPT ERC Recommendation 70-03](https://docdb.cept.org/document/845), edition of October 2026 |
 
 Is your country missing or wrong? Open an
 [issue](https://github.com/open-flight/openflight/issues) with a link to the
@@ -134,8 +137,8 @@ measurements.
   Americas countries allow 20 dBm EIRP indoors and 30 dBm outdoors with no
   pauses, and that range lies inside Europe's 57-64 GHz. The IWR6843 cannot
   tune below 60 GHz, so this needs a different radar board.
-- **The density limit in Australia, the United Kingdom and Bosnia and
-  Herzegovina.** A sweep of about 14.5 dBm spread over 3.8 GHz
+- **The density limit in Australia, the United Kingdom, Estonia and Bosnia
+  and Herzegovina.** A sweep of about 14.5 dBm spread over 3.8 GHz
   averages about -21 dBm per MHz, against a limit of 13 dBm per MHz. How a lab
   would measure it decides.
 
