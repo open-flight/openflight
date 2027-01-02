@@ -314,6 +314,9 @@ HOST_FREEZE_POST_FRAMES = 2
 # within 3 degrees of the whole capture's.
 HOST_FREEZE_EARLY_PRE_FRAMES = 2
 HOST_FREEZE_EARLY_WAIT_S = 0.008
+# The longest wait on offer. Past it the ring starts after impact on most
+# shots: at 20 ms on 10 of the 14 measured ones.
+HOST_FREEZE_EARLY_WAIT_MAX_S = 0.020
 # Nearer the tee than the late plan's window: 42 of the 53 bins (2 m) for the ball.
 HOST_FREEZE_EARLY_BEFORE_TEE_BINS = 10
 # Where every frame's window starts, short of the tee: about 0.75 m of club
@@ -323,6 +326,16 @@ HOST_FREEZE_BEFORE_TEE_BINS = 16
 # The compact formats keep a narrow window where the board's trackers point,
 # and those only run with the self-trigger.
 _HOST_FREEZE_REFUSED_FORMATS = ("compact16", "adaptive16")
+
+
+def check_host_freeze_wait(wait_s: float) -> float:
+    """``wait_s`` if the host may wait that long before a freeze, else ValueError."""
+    if not 0.0 <= wait_s <= HOST_FREEZE_EARLY_WAIT_MAX_S:  # NaN fails too
+        raise ValueError(
+            f"the wait must be 0-{HOST_FREEZE_EARLY_WAIT_MAX_S * 1000.0:g} ms, "
+            f"got {wait_s * 1000.0:g}"
+        )
+    return float(wait_s)
 
 
 def host_freeze_frames(total_frames: int, late: bool) -> tuple[int, int]:
@@ -791,6 +804,7 @@ class IWR6843CaptureMonitor:
         result_wait_s: float | None = None,
         host_freeze: bool = False,
         host_freeze_late: bool = True,
+        host_freeze_wait_s: float = HOST_FREEZE_EARLY_WAIT_S,
     ):
         if host_freeze and self_trigger is not None:
             raise ValueError("host_freeze and the self-trigger cannot run together")
@@ -808,6 +822,8 @@ class IWR6843CaptureMonitor:
         # trigger message); host_freeze_config turns the plan to either.
         self.host_freeze = host_freeze
         self.host_freeze_late = host_freeze_late
+        self._host_freeze_wait_s = HOST_FREEZE_EARLY_WAIT_S
+        self.host_freeze_wait_s = host_freeze_wait_s
         if save_dumps and not readback:
             raise ValueError("save_dumps needs the readback: without it there is no dump to save")
         if full_capture and not readback:
@@ -923,6 +939,16 @@ class IWR6843CaptureMonitor:
         self.near_miss_supported = True
         # Read once at start; None when the image predates ``stats version``.
         self.firmware_version: FirmwareVersion | None = None
+
+    @property
+    def host_freeze_wait_s(self) -> float:
+        """How long after the OPS243's trigger message the freeze is sent. Read
+        once per trigger, so a change counts from the next one."""
+        return self._host_freeze_wait_s
+
+    @host_freeze_wait_s.setter
+    def host_freeze_wait_s(self, wait_s: float) -> None:
+        self._host_freeze_wait_s = check_host_freeze_wait(wait_s)
 
     def _tee_relative_config_lines(self) -> list[str] | None:
         """The cfg with its windows on the tee, or None to send the file as it is."""
@@ -1721,7 +1747,7 @@ class IWR6843CaptureMonitor:
             try:
                 logger.info("[IWR6843] Trigger #%d: reading track samples", sequence)
                 if self.host_freeze and not self.host_freeze_late:
-                    _pause(max(0.0, edge_timestamp + HOST_FREEZE_EARLY_WAIT_S - time.time()))
+                    _pause(max(0.0, edge_timestamp + self.host_freeze_wait_s - time.time()))
                 freeze_timestamp = time.time()
                 raw, noise_power, onboard_track = self._read_capture()
                 metadata = self._validate_dump(raw)
@@ -1892,6 +1918,7 @@ __all__ = [
     "IWR6843CaptureMonitor",
     "SelfTriggerConfig",
     "check_first_window_bin",
+    "check_host_freeze_wait",
     "host_freeze_config",
     "host_freeze_reach_s",
     "measure_trigger_level",

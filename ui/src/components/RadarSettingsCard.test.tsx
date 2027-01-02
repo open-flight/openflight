@@ -120,6 +120,20 @@ describe('RadarSettingsCard', () => {
     expect(setting(iwr, 'Watches')).toBe('—');
   });
 
+  it('says what freezes the IWR6843 when the OPS243-A does, and only then', () => {
+    const wait = { wait_ms: 12, default_ms: 8, max_ms: 20, starts_ms: 25, ends_ms: 73 };
+    const html = (iwr6843: RadarSettings['iwr6843']) =>
+      renderToStaticMarkup(<RadarSettingsCard radars={{ iwr6843 }} />);
+    const base = { ...selfTriggered.iwr6843!, self_trigger: false };
+
+    const message = html({ ...base, ops_freeze: 'message', ops_freeze_wait: wait });
+    expect(setting(message, 'Frozen by')).toBe('OPS243-A trigger, after 12 ms');
+    expect(message).toContain('apart from its freeze wait on the Tuning tab');
+    expect(setting(html({ ...base, ops_freeze: 'data' }), 'Frozen by')).toBe('OPS243-A data');
+    expect(html(base)).not.toContain('Frozen by');
+    expect(html(base)).toContain('has no controls here');
+  });
+
   it('explains which way each sensitivity setting goes', () => {
     const html = renderToStaticMarkup(<RadarSettingsCard radars={selfTriggered} />);
 

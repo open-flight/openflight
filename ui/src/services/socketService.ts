@@ -289,6 +289,10 @@ class SocketService {
     this.socket?.emit('set_radar_config', config);
   }
 
+  setIwr6843FreezeWait(waitMs: number) {
+    this.socket?.emit('set_iwr6843_ops_freeze_wait', { wait_ms: waitMs });
+  }
+
   setCameraCaptureSettings(settings: Partial<CameraCaptureSettings>) {
     this.socket?.emit('set_camera_capture_settings', settings);
   }

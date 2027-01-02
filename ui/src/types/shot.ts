@@ -220,6 +220,16 @@ export interface Ops243Settings {
 }
 
 /** IWR6843 (TI angle radar) settings in force. Set by the start command. */
+/** --iwr6843-ops-freeze message: the Pi's wait before it freezes the IWR6843. */
+export interface OpsFreezeWait {
+  wait_ms: number;
+  default_ms: number;
+  max_ms: number;
+  /** What the IWR6843 then records, in ms after the OPS243-A triggers (estimate). */
+  starts_ms: number | null;
+  ends_ms: number | null;
+}
+
 export interface Iwr6843Settings {
   enabled: boolean;
   firmware: string | null;
@@ -232,6 +242,9 @@ export interface Iwr6843Settings {
   tee_m: number | null;
   /** Ball tracker threshold; null with the IWR enabled means the firmware default. */
   ball_snr: number | null;
+  /** What of the OPS243-A freezes this radar; absent or null when nothing does. */
+  ops_freeze?: 'message' | 'data' | null;
+  ops_freeze_wait?: OpsFreezeWait | null;
   error: string | null;
 }
 

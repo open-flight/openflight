@@ -372,6 +372,8 @@ def _iwr_settings(iwr: Mapping) -> dict:
         "self_trigger_snr": None,
         "tee_m": None,
         "ball_snr": None,
+        "ops_freeze": _text(iwr.get("ops_freeze")),
+        "ops_freeze_wait": None,
         "error": _text(iwr.get("error")),
     }
     if not enabled:
@@ -385,6 +387,7 @@ def _iwr_settings(iwr: Mapping) -> dict:
         )
     settings["tee_m"] = _number(iwr.get("tee_slant_range_m"))
     settings["ball_snr"] = _number(iwr.get("ball_snr"))
+    settings["ops_freeze_wait"] = dict(_mapping(iwr.get("ops_freeze_wait"))) or None
     return settings
 
 

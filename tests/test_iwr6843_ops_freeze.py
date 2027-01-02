@@ -533,6 +533,7 @@ def _args(**overrides) -> SimpleNamespace:
     values = {
         "iwr6843": True,
         "iwr6843_ops_freeze": "data",
+        "iwr6843_ops_freeze_wait_ms": None,
         "iwr6843_self_trigger": False,
         "iwr6843_config": DEFAULT_IWR6843_CONFIG,
         "trigger": "hardware",
@@ -647,7 +648,12 @@ def _wire_message(monkeypatch, sends_trigger_message):
     monkeypatch.setattr(
         server_module,
         "iwr6843_runtime_config",
-        {"ops_freeze": "message", "kept_before_freeze_ms": 4.0, "after_freeze_ms": 44.0},
+        {
+            "ops_freeze": "message",
+            "kept_before_freeze_ms": 4.0,
+            "after_freeze_ms": 44.0,
+            "ops_freeze_wait": server_module._ops_freeze_wait_settings(0.008, 4.0, 44.0),
+        },
     )
     trigger = HardwareTriggeredCapture()
     capture_monitor = MagicMock()
@@ -771,6 +777,99 @@ def test_the_host_pipelines_angles_go_on_the_shot(monkeypatch, caplog):
         "impact in the IWR's ring: 31 ms into its 48 ms" in caplog.text
     )
     assert "carried no onboard result" not in caplog.text
+
+
+def test_the_wait_can_be_set_and_changed_between_triggers(tmp_path):
+    radar = _LinesRadar(_raw_dump())
+    monitor = _host_freeze_monitor(tmp_path, radar, host_freeze_late=False, host_freeze_wait_s=0.0)
+    pauses = []
+    monitor.start()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("openflight.iwr6843.monitor._pause", pauses.append)
+        for wait_s in (0.0, 0.020):
+            monitor.host_freeze_wait_s = wait_s
+            before = time.time()
+            assert monitor.notify_trigger()
+            assert monitor.capture_for_shot(before, timeout_s=2.0) is not None
+            # Past the 0.1 s in which a second edge counts as the same one.
+            time.sleep(0.15)
+    monitor.stop()
+
+    waits = [pause for pause in pauses if pause <= 0.020]
+    assert waits[0] == 0.0 and 0.0 < waits[-1] <= 0.020
+
+
+@pytest.mark.parametrize("wait_s", [-0.001, 0.021, float("nan")])
+def test_a_wait_outside_its_range_is_refused(tmp_path, wait_s):
+    monitor = _host_freeze_monitor(tmp_path, _LinesRadar(_raw_dump()), host_freeze_late=False)
+    with pytest.raises(ValueError, match="0-20 ms"):
+        monitor.host_freeze_wait_s = wait_s
+    assert monitor.host_freeze_wait_s == HOST_FREEZE_EARLY_WAIT_S
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        ({"iwr6843_ops_freeze": "message"}, None),
+        ({"iwr6843_ops_freeze": "data"}, "needs --iwr6843-ops-freeze message"),
+        ({"iwr6843_ops_freeze": None}, "needs --iwr6843-ops-freeze message"),
+        ({"iwr6843_ops_freeze": "message", "iwr6843_ops_freeze_wait_ms": 21.0}, "0-20 ms"),
+    ],
+)
+def test_the_wait_flag_is_checked(overrides, message):
+    error = server_module._ops_freeze_error(
+        _args(**{"iwr6843_ops_freeze_wait_ms": 12.0, **overrides})
+    )
+    assert error is None if message is None else message in error
+
+
+def _wait_server(monkeypatch, config):
+    emitted, logged = [], []
+    monitor = SimpleNamespace(host_freeze_wait_s=HOST_FREEZE_EARLY_WAIT_S)
+    monkeypatch.setattr(server_module, "iwr6843_runtime", SimpleNamespace(capture_monitor=monitor))
+    monkeypatch.setattr(server_module, "iwr6843_runtime_config", config)
+    monkeypatch.setattr(server_module, "_get_trigger_status", lambda: {"mode": "rolling-buffer"})
+    monkeypatch.setattr(
+        server_module.socketio, "emit", lambda event, *_a, **_k: emitted.append(event)
+    )
+    monkeypatch.setattr(
+        server_module,
+        "get_session_logger",
+        lambda: SimpleNamespace(log_config_change=lambda config, source: logged.append(config)),
+    )
+    return monitor, emitted, logged
+
+
+def test_the_debug_panel_changes_the_wait_and_the_session_log_says_so(monkeypatch):
+    config = {
+        "kept_before_freeze_ms": 4.0,
+        "after_freeze_ms": 44.0,
+        "ops_freeze_wait": server_module._ops_freeze_wait_settings(0.008, 4.0, 44.0),
+    }
+    monitor, emitted, logged = _wait_server(monkeypatch, config)
+    server_module.handle_set_iwr6843_ops_freeze_wait({"wait_ms": 12})
+
+    assert monitor.host_freeze_wait_s == pytest.approx(0.012)
+    assert config["ops_freeze_wait"] == pytest.approx(
+        {"wait_ms": 12.0, "default_ms": 8.0, "max_ms": 20.0, "starts_ms": 25.0, "ends_ms": 73.0}
+    )
+    assert logged[0]["iwr6843_ops_freeze_wait_ms"] == 12
+    assert emitted == ["trigger_status"]
+
+
+@pytest.mark.parametrize("data", [None, {}, {"wait_ms": "12"}, {"wait_ms": True}])
+def test_a_wait_the_server_cannot_read_changes_nothing(monkeypatch, data):
+    config = {"ops_freeze_wait": server_module._ops_freeze_wait_settings(0.008, 4.0, 44.0)}
+    monitor, emitted, logged = _wait_server(monkeypatch, config)
+    server_module.handle_set_iwr6843_ops_freeze_wait(data)
+    assert monitor.host_freeze_wait_s == HOST_FREEZE_EARLY_WAIT_S
+    assert not logged and emitted == ["trigger_status"]
+
+
+def test_the_wait_cannot_be_changed_in_another_mode(monkeypatch):
+    monitor, _emitted, logged = _wait_server(monkeypatch, {"ops_freeze": "data"})
+    server_module.handle_set_iwr6843_ops_freeze_wait({"wait_ms": 12})
+    assert monitor.host_freeze_wait_s == HOST_FREEZE_EARLY_WAIT_S and not logged
 
 
 def test_the_estimators_last_resort_is_not_shown(monkeypatch, caplog):

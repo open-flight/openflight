@@ -468,6 +468,7 @@ function AppContent() {
                 mockMode={mockMode}
                 onToggle={() => socketService.toggleDebug()}
                 onUpdateConfig={(config) => socketService.setRadarConfig(config)}
+                onChangeFreezeWait={(waitMs) => socketService.setIwr6843FreezeWait(waitMs)}
                 onReinitializeRadar={() => socketService.reinitializeRadar()}
                 triggerDiagnostics={triggerDiagnostics}
                 triggerStatus={triggerStatus}

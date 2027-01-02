@@ -1794,8 +1794,54 @@ def _ops_freeze_after_ms(config_path: str, mode: str) -> float | None:
     return None if reach is None else reach[1] * 1000.0
 
 
+def _ops_freeze_wait_settings(
+    wait_s: float, kept_before_ms: float | None, after_ms: float | None
+) -> dict:
+    """The wait before a freeze on the OPS's trigger message, for the kiosk.
+
+    ``starts_ms`` and ``ends_ms``: what the IWR then holds, in ms after the OPS
+    triggers. Worked out from the measured 12 ms for the message and the
+    assumed _OPS_FREEZE_CHAIN_MS for the freeze itself.
+    """
+    from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
+        HOST_FREEZE_EARLY_WAIT_MAX_S,
+        HOST_FREEZE_EARLY_WAIT_S,
+    )
+
+    wait_ms = wait_s * 1000.0
+    freeze_ms = _OPS_FREEZE_MESSAGE_LAG_MS + wait_ms + _OPS_FREEZE_CHAIN_MS
+    return {
+        "wait_ms": wait_ms,
+        "default_ms": HOST_FREEZE_EARLY_WAIT_S * 1000.0,
+        "max_ms": HOST_FREEZE_EARLY_WAIT_MAX_S * 1000.0,
+        "starts_ms": None if kept_before_ms is None else freeze_ms - kept_before_ms,
+        "ends_ms": None if after_ms is None else freeze_ms + after_ms,
+    }
+
+
+def _ops_freeze_wait_error(args) -> str | None:
+    """Why --iwr6843-ops-freeze-wait-ms cannot be used as given, or None."""
+    wait_ms = args.iwr6843_ops_freeze_wait_ms
+    if wait_ms is None:
+        return None
+    if args.iwr6843_ops_freeze != _OPS_FREEZE_ON_MESSAGE:
+        return "--iwr6843-ops-freeze-wait-ms needs --iwr6843-ops-freeze message"
+    from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
+        check_host_freeze_wait,
+    )
+
+    try:
+        check_host_freeze_wait(wait_ms / 1000.0)
+    except ValueError as error:
+        return f"--iwr6843-ops-freeze-wait-ms: {error}"
+    return None
+
+
 def _ops_freeze_error(args) -> str | None:
     """Why --iwr6843-ops-freeze cannot run with the other flags, or None."""
+    wait_error = _ops_freeze_wait_error(args)
+    if wait_error is not None:
+        return wait_error
     if not args.iwr6843_ops_freeze:
         return None
     if not args.iwr6843:
@@ -1869,19 +1915,14 @@ def _watch_ops_trigger(ops_monitor, capture_monitor) -> None:
     if kept_before_ms is None or after_ms is None:
         return
     if on_message:
-        from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
-            HOST_FREEZE_EARLY_WAIT_S,
-        )
-
-        wait_ms = HOST_FREEZE_EARLY_WAIT_S * 1000.0
-        freeze_ms = _OPS_FREEZE_MESSAGE_LAG_MS + wait_ms + _OPS_FREEZE_CHAIN_MS
+        wait = iwr6843_runtime_config["ops_freeze_wait"]
         logger.info(
             "[IWR6843] OPS freeze: the Pi freezes the IWR %.0f ms after the OPS's trigger "
             "message. The IWR then holds from about %.0f to %.0f ms after the OPS triggers; "
             "impact came 6-37 ms after it on 14 measured shots",
-            wait_ms,
-            freeze_ms - kept_before_ms,
-            freeze_ms + after_ms,
+            wait["wait_ms"],
+            wait["starts_ms"],
+            wait["ends_ms"],
         )
         return
     earliest, latest = ops_freeze_lead_window_ms(trigger.post_trigger_ms, kept_before_ms, after_ms)
@@ -1958,14 +1999,17 @@ def init_iwr6843(
     array_depth_m: float | None = None,
     array_depth_source: str = "default",
     ops_freeze: str | None = None,
+    ops_freeze_wait_ms: float | None = None,
 ) -> bool:
     """Initialize GPIO-triggered TI capture and the frozen LCMF-v1 estimator.
 
     ``ops_freeze`` ("message" or "data") lets the OPS243's own trigger
     freeze the board through the Pi (start_monitor wires it): no trigger
     pin, and the ring read back after every shot, since the host pipeline
-    is then the shot's only IWR source. "data" also turns the capture plan
-    to keep the frames before the freeze.
+    is then the shot's only IWR source. "data" turns the capture plan to
+    keep the frames before the freeze, "message" to keep those after it.
+    ``ops_freeze_wait_ms`` is how long the Pi waits after the message before
+    it freezes; None is the default (HOST_FREEZE_EARLY_WAIT_S).
 
     ``array_depth_m`` is the antenna array's depth behind the enclosure front
     that turns the tee and net tapes into ranges (None: ARRAY_DEPTH_M, the
@@ -2033,6 +2077,7 @@ def init_iwr6843(
         from .iwr6843 import Calibration
         from .iwr6843.board_calibration import BoardCalibration
         from .iwr6843.monitor import (
+            HOST_FREEZE_EARLY_WAIT_S,
             TEE_BAND_DEFAULT_BINS,
             IWR6843CaptureMonitor,
             read_capture_config,
@@ -2083,6 +2128,9 @@ def init_iwr6843(
                 math.degrees(calibration.tilt_rad),
                 enclosure_pitch_deg,
             )
+        ops_freeze_wait_s = (
+            HOST_FREEZE_EARLY_WAIT_S if ops_freeze_wait_ms is None else ops_freeze_wait_ms / 1000.0
+        )
         capture_monitor = IWR6843CaptureMonitor(
             config_path=config_path,
             output_dir=output_dir,
@@ -2091,6 +2139,7 @@ def init_iwr6843(
             readback=debug or bool(ops_freeze),
             host_freeze=bool(ops_freeze),
             host_freeze_late=ops_freeze != _OPS_FREEZE_ON_MESSAGE,
+            host_freeze_wait_s=ops_freeze_wait_s,
             save_dumps=debug,
             full_capture=full_capture,
             trigger_observers=(
@@ -2214,6 +2263,12 @@ def init_iwr6843(
             "raw_dump_saved": debug,
             "output_dir": str(Path(output_dir).expanduser()),
         }
+        if ops_freeze == _OPS_FREEZE_ON_MESSAGE:
+            iwr6843_runtime_config["ops_freeze_wait"] = _ops_freeze_wait_settings(
+                ops_freeze_wait_s,
+                iwr6843_runtime_config["kept_before_freeze_ms"],
+                iwr6843_runtime_config["after_freeze_ms"],
+            )
         if phone_calibration is not None:
             iwr6843_runtime_config["phone_orientation_calibration"] = phone_calibration
         logger.info(
@@ -3398,6 +3453,35 @@ def handle_set_radar_config(data):
             exc=e,
         )
         socketio.emit("radar_config_error", {"error": str(e)})
+
+
+@socketio.on("set_iwr6843_ops_freeze_wait")
+def handle_set_iwr6843_ops_freeze_wait(data):
+    """Set how long the Pi waits after the OPS's trigger message before it
+    freezes the IWR, from the next trigger on. Lost at restart: the start
+    command's --iwr6843-ops-freeze-wait-ms keeps it."""
+    try:
+        if iwr6843_runtime is None or not iwr6843_runtime_config.get("ops_freeze_wait"):
+            raise ValueError("the freeze wait needs --iwr6843-ops-freeze message")
+        wait_ms = data["wait_ms"]
+        if isinstance(wait_ms, bool) or not isinstance(wait_ms, (int, float)):
+            raise ValueError(f"wait_ms must be a number, got {wait_ms!r}")
+        iwr6843_runtime.capture_monitor.host_freeze_wait_s = wait_ms / 1000.0
+        iwr6843_runtime_config["ops_freeze_wait"] = _ops_freeze_wait_settings(
+            wait_ms / 1000.0,
+            iwr6843_runtime_config.get("kept_before_freeze_ms"),
+            iwr6843_runtime_config.get("after_freeze_ms"),
+        )
+        logger.info("[IWR6843] OPS freeze: the wait after the OPS's message is now %g ms", wait_ms)
+        session_logger = get_session_logger()
+        if session_logger:
+            session_logger.log_config_change(
+                {**radar_config, "iwr6843_ops_freeze_wait_ms": wait_ms}, source="user"
+            )
+    except (KeyError, TypeError, ValueError) as error:
+        logger.warning("[SERVER] IWR6843 freeze wait not changed: %s", error)
+    # Also after a refusal: the panel then shows the wait still in force.
+    socketio.emit("trigger_status", _get_trigger_status())
 
 
 @socketio.on("shutdown")
@@ -7038,7 +7122,16 @@ def main():
         "arriving, the capture plan keeps the frames before the freeze, and the OPS243 "
         "keeps less of the ball. The ring is read back after every shot: the launch "
         "angle is the host pipeline's, since the board builds no result without its own "
-        "trigger. Not tried with shots",
+        "trigger",
+    )
+    parser.add_argument(
+        "--iwr6843-ops-freeze-wait-ms",
+        type=float,
+        default=None,
+        help="Experimental: how long the Pi waits after the OPS243's trigger message before "
+        "it freezes the IWR6843, 0-20 ms (default: 8). Longer records more ball flight and "
+        "less from before impact. Needs --iwr6843-ops-freeze message. The debug panel's "
+        "Tuning tab changes it while the kiosk runs",
     )
     parser.add_argument(
         "--iwr6843-tee-m",
@@ -7612,6 +7705,7 @@ def main():
             array_depth_m=iwr6843_array_depth_m,
             array_depth_source=iwr6843_array_depth_source,
             ops_freeze=args.iwr6843_ops_freeze,
+            ops_freeze_wait_ms=args.iwr6843_ops_freeze_wait_ms,
         ):
             calibration = iwr6843_runtime.calibration
             ball_speed_correction_distance_ft = (

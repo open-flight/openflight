@@ -56,6 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a readback freezes nothing; `--iwr6843-full-capture` asks for the 7 s one.
   A shot that lost its capture that way says so on the kiosk and in the
   session log, in every trigger mode.
+  `--iwr6843-ops-freeze-wait-ms` (0-20) and a slider on the debug panel's
+  Tuning tab change the 8 ms, and the panel says where the last shot's impact
+  fell in the recording.
   The estimator's single-channel last resort is not shown in this mode: it
   also gave practice swings an angle.
   No IWR6843 firmware change. In the first studio session (26 hits) the

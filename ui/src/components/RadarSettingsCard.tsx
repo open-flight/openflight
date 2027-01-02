@@ -41,6 +41,11 @@ function iwrSelfTrigger(iwr: Iwr6843Settings | null | undefined): string | null 
   return iwr.self_trigger ? 'On' : 'Off';
 }
 
+function iwrFrozenBy(iwr: Iwr6843Settings): string {
+  const wait = iwr.ops_freeze_wait;
+  return wait ? `OPS243-A trigger, after ${wait.wait_ms} ms` : 'OPS243-A data';
+}
+
 function iwrBallSnr(iwr: Iwr6843Settings | null | undefined): string | null {
   if (!iwr?.enabled) return null;
   return known(iwr.ball_snr) ? `${iwr.ball_snr} × noise floor` : 'Firmware default';
@@ -50,7 +55,8 @@ function iwrBallSnr(iwr: Iwr6843Settings | null | undefined): string | null {
  * Read-only: the sensitivity settings in force on each radar, named by radar.
  * The values come from the server's `trigger_status` (debug_diagnostics.py);
  * one the kiosk does not know is a dash. The OPS243-A's controls are on the
- * Tuning tab; the IWR6843 has none here, its settings come from the start command.
+ * Tuning tab, and so is the IWR6843's freeze wait when the OPS243-A freezes it
+ * (--iwr6843-ops-freeze); its other settings come from the start command.
  */
 export function RadarSettingsCard({ radars }: { radars: RadarSettings | null | undefined }) {
   const ops = radars?.ops243;
@@ -89,6 +95,7 @@ export function RadarSettingsCard({ radars }: { radars: RadarSettings | null | u
             <Setting label="State" value={iwrState(iwr)} />
             <Setting label="Firmware" value={iwr?.firmware || null} />
             <Setting label="Self-trigger" value={iwrSelfTrigger(iwr)} />
+            {iwr?.enabled && iwr.ops_freeze && <Setting label="Frozen by" value={iwrFrozenBy(iwr)} />}
             <Setting
               label="Trigger SNR"
               value={known(iwr?.self_trigger_snr) ? `${iwr.self_trigger_snr} × noise floor` : null}
@@ -104,7 +111,10 @@ export function RadarSettingsCard({ radars }: { radars: RadarSettings | null | u
       </div>
       <p className="debug-panel__hint">
         More sensitive: a lower OPS243-A TX power level number, a lower IWR6843 trigger SNR. The OPS243-A is tuned on
-        the Tuning tab; the IWR6843 is set by the start command and has no controls here.
+        the Tuning tab; the IWR6843 is set by the start command
+        {iwr?.enabled && iwr.ops_freeze_wait
+          ? ', apart from its freeze wait on the Tuning tab.'
+          : ' and has no controls here.'}
       </p>
     </div>
   );
