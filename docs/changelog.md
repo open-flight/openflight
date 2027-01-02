@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the data (`[OPS] Output before the capture`). Each shot logs
   `OPS trigger -> IWR freeze: <n> ms` and where impact sat in the ring,
   and `iwr6843_capture` gains `freeze_timestamp` and `freeze_delta_ms`.
-  No IWR6843 firmware change. Tried on a board with hand waves (12 of 12
+  No IWR6843 firmware change. Tried on a board with hand waves (28 of 28
   froze), not with shots: when the OPS243 fires against impact is not measured, and that decides whether the ring holds
   the shot.
 - **IWR6843 docs: what each trigger path keeps.** The trigger paths section of
