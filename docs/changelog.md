@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Docs for [connecting](setup/raspberry-pi.md#connect-the-touch-display-2) and [rotating the Touch Display 2](setup/raspberry-pi.md#rotate-the-touch-display-2)
+  and the [X1202 mounting screws](build/battery.md#screws-for-the-x1202-and-pi).**
+- **How to make the sound trigger's `GATE` splice.** [Connecting the OPS243 to the
+  Pi](build/ops243-uart.md#2-wire-it) now explains the three-way splice to J3 pin
+  3 and Pi pin 11, instead of only naming it in the wiring table.
 - **Per-profile club visibility.** Each profile can now hide clubs it doesn't
   carry from the club picker, via a new clubs button (🏌) on its card in the
   Profiles panel. Pick which clubs show and save; the picker filters down to
@@ -65,6 +70,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [OPS243 internal trigger and firmware updates](reference/ops243-firmware-history.md).
 
 ### Changed
+- **The build order is now a step-by-step walkthrough, split into eight stages.**
+  Each stage has a few steps, a check, and a summary of where things stand.
+  Everything is built and tested on the bench before it goes into the case, with
+  a UPS fitted last, and the component guides stay as the reference.
+- **Docs: the walkthrough's commands come from the reference guides.** Snippets
+  are turned on, so a stage page includes a guide's command block rather than
+  copying it, and a renamed or deleted block fails the docs build.
+- **Battery builds keep the 27 W supply.** It powers the Pi on the bench before
+  the UPS goes in, so the battery option adds $104 (X1202) or $116 (X1206)
+  instead of replacing the supply. The full battery-powered build is now about
+  $871, or $883 with the X1206.
 - **OpenFlight requires Python 3.13 and the latest Raspberry Pi OS (Trixie).**
   Keep your OS updated. Setup and the kiosk's camera start stop on an older one.
 - **Camera capture runs in its own process.** At high frame rates its per-frame
@@ -125,6 +141,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Electron Kiosk Shell](electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 ### Fixed
+- **The rolling buffer page's manual steps show their power-cycle table.** It
+  sat in a collapsed block that printed it as raw text, and the commands now say
+  how to power-cycle the radar themselves.
+- **The OPS243 header wiring gives pin 4 for 5V.** It said pin 2 or 4, but pin
+  2 carries the Touch Display 2's power. The wiring checklist now includes the
+  `GATE` splice to Pi pin 11, matching the wiring table.
 - **Calculated spin is labeled estimated in simulator output.** Spin produced by
   `--calculated-spin` keeps its RPM value but no longer appears measured in the
   simulator badges or session-log provenance, including derived backspin and sidespin.

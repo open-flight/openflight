@@ -48,6 +48,11 @@ normal use. RESET is the S2 push button on the board.*
 
 *The same switch on a mounted board, for matching the diagram to the part.*
 
+Flashing on the bench, before the radar is mounted? Turn the loose board until
+the switch matches the diagram: lever numbers `6` to `1` along the top, and
+`ON` on the bottom edge under lever 1. Its print then reads upside down, as
+drawn.
+
 Do not press RESET yet. The flashing script opens the UART first and tells you
 when to reset the board.
 

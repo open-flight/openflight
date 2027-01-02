@@ -7,6 +7,9 @@ icon: lucide/ruler
 Where the radar sits and how it is angled determines every launch angle it
 reports. The numbers you measure here go straight into the runtime.
 
+Do this once the radar is mounted on the radar front and the case is
+assembled: the measurements describe the radar as it sits in the finished unit.
+
 ## Mount And Aim The Radar
 
 - Mount the radar behind the ball, antenna face pointing down the target line,

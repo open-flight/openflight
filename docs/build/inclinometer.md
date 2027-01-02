@@ -67,6 +67,7 @@ The purchased cable kit uses these colors:
 | Blue | `SDA` | **3** | GPIO2 / I2C SDA |
 | Yellow | `SCL` | **5** | GPIO3 / I2C SCL |
 
+<!-- --8<-- [start:lis3dh-wiring] -->
 ```text
 LIS3DH STEMMA QT                         Raspberry Pi GPIO header
 
@@ -75,6 +76,7 @@ Black   GND         ------------------>  physical pin 20 (GND)
 Blue    SDA         ------------------>  physical pin 3  (GPIO2/SDA)
 Yellow  SCL         ------------------>  physical pin 5  (GPIO3/SCL)
 ```
+<!-- --8<-- [end:lis3dh-wiring] -->
 
 > [!WARNING]
 > Use physical pin numbers exactly as shown. GPIO/BCM numbers are a different
@@ -86,7 +88,88 @@ each conductor against the breakout labels before powering the Pi.
 The I2C bus can share Pi power and ground pins with other devices. It does not
 need a dedicated 3.3 V or ground pin as long as the shared connection is secure.
 
+## Enable I2C On The Pi
+
+Enable the Pi header I2C interface and reboot:
+
+<!-- --8<-- [start:i2c-enable] -->
+```bash
+sudo raspi-config nonint do_i2c 0
+sudo reboot
+```
+<!-- --8<-- [end:i2c-enable] -->
+
+After reconnecting over SSH, verify that bus 1 exists:
+
+```bash
+ls -l /dev/i2c-1
+```
+
+To scan the bus, install `i2c-tools` if needed and run:
+
+```bash
+sudo apt-get install -y i2c-tools
+i2cdetect -y 1
+```
+
+The default LIS3DH address is `0x18`, so the scan should contain `18`:
+
+```text
+     0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f
+10: -- -- -- -- -- -- -- -- 18 -- -- -- -- -- -- --
+```
+
+## Install Software
+
+From the OpenFlight checkout:
+
+```bash
+uv sync
+```
+
+The Linux installation includes `smbus2`, which the LIS3DH driver uses to talk
+to `/dev/i2c-1`.
+
+## Verify Raw Readings
+
+This works before the board is mounted. It proves the wiring and I2C work.
+Loose, the board's pitch does not mean anything yet; lying flat on the
+table it should read about +1 g on Z and close to 0 on X and Y, and the numbers
+should change when you tilt it.
+
+Run the standalone hardware readout before starting the full application:
+
+<!-- --8<-- [start:lis3dh-read] -->
+```bash
+uv run python scripts/hardware-test/read_lis3dh.py
+```
+<!-- --8<-- [end:lis3dh-read] -->
+
+Example output:
+
+```text
+LIS3DH detected on I2C-1 at 0x18
+X=+0.001g  Y=-0.024g  Z=+0.974g  Raw=-1.41deg  Enclosure=-1.41deg
+```
+
+Useful options:
+
+```bash
+# Print 10 samples and exit
+uv run python scripts/hardware-test/read_lis3dh.py --count 10
+
+# Preview the calibrated enclosure and effective TI angles
+uv run python scripts/hardware-test/read_lis3dh.py \
+  --zero-offset-deg 1.5 \
+  --iwr6843-tilt-deg 11.5
+
+# Probe a non-default address while troubleshooting
+uv run python scripts/hardware-test/read_lis3dh.py --address 0x19
+```
+
 ## Mounting And Axis Direction
+
+Everything from here on describes the board fixed to the enclosure floor.
 
 **Point the Y arrow on the board at the ball.** Then positive Y means the
 enclosure is tilting back, which is the sign OpenFlight uses. Nothing needs to
@@ -132,9 +215,11 @@ X/roll is recorded but is not currently applied to the launch-angle correction.
 `scripts/setup/setup.sh` asks about the LIS3DH, enables I2C and runs this check.
 To run it on its own:
 
+<!-- --8<-- [start:lis3dh-orientation] -->
 ```bash
 uv run python scripts/hardware-test/check_lis3dh_orientation.py
 ```
+<!-- --8<-- [end:lis3dh-orientation] -->
 
 It reads the sensor with the rig level, asks you to lift the front about
 2-3 cm, and reads it again. With +Y toward the ball, pitch rises:
@@ -145,76 +230,6 @@ OK: +Y points at the ball (pitch rose +9.8 deg when the front was lifted). No si
 
 If the board is reversed, turned sideways, upside down or not flat, the script
 says so and how far to turn it.
-
-## Enable I2C On The Pi
-
-Enable the Pi header I2C interface and reboot:
-
-```bash
-sudo raspi-config nonint do_i2c 0
-sudo reboot
-```
-
-After reconnecting over SSH, verify that bus 1 exists:
-
-```bash
-ls -l /dev/i2c-1
-```
-
-To scan the bus, install `i2c-tools` if needed and run:
-
-```bash
-sudo apt-get install -y i2c-tools
-i2cdetect -y 1
-```
-
-The default LIS3DH address is `0x18`, so the scan should contain `18`:
-
-```text
-     0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f
-10: -- -- -- -- -- -- -- -- 18 -- -- -- -- -- -- --
-```
-
-## Install Software
-
-From the OpenFlight checkout:
-
-```bash
-uv sync
-```
-
-The Linux installation includes `smbus2`, which the LIS3DH driver uses to talk
-to `/dev/i2c-1`.
-
-## Verify Raw Readings
-
-Run the standalone hardware readout before starting the full application:
-
-```bash
-uv run python scripts/hardware-test/read_lis3dh.py
-```
-
-Example output:
-
-```text
-LIS3DH detected on I2C-1 at 0x18
-X=+0.001g  Y=-0.024g  Z=+0.974g  Raw=-1.41deg  Enclosure=-1.41deg
-```
-
-Useful options:
-
-```bash
-# Print 10 samples and exit
-uv run python scripts/hardware-test/read_lis3dh.py --count 10
-
-# Preview the calibrated enclosure and effective TI angles
-uv run python scripts/hardware-test/read_lis3dh.py \
-  --zero-offset-deg 1.5 \
-  --iwr6843-tilt-deg 11.5
-
-# Probe a non-default address while troubleshooting
-uv run python scripts/hardware-test/read_lis3dh.py --address 0x19
-```
 
 ## Calibrate The Zero Offset
 
@@ -228,9 +243,11 @@ not include the TI board's fixed mounting angle.
 
 For a surface measured at `+0.1` degrees:
 
+<!-- --8<-- [start:lis3dh-calibrate] -->
 ```bash
 uv run python scripts/hardware-test/calibrate_lis3dh.py --reference-pitch 0.1
 ```
+<!-- --8<-- [end:lis3dh-calibrate] -->
 
 The script averages 50 samples and prints a value such as:
 

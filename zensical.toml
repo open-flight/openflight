@@ -23,7 +23,18 @@ nav = [
     "get-started/overview.md",
     "get-started/parts.md",
     "get-started/power.md",
-    "get-started/build-order.md",
+    { "Build order" = [
+      "get-started/build-order.md",
+      "get-started/build-order/pi.md",
+      "get-started/build-order/trigger-and-ops.md",
+      "get-started/build-order/iwr6843.md",
+      "get-started/build-order/extras.md",
+      "get-started/build-order/final-power.md",
+      "get-started/build-order/case.md",
+      "get-started/build-order/first-shot.md",
+      "get-started/build-order/software.md",
+      "get-started/build-order/reference.md",
+    ] },
     "get-started/quick-start.md",
   ] },
 
@@ -267,7 +278,15 @@ pymdownx.keys = {}
 pymdownx.magiclink = {}
 pymdownx.mark = {}
 pymdownx.smartsymbols = {}
-# pymdownx.snippets.base_path = "includes"
+# The build order's stage pages pull command blocks from the reference guides,
+# so each command lives in one place. Mark a block in a guide with
+# <!-- --8<-- [start:name] --> and <!-- --8<-- [end:name] -->, then include it
+# with --8<-- "path/from/docs.md:name". A missing file or section fails the build.
+# Include command blocks only: an included image or link keeps its relative
+# path, which points somewhere else from the including page, and the build
+# does not catch it.
+pymdownx.snippets.base_path = ["docs"]
+pymdownx.snippets.check_paths = true
 pymdownx.superfences.custom_fences = [
   { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
 ]

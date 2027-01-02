@@ -35,11 +35,13 @@ sudo systemctl disable openflight             # Disable auto-start
 
 To modify the service:
 
+<!-- --8<-- [start:service-edit] -->
 ```bash
 sudo nano /etc/systemd/system/openflight.service
 sudo systemctl daemon-reload
 sudo systemctl restart openflight
 ```
+<!-- --8<-- [end:service-edit] -->
 
 </details>
 

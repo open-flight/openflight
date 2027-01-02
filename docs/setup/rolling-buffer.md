@@ -21,18 +21,21 @@ hardware sound triggering, saved to flash so it boots correctly every time.
 > unexpectedly when entering rolling buffer mode at runtime. Saving to flash and
 > power cycling bypasses this. Confirmed by OmniPreSense engineering.
 
-<details>
+<details markdown="1">
 <summary>Manual steps</summary>
 
+<!-- --8<-- [start:persist] -->
 ```bash
 # 1. Configure and save to flash
 uv run python scripts/hardware-test/test_rolling_buffer_persist.py --setup
 
-# 2. Power cycle the radar, wait 3 seconds, reconnect (see note below)
+# 2. Power cycle the radar (unplug the USB cable, or the 5V wire on the header;
+#    see the note below), wait 3 seconds, reconnect
 
 # 3. Verify — make a sound near the SEN-14262, you should see I/Q trigger data
 uv run python scripts/hardware-test/test_rolling_buffer_persist.py --test
 ```
+<!-- --8<-- [end:persist] -->
 
 How you power cycle depends on how the OPS243 is connected:
 

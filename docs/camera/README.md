@@ -83,10 +83,12 @@ preview before each new physical mounting configuration.
 
 Install the Raspberry Pi camera stack and preview dependency:
 
+<!-- --8<-- [start:camera-packages] -->
 ```bash
 sudo apt update
 sudo apt install -y rpicam-apps python3-picamera2 ffmpeg
 ```
+<!-- --8<-- [end:camera-packages] -->
 
 The main `scripts/setup/setup.sh` installer also installs FFmpeg automatically
 on Raspberry Pi systems when it is missing. Picamera2 remains an operating-
@@ -95,9 +97,11 @@ system package because it must match Raspberry Pi OS and its libcamera stack.
 Install OpenFlight's optional camera image-processing dependency from the
 repository root:
 
+<!-- --8<-- [start:camera-extra] -->
 ```bash
 uv sync --extra camera
 ```
+<!-- --8<-- [end:camera-extra] -->
 
 OpenCV is intentionally not installed for radar-only OpenFlight systems.
 
@@ -109,9 +113,11 @@ sudo reboot
 
 Verify that the camera is detected:
 
+<!-- --8<-- [start:camera-detect] -->
 ```bash
 rpicam-hello --list-cameras
 ```
+<!-- --8<-- [end:camera-detect] -->
 
 The standard Raspberry Pi driver should list the stock OV9281 modes. The
 OpenFlight high-speed driver additionally lists `640x200`, `640x100`, and

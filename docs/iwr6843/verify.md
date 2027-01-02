@@ -13,6 +13,7 @@ For the first run, use `--debug`. This retains each TI dump for inspection and
 offline replay. This example uses the Option A GPIO UART path. Replace the
 example geometry with your measurements:
 
+<!-- --8<-- [start:iwr-start] -->
 ```bash
 scripts/start-kiosk.sh --debug \
   --radar-port /dev/ttyAMA0 \
@@ -26,6 +27,7 @@ scripts/start-kiosk.sh --debug \
   --iwr6843-ball-height-m 0.040 \
   --session-location home
 ```
+<!-- --8<-- [end:iwr-start] -->
 
 For Option B, replace `/dev/ttyAMA0` after `--radar-port` with the OPS USB serial
 device, preferably its stable `/dev/serial/by-id/...` path.

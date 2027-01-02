@@ -706,8 +706,8 @@ measurements are in [Cable lengths](parts.md#cable-lengths-enclosure-v3).
 Cells are estimated at ~$6 each for 18650 (Samsung 35E, Molicel P28A, LG MJ1)
 and ~$8 each for 21700 (Samsung 50E, Molicel P42A). Routes 2 and 3 include the
 panel jack and leads, because without them the supply has nowhere to plug in
-once the case is closed. Route 2 also **replaces** Route 1's $14 supply rather
-than adding to it, so its net cost in a full build is $90 for the
-X1202 and $102 for the X1206. Route 2b *keeps* that supply and uses it, which
-is why the $14 sits inside its figure rather than being deducted from it. The
+once the case is closed. Every build also keeps Route 1's $14 supply, because it
+powers the Pi on the bench before the UPS goes in, so Route 2 adds its full
+$104 for the X1202 and $116 for the X1206. Route 2b uses that same supply to
+feed the UPS, which is why the $14 sits inside its figure. The
 staged breakdown is in the [parts list](parts.md#cost-summary).

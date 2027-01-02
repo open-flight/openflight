@@ -73,9 +73,11 @@ The installer:
 Edit the reported local wrapper after its first installation. For the standard
 checkout:
 
+<!-- --8<-- [start:launcher-edit] -->
 ```bash
 nano ~/run-openflight.sh
 ```
+<!-- --8<-- [end:launcher-edit] -->
 
 Add only the options for hardware installed on that Pi. For example:
 

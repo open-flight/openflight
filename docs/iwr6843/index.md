@@ -92,9 +92,12 @@ You need:
   trigger. Complete the [sound-trigger wiring guide](../build/sound-trigger.md)
   first.
 - A stable Pi power supply and stable power for every USB-connected radar.
-- Access to the IWR6843 boot-mode switch and RESET button.
-- Measurements for radar-to-ball distance, radar-to-net distance, radar height,
-  ball height, and radar tilt.
+- Access to the IWR6843 boot-mode switch and RESET button. Flashing is easiest
+  on the bench, before it is mounted, while both are easy to reach.
+
+You do not need any measurements yet. The radar-to-ball distance,
+radar-to-net distance, radar height, ball height and radar tilt are taken once
+the radar is mounted in the case, in step 3 below.
 
 Run all commands from the OpenFlight repository root unless a section says
 otherwise.

@@ -64,11 +64,11 @@ from off-the-shelf parts.
 | TI IWR6843LEVM | Launch angle, launch direction, experimental club path | $172 |
 | **With the angle radar** | | **~$717** |
 
-Optional on top: battery power from a Geekworm UPS HAT (**+$90**, and it
-replaces the 27 W supply — see [Powering OpenFlight](docs/get-started/power.md)),
+Optional on top: battery power from a Geekworm UPS HAT (**+$104**; keep the
+27 W supply for bench testing — see [Powering OpenFlight](docs/get-started/power.md)),
 a tilt sensor ($15), a global-shutter camera ($30), and an RTC battery ($5).
 Everything together is
-roughly **$857**. Full staged breakdown in the
+roughly **$871**. Full staged breakdown in the
 [parts list](docs/get-started/parts.md#cost-summary).
 
 Without an angle radar you still get ball speed, club speed, smash factor,

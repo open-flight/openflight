@@ -179,16 +179,20 @@ Both connection options require serial-device access for the radars and GPIO
 access for the shared trigger. Confirm that the OpenFlight user belongs to
 `dialout` and `gpio`:
 
+<!-- --8<-- [start:groups-check] -->
 ```bash
 groups
 ```
+<!-- --8<-- [end:groups-check] -->
 
 If either group is missing:
 
+<!-- --8<-- [start:groups-add] -->
 ```bash
 sudo usermod -a -G dialout,gpio "$USER"
 sudo reboot
 ```
+<!-- --8<-- [end:groups-add] -->
 
 ## Prepare The Sound-Trigger GPIO
 
@@ -216,10 +220,12 @@ OPENFLIGHT_GPIO_CHIP=0 scripts/start-kiosk.sh ...
 
 Connect the IWR6843LEVM to the Pi over USB and inspect the serial devices:
 
+<!-- --8<-- [start:ti-ports] -->
 ```bash
 ls -l /dev/serial/by-id/
 ls -l /dev/ttyUSB*
 ```
+<!-- --8<-- [end:ti-ports] -->
 
 The board's CP2105 exposes two UART interfaces. OpenFlight firmware uses the
 **Enhanced/UARTA** interface for both CLI commands and binary dumps. This is
