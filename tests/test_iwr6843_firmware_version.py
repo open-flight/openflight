@@ -385,7 +385,7 @@ def test_stats_rejects_an_unknown_sub_mode():
     stats = _function_body(source, "static int32_t l3_cli_stats(int32_t argc, char *argv[])")
 
     guard = stats[stats.index("if (argc != 1)") :]
-    assert guard.index("Error: stats [version]") < guard.index("return -1;")
+    assert guard.index("Error: stats [version|rf]") < guard.index("return -1;")
 
 
 def test_firmware_version_line_carries_every_key_the_host_parses():

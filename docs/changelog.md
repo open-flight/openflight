@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843 firmware: radio profiles (source only, for 1.2.0).**
+  `captureCfg rf <off|wide|paused>` names a radio profile and
+  `sensorStart` then refuses a cfg outside it: the sweep past the band
+  (57-64 GHz for `wide`, 57-61.5 GHz for `paused`), less than 3 dB of TX
+  back-off or unequal back-off on the transmitters in use, a chirp with
+  more or fewer than one transmitter, a chirp that shifts the profile,
+  and for `paused` less than 16.5 ms of pauses of 2 ms or more in any
+  33 ms. The board refuses and never corrects. `stats rf` prints the
+  profile and what the cfg transmits. `off` is the power-up default and
+  checks nothing. Under `paused` the front end starts without its
+  periodic calibration, which transmits between frames. The check reads
+  the cfg; nothing is measured, and the calibration at power-up is not
+  covered (`docs/development/firmware.md`, Radio Profiles). The board
+  test suite gains two checks. No image is built and the version is not
+  bumped: not compiled for the board, not run on a board.
 - **IWR6843 firmware 1.1.0: the trigger rules' strictness can be set on a
   running board (#491).** Firmware 1.0.7 made both fire rules stricter; a
   rig where that loses real shots could only go back by flashing 1.0.6. Now

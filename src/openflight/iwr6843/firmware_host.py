@@ -64,6 +64,7 @@ HOST_SOURCES = (
     "l3_detect_core.c",
     "l3_timing.c",
     "l3_window.c",
+    "l3_rf_limits.c",
     "l3_fire.c",
     "l3_nearmiss.c",
     "l3_notice.c",
@@ -267,6 +268,64 @@ WINDOW_MAX_SAMPLES = 256
 RANGE_WINDOW_NONE = 0
 RANGE_WINDOW_HANN = 1
 RANGE_WINDOW_NAMES = ("none", "hann")
+
+# l3_rf_limits.h
+RF_PROFILE_OFF = 0
+RF_PROFILE_WIDE = 1
+RF_PROFILE_PAUSED = 2
+RF_PROFILE_NAMES = ("off", "wide", "paused")
+RF_MAX_TX = 3
+RF_MAX_CHIRPS = 8
+RF_OK = 0
+RF_ERR_NO_CHIRPS = 1
+RF_ERR_BAND_LOW = 2
+RF_ERR_BAND_HIGH = 3
+RF_ERR_TX_PER_CHIRP = 4
+RF_ERR_BACKOFF_LOW = 5
+RF_ERR_BACKOFF_UNEQUAL = 6
+RF_ERR_OFF_TIME = 7
+RF_ERR_PROFILE = 8
+RF_ERR_CHIRP_VARIES = 9
+
+
+class RfCfg(ctypes.Structure):
+    """L3RfCfg: the accepted cfg in the SDK's codes."""
+
+    _fields_ = [
+        ("startFreqConst", ctypes.c_uint32),
+        ("freqSlopeConst", ctypes.c_int32),
+        ("idleTimeConst", ctypes.c_uint32),
+        ("adcStartTimeConst", ctypes.c_uint32),
+        ("rampEndTime", ctypes.c_uint32),
+        ("txOutPowerBackoffCode", ctypes.c_uint32),
+        ("numAdcSamples", ctypes.c_uint32),
+        ("digOutSampleRate", ctypes.c_uint32),
+        ("framePeriodicity", ctypes.c_uint32),
+        ("numLoops", ctypes.c_uint32),
+        ("chirpCount", ctypes.c_uint32),
+        ("chirpTxEnable", ctypes.c_uint8 * RF_MAX_CHIRPS),
+        ("chirpVariation", ctypes.c_uint32),
+    ]
+
+
+class RfReport(ctypes.Structure):
+    """L3RfReport: what that cfg transmits, in plain units."""
+
+    _fields_ = [
+        ("startKhz", ctypes.c_uint32),
+        ("endKhz", ctypes.c_uint32),
+        ("sampledKhz", ctypes.c_uint32),
+        ("centreKhz", ctypes.c_uint32),
+        ("backoffDb", ctypes.c_uint8 * RF_MAX_TX),
+        ("txUsed", ctypes.c_uint8),
+        ("chirpCount", ctypes.c_uint8),
+        ("chirpVaries", ctypes.c_uint8),
+        ("chirpTxEnable", ctypes.c_uint8 * RF_MAX_CHIRPS),
+        ("framePeriodUs", ctypes.c_uint32),
+        ("burstUs", ctypes.c_uint32),
+        ("offUsPer33Ms", ctypes.c_uint32),
+    ]
+
 
 # l3_club_track.h
 TRACK_POINTS = 32
@@ -2061,6 +2120,16 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_window_hann_q17": ([_P(ctypes.c_int32), _U32], _U32),
     "l3_window_parse": ([ctypes.c_char_p, _P(ctypes.c_uint8)], ctypes.c_int32),
     "l3_window_name": ([ctypes.c_uint8], ctypes.c_char_p),
+    # l3_rf_limits.h
+    "l3_rf_parse": ([ctypes.c_char_p, _P(ctypes.c_uint8)], ctypes.c_int32),
+    "l3_rf_name": ([ctypes.c_uint8], ctypes.c_char_p),
+    "l3_rf_describe": ([_P(RfCfg), _P(RfReport)], None),
+    "l3_rf_off_time_us": ([_U32, _U32], _U32),
+    "l3_rf_check": ([ctypes.c_uint8, _P(RfReport)], ctypes.c_int32),
+    "l3_rf_error_text": ([ctypes.c_int32], ctypes.c_char_p),
+    "l3_rf_bin_width_um": ([_P(RfCfg), _U32], _U32),
+    "l3_rf_wavelength_nm": ([_P(RfReport)], _U32),
+    "l3_rf_format": ([ctypes.c_uint8, _P(RfReport), ctypes.c_char_p, _U32], _U32),
     # l3_iq16_stats.h
     "l3_iq16_channel_stats": (
         [_P(ctypes.c_int16), _U32, _U32, _P(Iq16ChannelStats)],

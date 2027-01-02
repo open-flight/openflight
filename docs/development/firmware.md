@@ -151,6 +151,7 @@ trackCfg ballSnr <snr>
 trackCfg fitGeom <radarHeightM> <teeBallHeightM>
 captureCfg adaptive <enabled> <approachBins> <marginBins>
 captureCfg window <none|hann>
+captureCfg rf <off|wide|paused>
 ```
 
 Four of these set up the stages around the rules, and the kiosk sends them at
@@ -1367,6 +1368,83 @@ The detector has no hardware dependencies, so
 and drives synthetic swings, walkers, backswings and noise steps through it.
 Change the tracking rules there first.
 
+## Radio Profiles
+
+From firmware 1.2.0 the host can name a radio profile, and `sensorStart` then
+refuses a cfg that does not fit it. The board refuses and never corrects: the
+host sets the values. The check is `l3_rf_limits.c`, a pure C module that the
+tests compile for the host.
+
+```text
+captureCfg rf <off|wide|paused>
+stats rf
+```
+
+`captureCfg rf` is taken with the sensor stopped. The profile survives stop and
+start, and a power cycle clears it. `off` is the power-up default and checks
+nothing, so cfgs and hosts older than 1.2.0 keep working.
+
+| Row | `wide` | `paused` |
+|---|---|---|
+| Sweep, from the start of the ramp to its end | inside 57.0 to 64.0 GHz | inside 57.0 to 61.5 GHz |
+| TX back-off on every TX a chirp enables | 3 dB or more, the same on each | 3 dB or more, the same on each |
+| TX enabled per chirp | exactly one | exactly one |
+| Chirps that shift the profile's frequency, slope, idle time or ADC start | none | none |
+| Pauses of 2 ms or more inside any 33 ms | not asked | 16.5 ms or more in total |
+
+A refusal names the first row that fails:
+
+```text
+Error: the cfg does not fit radio profile wide: a TX in use has less than 3 dB of back-off
+```
+
+`stats rf` prints the profile in force and what the cfg of the last
+`sensorStart` transmits, all zero before the first one:
+
+```text
+profile=wide start_mhz=60000 end_mhz=63799 backoff_db=3,3,3 tx_masks=1,2,4 frame_us=2000 burst_us=1620 off_us_per_33ms=0
+```
+
+`off_us_per_33ms` is the worst case over every position of the 33 ms window.
+A pause that the window cuts counts only if the part inside is still 2 ms.
+A 1.62 ms burst every 4 ms gives 16.66 ms, 0.16 ms over what `paused` asks;
+every 2 or 3 ms gives 0, because no pause reaches 2 ms.
+
+The shipped cfgs carry a TX back-off of 0, so the board refuses each of them
+under `wide` as it is on disk. The host has to set the back-off on the way to
+the board (`rf_limits.with_backoff`); the kiosk does not do that yet.
+
+Every number comes from the cfg. Nothing is measured, and a cfg that passes is
+configured for the profile's limits, no more. The check does not cover:
+
+- **Calibration at power-up.** The front end transmits while it calibrates TX
+  power, the TX phase shifter and RX IQ mismatch, outside the cfg's sweep and
+  back-off. TI's own note says these calibrations could exceed a 60 GHz limit
+  and recommends a factory calibration that is stored and restored instead.
+  The firmware runs them at every power-up (`useCustomCalibration = false`).
+- **Calibration while running.** The front end repeats the TX power
+  calibration between frames when the chip's temperature has moved by about
+  10 degrees. It transmits a 75 to 100 MHz sweep at the profile's back-off.
+  Under `paused` the firmware starts without this periodic calibration, since
+  one such transmission would take a pause out of the off-time sum.
+- **The power itself.** 0 dB of back-off is typically 12 dBm in the IWR6843
+  data sheet and 13 dBm in the SDK header. TI's FCC application note says the
+  chip changes the back-off only in steps of 3 dB.
+- **The antenna.** The limits are e.i.r.p.; the check sees conducted settings.
+
+| What the check relies on | TI source |
+|---|---|
+| Back-off code: TX0 in bits 7:0, TX1 in 15:8, TX2 in 23:16, 1 dB a step, 0 to 26 on xWR6x43 | `rl_sensor.h`, `rlProfileCfg_t.txOutPowerBackoffCode` |
+| The CLI passes the `profileCfg` TX power field through unchanged | `cli_mmwave.c`, `profileCfg.txOutPowerBackoffCode = atoi (argv[6]);` |
+| Start frequency in 2.7e9 / 2^26 Hz, slope in 2.7e6 x 900 / 2^26 kHz/us, times in 10 ns, frame period in 5 ns | `rl_sensor.h`, `rlProfileCfg_t`, `rlFrameCfg_t` |
+| Every power-up calibration is on, TX power among them | `mmwave_link.c`, `MMWave_openLink` |
+| The calibration transmissions | `rl_sensor.c` (`rlRfInit`), [SPRACF4](https://www.ti.com/lit/pdf/spracf4) sections 5 and 6 |
+| Back-off in 3 dB steps | [SWRA753](https://www.ti.com/lit/pdf/swra753) |
+
+These were read in a public copy of mmWave SDK 03.05.00.04 (mmWaveLink
+1.2.6.6). The firmware builds against 03.06.02.00-LTS, whose release notes
+list the same mmWaveLink version; its own files were not read.
+
 ## Firmware And Host Contract
 
 The wire format is defined in two places that must stay synchronized:
@@ -1433,6 +1511,7 @@ matching host-parser change and regression tests in the same commit.
 | `firmware/iwr6843/l3_ball_anchor.c`, `l3_ball_anchor.h` | Impact anchor (where and when) that the ball search back-projects to |
 | `firmware/iwr6843/l3_ball_recover.c`, `l3_ball_recover.h`, `l3_ball_hyp.c` | Ball hypotheses and the frames a chosen one missed; compiled out of the board image (`L3_FEATURE_DEFS`), kept in the host build |
 | `firmware/iwr6843/l3_window.c`, `l3_window.h` | Range-FFT window coefficients for the HWA (`captureCfg window`) |
+| `firmware/iwr6843/l3_rf_limits.c`, `l3_rf_limits.h` | Radio profiles: what the cfg transmits and the check that refuses a cfg outside the profile (`captureCfg rf`, `stats rf`) |
 | `firmware/iwr6843/l3_zone.c`, `l3_zone.h` | Swing zone box around the tee; host-only, not wired into the trigger |
 | `firmware/iwr6843/l3_result.c`, `l3_result.h` | Measurements with confidence, shot validation, the versioned result packet |
 | `firmware/iwr6843/l3_profile.c`, `l3_profile.h` | Per-stage cycle counters for `triggerLog perf` |

@@ -421,7 +421,10 @@ def test_the_kept_channels_live_in_hs_ram_and_are_cleared_with_the_ball_track():
     assert "static l3_ball_angles_t gBallAngles L3_HSRAM_DIAG;" in SOURCE
     assert "static l3_ball_angles_report_t gBallAnglesReport L3_HSRAM_DIAG;" in SOURCE
     flat = " ".join(SOURCE.split())
-    for site in ("l3_ball_track_reset(&gBallTrack);", "l3_ball_track_init(&gBallTrack, &gBallTrackCfg);"):
+    for site in (
+        "l3_ball_track_reset(&gBallTrack);",
+        "l3_ball_track_init(&gBallTrack, &gBallTrackCfg);",
+    ):
         assert flat.count(site) == 1, site
         after = flat[flat.index(site) :][:200]
         assert "l3_ball_angles_init(&gBallAngles);" in after, site
@@ -431,7 +434,9 @@ def test_the_kept_channels_live_in_hs_ram_and_are_cleared_with_the_ball_track():
 def test_the_shot_status_prints_what_settling_did():
     flat = " ".join(SOURCE.split())
     launch = flat.index("(void)l3_launch_format(&gLaunch, line, sizeof(line));")
-    report = flat.index("(void)l3_ball_angles_format(&gBallAnglesReport, line, sizeof(line));", launch)
+    report = flat.index(
+        "(void)l3_ball_angles_format(&gBallAnglesReport, line, sizeof(line));", launch
+    )
     assert report - launch < 200
 
 
@@ -776,8 +781,15 @@ def test_the_fire_record_is_taken_when_the_self_trigger_fires():
     assert delivery < take < shot
     call = self_trigger[take : self_trigger.index(";", take)]
     assert "ranged ? L3_FIRE_SOURCE_RANGE : L3_FIRE_SOURCE_LEAVE" in call
-    for argument in ("gPreFramesCaptured", "teeBin", "&gTrig", "&gClubTrack", "&gRangeImpact",
-                     "&gLeave", "&gBand"):
+    for argument in (
+        "gPreFramesCaptured",
+        "teeBin",
+        "&gTrig",
+        "&gClubTrack",
+        "&gRangeImpact",
+        "&gLeave",
+        "&gBand",
+    ):
         assert argument in call, argument
 
 
@@ -903,3 +915,64 @@ def test_the_dump_writes_version_12_with_the_whole_record():
     dump = _dump_body()
     assert "h.version = L3_DUMP_VERSION_AIM;" in dump
     assert "UART_writePolling(gDataUart, (uint8_t *)&gFireRecord, sizeof(gFireRecord));" in dump
+
+
+# --- the radio profile (l3_rf_limits.h, "captureCfg rf") ------------------------
+
+
+def test_the_radio_profile_is_off_until_a_session_asks():
+    assert "static uint8_t             gRfProfile = L3_RF_PROFILE_OFF;" in SOURCE
+
+
+def test_captureCfg_rf_sets_it_while_stopped():
+    rf = body("l3_cli_captureCfgRf")
+    assert rf.index("if (gCaptureActive) {") < rf.index("gRfProfile = profile;")
+    assert "l3_rf_parse(argv[2], &profile) != 0" in rf
+    dispatch = body("l3_cli_captureCfg")
+    assert 'strcmp(argv[1], "rf") == 0' in dispatch
+    # Only the CLI sets it: a stop, a restart or a flushCfg leaves it alone.
+    assert len(re.findall(r"gRfProfile\s*=[^=]", SOURCE)) == 2
+
+
+def test_sensorStart_checks_the_profile_before_the_front_end_is_configured():
+    start = body("l3_cli_sensorStart")
+    read = start.index("MMWave_getProfileCfg(gCtrlCfg.u.frameCfg.profileHandle[0],")
+    check = start.index("rfError = l3_rf_check(gRfProfile, &gRfReport);")
+    refuse = start.index('CLI_write("Error: the cfg does not fit radio profile %s: %s\\n",')
+    plan = start.index("l3_finalizeCapturePlan(")
+    config = start.index("MMWave_config(gMMWaveHandle, &gCtrlCfg, &errCode)")
+    assert read < check < refuse < plan < config
+    assert "return -1;" in start[refuse : refuse + 200]
+
+
+def test_sensorStart_refuses_and_never_corrects():
+    """The host sets the values: nothing on the board writes the profile's fields."""
+    writes = re.findall(r"(\S+)txOutPowerBackoffCode\s*=[^=]", SOURCE)
+    assert writes == ["rf->"], "only the copy the check reads"
+
+
+def test_the_check_reads_every_frame_chirps_tx_mask():
+    read = body("l3_rfReadCfg")
+    assert "MMWave_getNumChirps(gCtrlCfg.u.frameCfg.profileHandle[0], &numChirps, &errCode)" in read
+    assert "for (index = 1U; index <= numChirps; index++) {" in read, "the SDK counts from 1"
+    assert "rf->chirpTxEnable[slot] = (uint8_t)chirp.txEnable;" in read
+    assert "chirp.startFreqVar != 0U" in read and "chirp.idleTimeVar != 0U" in read
+
+
+def test_stats_rf_prints_the_line():
+    stats = body("l3_cli_stats")
+    assert 'if (argc == 2 && strcmp(argv[1], "rf") == 0) {' in stats
+    line = body("l3_statsRf")
+    assert "l3_rf_format(gRfProfile, &gRfReport, gRfLine, (uint32_t)sizeof(gRfLine))" in line
+
+
+def test_paused_runs_without_the_periodic_calibration():
+    """A calibration transmission in a pause would break the off-time sum."""
+    start = body("l3_startFrontEnd")
+    assert "(gRfProfile != L3_RF_PROFILE_PAUSED);" in start
+    assert "enableCalibration    = true;" in start
+
+
+def test_the_board_makefile_builds_the_module():
+    makefile = (FIRMWARE_DIR / "makefile").read_text(encoding="utf-8")
+    assert " l3_rf_limits.c " in makefile
