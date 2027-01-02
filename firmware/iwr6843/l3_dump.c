@@ -481,11 +481,8 @@ static uint8_t             gRangeWindow = L3_RANGE_WINDOW_NONE;
 static int32_t             gRangeWindowCoeffs[N_SAMPLES / 2U];
 /* The radio profile the host named ("captureCfg rf", l3_rf_limits.h):
  * sensorStart refuses a cfg that does not fit it. Off until a session
- * asks, and again after a power cycle. gRfReport is the cfg the last
- * sensorStart looked at, for "stats rf". */
+ * asks, and again after a power cycle. */
 static uint8_t             gRfProfile = L3_RF_PROFILE_OFF;
-static L3RfReport          gRfReport;
-static char                gRfLine[200];
 static uint8_t             gBandFrozen;
 static l3_impact_t         gRangeImpact;   /* range-only fire (l3_impact_update_range) */
 static l3_leave_t          gLeave;         /* ball-leave fallback (l3_leave_update) */
@@ -562,6 +559,8 @@ static uint8_t             gProfileReady;
 static l3_detect_core_t    gDetectCore;
 static uint8_t             gDetectCoreReady;
 static l3_timing_t         gTiming L3_HSRAM_DIAG;
+/* The cfg the last sensorStart looked at, for "stats rf". */
+static L3RfReport          gRfReport L3_HSRAM_DIAG;
 /* The state the self-trigger fired from (#387): taken at the fire, written
  * into the version 11 dump and printed by "triggerLog fire"; cleared at
  * start and at every rearm, so valid=0 means no fire since. */
@@ -6323,11 +6322,13 @@ static int32_t l3_statsVersion(void)
  * cfg, not measured. All zero before the first sensorStart. */
 static int32_t l3_statsRf(void)
 {
-    if (l3_rf_format(gRfProfile, &gRfReport, gRfLine, (uint32_t)sizeof(gRfLine)) == 0U) {
+    static char line[200] L3_HSRAM_DIAG;
+
+    if (l3_rf_format(gRfProfile, &gRfReport, line, (uint32_t)sizeof(line)) == 0U) {
         CLI_write("Error: stats rf line too long\n");
         return -1;
     }
-    CLI_write("%s\n", gRfLine);
+    CLI_write("%s\n", line);
     return 0;
 }
 
@@ -7035,6 +7036,7 @@ static void l3_initTask(UArg arg0, UArg arg1)
      * these before their lazy init. */
     memset(&gProfile, 0, sizeof(gProfile));
     memset(&gTiming, 0, sizeof(gTiming));
+    memset(&gRfReport, 0, sizeof(gRfReport));
     l3_fire_record_clear(&gFireRecord);
     l3_nearmiss_init(&gNearMiss, NULL);
     /* The angle scan's steering rotors, before any task can estimate. */

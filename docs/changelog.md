@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the cfg; nothing is measured, and the calibration at power-up is not
   covered (`docs/development/firmware.md`, Radio Profiles). The board
   test suite gains two checks. No image is built and the version is not
-  bumped: not compiled for the board, not run on a board.
+  bumped: the image builds, and it has not run on a board.
 - **IWR6843 firmware 1.1.0: the trigger rules' strictness can be set on a
   running board (#491).** Firmware 1.0.7 made both fire rules stricter; a
   rig where that loses real shots could only go back by flashing 1.0.6. Now
