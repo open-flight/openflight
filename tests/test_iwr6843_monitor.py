@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 
@@ -350,3 +351,134 @@ def test_capture_monitor_closes_serial_when_gpio_setup_fails(tmp_path):
         raise AssertionError("expected GPIO setup to fail")
     assert radar.shutdown_events == ["sensorStop", "close"]
     assert radar.closed
+
+
+# --- ready again (#474) -----------------------------------------------------------
+#
+# A dump takes several seconds in which the monitor takes no sound edge, and
+# nothing told the golfer when it was over (studio session, 2026-12-25). The
+# worker tells its ready observers, with the capture, once the dump has ended.
+
+
+def _wait_until(condition, timeout_s: float = 1.0) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.005)
+    return bool(condition())
+
+
+def _started_monitor(tmp_path, radar, **kwargs) -> IWR6843CaptureMonitor:
+    config = tmp_path / "radar.cfg"
+    config.write_text("sensorStart\n", encoding="utf-8")
+    monitor = IWR6843CaptureMonitor(
+        config_path=config,
+        output_dir=tmp_path / "dumps",
+        radar=radar,
+        button_factory=FakeButton,
+        **kwargs,
+    )
+    monitor.start()
+    return monitor
+
+
+def test_ready_observers_hear_of_a_capture_once_its_dump_has_ended(tmp_path):
+    ready = []
+    monitor = _started_monitor(tmp_path, FakeRadar(_raw_dump()), ready_observers=[ready.append])
+
+    edge = time.time()
+    assert monitor.notify_trigger(edge)
+    capture = monitor.capture_for_shot(edge, timeout_s=1.0)
+
+    assert capture is not None and capture.valid
+    assert _wait_until(lambda: len(ready) == 1)
+    assert ready == [capture]
+    monitor.stop()
+
+
+def test_the_monitor_takes_the_next_edge_when_it_reports_ready(tmp_path):
+    """Ready is told after the dump, not during it: the next swing is not refused as busy."""
+    taken = []
+    monitor = None
+
+    def next_edge(capture):
+        if capture.sequence == 1:
+            taken.append(monitor.notify_trigger(capture.trigger_timestamp + 10.0))
+
+    monitor = _started_monitor(tmp_path, FakeRadar(_raw_dump()), ready_observers=[next_edge])
+
+    assert monitor.notify_trigger(time.time())
+
+    assert _wait_until(lambda: len(taken) == 1)
+    assert taken == [True]
+    monitor.stop()
+
+
+def test_a_failed_dump_is_reported_ready_too(tmp_path):
+    """The monitor reports every capture; who listens decides what to do with it."""
+    ready = []
+    monitor = _started_monitor(
+        tmp_path,
+        FakeRadar(b"", error=OSError("serial disconnected")),
+        ready_observers=[ready.append],
+    )
+
+    edge = time.time()
+    assert monitor.notify_trigger(edge)
+    capture = monitor.capture_for_shot(edge, timeout_s=1.0)
+
+    assert capture is not None and not capture.valid
+    assert _wait_until(lambda: ready == [capture])
+    monitor.stop()
+
+
+def test_a_failing_ready_observer_costs_neither_the_others_nor_the_next_capture(tmp_path, caplog):
+    def failing(_capture):
+        raise RuntimeError("socket closed")
+
+    ready = []
+    monitor = _started_monitor(
+        tmp_path, FakeRadar(_raw_dump()), ready_observers=[failing, ready.append]
+    )
+
+    edge = time.time()
+    with caplog.at_level(logging.WARNING, logger="openflight.iwr6843.monitor"):
+        assert monitor.notify_trigger(edge)
+        assert _wait_until(lambda: len(ready) == 1)
+        # Past the 0.1 s in which a second edge counts as ringing.
+        assert monitor.notify_trigger(edge + 1.0)
+        assert _wait_until(lambda: len(ready) == 2)
+
+    assert [capture.sequence for capture in ready] == [1, 2]
+    assert "Ready observer failed" in caplog.text
+    monitor.stop()
+
+
+def test_a_monitor_stopped_during_a_dump_is_not_ready(tmp_path):
+    class BlockingRadar(FakeRadar):
+        def __init__(self, raw):
+            super().__init__(raw)
+            self.read_started = threading.Event()
+            self.release_read = threading.Event()
+
+        def read_dump(self):
+            self.read_started.set()
+            self.release_read.wait(timeout=1.0)
+            return self.raw
+
+    radar = BlockingRadar(_raw_dump())
+    ready = []
+    monitor = _started_monitor(tmp_path, radar, ready_observers=[ready.append])
+    assert monitor.notify_trigger(time.time())
+    assert radar.read_started.wait(timeout=0.5)
+
+    stopper = threading.Thread(target=monitor.stop)
+    stopper.start()
+    time.sleep(0.05)
+    radar.release_read.set()
+    stopper.join(timeout=1.0)
+
+    assert not stopper.is_alive()
+    assert radar.closed, "the dump ended and the monitor shut down"
+    assert ready == []

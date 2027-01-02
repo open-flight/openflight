@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A tone when the radar is ready for the next shot (#474).** The IWR6843
+  reads each capture back for several seconds and sees no swing until that
+  ends. The UI now plays two low pips at that moment, after a shot and after
+  a trigger rejected as not a shot, next to the unchanged rising chirp for a
+  shot. The server sends a new `radar_ready` socket event when a capture's
+  dump is complete; a readback that failed stays silent. Menu → Sounds turns
+  both tones off for that device.
 - **A setup manifest next to the IWR6843 dumps (#383).** Each session that
   saves dumps (`--debug`) writes `manifest_<session id>.json` into the dump
   folder: the tee and net tapes, the array depth, the radar and ball heights,
@@ -29,11 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `calibrate.py` use `~/.config/openflight/iwr6843_calibration.json` when it
   exists, else the shipped reference; `--iwr6843-cal` / `--cal` still
   override. The kiosk logs which one it loaded.
-- **Sounds can be turned off per device.** Menu → Sounds turns the shot tone
-  off for that device, and a browser that holds audio back until the page is
+- **Sounds can be turned off per device.** Menu → Sounds turns the tones off
+  for that device, and a browser that holds audio back until the page is
   tapped says so. A tone that could not start within a second is dropped
-  instead of sounding at the first tap. The UI also plays two low pips on a
-  `radar_ready` socket event; no server on `main` sends it yet (#474).
+  instead of sounding at the first tap.
 - **Per-profile club visibility.** Each profile can now hide clubs it doesn't
   carry from the club picker, via a new clubs button (🏌) on its card in the
   Profiles panel. Pick which clubs show and save; the picker filters down to

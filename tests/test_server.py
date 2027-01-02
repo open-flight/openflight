@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -477,6 +478,112 @@ def test_shot_processing_status_is_forwarded_to_ui(monkeypatch):
     assert emitted == [("shot_processing", {"state": "capturing"})]
 
 
+def _iwr_capture(**overrides):
+    """A capture whose dump was read back 8 s after its trigger, unless overridden."""
+    from openflight.iwr6843.monitor import IWR6843Capture
+
+    now = time.time()
+    fields = {
+        "sequence": 3,
+        "trigger_timestamp": now - 8.0,
+        "completed_timestamp": now,
+        "dump_duration_s": 7.9,
+        "raw": b"dump",
+        "path": None,
+    }
+    return IWR6843Capture(**{**fields, **overrides})
+
+
+def test_iwr6843_ready_after_a_readback_is_forwarded_to_ui(monkeypatch):
+    """#474: the UI plays its ready tone on this, for a rejected trigger too."""
+    emitted = []
+    monkeypatch.setattr(
+        server_module.socketio,
+        "emit",
+        lambda event, payload: emitted.append((event, payload)),
+    )
+
+    server_module.on_iwr6843_ready(_iwr_capture())
+
+    assert [event for event, _payload in emitted] == ["radar_ready"]
+    payload = emitted[0][1]
+    assert payload["source"] == "iwr6843"
+    assert payload["busy_s"] == pytest.approx(8.0, abs=0.5)
+
+
+def test_iwr6843_ready_after_a_failed_readback_is_not_announced(monkeypatch):
+    """Nothing says the board is capturing again after a dump that did not complete."""
+    emitted = []
+    monkeypatch.setattr(
+        server_module.socketio,
+        "emit",
+        lambda event, payload: emitted.append((event, payload)),
+    )
+
+    server_module.on_iwr6843_ready(_iwr_capture(raw=None, error="short IWR6843 dump: 18 bytes"))
+
+    assert emitted == []
+
+
+def test_a_sound_edge_on_the_iwr6843_monitor_reaches_the_ui_as_radar_ready(monkeypatch, tmp_path):
+    """The two halves together: the monitor's worker ends a dump, the UI hears of it."""
+    from openflight.iwr6843.dump import pack_dump
+    from openflight.iwr6843.monitor import IWR6843CaptureMonitor
+
+    class Radar:
+        port = "/dev/fake-iwr6843"
+
+        def send_config(self, _path):
+            return None
+
+        def read_dump(self):
+            return pack_dump(
+                np.zeros((2, 4, 4, 8), dtype=complex), n_tx=2, version=3, frame_period_us=6000
+            )
+
+        def stop_sensor(self):
+            return None
+
+        def close(self):
+            return None
+
+    class Button:
+        when_pressed = None
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def close(self):
+            return None
+
+    emitted = []
+    heard = threading.Event()
+
+    def emit(event, payload):
+        emitted.append((event, payload))
+        heard.set()
+
+    monkeypatch.setattr(server_module.socketio, "emit", emit)
+    config = tmp_path / "radar.cfg"
+    config.write_text("sensorStart\n", encoding="utf-8")
+    capture_monitor = IWR6843CaptureMonitor(
+        config_path=config,
+        output_dir=tmp_path / "dumps",
+        radar=Radar(),
+        button_factory=Button,
+        ready_observers=[server_module.on_iwr6843_ready],
+    )
+    capture_monitor.start()
+    try:
+        assert capture_monitor.notify_trigger(time.time())
+        assert heard.wait(timeout=2.0)
+    finally:
+        capture_monitor.stop()
+
+    assert [event for event, _payload in emitted] == ["radar_ready"]
+    assert emitted[0][1]["source"] == "iwr6843"
+
+
 def test_power_status_is_forwarded_to_ui_and_session_log(monkeypatch):
     emitted = []
     logged = []
@@ -556,6 +663,8 @@ class TestIWR6843ShotIntegration:
 
         assert "freeze_delay_s" not in captured
         assert captured["armed"] is False
+        # The UI hears when the board takes the next shot after a capture (#474).
+        assert captured["ready_observers"] == [server_module.on_iwr6843_ready]
         assert server_module.iwr6843_runtime.tdm_sign_policy == "positive"
         assert server_module.iwr6843_runtime_config["tdm_sign_policy"] == "positive"
         server_module.iwr6843_runtime = None

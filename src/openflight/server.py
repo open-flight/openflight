@@ -1645,6 +1645,7 @@ def init_iwr6843(
                 if camera_capture_runtime is not None
                 else None
             ),
+            ready_observers=[on_iwr6843_ready],
         )
         # OPS initialization can pulse the shared sound gate. Configure TI now,
         # but do not accept edges until the OPS trigger path is fully running.
@@ -2777,6 +2778,22 @@ def on_shot_processing(state: str) -> None:
         _publish_phone_event(build_shot_processing_event(state))
     except ValueError:
         logger.warning("[SERVER] Ignoring invalid shot processing state %r", state)
+
+
+def on_iwr6843_ready(capture) -> None:
+    """Tell the UI the TI radar takes the next shot after a readback (#474).
+
+    The UI plays its "ready" tone on this. Every sound trigger is read back
+    here, which takes several seconds in which the board sees no swing, for a
+    trigger rejected as not a shot as much as for a shot. Only after a complete
+    dump: the firmware restarts its capture as it ends one, and nothing says
+    what state a failed readback left the board in.
+    """
+    if not capture.valid:
+        return
+    busy_s = round(time.time() - capture.trigger_timestamp, 2)
+    logger.info("[SERVER] IWR6843 armed again %.1f s after trigger #%d", busy_s, capture.sequence)
+    socketio.emit("radar_ready", {"source": "iwr6843", "busy_s": busy_s})
 
 
 def _forward_shot_to_simulators(shot: Shot) -> None:
