@@ -4,6 +4,7 @@ import argparse
 import inspect
 import json
 import math
+import re
 import sys
 import threading
 import time
@@ -2860,6 +2861,7 @@ class TestConnectSnapshot:
             "profiles",
             "power_status",
             "club_changed",
+            "screen_state",
             "session_state",
             "trigger_status",
         }
@@ -2881,27 +2883,109 @@ class TestConnectSnapshot:
 
         assert first.get_received() == []
 
-    def test_a_club_chosen_on_one_screen_reaches_every_screen_as_a_choice(
-        self, monkeypatch, socket_client
-    ):
-        """#473: the kiosk kept its club picker open when the club was chosen on a
-        laptop. A choice is marked ``selected`` and the connect snapshot is not, so a
-        screen closes its picker on the first and keeps it open on the second, also
-        when both name the club it already shows (Driver, the default)."""
-        self._serve(monkeypatch)
-        quiet_stream = SimpleNamespace(publish_club=lambda _club: None)
-        monkeypatch.setattr(server_module, "shot_stream", quiet_stream)
-        monkeypatch.setattr(server_module, "ble_publisher", None)
-        kiosk, laptop = socket_client(), socket_client()
+
+class TestScreenSync:
+    """Every open UI shows the same view and the same picker."""
+
+    @pytest.fixture
+    def screens(self, monkeypatch, socket_client):
+        """A kiosk and a laptop on a freshly started server."""
+
+        def connect(monitor=None):
+            TestConnectSnapshot._serve(monkeypatch)
+            if monitor is not None:
+                monkeypatch.setattr(server_module, "monitor", monitor)
+            monkeypatch.setattr(
+                server_module, "screen_state", {"view": "live", "picker_open": True}
+            )
+            quiet_stream = SimpleNamespace(publish_club=lambda _club: None)
+            monkeypatch.setattr(server_module, "shot_stream", quiet_stream)
+            monkeypatch.setattr(server_module, "ble_publisher", None)
+            return socket_client(), socket_client()
+
+        return connect
+
+    @staticmethod
+    def _shown(screen, event="screen_state"):
+        """The last state sent to a screen since the previous look, or None."""
+        states = [e["args"][0] for e in screen.get_received() if e["name"] == event]
+        return states[-1] if states else None
+
+    def test_a_fresh_server_opens_live_with_the_picker(self, screens):
+        for screen in screens():
+            assert self._shown(screen) == {"view": "live", "picker_open": True}
+
+    def test_a_change_on_one_screen_reaches_every_screen(self, screens):
+        kiosk, laptop = screens()
+
+        laptop.emit("set_screen", {"view": "debug", "picker_open": False})
         for screen in (kiosk, laptop):
-            snapshot = [e["args"][0] for e in screen.get_received() if e["name"] == "club_changed"]
-            assert snapshot == [{"club": "driver"}]
+            assert self._shown(screen) == {"view": "debug", "picker_open": False}
+
+        kiosk.emit("set_screen", {"picker_open": True})
+        for screen in (kiosk, laptop):
+            assert self._shown(screen) == {"view": "debug", "picker_open": True}
+
+    def test_a_screen_that_connects_later_adopts_the_state(self, screens, socket_client):
+        kiosk, laptop = screens()
+        laptop.emit("set_screen", {"view": "shots", "picker_open": False})
+        self._shown(kiosk)
+
+        phone = socket_client()
+
+        assert self._shown(phone) == {"view": "shots", "picker_open": False}
+        assert self._shown(kiosk) is None
+
+    @pytest.mark.parametrize(
+        "payload",
+        [None, "debug", {}, {"view": "display"}, {"view": ["debug"]}, {"picker_open": "no"}],
+    )
+    def test_an_invalid_change_is_ignored_and_the_sender_corrected(self, screens, payload):
+        _kiosk, laptop = screens()
+        self._shown(laptop)
+
+        laptop.emit("set_screen", payload)
+
+        assert self._shown(laptop) == {"view": "live", "picker_open": True}
+
+    def test_choosing_a_club_closes_the_picker_everywhere(self, screens):
+        """#473, also when it is the club already shown (Driver, the default)."""
+        kiosk, laptop = screens()
 
         laptop.emit("set_club", {"club": "driver"})
 
         for screen in (kiosk, laptop):
-            chosen = [e["args"][0] for e in screen.get_received() if e["name"] == "club_changed"]
-            assert chosen == [{"club": "driver", "selected": True}]
+            assert self._shown(screen) == {"view": "live", "picker_open": False}
+
+    def test_clearing_a_session_shows_live_everywhere(self, screens):
+        kiosk, laptop = screens()
+        laptop.emit("set_screen", {"view": "stats", "picker_open": False})
+
+        laptop.emit("clear_session", {"profile_id": "someone"})
+
+        assert self._shown(kiosk) == {"view": "live", "picker_open": False}
+
+    def test_swing_speed_picker_follows_the_implement_and_not_the_club(
+        self, screens, socket_client
+    ):
+        kiosk, laptop = screens(server_module.MockSwingSpeedMonitor())
+        self._shown(kiosk)
+
+        laptop.emit("set_club", {"club": "7-iron"})
+        assert self._shown(kiosk) is None
+
+        implement = next(key for key in server_module.TRAINING_IMPLEMENT_LABELS if key != "driver")
+        laptop.emit("set_training_implement", {"implement": implement})
+        assert self._shown(kiosk) == {"view": "live", "picker_open": False}
+        later = self._shown(socket_client(), "training_implement_changed")
+        assert later["implement"] == implement
+
+    def test_the_server_knows_every_view_the_ui_has(self):
+        """A tab missing here would open on one screen only."""
+        views_ts = Path(__file__).parent.parent / "ui/src/components/panel/views.ts"
+        ids = re.findall(r"\{ id: '(\w+)'", views_ts.read_text(encoding="utf-8"))
+
+        assert ids == list(server_module.SCREEN_VIEWS)
 
 
 class TestSwingSpeedMode:

@@ -195,7 +195,7 @@ def test_club_changes_reach_every_transport(phones):
     server_module.apply_club_selection({"club": "pw"})
 
     assert stream.clubs == ble.clubs == ["pw"]
-    assert ("club_changed", {"club": "pw", "selected": True}) in emitted
+    assert ("club_changed", {"club": "pw"}) in emitted
 
 
 # -- command routing -------------------------------------------------------------------
@@ -227,7 +227,7 @@ def test_socket_clear_session_also_notifies_phones(phones):
 
     server_module.handle_clear_session({})
 
-    assert emitted == [("session_cleared", {"profile_id": active, "shots": []})]
+    assert ("session_cleared", {"profile_id": active, "shots": []}) in emitted
     for transport in (stream, ble):
         assert transport.events == [
             {"schema_version": 2, "type": "session_cleared", "profile_id": active}

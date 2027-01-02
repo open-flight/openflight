@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { PanelView } from '../components/panel/views';
 import type { PowerStatus } from '../types/power';
 import type { IWRSetupStatus } from '../types/shot';
 import type { SimShotInfo, SimStatus } from '../types/socket';
@@ -12,12 +13,14 @@ interface SystemState {
   simStatuses: Record<string, SimStatus>;
   latestSimShots: Record<string, SimShotInfo>;
   serverClub: string | null;
+  trainingImplement: string;
   /**
-   * Club choices heard since this page loaded, made on any screen, phone or
-   * simulator. The count only matters when it changes: that is when a screen
-   * closes its club picker (#473).
+   * The open tab and whether the club picker is over it. Shared by every screen
+   * through the server: change them with socketService.setScreen. The picker
+   * starts open so the club is confirmed before the first shot.
    */
-  clubSelections: number;
+  currentView: PanelView;
+  pickerOpen: boolean;
   powerStatus: PowerStatus | null;
   iwrSetup: IWRSetupStatus | null;
   setConnected: (connected: boolean) => void;
@@ -27,7 +30,9 @@ interface SystemState {
   setSimStatus: (status: SimStatus) => void;
   setLatestSimShot: (shot: SimShotInfo) => void;
   setServerClub: (club: string | null) => void;
-  noteClubSelected: () => void;
+  setTrainingImplement: (implement: string) => void;
+  setCurrentView: (view: PanelView) => void;
+  setPickerOpen: (open: boolean) => void;
   setPowerStatus: (status: PowerStatus) => void;
   setIwrSetup: (status: IWRSetupStatus | null) => void;
 }
@@ -41,7 +46,9 @@ export const useSystemStore = create<SystemState>((set) => ({
   simStatuses: {},
   latestSimShots: {},
   serverClub: null,
-  clubSelections: 0,
+  trainingImplement: 'driver',
+  currentView: 'live',
+  pickerOpen: true,
   powerStatus: null,
   iwrSetup: null,
   setConnected: (connected) => set({ connected }),
@@ -57,7 +64,9 @@ export const useSystemStore = create<SystemState>((set) => ({
       latestSimShots: { ...state.latestSimShots, [shot.target]: shot },
     })),
   setServerClub: (serverClub) => set({ serverClub }),
-  noteClubSelected: () => set((state) => ({ clubSelections: state.clubSelections + 1 })),
+  setTrainingImplement: (trainingImplement) => set({ trainingImplement }),
+  setCurrentView: (currentView) => set({ currentView }),
+  setPickerOpen: (pickerOpen) => set({ pickerOpen }),
   setPowerStatus: (status) => set({ powerStatus: status }),
   setIwrSetup: (iwrSetup) => set({ iwrSetup }),
 }));
