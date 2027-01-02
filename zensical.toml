@@ -21,6 +21,7 @@ nav = [
   { "Get started" = [
     "get-started/index.md",
     "get-started/overview.md",
+    "get-started/radio-rules.md",
     "get-started/parts.md",
     "get-started/power.md",
     "get-started/build-order.md",

@@ -22,6 +22,12 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
 **Optional (deprecated):**
 - K-LD7 + FTDI adapter (×2) — for launch angle and club path (see [Parts List](../get-started/parts.md)). **Deprecated** — superseded by a more capable radar chip; don't buy for a new build. Supported for existing builds only.
 
+!!! danger "Check your region's radio rules before you plug in a radar"
+
+    The radars can transmit as soon as they have power. You are responsible for
+    your own build: look up what your region permits for both of them. See
+    [Radio rules](../get-started/radio-rules.md).
+
 ## Setup
 
 ### 1. Install Raspberry Pi OS and Dependencies
