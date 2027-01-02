@@ -7002,7 +7002,7 @@ class TestSelfTriggerCli:
             (["--iwr6843", "--iwr6843-full-capture"], "--iwr6843-full-capture requires --debug"),
             (
                 ["--iwr6843", "--iwr6843-self-trigger", "--trigger", "speed"],
-                "use --trigger sound",
+                "or --trigger hardware",
             ),
         ],
     )
@@ -7102,6 +7102,118 @@ class TestSelfTriggerLatency:
             )
 
         assert not self._latency_records(caplog)
+
+
+class _ObservedCaptureMonitor:
+    """The part of the IWR capture monitor the self-trigger wiring touches."""
+
+    def __init__(self, watch_self_trigger=True):
+        self.watch_self_trigger = watch_self_trigger
+        self.observers = []
+
+    def add_trigger_observer(self, observer):
+        self.observers.append(observer)
+
+
+class _OpsRadarSpy:
+    def __init__(self):
+        self.requests = 0
+
+    def request_capture(self):
+        self.requests += 1
+
+
+class TestSelfTriggerWithOpsHardwareTrigger:
+    """The IWR self-trigger beside the OPS's own speed trigger (#520).
+
+    With --trigger sound the IWR's fire freezes the OPS with S!. With
+    --trigger hardware each radar triggers itself and the two captures are
+    paired by time, so a shot the IWR's rules miss still arrives.
+    """
+
+    @pytest.mark.parametrize("trigger", ["sound", "hardware"])
+    def test_sound_and_hardware_are_accepted(self, trigger):
+        assert server_module._self_trigger_ops_trigger_error(trigger) is None
+
+    def test_the_speed_trigger_is_still_refused(self):
+        # --trigger speed polls the OPS and sends its own GC and S!.
+        error = server_module._self_trigger_ops_trigger_error("speed")
+
+        assert "--trigger sound" in error and "--trigger hardware" in error
+
+    def test_sound_mode_sends_s_bang_on_the_iwr_fire(self):
+        capture_monitor = _ObservedCaptureMonitor()
+        radar = _OpsRadarSpy()
+
+        server_module._wire_self_trigger_to_ops(
+            capture_monitor, SimpleNamespace(radar=radar, trigger_type="sound")
+        )
+
+        (observer,) = capture_monitor.observers
+        observer(100.0)
+        assert radar.requests == 1
+
+    def test_hardware_mode_sends_no_s_bang(self):
+        """The OPS froze itself: an S! on top would ask for a second capture."""
+        capture_monitor = _ObservedCaptureMonitor()
+        radar = _OpsRadarSpy()
+
+        server_module._wire_self_trigger_to_ops(
+            capture_monitor, SimpleNamespace(radar=radar, trigger_type="hardware")
+        )
+
+        assert capture_monitor.observers == []
+        assert radar.requests == 0
+
+    def test_sound_gate_capture_monitor_gets_no_observer(self):
+        capture_monitor = _ObservedCaptureMonitor(watch_self_trigger=False)
+
+        server_module._wire_self_trigger_to_ops(
+            capture_monitor, SimpleNamespace(radar=_OpsRadarSpy(), trigger_type="sound")
+        )
+
+        assert capture_monitor.observers == []
+
+    def test_sound_mode_still_needs_an_ops_that_takes_s_bang(self):
+        with pytest.raises(RuntimeError, match="accepts S!"):
+            server_module._wire_self_trigger_to_ops(
+                _ObservedCaptureMonitor(), SimpleNamespace(radar=None, trigger_type="sound")
+            )
+
+    def test_hardware_mode_logs_the_gap_between_the_two_triggers(self, monkeypatch, caplog):
+        """No S! was sent, so "S! -> OPS freeze" and its pre-trigger warning
+        would describe something that did not happen."""
+        runtime = FakeIWRRuntime()
+        runtime.self_trigger_enabled = True
+        monkeypatch.setattr(server_module, "iwr6843_runtime", runtime)
+        monkeypatch.setattr(
+            server_module,
+            "monitor",
+            SimpleNamespace(
+                trigger=SimpleNamespace(pre_trigger_segments=6),
+                sample_rate_ksps=30,
+                trigger_type="hardware",
+            ),
+        )
+
+        with caplog.at_level("INFO"):
+            server_module._check_self_trigger_latency(
+                SimpleNamespace(impact_timestamp=100.0), SimpleNamespace(trigger_timestamp=100.080)
+            )
+
+        messages = [r.getMessage() for r in caplog.records]
+        assert not [m for m in messages if "S! -> OPS freeze" in m]
+        (record,) = [r for r in caplog.records if "OPS trigger -> IWR fire" in r.getMessage()]
+        assert record.levelname == "INFO"
+        assert "80.0 ms" in record.getMessage()
+
+    def test_the_s_bang_pre_trigger_warning_is_for_sound_mode_only(self, caplog):
+        args = _self_trigger_args(iwr6843_self_trigger=True, sound_pre_trigger=6)
+
+        args.trigger = "hardware"
+        assert server_module._warn_short_self_trigger_pre_trigger(args, object()) is None
+        args.trigger = "sound"
+        assert server_module._warn_short_self_trigger_pre_trigger(args, object()) is not None
 
 
 class _OpenFlightRuntime(FakeIWRRuntime):
