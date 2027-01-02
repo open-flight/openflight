@@ -963,7 +963,11 @@ def test_stats_rf_prints_the_line():
     stats = body("l3_cli_stats")
     assert 'if (argc == 2 && strcmp(argv[1], "rf") == 0) {' in stats
     line = body("l3_statsRf")
-    assert "l3_rf_format(gRfProfile, &gRfReport, gRfLine, (uint32_t)sizeof(gRfLine))" in line
+    assert "l3_rf_format(gRfProfile, &gRfReport, line, (uint32_t)sizeof(line))" in line
+    # DATA_RAM is full: the report and its line live in the spare shared RAM, which boot clears.
+    assert "static char line[200] L3_HSRAM_DIAG;" in line
+    assert "static L3RfReport          gRfReport L3_HSRAM_DIAG;" in SOURCE
+    assert "memset(&gRfReport, 0, sizeof(gRfReport));" in body("l3_initTask")
 
 
 def test_paused_runs_without_the_periodic_calibration():
