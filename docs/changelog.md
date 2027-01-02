@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843: an experimental `paused` radio profile for the Americas.**
+  Every profile so far sweeps 60.0-63.8 GHz at full power with bursts 2 or
+  3 ms apart, which does not fit the limits the United States, Canada,
+  Brazil and Mexico set for a radar like this one.
+  `config/iwr6843_l3dump_paused_24f4ms_53bin_iq16_window_hann.cfg` sweeps
+  60.0-61.5 GHz with 3 dB of TX back-off and a 1.62 ms burst every 4 ms, so
+  the transmitter is off for 16.66 ms of any 33 ms. It is configured for
+  those limits and not measured, and it has not run on a board. The
+  narrower sweep makes a range bin 11.9 cm, so the kiosk now takes the
+  range scale from the loaded cfg (`openflight.iwr6843.sweep`) for the tee
+  bin, the self-trigger bin and the bin width in `trackCfg`; for every
+  other profile the numbers sent are unchanged. The kiosk logs what the
+  loaded cfg transmits at start. Known limits: the firmware still solves
+  angles with the wide sweep's 4.84 mm wavelength (4.94 mm here), its
+  thresholds were set on the wide profiles, and the `--debug` readback
+  and the dump tools still assume 4.7 cm bins.
 - **The IWR6843 self-trigger runs beside the OPS243's own speed trigger
   (#520).** `--iwr6843-self-trigger` was refused with anything but
   `--trigger sound`, so a ball the IWR's rules missed was not shown at all.

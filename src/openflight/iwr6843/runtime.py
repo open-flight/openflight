@@ -431,25 +431,41 @@ class IWR6843Runtime:
         (m), club gate low and high (m). A zero max range disables the net
         clamp; a zero-width gate disables the club cells. 17 significant
         digits let the firmware's strtod land on the host's exact doubles.
+
+        The bin size is the loaded cfg's (sweep.range_span_m): 6 m / 128 for
+        the full-band profiles, wider for one that sweeps less.
         """
         from openflight.iwr6843.sparse import (  # pylint: disable=import-outside-toplevel
             RANGE_FFT_SIZE,
         )
         from openflight.iwr6843.tracking import (  # pylint: disable=import-outside-toplevel
             LOOP_PRI_S,
-            RANGE_SPAN_M,
         )
 
         max_range = self._ball_max_range_m() or 0.0
         club_lo, club_hi = self._club_gate_m() or (0.0, 0.0)
         fields = (
             self._loop_period_s() or LOOP_PRI_S,
-            RANGE_SPAN_M / RANGE_FFT_SIZE,
+            self._range_span_m() / RANGE_FFT_SIZE,
             max_range,
             club_lo,
             club_hi,
         )
         return "trackCfg " + " ".join(f"{value:.17g}" for value in fields)
+
+    def _range_span_m(self) -> float:
+        """Range span of the loaded cfg; the full-band 6 m without a capture monitor."""
+        from openflight.iwr6843.sweep import (  # pylint: disable=import-outside-toplevel
+            range_span_m,
+        )
+        from openflight.iwr6843.tracking import (  # pylint: disable=import-outside-toplevel
+            RANGE_SPAN_M,
+        )
+
+        config_path = getattr(self.capture_monitor, "config_path", None)
+        if config_path is None:
+            return RANGE_SPAN_M
+        return range_span_m(config_path)
 
     def _loop_period_s(self) -> float | None:
         """Same-TX loop period of the loaded cfg; None without a capture monitor.
