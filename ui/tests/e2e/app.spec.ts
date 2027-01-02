@@ -10,7 +10,7 @@ import {
   withControlSocket,
 } from './helpers';
 
-/** Dismiss the club picker that opens on every load, keeping the default club. */
+/** Dismiss the club picker that opens on a fresh start, keeping the default club. */
 async function dismissPicker(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'Close Select club' }).click();
 }
@@ -68,8 +68,12 @@ test('supports club selection choose and dismiss flows against mock backend', as
   await expect(page.locator('.shots-panel__row')).toHaveCount(1);
   await expect(page.getByText('7-iron')).toBeVisible();
 
+  // A reload comes back to what the screens show, not to the picker.
   await page.reload();
-  await expect(page.getByRole('dialog', { name: 'Select club' })).toBeVisible();
+  await expect(page.locator('.panel-header__title')).toHaveText('Shots');
+  await expect(page.getByRole('dialog', { name: 'Select club' })).toBeHidden();
+  await page.getByRole('button', { name: 'Live' }).click();
+  await page.locator('.panel-header').getByRole('button', { name: 'Change club' }).click();
   await dismissPicker(page);
   // Dismissing keeps whatever the server last reported, not a reset to driver.
   await expect(page.locator('.panel-header').getByRole('button', { name: 'Change club' })).toBeVisible();
@@ -107,6 +111,38 @@ test('choosing the club on one screen closes the club picker on every other scre
   await expect(otherPicker).toBeHidden();
   await expect(other.locator('.panel-header__club', { hasText: '7 Iron' })).toBeVisible();
   await expect(page.locator('.panel-header__club', { hasText: '7 Iron' })).toBeVisible();
+});
+
+test('every screen shows the same view and the same picker', async ({ page, context }) => {
+  const other = await context.newPage();
+  await gotoApp(page);
+  await gotoApp(other);
+  const picker = page.getByRole('dialog', { name: 'Select club' });
+  const otherPicker = other.getByRole('dialog', { name: 'Select club' });
+  const title = page.locator('.panel-header__title');
+  const otherTitle = other.locator('.panel-header__title');
+  await expect(picker).toBeVisible();
+  await expect(otherPicker).toBeVisible();
+
+  await dismissPicker(page);
+  await expect(otherPicker).toBeHidden();
+
+  await page.getByRole('button', { name: 'Debug' }).click();
+  await expect(otherTitle).toHaveText('Debug');
+
+  await other.getByRole('button', { name: 'Live' }).click();
+  await expect(title).toHaveText('Live');
+
+  await other.locator('.panel-header').getByRole('button', { name: 'Change club' }).click();
+  await expect(picker).toBeVisible();
+
+  // The passive TV view neither follows nor moves the others.
+  const display = await context.newPage();
+  await gotoApp(display, '/display');
+  await expect(display.locator('.panel-footer')).toHaveCount(0);
+  await expect(display.getByRole('dialog', { name: 'Select club' })).toHaveCount(0);
+  await expect(picker).toBeVisible();
+  await expect(otherPicker).toBeVisible();
 });
 
 test('renders live shot data and mock-mode simulate flow', async ({ page }) => {

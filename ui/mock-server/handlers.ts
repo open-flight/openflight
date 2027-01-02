@@ -10,11 +10,17 @@ import type { MockSession } from './session.js';
 const CAMERA_CAPTURE_SETTINGS: CameraCaptureSettings = { available: false };
 
 export function registerHandlers(io: Server, session: MockSession): void {
+  const updateScreen = (changes: Partial<MockSession['screen']>) => {
+    session.screen = { ...session.screen, ...changes };
+    io.emit('screen_state', session.screen);
+  };
+
   io.on('connection', (socket: Socket) => {
     console.log('[mock-server] client connected');
 
     socket.emit('session_state', session.sessionStatePayload(true));
     socket.emit('profiles', session.snapshot());
+    socket.emit('screen_state', session.screen);
     socket.emit('trigger_status', session.triggerStatus());
     socket.emit('radar_config', session.radarConfig);
     socket.emit('camera_capture_settings', CAMERA_CAPTURE_SETTINGS);
@@ -69,9 +75,12 @@ export function registerHandlers(io: Server, session: MockSession): void {
 
     socket.on('set_club', (data: { club?: string }) => {
       const club = session.setClub(data?.club ?? 'driver');
-      // `selected`: a choice made just now, as the Flask server marks it. Every
-      // connected UI closes its club picker on it.
-      io.emit('club_changed', { club, selected: true });
+      io.emit('club_changed', { club });
+      updateScreen({ picker_open: false });
+    });
+
+    socket.on('set_screen', (data?: Partial<MockSession['screen']>) => {
+      updateScreen(data ?? {});
     });
 
     socket.on('set_training_implement', (data: { implement?: string }) => {
@@ -80,6 +89,7 @@ export function registerHandlers(io: Server, session: MockSession): void {
         implement,
         label: implement,
       });
+      updateScreen({ picker_open: false });
     });
 
     const emitProfiles = () => io.emit('profiles', session.snapshot());
@@ -110,6 +120,7 @@ export function registerHandlers(io: Server, session: MockSession): void {
       const profileId = data?.profile_id || session.activeProfile.id;
       session.clearProfile(profileId);
       io.emit('session_cleared', { profile_id: profileId, shots: session.shots });
+      updateScreen({ view: 'live' });
     });
 
     socket.on('delete_shot', (data: { timestamp?: string }) => {

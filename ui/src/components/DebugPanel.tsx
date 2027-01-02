@@ -2,7 +2,9 @@ import { memo, useState } from 'react';
 import type { DebugReading, RadarConfig, DebugShotLog } from '../types/socket';
 import type { TriggerDiagnostic, TriggerStatus } from '../types/shot';
 import { InfoButton } from './InfoButton';
+import { OpsFreezeCard } from './OpsFreezeCard';
 import { RadarSettingsCard } from './RadarSettingsCard';
+import { SliderControl } from './SliderControl';
 import { OPS243_SETTINGS_TOPIC } from './debugInfoTopics';
 import { ShotDiagnosticsCard } from './ShotDiagnosticsCard';
 import { ShotViewCard } from './ShotViewCard';
@@ -17,6 +19,7 @@ interface DebugPanelProps {
   mockMode: boolean;
   onToggle: () => void;
   onUpdateConfig: (config: Partial<RadarConfig>) => void;
+  onChangeFreezeWait: (waitMs: number) => void;
   onReinitializeRadar: () => Promise<{ ok: boolean; message: string }>;
   triggerDiagnostics: TriggerDiagnostic[];
   triggerStatus: TriggerStatus;
@@ -57,76 +60,6 @@ function formatTime(timestamp: string): string {
     minute: '2-digit',
     second: '2-digit',
   });
-}
-
-interface SliderControlProps {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  unit?: string;
-  disabled?: boolean;
-  onChange: (value: number) => void;
-}
-
-function SliderControl({ label, value, min, max, step = 1, unit = '', disabled, onChange }: SliderControlProps) {
-  const [localValue, setLocalValue] = useState(value);
-  const [prevValue, setPrevValue] = useState(value);
-  const [dragging, setDragging] = useState(false);
-
-  if (prevValue !== value) {
-    setPrevValue(value);
-    if (!dragging) {
-      setLocalValue(value);
-    }
-  }
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setDragging(true);
-    setLocalValue(parseInt(e.target.value, 10));
-  };
-
-  const handleRelease = () => {
-    setDragging(false);
-    if (localValue !== value) {
-      onChange(localValue);
-    }
-  };
-
-  return (
-    <div className={`slider-control ${disabled ? 'slider-control--disabled' : ''}`}>
-      <div className="slider-control__header">
-        <span className="slider-control__label">{label}</span>
-        <span className="slider-control__value">
-          {localValue}
-          {unit}
-        </span>
-      </div>
-      <input
-        type="range"
-        className="slider-control__input"
-        min={min}
-        max={max}
-        step={step}
-        value={localValue}
-        disabled={disabled}
-        onChange={handleChange}
-        onMouseUp={handleRelease}
-        onTouchEnd={handleRelease}
-      />
-      <div className="slider-control__range">
-        <span>
-          {min}
-          {unit}
-        </span>
-        <span>
-          {max}
-          {unit}
-        </span>
-      </div>
-    </div>
-  );
 }
 
 interface TriggerRowProps {
@@ -322,6 +255,7 @@ export function DebugPanel({
   radarConfig,
   mockMode,
   onUpdateConfig,
+  onChangeFreezeWait,
   onReinitializeRadar,
   triggerDiagnostics,
   triggerStatus,
@@ -347,6 +281,9 @@ export function DebugPanel({
   const tuningDisabled = mockMode && !isSwingSpeed;
   const lastDiag = triggerDiagnostics.length > 0 ? triggerDiagnostics[triggerDiagnostics.length - 1] : null;
   const lastShotLog = shotLogs.length > 0 ? shotLogs[shotLogs.length - 1] : null;
+  const iwr = triggerStatus.radars?.iwr6843;
+  const hasFreezeWait = Boolean(iwr?.enabled && iwr.ops_freeze_wait);
+  const lastImpactMs = lastShotLog?.diagnostics?.values?.impact_offset_from_trigger_ms;
   // With the sound trigger (the IWR6843 self-trigger included) shots come
   // from the raw I/Q buffer, not from the radar's speed reports.
   const shotsFromRawBuffer = isRollingBuffer && triggerStatus.trigger_type === 'sound';
@@ -433,6 +370,14 @@ export function DebugPanel({
         )}
 
         {activeTab === 'tuning' && (
+          <OpsFreezeCard
+            iwr={iwr}
+            lastImpactMs={typeof lastImpactMs === 'number' ? lastImpactMs : null}
+            onChangeWait={onChangeFreezeWait}
+          />
+        )}
+
+        {activeTab === 'tuning' && (
           <div className="debug-panel__section">
             <div className="debug-panel__section-header">
               <h4>{OPS243_NAME} tuning</h4>
@@ -515,8 +460,9 @@ export function DebugPanel({
               </p>
             )}
             <p className="debug-panel__hint">
-              The {IWR6843_SHORT_NAME} has no controls here: its settings come from the start command and are listed
-              under Status.
+              {hasFreezeWait
+                ? `The ${IWR6843_SHORT_NAME}'s other settings come from the start command and are listed under Status.`
+                : `The ${IWR6843_SHORT_NAME} has no controls here: its settings come from the start command and are listed under Status.`}
             </p>
           </div>
         )}

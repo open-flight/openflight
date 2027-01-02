@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Every screen shows the same tab and the same club picker.** With the UI
+  open on the kiosk and a laptop, changing the tab or opening or closing the
+  club picker on one now does the same on the other. The server holds both, so
+  a screen that connects or reloads shows what the others show. The picker
+  therefore opens when OpenFlight starts and no longer on every reload. In
+  swing-speed mode the chosen implement is shared the same way. `/display` is
+  left alone.
 - **The IWR6843 self-trigger runs beside the OPS243's own speed trigger
   (#520).** `--iwr6843-self-trigger` was refused with anything but
   `--trigger sound`, so a ball the IWR's rules missed was not shown at all.
@@ -34,6 +41,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SHA-256 `64cd48bcc1cfa109436c07b8202c3eacad614d5f328ce8b2531f56d02625dbaa`.
   A minor version by the versioning rules: it adds CLI commands. Not yet run
   on a board.
+- **Experimental: the OPS243's own trigger can freeze the IWR6843 through
+  the Pi (#494).** `--trigger hardware --iwr6843 --iwr6843-ops-freeze`
+  runs the IWR6843 without its own trigger. The Pi freezes it on the
+  message OPS243 firmware 1.3.3 sends when its speed trigger trips
+  (`{"trigger_velocity_detected"`), 8 ms after it, with a capture plan that
+  keeps the frames after the freeze (44 of 48 ms on the wide 2 ms profile)
+  and the OPS243's `S#6`. `--iwr6843-ops-freeze data` is for firmware 1.3.2,
+  which sends nothing before its data: the Pi freezes when that starts
+  arriving, the capture plan is rewritten to keep the frames before the
+  freeze (44 ms on the wide 2 ms profile, 66 ms on the 3 ms one), and
+  `--pre-trigger-segments` defaults to the split that ring can still follow
+  (`S#25` and `S#20`), which costs the OPS243 some of the ball. The ring is
+  read back after every shot: the launch angle is the host pipeline's,
+  since the board builds a result only with its own trigger. The driver
+  never takes the message for the data, and logs whatever arrives before
+  the data (`[OPS] Output before the capture`). Each shot logs
+  `OPS trigger -> IWR freeze: <n> ms` and where impact sat in the ring,
+  and `iwr6843_capture` gains `freeze_timestamp` and `freeze_delta_ms`.
+  `--debug` keeps the 1.5 s readback in this mode, because a trigger during
+  a readback freezes nothing; `--iwr6843-full-capture` asks for the 7 s one.
+  A shot that lost its capture that way says so on the kiosk and in the
+  session log, in every trigger mode.
+  `--iwr6843-ops-freeze-wait-ms` (0-20) and a slider on the debug panel's
+  Tuning tab change the 8 ms, and the panel says where the last shot's impact
+  fell in the recording.
+  The estimator's single-channel last resort is not shown in this mode: it
+  also gave practice swings an angle.
+  No IWR6843 firmware change. In the first studio session (26 hits) the
+  OPS243 fired 6-37 ms before impact and the profile's own plan stopped too
+  soon, with the ball in 2 frames at the median. The plan was changed for
+  that and has not been tried with shots since.
 - **IWR6843 docs: what each trigger path keeps.** The trigger paths section of
   `docs/how-it-works/iwr6843.md` has a redrawn figure of the paths (what
   starts each, what it freezes, what it saves, its limits) and two new ones:
@@ -372,21 +410,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at startup.
 
 ### Fixed
-- **IWR6843 firmware 1.1.1: the board's launch angle and club path are computed
-  from the right channels.** TI's armcl 20.2.7 compiled one loop of the angle
-  estimate wrong: it stepped the output pointer twice per antenna channel, so
-  half of the phase-corrected channels were never written and the board mixed
-  them with whatever the stack held. Every image in `firmware/releases/` up
-  to 1.1.0 has it. Range, speed and the trigger are not affected. The PC
-  build of the same source was right, so no replay showed it. The loop is now
-  written so the compiler gets it right, and
+- **IWR6843 firmware 1.1.1: the board's launch angle, club path and angle of
+  attack are computed from the right channels (#537).** TI's armcl 20.2.7
+  compiled one loop of the angle estimate wrong: it stepped the output pointer
+  twice per antenna channel, so half of the phase-corrected values were never
+  written and most of the others landed on the wrong channel. Every image in
+  `firmware/releases/` up to 1.1.0 has it. The board's club speed is wrong too
+  when it is worked out along the club's path: on 2027-01-02 it read 130 to
+  257 mph on four shots the OPS243 put at 60 to 66 mph. In replays its ball
+  speed moves by under 2 mph. Range, the trigger and the OPS243's speeds are
+  not affected. The PC build of the same source was right, so no replay
+  showed it. The loop is now written so the compiler gets it right, and
   `tests/test_iwr6843_release_image.py` looks for the bad code in the shipped
-  image. Checked by running both builds' machine code for the ball's angles
-  and line on 15 captures of 2027-01-02: 1.1.0's point angles are off by
-  degrees, 1.1.1's equal the PC's on all 15. Image 534,212 bytes, SHA-256
-  `99a35a5fd1e164183d296e1a28a3bf57340dc5941501983d0e6540b06394bbc1`; free DATA_RAM is unchanged
-  (418 B). Not yet run on a board. The kiosk still withholds the board's
-  angle while the ball detector is off.
+  image. Checked by running the builds' machine code on a PC: 1.1.0's ball
+  angles are off by degrees on 15 captures of 2027-01-02, 1.1.1's equal the
+  PC build's on all 15, and so do its club path, attack and speed on all 26
+  captures of that session. Image 534,212 bytes, SHA-256
+  `99a35a5fd1e164183d296e1a28a3bf57340dc5941501983d0e6540b06394bbc1`; free
+  DATA_RAM is unchanged (418 B). Not yet run on a board. The kiosk still
+  withholds the board's angle while the ball detector is off.
+- **Stopping the kiosk waits for the server again (#540).** The wait counted
+  its polls in `_`, which bash overwrites, so it gave up after 0.25 s in
+  place of 20 s and force-killed a server that was still shutting the radars
+  down.
 - **IWR6843 docs brought up to date with firmware 1.1.0.** The pages still
   said the Pi's LCMF-v1 estimate produces the launch angle. The board's
   result packet is the shot's only IWR source; the board builds one only with
@@ -408,10 +454,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The club picker closes on every screen once the club is chosen (#473).**
   With the UI open on the kiosk and in a browser, choosing the club on one
   left the opening picker over the Live view on the other until it was tapped
-  there. A `club_changed` event for a club chosen just now (on a screen, a
-  phone or the simulator) carries `selected: true`, and every connected screen
-  closes its club picker on it. The club a screen is sent on connect is not a
-  choice, so the picker still opens on every load.
+  there. A club chosen on a screen, a phone or the simulator now closes it on
+  all of them.
 - **Dump viewer: each capture replays at its own settings.** Opening a
   capture saved its session's settings as the user's, so every later capture
   replayed at the first one's tee, trigger snr, tilt and heights (a Studio

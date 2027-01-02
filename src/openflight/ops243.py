@@ -96,6 +96,29 @@ _OPS243_FIRMWARE_RE = re.compile(r"(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+
 # Only rolling-buffer dumps carry a Q array, so one arriving before a capture
 # marker is the tail of a dump that lost its head.
 _ORPHANED_DUMP_MARKER = b'{"Q"'
+# How much of the board's output before a dump is kept for the log.
+_LEAD_OUTPUT_KEPT_BYTES = 200
+# Firmware 1.3.3 announces its own speed trigger with a JSON object that
+# opens like this, e.g. {"trigger_velocity_detected" : {"time":280.070,
+# "magnitude":25.00, "velocity":-8.11}}. It is not the dump.
+_TRIGGER_ANNOUNCEMENT = b'{"trigger_velocity_detected"'
+# An announcement that has not closed after this many bytes is given up on.
+_TRIGGER_ANNOUNCEMENT_MAX_BYTES = 512
+
+
+def _json_object_end(buffer: bytearray, start: int) -> int:
+    """The index after the brace that closes the object opening at ``start``,
+    or -1 while it is still open."""
+    depth = 0
+    for index in range(start, len(buffer)):
+        byte = buffer[index]
+        if byte == 0x7B:
+            depth += 1
+        elif byte == 0x7D:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return -1
 
 
 def _parse_ops_clock(response: str) -> Optional[float]:
@@ -167,6 +190,8 @@ class OPS243Radar:
     DEFAULT_BAUD = 57600
     DEFAULT_TIMEOUT = 1.0
     INTERNAL_TRIGGER_FIRMWARE_MINIMUM = (1, 3, 2)
+    # The first release that sends a message the moment its speed trigger trips.
+    TRIGGER_MESSAGE_FIRMWARE_MINIMUM = (1, 3, 3)
     REQUIRED_INTERNAL_TRIGGER_FIRMWARE = ".".join(
         str(part) for part in INTERNAL_TRIGGER_FIRMWARE_MINIMUM
     )
@@ -250,6 +275,14 @@ class OPS243Radar:
         self._internal_speed_trigger_config = None
         self._hardware_trigger_recovery_required = False
         self.last_hardware_trigger_first_byte_timestamp: Optional[float] = None
+        # (ms before the dump's first bytes, text) of the board's last output
+        # before a hardware-triggered dump; None when it sent nothing.
+        self.last_hardware_trigger_lead_output: Optional[tuple[float, str]] = None
+        # When the board's trigger message was acted on; None when none came in
+        # time (wait_for_hardware_trigger's on_trigger_message).
+        self.last_hardware_trigger_message_timestamp: Optional[float] = None
+        # Firmware 1.3.3 or later; None until the version has been read.
+        self.sends_trigger_message: Optional[bool] = None
         # Most recent OPS-clock -> host-epoch sync (see read_clock_sync).
         self.last_clock_sync: Optional[dict] = None
 
@@ -846,6 +879,7 @@ class OPS243Radar:
                 "or newer in the 1.3 release train; "
                 f"detected {detected}. Update the OPS243 before using --trigger hardware."
             )
+        self.sends_trigger_message = parsed >= self.TRIGGER_MESSAGE_FIRMWARE_MINIMUM
         return version
 
     def set_units(self, unit: SpeedUnit):
@@ -1566,6 +1600,8 @@ class OPS243Radar:
         on_first_byte: Optional[Callable[[], None]] = None,
         discard_pending_input: bool = True,
         detect_orphaned_dump: bool = False,
+        idle_poll_s: float = 0.02,
+        on_trigger_message: Optional[Callable[[], None]] = None,
     ) -> str:
         """
         Wait for hardware trigger to fire and read the buffer dump.
@@ -1592,6 +1628,14 @@ class OPS243Radar:
                 ``last_hardware_trigger_orphaned_dump`` set, when a ``Q`` array
                 arrives before any capture marker. That is the tail of a dump
                 whose head was discarded; the board goes idle after it.
+            idle_poll_s: How often the port is checked while nothing has
+                arrived. ``on_first_byte`` runs at most this long after the
+                dump's first bytes reach the host; a caller that acts on
+                that moment (the IWR6843 freeze) passes about a millisecond.
+            on_trigger_message: Called when firmware 1.3.3 says its speed
+                trigger tripped, as soon as the message's opening is read.
+                Not called when the dump is already in the same read: the
+                moment the message marks has then passed.
 
         Returns:
             Raw response string containing JSON lines, or empty string on timeout
@@ -1617,6 +1661,12 @@ class OPS243Radar:
         recovery_required = bool(getattr(self, "_hardware_trigger_recovery_required", False))
         capture_started = False
         orphan_last_data_time = None
+        # What the board sent last before the dump, and when. Firmware 1.3.3
+        # announces its own trigger; this records what it sends.
+        self.last_hardware_trigger_lead_output = None
+        self.last_hardware_trigger_message_timestamp = None
+        announcement_open = False
+        lead_reads: list[tuple[float, bytes]] = []
         if recovery_required:
             logger.info(
                 "[OPS] Re-arm recovery: discarding trailing output until a fresh capture starts"
@@ -1628,9 +1678,43 @@ class OPS243Radar:
                 chunk = self.serial.read(waiting)
                 first_byte_timestamp = None
                 if not capture_started:
+                    retained = len(idle_bytes)
                     idle_bytes.extend(chunk)
-                    marker_offsets = [idle_bytes.find(marker) for marker in capture_markers]
+                    # A trigger announcement is searched past: a field in it
+                    # may be spelled like a capture marker.
+                    search_from = 0
+                    announced = idle_bytes.find(_TRIGGER_ANNOUNCEMENT)
+                    new_announcement = announced >= 0 and not announcement_open
+                    announcement_open = False
+                    if announced >= 0:
+                        search_from = _json_object_end(idle_bytes, announced)
+                        if search_from < 0:
+                            overdue = len(idle_bytes) - announced > _TRIGGER_ANNOUNCEMENT_MAX_BYTES
+                            announcement_open = not overdue
+                            search_from = announced + len(_TRIGGER_ANNOUNCEMENT)
+                    marker_offsets = []
+                    if not announcement_open:
+                        marker_offsets = [
+                            idle_bytes.find(marker, search_from) for marker in capture_markers
+                        ]
                     marker_offsets = [offset for offset in marker_offsets if offset >= 0]
+                    if new_announcement and not marker_offsets:
+                        message_time = time.time()
+                        # The dump is on its way: do not time out in front of it.
+                        deadline = max(deadline, message_time + 1.0)
+                        if on_trigger_message is not None:
+                            self.last_hardware_trigger_message_timestamp = message_time
+                            try:
+                                on_trigger_message()
+                            except Exception:
+                                logger.warning(
+                                    "[OPS] Trigger-message callback failed", exc_info=True
+                                )
+                    lead_end = min(marker_offsets) if marker_offsets else len(idle_bytes)
+                    lead = bytes(idle_bytes[retained:lead_end])
+                    if lead.strip():
+                        lead_reads.append((time.time(), lead))
+                        del lead_reads[:-8]
                     if not marker_offsets:
                         if detect_orphaned_dump and (
                             orphan_last_data_time is not None or _ORPHANED_DUMP_MARKER in idle_bytes
@@ -1638,12 +1722,27 @@ class OPS243Radar:
                             orphan_last_data_time = time.time()
                         # Preserve enough trailing bytes to recognize a marker split
                         # across reads, while discarding unsolicited CLI/clock noise.
-                        max_marker = max(len(marker) for marker in capture_markers)
-                        if len(idle_bytes) > max_marker:
+                        max_marker = max(
+                            len(marker) for marker in (*capture_markers, _TRIGGER_ANNOUNCEMENT)
+                        )
+                        if announcement_open:
+                            # Keep it whole until it closes.
+                            del idle_bytes[:announced]
+                        elif len(idle_bytes) > max_marker:
                             del idle_bytes[:-max_marker]
-                        time.sleep(0.01)
+                        # A marker split across two reads completes within a
+                        # millisecond at any supported baud.
+                        time.sleep(min(0.01, idle_poll_s))
                         continue
                     capture_start = min(marker_offsets)
+                    # A marker split across two reads left its head in the
+                    # last lead read; that is the dump, not output before it.
+                    split = retained - capture_start
+                    while split > 0 and lead_reads:
+                        read_time, read = lead_reads.pop()
+                        if len(read) > split and read[:-split].strip():
+                            lead_reads.append((read_time, read[:-split]))
+                        split -= len(read)
                     chunk = bytes(idle_bytes[capture_start:])
                     idle_bytes.clear()
                     capture_started = True
@@ -1651,6 +1750,22 @@ class OPS243Radar:
                         self._hardware_trigger_recovery_required = False
                         logger.info("[OPS] Re-arm recovery: fresh capture boundary found")
                     first_byte_timestamp = time.time()
+                    # A recovery or an orphaned tail is the last dump's output,
+                    # not something the board said about this trigger.
+                    if lead_reads and not (recovery_required or orphan_last_data_time):
+                        lead_ms = (first_byte_timestamp - lead_reads[-1][0]) * 1000.0
+                        lead_bytes = b"".join(read for _, read in lead_reads)
+                        lead_text = (
+                            lead_bytes[-_LEAD_OUTPUT_KEPT_BYTES:]
+                            .decode("ascii", errors="replace")
+                            .strip()
+                        )
+                        self.last_hardware_trigger_lead_output = (lead_ms, lead_text)
+                        logger.info(
+                            "[OPS] Output before the capture, %.1f ms before its first bytes: %r",
+                            lead_ms,
+                            lead_text,
+                        )
 
                 response_lines.append(chunk.decode("ascii", errors="ignore"))
                 bytes_received += len(chunk)
@@ -1701,7 +1816,8 @@ class OPS243Radar:
                     full_response = "".join(response_lines)
                     if '"Q"' in full_response:
                         break
-                time.sleep(0.02)
+                # Once the dump is in flight nothing waits on the next read.
+                time.sleep(0.02 if capture_started else idle_poll_s)
 
         full_response = "".join(response_lines) if capture_started else ""
 

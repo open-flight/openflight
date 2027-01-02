@@ -84,6 +84,7 @@ function render(overrides: Partial<Parameters<typeof DebugPanel>[0]> = {}): stri
       readings={[]}
       shotLogs={[]}
       radarConfig={radarConfig}
+      onChangeFreezeWait={() => {}}
       mockMode={false}
       onToggle={() => {}}
       onUpdateConfig={() => {}}

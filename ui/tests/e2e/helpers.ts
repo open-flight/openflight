@@ -104,7 +104,15 @@ export async function resetSession(socket: Socket) {
   }
 }
 
+/**
+ * Opens the app as on a fresh server start: Live, with the club picker open.
+ * The server holds both for every screen, so an earlier test or a club set
+ * beforehand would otherwise decide what this page opens on.
+ */
 export async function gotoApp(page: Page, path = '/') {
+  if (path === '/') {
+    await withControlSocket((socket) => socket.emitWithAck('set_screen', { view: 'live', picker_open: true }));
+  }
   await page.goto(`${UI_URL}${path}`);
 }
 

@@ -37,7 +37,6 @@ import {
   filterSectionsByEnabledClubs,
   pickerGridRows,
   trainingImplementSections,
-  type PanelView,
 } from './components/panel';
 import { filterShotsByProfile } from './types/shot';
 import type { Profile } from './types/profile';
@@ -63,14 +62,26 @@ function getEnabledClubIds(profile: Profile | null): string[] | undefined {
 function AppContent() {
   const { t } = useI18n();
   const { shutdown, sleepScreen, fetchSleepAvailable } = useSocket();
-  const { connected, mockMode, debugMode, latestSimShots, serverClub, clubSelections, iwrSetup } = useSystemStore(
+  const {
+    connected,
+    mockMode,
+    debugMode,
+    latestSimShots,
+    serverClub,
+    trainingImplement: selectedTrainingImplement,
+    currentView,
+    pickerOpen,
+    iwrSetup,
+  } = useSystemStore(
     useShallow((state) => ({
       connected: state.connected,
       mockMode: state.mockMode,
       debugMode: state.debugMode,
       latestSimShots: state.latestSimShots,
       serverClub: state.serverClub,
-      clubSelections: state.clubSelections,
+      trainingImplement: state.trainingImplement,
+      currentView: state.currentView,
+      pickerOpen: state.pickerOpen,
       iwrSetup: state.iwrSetup,
     }))
   );
@@ -123,17 +134,11 @@ function AppContent() {
     }))
   );
 
-  const [currentView, setCurrentView] = useState<PanelView>('live');
   const [selectedClub, setSelectedClub] = useState('driver');
-  const [selectedTrainingImplement, setSelectedTrainingImplement] = useState('driver');
   const [menuOpen, setMenuOpen] = useState(false);
   const [showShutdown, setShowShutdown] = useState(false);
   const [shutdownState, setShutdownState] = useState<ShutdownState>('confirm');
   const [sleepAvailable, setSleepAvailable] = useState(false);
-  // Open on every app load so the user confirms their club before the first
-  // shot; dismissing keeps the default. The /display route returns early below,
-  // so this never appears in the passive TV view.
-  const [pickerOpen, setPickerOpen] = useState(true);
   const [profileDialog, setProfileDialog] = useState<{ mode: 'add' | 'rename'; target: Profile | null } | null>(null);
   const [profileDialogName, setProfileDialogName] = useState('');
   const [clubDialogTarget, setClubDialogTarget] = useState<Profile | null>(null);
@@ -153,20 +158,6 @@ function AppContent() {
   const isDisplayRoute = typeof window !== 'undefined' && window.location.pathname.replace(/\/$/, '') === '/display';
   const isSwingSpeedMode = triggerStatus.mode === 'swing-speed';
 
-  // A club chosen anywhere (another screen, a phone, the simulator) is chosen
-  // for this screen too: close its club picker instead of leaving it over the
-  // Live view until someone taps it here (#473). Done during render, like the
-  // club above. The snapshot a client gets on connect is not a choice and is
-  // not counted, so the picker still opens on every load. In swing-speed mode
-  // the picker holds training implements, which a club choice leaves alone.
-  const [seenClubSelections, setSeenClubSelections] = useState(clubSelections);
-  if (clubSelections !== seenClubSelections) {
-    setSeenClubSelections(clubSelections);
-    if (!isSwingSpeedMode) {
-      setPickerOpen(false);
-    }
-  }
-
   const activeImplementLabel = isSwingSpeedMode
     ? getTrainingImplementLabel(selectedTrainingImplement)
     : getClubName(selectedClub);
@@ -174,7 +165,6 @@ function AppContent() {
   useEffect(() => {
     return socketService.onSessionCleared(() => {
       setClearSessionOpen(false);
-      setCurrentView('live');
     });
   }, []);
 
@@ -221,7 +211,7 @@ function AppContent() {
 
   const handleSelectProfile = (profileId: string) => {
     socketService.setActiveProfile(profileId);
-    setCurrentView('live');
+    socketService.setScreen({ view: 'live' });
   };
 
   const handleRemoveProfile = (profileId: string) => {
@@ -267,13 +257,13 @@ function AppContent() {
 
   const handlePickerSelect = (id: string) => {
     if (isSwingSpeedMode) {
-      setSelectedTrainingImplement(id);
+      useSystemStore.getState().setTrainingImplement(id);
       socketService.setTrainingImplement(id);
     } else {
       setSelectedClub(id);
       socketService.setClub(id);
     }
-    setPickerOpen(false);
+    socketService.setScreen({ picker_open: false });
   };
 
   const handleSleepScreen = async () => {
@@ -319,7 +309,7 @@ function AppContent() {
   }
 
   const changeClubAction = (
-    <PanelAction onClick={() => setPickerOpen(true)}>
+    <PanelAction onClick={() => socketService.setScreen({ picker_open: true })}>
       {isSwingSpeedMode ? t('app.changeImplement') : t('app.changeClub')}
     </PanelAction>
   );
@@ -468,6 +458,7 @@ function AppContent() {
                 mockMode={mockMode}
                 onToggle={() => socketService.toggleDebug()}
                 onUpdateConfig={(config) => socketService.setRadarConfig(config)}
+                onChangeFreezeWait={(waitMs) => socketService.setIwr6843FreezeWait(waitMs)}
                 onReinitializeRadar={() => socketService.reinitializeRadar()}
                 triggerDiagnostics={triggerDiagnostics}
                 triggerStatus={triggerStatus}
@@ -538,14 +529,14 @@ function AppContent() {
           // shift as a profile's enabled-club filter changes what's shown.
           rows={isSwingSpeedMode ? undefined : pickerGridRows(clubSections())}
           onSelect={handlePickerSelect}
-          onClose={() => setPickerOpen(false)}
+          onClose={() => socketService.setScreen({ picker_open: false })}
           wide={isSwingSpeedMode}
         />
       ) : null}
 
       <PanelFooter
         currentView={currentView}
-        onChangeView={setCurrentView}
+        onChangeView={(view) => socketService.setScreen({ view })}
         onOpenMenu={() => setMenuOpen((open) => !open)}
         menuOpen={menuOpen}
         shotCount={profileShots.length}

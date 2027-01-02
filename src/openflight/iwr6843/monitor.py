@@ -108,6 +108,8 @@ class CaptureConfigSummary:
     # phaseCaptureCfg: impact frames plus ball frames, and the ball stride.
     post_frames: int | None = None
     post_stride: int | None = None
+    # phaseCaptureCfg: the frames kept from before the freeze.
+    pre_frames: int | None = None
 
     @property
     def n_tx(self) -> int:
@@ -144,6 +146,7 @@ def read_capture_config(config_path: str | Path) -> CaptureConfigSummary:
     capture_format: str | None = None
     post_frames: int | None = None
     post_stride: int | None = None
+    pre_frames: int | None = None
     with Path(config_path).open(encoding="utf-8") as handle:
         for raw_line in handle:
             line = raw_line.strip()
@@ -166,6 +169,7 @@ def read_capture_config(config_path: str | Path) -> CaptureConfigSummary:
                 # <ballFrames> <ballStride>: the firmware's postFrames is
                 # impactFrames + ballFrames (l3_cli_phaseCaptureCfg).
                 if len(fields) >= 12:
+                    pre_frames = int(fields[3])
                     post_frames = int(fields[6]) + int(fields[10])
                     post_stride = int(fields[11])
     return CaptureConfigSummary(
@@ -178,6 +182,7 @@ def read_capture_config(config_path: str | Path) -> CaptureConfigSummary:
         capture_format=capture_format,
         post_frames=post_frames,
         post_stride=post_stride,
+        pre_frames=pre_frames,
     )
 
 
@@ -296,13 +301,133 @@ def tee_relative_config(lines: list[str], tee_bin: int, fft_size: int = 128) -> 
     return rewritten
 
 
+# A freeze the host asks for after the moment (host_freeze): the OPS243's own
+# trigger reaches the Pi only when its dump starts, after impact, so the ring
+# must hold what came BEFORE the freeze. The firmware needs at least one
+# impact and one ball frame after it (capture_plan.c); every other frame of
+# the cfg's plan becomes a pre frame.
+HOST_FREEZE_POST_FRAMES = 2
+# A freeze on the OPS243's trigger message comes BEFORE impact: the OPS fires
+# on the downswing, 6-37 ms ahead (median 27 ms, 14 shots at a 50 mph
+# threshold, 2027-01-02), and the message takes 12 of those. The cfg's own
+# plan then ends, and moves its window out, too soon: it held the ball in 2
+# frames (median; 4 or fewer on 13 of the 14), where this one would have held
+# 12 or more on all 14. So nearly the whole ring goes after the freeze, and
+# the freeze waits. What that buys is ball flight, which the launch angle needs
+# all of: on 21 hits with 34 ms of it, hiding the last 4 ms left 9 angles
+# within 3 degrees of the whole capture's.
+HOST_FREEZE_EARLY_PRE_FRAMES = 2
+HOST_FREEZE_EARLY_WAIT_S = 0.008
+# The longest wait on offer. Past it the ring starts after impact on most
+# shots: at 20 ms on 10 of the 14 measured ones.
+HOST_FREEZE_EARLY_WAIT_MAX_S = 0.020
+# Nearer the tee than the late plan's window: 42 of the 53 bins (2 m) for the ball.
+HOST_FREEZE_EARLY_BEFORE_TEE_BINS = 10
+# Where every frame's window starts, short of the tee: about 0.75 m of club
+# approach, which leaves 37 of the wide profiles' 53 bins (1.7 m) for the
+# ball. A choice, not a measurement.
+HOST_FREEZE_BEFORE_TEE_BINS = 16
+# The compact formats keep a narrow window where the board's trackers point,
+# and those only run with the self-trigger.
+_HOST_FREEZE_REFUSED_FORMATS = ("compact16", "adaptive16")
+
+
+def check_host_freeze_wait(wait_s: float) -> float:
+    """``wait_s`` if the host may wait that long before a freeze, else ValueError."""
+    if not 0.0 <= wait_s <= HOST_FREEZE_EARLY_WAIT_MAX_S:  # NaN fails too
+        raise ValueError(
+            f"the wait must be 0-{HOST_FREEZE_EARLY_WAIT_MAX_S * 1000.0:g} ms, "
+            f"got {wait_s * 1000.0:g}"
+        )
+    return float(wait_s)
+
+
+def host_freeze_frames(total_frames: int, late: bool) -> tuple[int, int]:
+    """(frames before, frames after) a host freeze, of a plan's total."""
+    pre = total_frames - HOST_FREEZE_POST_FRAMES if late else HOST_FREEZE_EARLY_PRE_FRAMES
+    if pre < 1 or total_frames - pre < HOST_FREEZE_POST_FRAMES:
+        least = HOST_FREEZE_POST_FRAMES + (1 if late else HOST_FREEZE_EARLY_PRE_FRAMES)
+        raise ValueError(
+            f"{_PHASE_CAPTURE} holds {total_frames} frames; a host freeze needs at least {least}"
+        )
+    return pre, total_frames - pre
+
+
+def host_freeze_reach_s(config_path: str | Path, late: bool) -> tuple[float, float] | None:
+    """How far the ring reaches (back from, past) a host freeze, once
+    host_freeze_config has rewritten the cfg's plan. None when the cfg has
+    no frame period or no phased plan."""
+    summary = read_capture_config(config_path)
+    if summary.frame_period_s is None or None in (summary.pre_frames, summary.post_frames):
+        return None
+    pre, post = host_freeze_frames(summary.pre_frames + summary.post_frames, late)
+    return pre * summary.frame_period_s, post * summary.frame_period_s
+
+
+def host_freeze_config(
+    lines: list[str], tee_bin: int, late: bool, fft_size: int = 128
+) -> list[str]:
+    """The cfg lines with the plan turned to what a host freeze can catch.
+
+    The shipped plans keep most of the ring for after the freeze (the wide
+    2 ms profile: 18 ms before, 30 ms after), which suits a freeze at
+    impact. A ``late`` one (the OPS243's data) comes after the ball has
+    left, so all but HOST_FREEZE_POST_FRAMES of the plan's frames become pre
+    frames. Otherwise (its trigger message) it comes before impact, by a
+    time that varies from swing to swing, so all but
+    HOST_FREEZE_EARLY_PRE_FRAMES go after it. Either way every frame keeps
+    the same window, from HOST_FREEZE_BEFORE_TEE_BINS (or
+    HOST_FREEZE_EARLY_BEFORE_TEE_BINS) short of the tee outward: a window
+    that moves out at a set time needs to know impact. The widths, the frame total and the frame
+    period stay as configured. ``captureCfg adaptive`` is sent switched
+    off, since the board keeps it from an earlier session and it would
+    move the windows apart again.
+
+    Raises ValueError without exactly one well-formed phaseCaptureCfg or
+    with fewer frames than the firmware needs.
+    """
+    indices = [i for i, line in enumerate(lines) if line.strip().startswith(_PHASE_CAPTURE)]
+    if len(indices) != 1:
+        raise ValueError(f"expected one {_PHASE_CAPTURE} line, found {len(indices)}")
+    index = indices[0]
+    fields = lines[index].split()[1:]
+    if len(fields) != 11:
+        raise ValueError(f"{_PHASE_CAPTURE} needs 11 values, got {len(fields)}")
+    values = [int(field) for field in fields]
+    pre_bins, impact_bins, post_bins = values[1], values[4], values[7]
+    total_frames = values[2] + values[5] + values[9]
+    pre_frames, post_frames = host_freeze_frames(total_frames, late)
+    before_tee = HOST_FREEZE_BEFORE_TEE_BINS if late else HOST_FREEZE_EARLY_BEFORE_TEE_BINS
+    near = tee_bin - before_tee
+    post_start = _window_start(near, post_bins, fft_size)
+    rewritten_values = [
+        _window_start(near, pre_bins, fft_size),
+        pre_bins,
+        pre_frames,
+        _window_start(near, impact_bins, fft_size),
+        impact_bins,
+        post_frames - 1,
+        post_start,
+        post_bins,
+        post_start,
+        1,
+        1,
+    ]
+    rewritten = [line for line in lines if not line.strip().startswith(_ADAPTIVE_CAPTURE)]
+    index = next(i for i, line in enumerate(rewritten) if line.strip().startswith(_PHASE_CAPTURE))
+    rewritten[index] = " ".join([_PHASE_CAPTURE, *(str(value) for value in rewritten_values)])
+    rewritten.insert(index, f"{_ADAPTIVE_CAPTURE} 0 {before_tee} {CAPTURE_MARGIN_BINS}")
+    return rewritten
+
+
 def _monotonic() -> float:
     """Clock for the startup sample. Tests replace this so startup does not sleep."""
     return time.monotonic()
 
 
 def _pause(seconds: float) -> None:
-    """Wait between background samples. Tests replace this so startup does not sleep."""
+    """Wait between background samples, or before a host freeze. Tests replace this so
+    startup does not sleep."""
     time.sleep(seconds)
 
 
@@ -604,6 +729,9 @@ class IWR6843Capture:
     raw: bytes | None
     path: Path | None
     error: str | None = None
+    # When the worker began the readback command that freezes the ring;
+    # None when no readback ran. The board stops a few frames later.
+    freeze_timestamp: float | None = None
     temperature_report: dict[str, int] | None = None
     noise_power: float | None = None
     onboard_track: OnboardTrack | None = None
@@ -678,7 +806,28 @@ class IWR6843CaptureMonitor:
         readback: bool = True,
         full_capture: bool = False,
         result_wait_s: float | None = None,
+        host_freeze: bool = False,
+        host_freeze_late: bool = True,
+        host_freeze_wait_s: float = HOST_FREEZE_EARLY_WAIT_S,
     ):
+        if host_freeze and self_trigger is not None:
+            raise ValueError("host_freeze and the self-trigger cannot run together")
+        if host_freeze and not readback:
+            raise ValueError(
+                "host_freeze needs the readback: without the self-trigger the board "
+                "builds no result, so the ring is all a shot has"
+            )
+        if host_freeze and tee_range_m is None:
+            raise ValueError("host_freeze needs the tee range to place the capture windows")
+        # The freeze comes from the host, through notify_trigger: the trigger
+        # pin is not opened, and the board is not asked for a result first,
+        # which would only delay the freeze. Late means after the ball has
+        # left (the OPS243's dump starting), otherwise before impact (its
+        # trigger message); host_freeze_config turns the plan to either.
+        self.host_freeze = host_freeze
+        self.host_freeze_late = host_freeze_late
+        self._host_freeze_wait_s = HOST_FREEZE_EARLY_WAIT_S
+        self.host_freeze_wait_s = host_freeze_wait_s
         if save_dumps and not readback:
             raise ValueError("save_dumps needs the readback: without it there is no dump to save")
         if full_capture and not readback:
@@ -756,6 +905,9 @@ class IWR6843CaptureMonitor:
         self._edge_pending = False
         self._sequence = 0
         self._last_edge_timestamp = 0.0
+        # Edges refused because the board was still on an earlier capture
+        # (refused_as_busy).
+        self._busy_edges: deque[float] = deque(maxlen=16)
         self._events: queue.Queue = queue.Queue()
         self._captures: deque[IWR6843Capture] = deque()
         self._condition = threading.Condition()
@@ -792,14 +944,40 @@ class IWR6843CaptureMonitor:
         # Read once at start; None when the image predates ``stats version``.
         self.firmware_version: FirmwareVersion | None = None
 
+    @property
+    def host_freeze_wait_s(self) -> float:
+        """How long after the OPS243's trigger message the freeze is sent. Read
+        once per trigger, so a change counts from the next one."""
+        return self._host_freeze_wait_s
+
+    @host_freeze_wait_s.setter
+    def host_freeze_wait_s(self, wait_s: float) -> None:
+        self._host_freeze_wait_s = check_host_freeze_wait(wait_s)
+
     def _tee_relative_config_lines(self) -> list[str] | None:
         """The cfg with its windows on the tee, or None to send the file as it is."""
         if self.tee_range_m is None:
             return None
         tee_bin = tee_global_bin(self.tee_range_m, self.config_path)
-        lines = tee_relative_config(
-            self.config_path.read_text(encoding="utf-8").splitlines(), tee_bin
-        )
+        cfg_lines = self.config_path.read_text(encoding="utf-8").splitlines()
+        if self.host_freeze:
+            capture_format = read_capture_config(self.config_path).capture_format
+            if capture_format in _HOST_FREEZE_REFUSED_FORMATS:
+                raise ValueError(
+                    f"a host freeze cannot use a {capture_format} profile: it keeps only "
+                    "a narrow window where the board's trackers point, and they run "
+                    "only with the self-trigger"
+                )
+        if self.host_freeze:
+            lines = host_freeze_config(cfg_lines, tee_bin, self.host_freeze_late)
+            logger.info(
+                "[IWR6843] Host freeze: the plan keeps the frames %s the freeze (tee bin %d): %s",
+                "before" if self.host_freeze_late else "after",
+                tee_bin,
+                next(line for line in lines if line.startswith(_PHASE_CAPTURE)),
+            )
+            return lines
+        lines = tee_relative_config(cfg_lines, tee_bin)
         logger.info(
             "[IWR6843] Capture windows on the tee (bin %d): %s",
             tee_bin,
@@ -811,6 +989,15 @@ class IWR6843CaptureMonitor:
     def watch_self_trigger(self) -> bool:
         """True when the firmware trigger replaces the GPIO edge."""
         return self.self_trigger is not None
+
+    @property
+    def _trigger_source(self) -> str:
+        """What starts a capture, for the log."""
+        if self.watch_self_trigger:
+            return "firmware self-trigger"
+        if self.host_freeze:
+            return "the host's freeze (no pin)"
+        return f"BCM{self.gpio_pin}"
 
     @property
     def port(self) -> str:
@@ -897,7 +1084,7 @@ class IWR6843CaptureMonitor:
 
             # The self-trigger listens for the firmware line; the pin stays
             # free so a stray sound-gate edge cannot start a second capture.
-            if not self.watch_self_trigger:
+            if not self.watch_self_trigger and not self.host_freeze:
                 self._button = self._open_button()
             self._running = True
             self._worker = threading.Thread(
@@ -919,8 +1106,8 @@ class IWR6843CaptureMonitor:
                 self.radar.close()
             raise
         logger.info(
-            "[IWR6843] Configured on BCM%d using %s (%s%s%s)",
-            self.gpio_pin,
+            "[IWR6843] Configured on %s using %s (%s%s%s)",
+            self._trigger_source,
             self.port,
             self.config_path.name,
             ", armed" if self._armed else ", waiting for OPS",
@@ -1161,13 +1348,10 @@ class IWR6843CaptureMonitor:
         # startup cannot synchronously create a false capture. The self-trigger
         # path listens for the firmware line instead of this pin; notices that
         # arrive while disarmed are consumed and released by the worker.
-        if not self.watch_self_trigger:
+        if self._button is not None:
             self._button.when_pressed = self.notify_trigger
         self._armed = True
-        logger.info(
-            "[IWR6843] Armed on %s",
-            "firmware self-trigger" if self.watch_self_trigger else f"BCM{self.gpio_pin}",
-        )
+        logger.info("[IWR6843] Armed on %s", self._trigger_source)
 
     def add_trigger_observer(self, observer: Callable[[float], None]) -> None:
         """Notify one more listener when a trigger is accepted."""
@@ -1227,6 +1411,9 @@ class IWR6843CaptureMonitor:
                 or edge_timestamp - self._last_edge_timestamp < 0.1
             ):
                 logger.debug("[IWR6843] Ignoring duplicate/busy trigger edge")
+                # Within 0.1 s it is the same swing's second edge.
+                if edge_timestamp - self._last_edge_timestamp >= 0.1:
+                    self._busy_edges.append(edge_timestamp)
                 return False
             self._last_edge_timestamp = edge_timestamp
             self._edge_pending = True
@@ -1543,8 +1730,11 @@ class IWR6843CaptureMonitor:
         metadata = None
         noise_power = None
         onboard_track = None
+        freeze_timestamp = None
         # Every edge, self-trigger or sound: the result carries the shot's angles.
-        onboard_result = self._read_onboard_result(edge_timestamp)
+        # Not a host freeze: the board has no result without the self-trigger,
+        # and asking would hold the freeze back by a CLI round trip.
+        onboard_result = None if self.host_freeze else self._read_onboard_result(edge_timestamp)
         # Before the readback: it takes the freeze the verdict reads under.
         outward = self._read_outward_verdict(onboard_result)
         if outward is not None and outward.launch_replaced:
@@ -1560,6 +1750,9 @@ class IWR6843CaptureMonitor:
         else:
             try:
                 logger.info("[IWR6843] Trigger #%d: reading track samples", sequence)
+                if self.host_freeze and not self.host_freeze_late:
+                    _pause(max(0.0, edge_timestamp + self.host_freeze_wait_s - time.time()))
+                freeze_timestamp = time.time()
                 raw, noise_power, onboard_track = self._read_capture()
                 metadata = self._validate_dump(raw)
                 if self.save_dumps:
@@ -1578,6 +1771,7 @@ class IWR6843CaptureMonitor:
             raw=raw,
             path=path,
             error=error,
+            freeze_timestamp=freeze_timestamp,
             temperature_report=(
                 metadata.get("temperature_report") if metadata is not None else None
             ),
@@ -1606,6 +1800,16 @@ class IWR6843CaptureMonitor:
         # frozen or the capture stopped, and then nothing fires again.
         self._ensure_armed()
         self._notify_ready(capture)
+
+    def refused_as_busy(self, impact_timestamp: float | None) -> bool:
+        """True when this shot's trigger came while the board was still reading
+        an earlier capture back: it froze nothing, so no capture will come."""
+        if impact_timestamp is None:
+            return False
+        with self._condition:
+            return any(
+                abs(edge - impact_timestamp) <= self.match_tolerance_s for edge in self._busy_edges
+            )
 
     def capture_for_shot(
         self,
@@ -1718,6 +1922,9 @@ __all__ = [
     "IWR6843CaptureMonitor",
     "SelfTriggerConfig",
     "check_first_window_bin",
+    "check_host_freeze_wait",
+    "host_freeze_config",
+    "host_freeze_reach_s",
     "measure_trigger_level",
     "read_capture_config",
     "self_trigger_bin",

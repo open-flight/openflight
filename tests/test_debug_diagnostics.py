@@ -395,6 +395,8 @@ class TestRadarSettings:
                 "self_trigger": "triggerCfg 41 2.0 1",
                 "tee_slant_range_m": 2.0,
                 "ball_snr": None,
+                "ops_freeze": None,
+                "ops_freeze_wait": None,
             },
         )
 
@@ -416,6 +418,8 @@ class TestRadarSettings:
             "self_trigger_snr": 2.0,
             "tee_m": 2.0,
             "ball_snr": None,
+            "ops_freeze": None,
+            "ops_freeze_wait": None,
             "error": None,
         }
         json.dumps(settings, allow_nan=False)
@@ -442,6 +446,8 @@ class TestRadarSettings:
             "self_trigger_snr": None,
             "tee_m": None,
             "ball_snr": None,
+            "ops_freeze": None,
+            "ops_freeze_wait": None,
             "error": "no port",
         }
 

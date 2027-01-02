@@ -386,6 +386,7 @@ class SessionLogger:
         fire_record: Optional[Dict[str, Any]] = None,
         trigger_aim: Optional[Dict[str, Any]] = None,
         no_ball: Optional[Dict[str, Any]] = None,
+        freeze_timestamp: Optional[float] = None,
     ):
         """Log the TI raw-dump reference and complete LCMF evidence.
 
@@ -395,6 +396,8 @@ class SessionLogger:
         and tape bins, the leads, the offset and the range correction.
         ``no_ball`` is the board's no-ball verdict and what the kiosk made of
         it (#425, outward_line.no_ball_decision); None without a verdict.
+        ``freeze_timestamp`` is when the Pi began the readback command that
+        freezes the ring; None when the ring was not read back.
         """
         if not self.enabled:
             return
@@ -407,6 +410,12 @@ class SessionLogger:
                 "trigger_delta_ms": (
                     round((trigger_timestamp - shot_timestamp) * 1000.0, 3)
                     if trigger_timestamp is not None and shot_timestamp is not None
+                    else None
+                ),
+                "freeze_timestamp": freeze_timestamp,
+                "freeze_delta_ms": (
+                    round((freeze_timestamp - shot_timestamp) * 1000.0, 3)
+                    if freeze_timestamp is not None and shot_timestamp is not None
                     else None
                 ),
                 "capture_path": capture_path,

@@ -20,10 +20,12 @@ import type {
   SimStatus,
 } from '../types/socket';
 import type { PowerStatus } from '../types/power';
+import type { PanelView } from '../components/panel/views';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { playReadyCue } from '../utils/audioCue';
 import { handleShotMessage, handleShotUpdate, type ShotMessage, type ShotUpdateMessage } from './handleShotMessage';
-import { ingestClubChange, ingestSessionClub, type ClubChangedMessage } from './sessionClubSync';
+import { ingestSessionClub } from './sessionClubSync';
+import { ingestScreenState, type ScreenStateMessage } from './screenSync';
 import { remainingShotsAfterClear } from './sessionClear';
 import { useProfileStore } from '../stores/useProfileStore';
 import type { ProfilesSnapshot } from '../types/profile';
@@ -120,8 +122,16 @@ class SocketService {
       console.warn(`Sim shot dropped: ${data.reason}`);
     });
 
-    this.socket.on('club_changed', (data: ClubChangedMessage) => {
-      ingestClubChange(data);
+    this.socket.on('club_changed', (data: { club?: string }) => {
+      ingestSessionClub(data?.club);
+    });
+
+    this.socket.on('screen_state', (data: ScreenStateMessage) => {
+      ingestScreenState(data);
+    });
+
+    this.socket.on('training_implement_changed', (data: { implement: string }) => {
+      useSystemStore.getState().setTrainingImplement(data.implement);
     });
 
     this.socket.on('profiles', (data: ProfilesSnapshot) => {
@@ -251,6 +261,18 @@ class SocketService {
     this.socket?.emit('set_club', { club });
   }
 
+  /**
+   * Show a view, or open or close the picker, on every screen. This screen
+   * changes at once. Without a connection only this screen does: a change kept
+   * for later would move every screen when the connection comes back.
+   */
+  setScreen(change: ScreenStateMessage & { view?: PanelView }) {
+    ingestScreenState(change);
+    if (this.socket?.connected) {
+      this.socket.emit('set_screen', change);
+    }
+  }
+
   setTrainingImplement(implement: string) {
     this.socket?.emit('set_training_implement', { implement });
   }
@@ -287,6 +309,10 @@ class SocketService {
 
   setRadarConfig(config: Partial<RadarConfig>) {
     this.socket?.emit('set_radar_config', config);
+  }
+
+  setIwr6843FreezeWait(waitMs: number) {
+    this.socket?.emit('set_iwr6843_ops_freeze_wait', { wait_ms: waitMs });
   }
 
   setCameraCaptureSettings(settings: Partial<CameraCaptureSettings>) {
