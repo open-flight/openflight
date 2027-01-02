@@ -83,6 +83,15 @@ scripts/start-kiosk.sh --trigger sound --sound-pre-trigger 16
 
 The internal trigger does not depend on the SEN-14262 sound edge. Existing sound-trigger wiring can remain installed, but selecting `hardware` is the software choice that activates the OPS243 internal trigger.
 
+## With the IWR6843 self-trigger
+
+`--trigger hardware --iwr6843 --iwr6843-self-trigger` arms both radars' own
+triggers ([#520](https://github.com/open-flight/openflight/issues/520)). The
+Pi sends no `S!`. It pairs the OPS243 capture with the IWR6843 capture
+nearest in time, within 0.75 s, and logs `OPS trigger -> IWR fire: <n> ms`
+for each paired shot. A shot only the OPS243 catches is shown with ball and
+club speed and without launch angle. Not run on a board yet.
+
 ## Raspberry Pi retest checklist
 
 Before treating a change to this mode as ready for merge, run the hardware path
