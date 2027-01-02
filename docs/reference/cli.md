@@ -66,10 +66,11 @@ The supported angle radar.
 | `--iwr6843` | flag | Enable TI IWR6843 L3 capture and LCMF-v1 vertical launch angle |
 | `--iwr6843-port` | — | TI serial port (auto-detect by default) |
 | `--iwr6843-config` | default `config/iwr6843_l3dump_wide_24f3ms_53bin_iq16.cfg` | TI RF config matching the flashed L3 firmware |
-| `--iwr6843-cal` | default `config/iwr6843_calibration_reference.json` | TI complex array/range calibration JSON |
+| `--iwr6843-cal` | — | TI complex array/range calibration JSON (default: this board's, `~/.config/openflight/iwr6843_calibration.json`, when it has been measured; else `config/iwr6843_calibration_reference.json`) |
 | `--iwr6843-trigger-pin` | int; default `17` | BCM GPIO receiving the shared sound-trigger edge (default: 17) |
-| `--iwr6843-tee-m` | float; default `1.575` | Antenna-center to tee slant range in metres (default: 1.575) |
-| `--iwr6843-net-m` | float; default `4.6` | Antenna-center to net range in metres (default: 4.6) |
+| `--iwr6843-tee-m` | float; default `1.575` | Distance in metres from the enclosure front to the centre of the ball, not the golfer's feet (horizontal is fine: the ball's height barely changes it). The array's depth behind the front (`--iwr6843-array-depth-m`) is added internally (default: 1.575) |
+| `--iwr6843-array-depth-m` | float | Depth in metres of the IWR6843 antenna array behind the enclosure front, added to `--iwr6843-tee-m` and `--iwr6843-net-m` (default: this board's calibration `array_depth_m`, else 0.027, the openflight-enclosure#12 radar front's CAD; about 0.016 on the enclosure repo's v1 front). Requires --iwr6843 |
+| `--iwr6843-net-m` | float; default `4.6` | Distance in metres from the enclosure front to the net or screen; the array's depth (`--iwr6843-array-depth-m`) is added internally (default: 4.6) |
 | `--iwr6843-tilt-deg` | float | Override mount tilt from the TI calibration JSON |
 | `--iwr6843-radar-height-m` | float | Override antenna-center height from the TI calibration JSON |
 | `--iwr6843-ball-height-m` | float; default `0.04` | Ball-center height above the floor/mat (default: 0.040) |

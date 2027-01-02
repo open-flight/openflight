@@ -13,8 +13,9 @@ import {
 import type { DebugReading, RadarConfig, DebugShotLog, SimShotInfo, SimStatus } from '../types/socket';
 import type { PowerStatus } from '../types/power';
 import { getServerOrigin } from '../utils/serverOrigin';
+import { playReadyCue } from '../utils/audioCue';
 import { handleShotMessage, handleShotUpdate, type ShotMessage, type ShotUpdateMessage } from './handleShotMessage';
-import { ingestSessionClub } from './sessionClubSync';
+import { ingestClubChange, ingestSessionClub, type ClubChangedMessage } from './sessionClubSync';
 import { remainingShotsAfterClear } from './sessionClear';
 import { useProfileStore } from '../stores/useProfileStore';
 import type { ProfilesSnapshot } from '../types/profile';
@@ -74,6 +75,12 @@ class SocketService {
       handleShotMessage(data);
     });
 
+    // The TI radar is armed again after reading a capture back (a `--debug`
+    // dump takes 7-9 s), for a rejected trigger as much as for a shot (#474).
+    this.socket.on('radar_ready', () => {
+      playReadyCue();
+    });
+
     this.socket.on('shot_update', (data: ShotUpdateMessage) => {
       handleShotUpdate(data);
     });
@@ -104,8 +111,8 @@ class SocketService {
       console.warn(`Sim shot dropped: ${data.reason}`);
     });
 
-    this.socket.on('club_changed', (data: { club: string }) => {
-      ingestSessionClub(data.club);
+    this.socket.on('club_changed', (data: ClubChangedMessage) => {
+      ingestClubChange(data);
     });
 
     this.socket.on('profiles', (data: ProfilesSnapshot) => {

@@ -74,7 +74,10 @@ at flash time. See
 
 ## `config/iwr6843_calibration_reference.json`
 
-Per-board complex array and range calibration. Selected with `--iwr6843-cal`.
+Per-board complex array and range calibration. The kiosk and `calibrate.py`
+load this board's own file, `~/.config/openflight/iwr6843_calibration.json`,
+when it exists, else this shipped reference; `--iwr6843-cal` (`--cal`) names
+another file.
 
 | Key | Meaning |
 | --- | --- |
@@ -82,6 +85,7 @@ Per-board complex array and range calibration. Selected with `--iwr6843-cal`.
 | `elem_phase_rad` | Per-element phase correction, 8 elements |
 | `elem_gain` | Per-element gain correction, 8 elements |
 | `convention` | How the correction is applied to the array |
+| `array_depth_m` | Optional. Depth of the antenna array behind the enclosure front, added to the tee and net tapes (default 0.027; `--iwr6843-array-depth-m` wins) |
 
 The shipped file is a **validated starting point**, not a guarantee — per-board
 calibration may be required. Mount tilt and antenna height also live here and

@@ -76,6 +76,39 @@ test('supports club selection choose and dismiss flows against mock backend', as
   await expect(page.locator('.panel-header__club', { hasText: '7 Iron' })).toBeVisible();
 });
 
+test('choosing the club on one screen closes the club picker on every other screen', async ({ page, context }) => {
+  // #473: the kiosk and a laptop browser both open on the picker.
+  const other = await context.newPage();
+  await gotoApp(page);
+  await gotoApp(other);
+  const picker = page.getByRole('dialog', { name: 'Select club' });
+  const otherPicker = other.getByRole('dialog', { name: 'Select club' });
+  await expect(picker).toBeVisible();
+  await expect(otherPicker).toBeVisible();
+  // Both are connected (the header LED sits under the picker): the club the
+  // server sent each of them on connect did not close anything.
+  await expect(page.getByLabel('Server connected')).toBeAttached();
+  await expect(other.getByLabel('Server connected')).toBeAttached();
+  await expect(otherPicker).toBeVisible();
+
+  // Driver is already the club: the choice still closes the picker elsewhere.
+  await picker.getByRole('button', { name: 'DR', exact: true }).click();
+
+  await expect(picker).toBeHidden();
+  await expect(otherPicker).toBeHidden();
+  await expect(other.locator('.panel-header__club', { hasText: 'Driver' })).toBeVisible();
+
+  // A screen that opens its picker again follows a later choice too.
+  await other.locator('.panel-header').getByRole('button', { name: 'Change club' }).click();
+  await expect(otherPicker).toBeVisible();
+  await withControlSocket(async (socket) => {
+    await setClub(socket, '7-iron');
+  });
+  await expect(otherPicker).toBeHidden();
+  await expect(other.locator('.panel-header__club', { hasText: '7 Iron' })).toBeVisible();
+  await expect(page.locator('.panel-header__club', { hasText: '7 Iron' })).toBeVisible();
+});
+
 test('renders live shot data and mock-mode simulate flow', async ({ page }) => {
   await gotoApp(page);
   await dismissPicker(page);

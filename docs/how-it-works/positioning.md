@@ -36,8 +36,8 @@ You must measure and supply:
 
 | Value | Flag |
 | --- | --- |
-| Antenna-centre to tee slant range | `--iwr6843-tee-m` |
-| Antenna-centre to net range | `--iwr6843-net-m` |
+| Enclosure front to ball centre (the array depth is added for you) | `--iwr6843-tee-m` |
+| Enclosure front to net (the array depth is added for you) | `--iwr6843-net-m` |
 | Ball-centre height above the mat | `--iwr6843-ball-height-m` |
 | Mount tilt | `--iwr6843-tilt-deg`, else a [saved phone calibration](../ios-ble.md#calibrate-ti-radar-tilt-with-the-phone), else the calibration JSON |
 | Antenna-centre height | from the calibration JSON, or `--iwr6843-radar-height-m` |

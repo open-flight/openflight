@@ -77,6 +77,7 @@ class IWR6843CaptureMonitor:
         match_tolerance_s: float = 0.75,
         save_dumps: bool = False,
         trigger_observers: list[Callable[[float], None]] | None = None,
+        ready_observers: list[Callable[[IWR6843Capture], None]] | None = None,
     ):
         self.config_path = Path(config_path)
         self.output_dir = Path(output_dir).expanduser()
@@ -96,6 +97,10 @@ class IWR6843CaptureMonitor:
         self._condition = threading.Condition()
         self._worker: threading.Thread | None = None
         self._trigger_observers = list(trigger_observers or [])
+        # Called on the worker with each capture once its dump has ended, good
+        # or failed (#474): the monitor takes no sound edge between a trigger
+        # and this.
+        self._ready_observers = list(ready_observers or [])
 
     @property
     def port(self) -> str:
@@ -191,6 +196,21 @@ class IWR6843CaptureMonitor:
                 logger.warning("[IWR6843] Trigger observer failed", exc_info=True)
         return True
 
+    def _notify_ready(self, capture: IWR6843Capture) -> None:
+        """Tell the ready observers the monitor takes the next sound edge.
+
+        Not while stopping: the worker also finishes a dump for a monitor that
+        is shutting down. A failing observer is logged: the worker goes back
+        to listening either way.
+        """
+        if not self._running:
+            return
+        for observer in self._ready_observers:
+            try:
+                observer(capture)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.warning("[IWR6843] Ready observer failed", exc_info=True)
+
     def _validate_dump(self, raw: bytes) -> dict:
         if len(raw) < HEADER.size:
             raise ValueError(f"short IWR6843 dump: {len(raw)} bytes")
@@ -255,6 +275,7 @@ class IWR6843CaptureMonitor:
                 f"{len(raw)} bytes" if raw is not None else error,
                 capture.dump_duration_s,
             )
+            self._notify_ready(capture)
 
     def capture_for_shot(
         self,

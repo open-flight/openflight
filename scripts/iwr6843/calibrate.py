@@ -11,6 +11,12 @@ from datetime import datetime
 from pathlib import Path
 
 from openflight.iwr6843 import Calibration
+from openflight.iwr6843.calibration import (
+    ARRAY_DEPTH_M,
+    antenna_range_m,
+    resolve_array_depth_m,
+    resolve_calibration_path,
+)
 from openflight.iwr6843.calibration_session import (
     CalibrationSummary,
     JsonlWriter,
@@ -50,12 +56,33 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--cal",
-        default="config/iwr6843_calibration_reference.json",
-        help="IWR6843 array calibration JSON",
+        default=None,
+        help="IWR6843 array calibration JSON (default: this board's, "
+        "~/.config/openflight/iwr6843_calibration.json, when measured; else the reference)",
     )
     parser.add_argument("--outdir", type=Path, default=None, help="Directory for dumps/logs")
-    parser.add_argument("--tee-m", type=float, required=True, help="Radar-to-ball slant range")
-    parser.add_argument("--net-m", type=float, default=None, help="Radar-to-net range")
+    parser.add_argument(
+        "--tee-m",
+        type=float,
+        required=True,
+        help="Distance from the enclosure front to the ball centre, as the kiosk's "
+        "--iwr6843-tee-m (the array's depth, --array-depth-m, is added)",
+    )
+    parser.add_argument(
+        "--net-m",
+        type=float,
+        default=None,
+        help="Distance from the enclosure front to the net, as the kiosk's --iwr6843-net-m",
+    )
+    parser.add_argument(
+        "--array-depth-m",
+        type=float,
+        default=None,
+        help="Depth of the antenna array behind the enclosure front, added to --tee-m and "
+        "--net-m, as the kiosk's --iwr6843-array-depth-m (default: the calibration's "
+        f"array_depth_m, else {ARRAY_DEPTH_M:g}, the openflight-enclosure#12 radar front's "
+        "CAD)",
+    )
     parser.add_argument("--tilt-deg", type=float, default=None, help="Measured mount tilt")
     parser.add_argument("--radar-height-m", type=float, default=None, help="Antenna center height")
     parser.add_argument("--ball-height-m", type=float, default=0.040, help="Ball center height")
@@ -104,6 +131,21 @@ def _resolve_tx_order(config_path: str, requested: str) -> str:
     return requested
 
 
+def _ranges_from_tape(
+    args: argparse.Namespace, array_depth_m: float = ARRAY_DEPTH_M
+) -> tuple[float, float | None]:
+    """Tee and net range from the array, from tapes read off the enclosure front.
+
+    The kiosk takes --iwr6843-tee-m and --iwr6843-net-m the same way, so the
+    same numbers give the calibration and the ball-track clamp the kiosk's
+    geometry. ``array_depth_m`` is the array's depth behind the front
+    (resolve_array_depth_m: --array-depth-m, the calibration, 27 mm).
+    """
+    tee_range_m = antenna_range_m(args.tee_m, array_depth_m)
+    net_range_m = None if args.net_m is None else antenna_range_m(args.net_m, array_depth_m)
+    return tee_range_m, net_range_m
+
+
 def _print_record(summary: CalibrationSummary) -> None:
     record = summary.shots[-1]
     if record.accepted:
@@ -138,15 +180,24 @@ def main() -> int:
     if args.shots <= 0:
         raise SystemExit("--shots must be positive")
 
+    calibration_path = resolve_calibration_path(args.cal)
+    try:
+        array_depth_m, array_depth_source = resolve_array_depth_m(
+            args.array_depth_m, calibration_path
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
     outdir = (args.outdir or _default_outdir()).expanduser()
     outdir.mkdir(parents=True, exist_ok=True)
     writer = JsonlWriter(outdir / "calibration_session.jsonl")
     tx_order = _resolve_tx_order(args.cfg, args.tx_order)
     club = parse_club(args.club)
+    tee_range_m, net_range_m = _ranges_from_tape(args, array_depth_m)
 
     calibration = clone_calibration(
-        Calibration.load(args.cal),
-        tee_range_m=args.tee_m,
+        Calibration.load(str(calibration_path)),
+        tee_range_m=tee_range_m,
         tilt_deg=args.tilt_deg,
         radar_height_m=args.radar_height_m,
         ball_height_m=args.ball_height_m,
@@ -162,9 +213,13 @@ def main() -> int:
             "shots_requested": args.shots,
             "club": club.value,
             "cfg": args.cfg,
-            "cal": args.cal,
+            "cal": str(calibration_path),
             "tee_m": args.tee_m,
             "net_m": args.net_m,
+            "tee_range_m": tee_range_m,
+            "array_depth_m": array_depth_m,
+            "array_depth_source": array_depth_source,
+            "net_range_m": net_range_m,
             "tilt_deg": center_tilt_deg,
             "radar_height_m": calibration.radar_height_m,
             "ball_height_m": calibration.tee_ball_height_m,
@@ -184,7 +239,7 @@ def main() -> int:
     runtime = IWR6843Runtime(
         capture_monitor=iwr_monitor,
         calibration=calibration,
-        net_range_m=args.net_m,
+        net_range_m=net_range_m,
         tx_order=tx_order,
         capture_timeout_s=args.capture_timeout_s,
     )
@@ -213,7 +268,7 @@ def main() -> int:
                 capture.raw,
                 calibration,
                 club=shot.club.value,
-                net_range_m=args.net_m,
+                net_range_m=net_range_m,
                 tx_order=tx_order,
                 tdm_sign_policy="positive",
             )
@@ -223,7 +278,7 @@ def main() -> int:
                     base_calibration=calibration,
                     ball_speed_mph=shot.ball_speed_mph,
                     club=shot.club.value,
-                    net_range_m=args.net_m,
+                    net_range_m=net_range_m,
                     tx_order=tx_order,
                     center_tilt_deg=center_tilt_deg,
                     half_width_deg=args.tilt_sweep_half_width_deg,

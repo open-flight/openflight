@@ -147,8 +147,8 @@ scripts/start-kiosk.sh --mock
 scripts/start-kiosk.sh --battery geekworm
 ```
 
-The IWR6843 example values are not universal. Measure the geometry from the
-antenna center and follow the [operator guide](docs/iwr6843/mounting.md#measure-the-geometry);
+The IWR6843 example values are not universal. Measure your own geometry
+with the [operator guide](docs/iwr6843/mounting.md#measure-the-geometry);
 wrong values bias the result instead of producing an obvious startup error.
 
 Then open http://localhost:8080 or use the touchscreen. Footer tabs switch

@@ -42,6 +42,16 @@ describe('MenuSheet language', () => {
   });
 });
 
+describe('MenuSheet sounds', () => {
+  it('offers the shot and ready sounds on or off, on by default', () => {
+    const html = renderMenu();
+
+    expect(html).toContain('menu-sheet__section-title">Sounds');
+    expect(html).toMatch(/aria-label="Shot and ready sounds"><button[^>]*aria-pressed="true">On<\/button>/);
+    expect(html).toContain('aria-pressed="false">Off</button>');
+  });
+});
+
 describe('MenuSheet battery', () => {
   it('does not show battery in the menu, even when telemetry is present', () => {
     const powerStatus: PowerStatus = {

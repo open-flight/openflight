@@ -8,6 +8,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A tone when the radar is ready for the next shot (#474).** The IWR6843
+  reads each capture back for several seconds and sees no swing until that
+  ends. The UI now plays two low pips at that moment, after a shot and after
+  a trigger rejected as not a shot, next to the unchanged rising chirp for a
+  shot. The server sends a new `radar_ready` socket event when a capture's
+  dump is complete; a readback that failed stays silent. Menu → Sounds turns
+  both tones off for that device.
+- **A setup manifest next to the IWR6843 dumps (#383).** Each session that
+  saves dumps (`--debug`) writes `manifest_<session id>.json` into the dump
+  folder: the tee and net tapes, the array depth, the radar and ball heights,
+  the tilt and its source, the OPS243 firmware, the command line and the
+  OpenFlight commit, plus copies of the calibration JSON and the cfg.
+  `not_measured` lists the array depth and the tilt when they were defaults,
+  and the kiosk warns about them at startup. What to record and send is in
+  [Share your test data](iwr6843/test-sessions.md).
+- **The IWR6843 antenna depth is added for you, and can be set for another
+  radar front.** `--iwr6843-tee-m` and `--iwr6843-net-m` are now tapes from
+  the enclosure front; the software adds the depth of the antenna array behind
+  it. The depth comes from `--iwr6843-array-depth-m` (`--array-depth-m` on
+  `calibrate.py`), else this board's calibration JSON (`array_depth_m`), else
+  27 mm, the openflight-enclosure#12 radar front's CAD. It is checked to
+  0-100 mm, logged at startup with its source, and kept in the session log
+  beside the tape readings. See
+  [Which radar front the defaults assume](iwr6843/mounting.md#which-radar-front-the-defaults-assume).
+- **This board's IWR6843 calibration loads by default.** The kiosk and
+  `calibrate.py` use `~/.config/openflight/iwr6843_calibration.json` when it
+  exists, else the shipped reference; `--iwr6843-cal` / `--cal` still
+  override. The kiosk logs which one it loaded.
+- **Sounds can be turned off per device.** Menu → Sounds turns the tones off
+  for that device, and a browser that holds audio back until the page is
+  tapped says so. A tone that could not start within a second is dropped
+  instead of sounding at the first tap.
 - **Per-profile club visibility.** Each profile can now hide clubs it doesn't
   carry from the club picker, via a new clubs button (🏌) on its card in the
   Profiles panel. Pick which clubs show and save; the picker filters down to
@@ -65,6 +97,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [OPS243 internal trigger and firmware updates](reference/ops243-firmware-history.md).
 
 ### Changed
+- **IWR6843 tee and net distances are taped from the enclosure front.** If
+  your start script holds `--iwr6843-tee-m` and `--iwr6843-net-m` with the
+  27 mm antenna depth added by hand, as the mounting guide used to ask, take
+  it off again: the software now adds it. The session log's
+  `tee_slant_range_m` and `net_range_m` hold the tape readings, with the
+  depth as `array_depth_m`. `scripts/iwr6843/replay.py` still takes ranges
+  from the antenna.
 - **OpenFlight requires Python 3.13 and the latest Raspberry Pi OS (Trixie).**
   Keep your OS updated. Setup and the kiosk's camera start stop on an older one.
 - **Camera capture runs in its own process.** At high frame rates its per-frame
@@ -125,6 +164,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Electron Kiosk Shell](electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 ### Fixed
+- **The club picker closes on every screen once the club is chosen (#473).**
+  With the UI open on the kiosk and in a browser, choosing the club on one
+  left the opening picker over the Live view on the other until it was tapped
+  there. A `club_changed` event for a club chosen just now (on a screen, a
+  phone or the simulator) carries `selected: true`, and every connected screen
+  closes its club picker on it. The club a screen is sent on connect is not a
+  choice, so the picker still opens on every load.
 - **Calculated spin is labeled estimated in simulator output.** Spin produced by
   `--calculated-spin` keeps its RPM value but no longer appears measured in the
   simulator badges or session-log provenance, including derived backspin and sidespin.
