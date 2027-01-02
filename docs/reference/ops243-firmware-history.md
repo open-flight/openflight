@@ -71,6 +71,14 @@ monitor. It is no longer listed: most builders do not need it.
 
 ## Firmware 1.3.3 and updating over the UART
 
+OmniPreSense publishes 1.3.3 for download in
+[omnipresense/OPS243-A_Firmware](https://github.com/omnipresense/OPS243-A_Firmware).
+Against 1.3.2 it adds a message when the speed trigger trips, a signal on `J3`
+pin 1 that stays high until sampling ends, and the `SPnnn` command, which
+restarts the rolling buffer by itself. The
+[release note](../radar/README.md#firmware-133-release-note) is copied in the
+vendor documentation.
+
 OmniPreSense's code-update note was revised twice in November 2026.
 **AN-013-G** (2026-11-06) added a second update method: reflashing over the
 **UART on `J3`** with Infineon's free Memtool and a 3.3 V USB-to-UART cable,
