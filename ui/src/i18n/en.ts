@@ -247,7 +247,7 @@ export const en = {
   'onboard.points': '{club} club / {ball} ball points',
   'radio.title': 'Radar country',
   'radio.noCountry': 'TI radar off: no country set',
-  'radio.noCountryDetail': 'Set this Pi\'s Wi-Fi country and restart. Docs: Radio rules by country',
+  'radio.noCountryDetail': "Set this Pi's Wi-Fi country and restart. Docs: Radio rules by country",
   'radio.unknown': 'TI radar off: no radio rule read for {country}',
   'radio.blocked': 'TI radar off: no setting fits {country}',
   'radio.offDetail': 'Ball speed still works. Docs: Radio rules by country',

@@ -254,7 +254,7 @@ export const fr: Messages = {
   'radio.blocked': 'Radar TI éteint : aucun réglage ne convient pour {country}',
   'radio.offDetail': 'La vitesse de balle fonctionne toujours. Docs : Radio rules by country',
   'radio.unverified': 'Radar TI réglé pour {country}',
-  'radio.unverifiedDetail': 'Sa règle nationale n\'est pas encore lue ; non mesuré',
+  'radio.unverifiedDetail': "Sa règle nationale n'est pas encore lue ; non mesuré",
   'radio.pending': 'Les réglages du radar TI ne conviennent pas encore pour {country}',
   'radio.pendingDetail': 'Un réglage adapté est prévu. Docs : Radio rules by country',
 };

@@ -33,8 +33,10 @@ describe('RadioBanner', () => {
   it('says how to set a country when there is none', () => {
     const html = text(
       renderToString(
-        <RadioBanner radio={radio({ country: null, name: null, source: 'none', notice: 'no_country', transmit: false })} />,
-      ),
+        <RadioBanner
+          radio={radio({ country: null, name: null, source: 'none', notice: 'no_country', transmit: false })}
+        />
+      )
     );
     expect(html).toContain('setup-banner--error');
     expect(html).toContain('TI radar off: no country set');
@@ -44,8 +46,10 @@ describe('RadioBanner', () => {
   it('names a blocked country and says speed still works', () => {
     const html = text(
       renderToString(
-        <RadioBanner radio={radio({ country: 'JP', name: 'Japan', notice: 'blocked', transmit: false, profile: null })} />,
-      ),
+        <RadioBanner
+          radio={radio({ country: 'JP', name: 'Japan', notice: 'blocked', transmit: false, profile: null })}
+        />
+      )
     );
     expect(html).toContain('setup-banner--error');
     expect(html).toContain('TI radar off: no setting fits Japan');
@@ -55,15 +59,15 @@ describe('RadioBanner', () => {
   it('falls back to the code for a country that is not in the rules file', () => {
     const html = text(
       renderToString(
-        <RadioBanner radio={radio({ country: 'ZZ', name: null, notice: 'unknown_country', transmit: false })} />,
-      ),
+        <RadioBanner radio={radio({ country: 'ZZ', name: null, notice: 'unknown_country', transmit: false })} />
+      )
     );
     expect(html).toContain('no radio rule read for ZZ');
   });
 
   it('warns for an unverified and for a pending country', () => {
     const unverified = text(
-      renderToString(<RadioBanner radio={radio({ country: 'HR', name: 'Croatia', notice: 'unverified' })} />),
+      renderToString(<RadioBanner radio={radio({ country: 'HR', name: 'Croatia', notice: 'unverified' })} />)
     );
     expect(unverified).toContain('setup-banner--warn');
     expect(unverified).toContain('TI radar set up for Croatia');
@@ -71,8 +75,8 @@ describe('RadioBanner', () => {
 
     const pending = text(
       renderToString(
-        <RadioBanner radio={radio({ country: 'US', name: 'United States', notice: 'pending', status: 'pending' })} />,
-      ),
+        <RadioBanner radio={radio({ country: 'US', name: 'United States', notice: 'pending', status: 'pending' })} />
+      )
     );
     expect(pending).toContain('setup-banner--warn');
     expect(pending).toContain('do not fit United States yet');

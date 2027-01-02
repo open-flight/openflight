@@ -153,7 +153,10 @@ describe('RadarSettingsCard', () => {
     expect(setting(offHtml, 'Radio country')).toBe('Not set');
     expect(setting(offHtml, 'Radio settings')).toBe('Radar off');
 
-    const older = radarHtml(renderToStaticMarkup(<RadarSettingsCard radars={selfTriggered} />), 'IWR6843 (TI angle radar)');
+    const older = radarHtml(
+      renderToStaticMarkup(<RadarSettingsCard radars={selfTriggered} />),
+      'IWR6843 (TI angle radar)'
+    );
     expect(setting(older, 'Radio country')).toBe('—');
   });
 
