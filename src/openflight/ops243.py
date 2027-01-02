@@ -190,6 +190,8 @@ class OPS243Radar:
     DEFAULT_BAUD = 57600
     DEFAULT_TIMEOUT = 1.0
     INTERNAL_TRIGGER_FIRMWARE_MINIMUM = (1, 3, 2)
+    # The first release that sends a message the moment its speed trigger trips.
+    TRIGGER_MESSAGE_FIRMWARE_MINIMUM = (1, 3, 3)
     REQUIRED_INTERNAL_TRIGGER_FIRMWARE = ".".join(
         str(part) for part in INTERNAL_TRIGGER_FIRMWARE_MINIMUM
     )
@@ -276,6 +278,11 @@ class OPS243Radar:
         # (ms before the dump's first bytes, text) of the board's last output
         # before a hardware-triggered dump; None when it sent nothing.
         self.last_hardware_trigger_lead_output: Optional[tuple[float, str]] = None
+        # When the board's trigger message was acted on; None when none came in
+        # time (wait_for_hardware_trigger's on_trigger_message).
+        self.last_hardware_trigger_message_timestamp: Optional[float] = None
+        # Firmware 1.3.3 or later; None until the version has been read.
+        self.sends_trigger_message: Optional[bool] = None
         # Most recent OPS-clock -> host-epoch sync (see read_clock_sync).
         self.last_clock_sync: Optional[dict] = None
 
@@ -872,6 +879,7 @@ class OPS243Radar:
                 "or newer in the 1.3 release train; "
                 f"detected {detected}. Update the OPS243 before using --trigger hardware."
             )
+        self.sends_trigger_message = parsed >= self.TRIGGER_MESSAGE_FIRMWARE_MINIMUM
         return version
 
     def set_units(self, unit: SpeedUnit):
@@ -1593,6 +1601,7 @@ class OPS243Radar:
         discard_pending_input: bool = True,
         detect_orphaned_dump: bool = False,
         idle_poll_s: float = 0.02,
+        on_trigger_message: Optional[Callable[[], None]] = None,
     ) -> str:
         """
         Wait for hardware trigger to fire and read the buffer dump.
@@ -1623,6 +1632,10 @@ class OPS243Radar:
                 arrived. ``on_first_byte`` runs at most this long after the
                 dump's first bytes reach the host; a caller that acts on
                 that moment (the IWR6843 freeze) passes about a millisecond.
+            on_trigger_message: Called when firmware 1.3.3 says its speed
+                trigger tripped, as soon as the message's opening is read.
+                Not called when the dump is already in the same read: the
+                moment the message marks has then passed.
 
         Returns:
             Raw response string containing JSON lines, or empty string on timeout
@@ -1651,6 +1664,8 @@ class OPS243Radar:
         # What the board sent last before the dump, and when. Firmware 1.3.3
         # announces its own trigger; this records what it sends.
         self.last_hardware_trigger_lead_output = None
+        self.last_hardware_trigger_message_timestamp = None
+        announcement_open = False
         lead_reads: list[tuple[float, bytes]] = []
         if recovery_required:
             logger.info(
@@ -1669,6 +1684,7 @@ class OPS243Radar:
                     # may be spelled like a capture marker.
                     search_from = 0
                     announced = idle_bytes.find(_TRIGGER_ANNOUNCEMENT)
+                    new_announcement = announced >= 0 and not announcement_open
                     announcement_open = False
                     if announced >= 0:
                         search_from = _json_object_end(idle_bytes, announced)
@@ -1682,6 +1698,18 @@ class OPS243Radar:
                             idle_bytes.find(marker, search_from) for marker in capture_markers
                         ]
                     marker_offsets = [offset for offset in marker_offsets if offset >= 0]
+                    if new_announcement and not marker_offsets:
+                        message_time = time.time()
+                        # The dump is on its way: do not time out in front of it.
+                        deadline = max(deadline, message_time + 1.0)
+                        if on_trigger_message is not None:
+                            self.last_hardware_trigger_message_timestamp = message_time
+                            try:
+                                on_trigger_message()
+                            except Exception:
+                                logger.warning(
+                                    "[OPS] Trigger-message callback failed", exc_info=True
+                                )
                     lead_end = min(marker_offsets) if marker_offsets else len(idle_bytes)
                     lead = bytes(idle_bytes[retained:lead_end])
                     if lead.strip():

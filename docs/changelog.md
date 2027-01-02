@@ -28,24 +28,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on a board.
 - **Experimental: the OPS243's own trigger can freeze the IWR6843 through
   the Pi (#494).** `--trigger hardware --iwr6843 --iwr6843-ops-freeze`
-  runs the IWR6843 without its own trigger. The Pi freezes the IWR6843
-  when the OPS243's data starts arriving, which the driver now notices
-  within about a millisecond instead of up to 20. Up to firmware 1.3.2
-  the OPS243 sends nothing before that; 1.3.3 sends a message when it
-  triggers (`{"trigger_velocity_detected"`), which the mode does not act
-  on yet. The driver never takes that message for the data, and logs
-  whatever arrives before the data with how long before (`[OPS] Output
-  before the capture`). The capture plan is rewritten to keep the frames
-  before the freeze (44 ms on the wide 2 ms profile, 66 ms on the 3 ms
-  one), `--pre-trigger-segments` defaults to the split that ring can
-  still follow (`S#25` and `S#20`, against `S#6`), and the ring is read
-  back after every shot: the launch angle is the host pipeline's, since
-  the board builds a result only with its own trigger. Each shot logs
+  runs the IWR6843 without its own trigger. The Pi freezes it on the
+  message OPS243 firmware 1.3.3 sends when its speed trigger trips
+  (`{"trigger_velocity_detected"`), with the profile's own capture plan and
+  the OPS243's `S#6`. `--iwr6843-ops-freeze data` is for firmware 1.3.2,
+  which sends nothing before its data: the Pi freezes when that starts
+  arriving, the capture plan is rewritten to keep the frames before the
+  freeze (44 ms on the wide 2 ms profile, 66 ms on the 3 ms one), and
+  `--pre-trigger-segments` defaults to the split that ring can still follow
+  (`S#25` and `S#20`), which costs the OPS243 some of the ball. The ring is
+  read back after every shot: the launch angle is the host pipeline's,
+  since the board builds a result only with its own trigger. The driver
+  never takes the message for the data, and logs whatever arrives before
+  the data (`[OPS] Output before the capture`). Each shot logs
   `OPS trigger -> IWR freeze: <n> ms` and where impact sat in the ring,
   and `iwr6843_capture` gains `freeze_timestamp` and `freeze_delta_ms`.
-  No firmware change. Not run on a board: when the OPS243 fires against
-  impact is not measured, and that decides whether the ring holds the
-  shot.
+  No IWR6843 firmware change. Not run on a board: when the OPS243 fires
+  against impact is not measured, and that decides whether the ring holds
+  the shot.
 - **IWR6843 docs: what each trigger path keeps.** The trigger paths section of
   `docs/how-it-works/iwr6843.md` has a redrawn figure of the paths (what
   starts each, what it freezes, what it saves, its limits) and two new ones:

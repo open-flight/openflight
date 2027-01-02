@@ -1,7 +1,7 @@
 """--iwr6843-ops-freeze (#494): the OPS243's own trigger freezes the IWR6843
-through the Pi. The OPS side reports its dump starting, the IWR's capture plan
-keeps the frames before the freeze, the freeze needs no trigger pin, and the
-host pipeline's numbers go on the shot."""
+through the Pi: on the message firmware 1.3.3 sends when it triggers, or on its
+dump starting, where the IWR's capture plan keeps the frames before the freeze.
+The freeze needs no trigger pin, and the host pipeline's numbers go on the shot."""
 
 from __future__ import annotations
 
@@ -164,6 +164,23 @@ def test_a_host_freeze_sends_the_plan_that_keeps_the_frames_before_it(tmp_path, 
     assert any(line.startswith("captureCfg adaptive 0") for line in lines)
     assert "the plan keeps the frames before the freeze" in caplog.text
     assert "the host's freeze (no pin)" in caplog.text
+
+
+def test_a_freeze_near_impact_keeps_the_cfgs_own_plan(tmp_path):
+    """The trigger message comes near impact, as a sound edge does."""
+    radar = _LinesRadar(_raw_dump())
+    monitor = _host_freeze_monitor(tmp_path, radar, host_freeze_late=False)
+    monitor.start()
+    before = time.time()
+    assert monitor.notify_trigger()
+    capture = monitor.capture_for_shot(before, timeout_s=2.0)
+    monitor.stop()
+
+    (lines,) = radar.lines
+    values = _phase_values(lines)
+    assert (values[2], values[5], values[9]) == (9, 7, 8)
+    assert capture is not None and capture.freeze_timestamp is not None
+    assert radar.result_reads == 0
 
 
 def test_a_freeze_is_refused_until_the_monitor_is_armed(tmp_path):
@@ -340,13 +357,109 @@ def test_the_default_idle_poll_is_the_old_20_ms(monkeypatch):
     assert sleeps and set(sleeps) == {0.02}
 
 
+# --- the OPS's trigger message (firmware 1.3.3) ----------------------------------------------
+
+# Its opening is read from the published 1.3.3 image; the values are made up.
+_MESSAGE = b'{"trigger_velocity_detected" : {"magnitude":31, "velocity":-27.5}}\r\n'
+
+
+def _wait(schedule, **kwargs):
+    """(response, seconds into the wait at which the message was acted on, radar)."""
+    radar = _ops_radar(_ScheduledSerial(schedule))
+    calls: list[float] = []
+    started = time.time()
+    response = radar.wait_for_hardware_trigger(
+        timeout=kwargs.pop("timeout", 1.0),
+        dump_grace=1.0,
+        discard_pending_input=False,
+        idle_poll_s=0.001,
+        on_trigger_message=lambda: calls.append(time.time() - started),
+        **kwargs,
+    )
+    return response, calls, radar
+
+
+def test_the_trigger_message_is_acted_on_before_the_dump():
+    dump_started: list[float] = []
+    response, calls, radar = _wait(
+        [(0.02, _MESSAGE), (0.15, _DUMP)], on_first_byte=lambda: dump_started.append(time.time())
+    )
+    assert response == _DUMP.decode("ascii")
+    assert len(calls) == 1 and calls[0] < 0.12
+    assert len(dump_started) == 1
+    assert radar.last_hardware_trigger_message_timestamp < dump_started[0] - 0.05
+
+
+def test_the_opening_is_enough_and_a_split_message_is_one_trigger():
+    response, calls, _ = _wait([(0.02, _MESSAGE[:32]), (0.12, _MESSAGE[32:]), (0.2, _DUMP)])
+    assert response == _DUMP.decode("ascii")
+    assert len(calls) == 1 and calls[0] < 0.1
+
+
+def test_a_message_that_comes_with_the_dump_is_too_late_to_act_on():
+    response, calls, radar = _wait([(0.02, _MESSAGE + _DUMP)])
+    assert response == _DUMP.decode("ascii")
+    assert calls == [] and radar.last_hardware_trigger_message_timestamp is None
+
+
+def test_a_dump_without_a_message_acts_on_nothing():
+    response, calls, radar = _wait([(0.02, _DUMP)])
+    assert response == _DUMP.decode("ascii")
+    assert calls == [] and radar.last_hardware_trigger_message_timestamp is None
+
+
+def test_the_wait_does_not_end_between_the_message_and_its_dump():
+    response, calls, _ = _wait([(0.05, _MESSAGE), (0.25, _DUMP)], timeout=0.12)
+    assert len(calls) == 1
+    assert response == _DUMP.decode("ascii")
+
+
+def test_a_failing_observer_does_not_lose_the_dump():
+    radar = _ops_radar(_ScheduledSerial([(0.02, _MESSAGE), (0.06, _DUMP)]))
+    response = radar.wait_for_hardware_trigger(
+        timeout=1.0, discard_pending_input=False, on_trigger_message=MagicMock(side_effect=OSError)
+    )
+    assert response == _DUMP.decode("ascii")
+
+
+@pytest.mark.parametrize("version, sends", [("1.3.2", False), ("1.3.3", True), ("1.3.9", True)])
+def test_the_firmware_version_says_whether_the_message_exists(monkeypatch, version, sends):
+    radar = _ops_radar(None)
+    monkeypatch.setattr(radar, "_probe_firmware_version", lambda: version)
+    radar.validate_internal_trigger_firmware()
+    assert radar.sends_trigger_message is sends
+
+
+@pytest.mark.parametrize("stamp, warned", [(None, True), (1000.0, False)])
+def test_a_capture_without_its_message_is_a_warning(caplog, stamp, warned):
+    radar = MagicMock()
+    radar.wait_for_hardware_trigger.return_value = "dump"
+    radar.last_hardware_trigger_message_timestamp = stamp
+    processor = MagicMock()
+    processor.parse_capture.return_value = None
+    trigger = HardwareTriggeredCapture()
+    observer = MagicMock()
+    trigger.watch_trigger_message(observer)
+    with caplog.at_level(logging.WARNING):
+        trigger.wait_for_trigger(radar, processor, timeout=1.0)
+    kwargs = radar.wait_for_hardware_trigger.call_args.kwargs
+    assert kwargs["on_trigger_message"] is observer and kwargs["idle_poll_s"] == 0.001
+    assert "on_first_byte" not in kwargs
+    assert ("without a trigger message" in caplog.text) is warned
+
+
+def test_the_message_poll_must_be_positive():
+    with pytest.raises(ValueError, match="poll_s must be positive"):
+        HardwareTriggeredCapture().watch_trigger_message(lambda: None, poll_s=0.0)
+
+
 # --- the kiosk's settings --------------------------------------------------------------------
 
 
 def _args(**overrides) -> SimpleNamespace:
     values = {
         "iwr6843": True,
-        "iwr6843_ops_freeze": True,
+        "iwr6843_ops_freeze": "data",
         "iwr6843_self_trigger": False,
         "iwr6843_config": DEFAULT_IWR6843_CONFIG,
         "trigger": "hardware",
@@ -370,7 +483,27 @@ def test_the_kiosk_picks_the_split_from_the_profile():
 
 def test_an_explicit_split_wins_and_the_plain_hardware_trigger_keeps_six():
     assert server_module._hardware_pre_trigger_segments(_args(pre_trigger_segments=12)) == 12
-    assert server_module._hardware_pre_trigger_segments(_args(iwr6843_ops_freeze=False)) == 6
+    assert server_module._hardware_pre_trigger_segments(_args(iwr6843_ops_freeze=None)) == 6
+
+
+def test_freezing_on_the_message_leaves_the_ops_its_own_split():
+    args = _args(iwr6843_ops_freeze="message")
+    assert server_module._ops_freeze_error(args) is None
+    assert server_module._hardware_pre_trigger_segments(args) == 6
+
+
+@pytest.mark.parametrize(
+    "config, mode, kept, after",
+    [
+        (DEFAULT_IWR6843_CONFIG, "message", 18.0, 30.0),
+        (DEFAULT_IWR6843_CONFIG, "data", 44.0, 4.0),
+        (WIDE_3MS_CONFIG, "message", 27.0, 45.0),
+        (WIDE_3MS_CONFIG, "data", 66.0, 6.0),
+    ],
+)
+def test_what_the_ring_keeps_around_each_freeze(config, mode, kept, after):
+    assert server_module._ops_freeze_kept_before_ms(config, mode) == pytest.approx(kept)
+    assert server_module._ops_freeze_after_ms(config, mode) == pytest.approx(after)
 
 
 def test_the_lead_window_says_when_the_ops_may_fire():
@@ -400,7 +533,7 @@ def test_the_flag_is_refused_with_what_it_cannot_run_with(overrides, message):
 
 def test_the_flag_is_accepted_with_the_hardware_trigger_and_off_by_default():
     assert server_module._ops_freeze_error(_args()) is None
-    assert server_module._ops_freeze_error(_args(iwr6843_ops_freeze=False, iwr6843=False)) is None
+    assert server_module._ops_freeze_error(_args(iwr6843_ops_freeze=None, iwr6843=False)) is None
 
 
 def test_a_cfg_without_a_plan_is_refused(tmp_path):
@@ -417,11 +550,11 @@ def _wired(monkeypatch, segments: int):
     monkeypatch.setattr(
         server_module,
         "iwr6843_runtime_config",
-        {"ops_freeze": True, "kept_before_freeze_ms": 44.0, "after_freeze_ms": 4.0},
+        {"ops_freeze": "data", "kept_before_freeze_ms": 44.0, "after_freeze_ms": 4.0},
     )
     trigger = HardwareTriggeredCapture(pre_trigger_segments=segments)
     capture_monitor = MagicMock()
-    server_module._watch_ops_dump_start(SimpleNamespace(trigger=trigger), capture_monitor)
+    server_module._watch_ops_trigger(SimpleNamespace(trigger=trigger), capture_monitor)
     return trigger, capture_monitor
 
 
@@ -432,8 +565,42 @@ def test_the_ops_dump_start_freezes_the_iwr(monkeypatch, caplog):
     capture_monitor.notify_trigger.assert_called_once_with()
     (record,) = [r for r in caplog.records if "OPS freeze" in r.getMessage()]
     assert record.levelno == logging.INFO
-    assert "30 ms after it triggers (S#25)" in record.getMessage()
+    assert "on the start of the OPS's data (S#25" in record.getMessage()
+    assert "30 ms after it triggers" in record.getMessage()
     assert "from 23 ms before impact to 9 ms after it" in record.getMessage()
+
+
+def _wire_message(monkeypatch, sends_trigger_message):
+    monkeypatch.setattr(
+        server_module,
+        "iwr6843_runtime_config",
+        {"ops_freeze": "message", "kept_before_freeze_ms": 18.0, "after_freeze_ms": 30.0},
+    )
+    trigger = HardwareTriggeredCapture()
+    capture_monitor = MagicMock()
+    radar = SimpleNamespace(sends_trigger_message=sends_trigger_message)
+    server_module._watch_ops_trigger(SimpleNamespace(trigger=trigger, radar=radar), capture_monitor)
+    return trigger, capture_monitor
+
+
+def test_the_ops_trigger_message_freezes_the_iwr(monkeypatch, caplog):
+    with caplog.at_level(logging.INFO, logger="openflight.server"):
+        trigger, capture_monitor = _wire_message(monkeypatch, True)
+    assert trigger._dump_start_observer is None  # pylint: disable=protected-access
+    trigger._trigger_message_observer()  # pylint: disable=protected-access
+    capture_monitor.notify_trigger.assert_called_once_with()
+    (record,) = [r for r in caplog.records if "OPS freeze" in r.getMessage()]
+    assert record.levelno == logging.INFO
+    assert "on the OPS's trigger message (S#6" in record.getMessage()
+    assert "from 19 ms before impact to 13 ms after it" in record.getMessage()
+
+
+@pytest.mark.parametrize("sends_trigger_message", [False, None])
+def test_firmware_without_the_message_is_refused_with_the_way_out(
+    monkeypatch, sends_trigger_message
+):
+    with pytest.raises(RuntimeError, match="--iwr6843-ops-freeze data"):
+        _wire_message(monkeypatch, sends_trigger_message)
 
 
 def test_a_split_the_ring_cannot_follow_is_a_startup_warning(monkeypatch, caplog):
@@ -446,7 +613,7 @@ def test_a_split_the_ring_cannot_follow_is_a_startup_warning(monkeypatch, caplog
 
 def test_a_trigger_that_cannot_report_its_dump_is_refused():
     with pytest.raises(RuntimeError, match="--trigger hardware"):
-        server_module._watch_ops_dump_start(SimpleNamespace(trigger=object()), MagicMock())
+        server_module._watch_ops_trigger(SimpleNamespace(trigger=object()), MagicMock())
 
 
 # --- the shot --------------------------------------------------------------------------------
@@ -507,7 +674,7 @@ def _ops_freeze_server(monkeypatch, shot_result):
     monkeypatch.setattr(
         server_module,
         "iwr6843_runtime_config",
-        {"ops_freeze": True, "kept_before_freeze_ms": 44.0, "after_freeze_ms": 4.0},
+        {"ops_freeze": "data", "kept_before_freeze_ms": 44.0, "after_freeze_ms": 4.0},
     )
     monkeypatch.setattr(server_module, "vertical_confidence", lambda _measurement: 0.77)
     return statuses

@@ -764,6 +764,7 @@ class IWR6843CaptureMonitor:
         full_capture: bool = False,
         result_wait_s: float | None = None,
         host_freeze: bool = False,
+        host_freeze_late: bool = True,
     ):
         if host_freeze and self_trigger is not None:
             raise ValueError("host_freeze and the self-trigger cannot run together")
@@ -774,12 +775,15 @@ class IWR6843CaptureMonitor:
             )
         if host_freeze and tee_range_m is None:
             raise ValueError("host_freeze needs the tee range to place the capture windows")
-        # The freeze comes from the host after the moment, through
-        # notify_trigger (the OPS243's dump starting): the trigger pin is
-        # not opened, the plan keeps the frames before the freeze
-        # (keep_before_freeze_config), and the board is not asked for a
-        # result first, which would only delay the freeze.
+        # The freeze comes from the host, through notify_trigger: the trigger
+        # pin is not opened, and the board is not asked for a result first,
+        # which would only delay the freeze. Late means after the ball has
+        # left (the OPS243's dump starting): the plan then keeps the frames
+        # before the freeze (keep_before_freeze_config). Otherwise it comes
+        # near impact (the OPS243's trigger message) and the cfg's own plan
+        # fits, as it does for a sound edge.
         self.host_freeze = host_freeze
+        self.host_freeze_late = host_freeze_late
         if save_dumps and not readback:
             raise ValueError("save_dumps needs the readback: without it there is no dump to save")
         if full_capture and not readback:
@@ -907,6 +911,7 @@ class IWR6843CaptureMonitor:
                     "a narrow window where the board's trackers point, and they run "
                     "only with the self-trigger"
                 )
+        if self.host_freeze and self.host_freeze_late:
             lines = keep_before_freeze_config(cfg_lines, tee_bin)
             logger.info(
                 "[IWR6843] Host freeze: the plan keeps the frames before the freeze "

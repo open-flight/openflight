@@ -111,29 +111,29 @@ scripts/start-kiosk.sh --trigger hardware --iwr6843 --iwr6843-ops-freeze --debug
 ```
 
 With `--iwr6843-ops-freeze` the IWR6843 runs without its own trigger and the
-Pi freezes it when the OPS243's data starts arriving
-([#494](https://github.com/open-flight/openflight/issues/494)). Up to
-firmware 1.3.2 the OPS243 sends nothing at the moment it triggers, so that
-is the earliest the Pi can know. Firmware 1.3.3 sends a message when it
-triggers (`{"trigger_velocity_detected"`,
-[OmniPreSense's 1.3.3 note](https://github.com/omnipresense/OPS243-A_Firmware));
-the mode does not act on it yet. Not run on a board.
+Pi freezes it on the OPS243's
+([#494](https://github.com/open-flight/openflight/issues/494)). Not run on a
+board. The flag takes what the Pi freezes on:
 
-- `--pre-trigger-segments` defaults to `25` on the wide 2 ms IWR profile and
-  `20` on the 3 ms one, not `6`: the OPS243 sends its data 30 or 51 ms after
-  its trigger, while impact is still in the IWR6843's ring. The OPS243 keeps
-  less of the ball for it.
+| | `message` (when no value is given) | `data` |
+|---|---|---|
+| OPS243 firmware | 1.3.3 or newer; older is refused at start | 1.3.2 or newer |
+| The Pi freezes the IWR6843 | on the message the OPS243 sends when it triggers ([OmniPreSense's 1.3.3 note](https://github.com/omnipresense/OPS243-A_Firmware)) | when the OPS243's data starts arriving |
+| `--pre-trigger-segments` default | `6`, as without the flag | `25` on the wide 2 ms profile, `20` on the 3 ms one, so the data comes 30 or 51 ms after the trigger |
+| IWR6843 capture plan | the profile's own | turned to keep the frames before the freeze |
+| OPS243 data after its trigger | 111 ms | 30 or 51 ms |
+
 - The launch angle comes from the host pipeline, read back from the ring
   after every shot. `--debug` also saves the ring.
-- At start the kiosk logs what the two buffers can hold between them, as a
-  warning when the split is too low for the ring.
+- At start the kiosk logs what the two buffers can hold between them
+  (`[IWR6843] OPS freeze: ...`).
 - Each shot logs `OPS trigger -> IWR freeze: <n> ms` and where impact sat in
   the IWR6843's ring, or `not found`.
+- When the OPS243's data comes without a message ahead of it, `message`
+  freezes nothing and logs a warning. The shot shows without a launch angle.
 - In any `--trigger hardware` run, whatever the OPS243 sends before its
   data is logged with how long before:
-  `[OPS] Output before the capture, <n> ms before its first bytes`. On
-  firmware 1.3.3 that is its trigger message, which the driver never
-  takes for the data.
+  `[OPS] Output before the capture, <n> ms before its first bytes`.
 
 It does not run with `--iwr6843-self-trigger` or an adaptive16 or compact16
 profile. [How the IWR6843 works](how-it-works/iwr6843.md#the-same-through-the-pi-without-the-wire)
