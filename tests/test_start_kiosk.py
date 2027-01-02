@@ -908,8 +908,9 @@ def running_kiosk(tmp_path, request):
 
 
 @_needs_process_groups
-@pytest.mark.parametrize("running_kiosk", [0.2], indirect=True)
+@pytest.mark.parametrize("running_kiosk", [0.2, 3.0], indirect=True)
 def test_one_ctrl_c_shuts_the_server_down_gracefully_and_closes_the_browser(running_kiosk):
+    """3 s spans many exit polls: the wait used to end after one and force the server (#540)."""
     running_kiosk.ctrl_c()
 
     running_kiosk.process.wait(timeout=30)
@@ -917,6 +918,7 @@ def test_one_ctrl_c_shuts_the_server_down_gracefully_and_closes_the_browser(runn
     assert _wait_until_dead(running_kiosk.browser_pids) == [], log
     assert not _is_alive(running_kiosk.server_pid), log
     assert "Closing kiosk shell" in log
+    assert "did not complete graceful shutdown" not in log
     assert "Forcing" not in log
 
 
