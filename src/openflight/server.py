@@ -2572,12 +2572,18 @@ def _save_radar_leds(leds: bool) -> None:
         logger.warning("[SERVER] Could not save the radar LED setting", exc_info=True)
 
 
+# The kiosk and the app can toggle at the same time: keep the radar, radar_config
+# and the saved file on the same value.
+_radar_leds_lock = threading.Lock()
+
+
 def _set_radar_leds(radar, leds) -> None:
     if not isinstance(leds, bool):
         raise ValueError("leds must be true or false")
-    radar.set_leds(leds)
-    radar_config["leds"] = leds
-    _save_radar_leds(leds)
+    with _radar_leds_lock:
+        radar.set_leds(leds)
+        radar_config["leds"] = leds
+        _save_radar_leds(leds)
     print(f"Set radar LEDs: {'on' if leds else 'off'}")
 
 
@@ -2586,14 +2592,15 @@ def _apply_saved_radar_leds(mock: bool) -> None:
     leds = _load_radar_leds()
     if leds is None:
         return
-    radar_config["leds"] = leds
     radar = getattr(monitor, "radar", None)
-    if mock or radar is None:
-        return
-    try:
-        radar.set_leds(leds)
-    except Exception:  # pylint: disable=broad-except
-        logger.warning("[SERVER] Could not apply the saved radar LED setting", exc_info=True)
+    if not mock and radar is not None:
+        try:
+            radar.set_leds(leds)
+        except Exception:  # pylint: disable=broad-except
+            # Report what the radar is doing, not what was asked for.
+            logger.warning("[SERVER] Could not apply the saved radar LED setting", exc_info=True)
+            return
+    radar_config["leds"] = leds
 
 
 # Prevent concurrent recovery requests from issuing overlapping serial commands.

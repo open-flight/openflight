@@ -5226,6 +5226,26 @@ class TestRadarLeds:
         assert led_radar.calls == [False]
         assert server_module.radar_config["leds"] is False
 
+    def test_saved_leds_off_is_not_reported_when_the_radar_rejects_it(self, led_radar, monkeypatch):
+        led_radar.path.write_text('{"leds": false}\n', encoding="utf-8")
+
+        def failing_set_leds(_enabled):
+            raise OSError("serial write failed")
+
+        monkeypatch.setattr(server_module.monitor.radar, "set_leds", failing_set_leds)
+
+        server_module._apply_saved_radar_leds(mock=False)  # pylint: disable=protected-access
+
+        assert server_module.radar_config["leds"] is True
+
+    def test_saved_leds_off_is_reported_in_mock_mode_without_a_radar_command(self, led_radar):
+        led_radar.path.write_text('{"leds": false}\n', encoding="utf-8")
+
+        server_module._apply_saved_radar_leds(mock=True)  # pylint: disable=protected-access
+
+        assert not led_radar.calls
+        assert server_module.radar_config["leds"] is False
+
     def test_no_saved_choice_leaves_the_radar_default(self, led_radar):
         server_module._apply_saved_radar_leds(mock=False)  # pylint: disable=protected-access
 
