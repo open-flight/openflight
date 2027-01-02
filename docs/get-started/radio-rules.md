@@ -69,6 +69,7 @@ Read on 2027-01-02. Not exhaustive.
 | **United Kingdom** | In 24.05-24.15 GHz a radar must sweep at 2 MHz per ms or faster. **The OPS243's constant tone does not sweep** | [Ofcom IR 2030](https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/interface-requirements/ir-2030.pdf), entry IR2030/12/9 |
 | Latvia, Monaco, Azerbaijan | Latvia: limited, no reason given. Monaco: no information. Azerbaijan: not implemented | ERC Recommendation 70-03 |
 | Australia | 24.00-24.25 GHz, radar sensors: 1 W EIRP | [LIPD Class Licence 2025](https://www.legislation.gov.au/F2025L01047/asmade/2025-09-05/text/original/pdf), table 9 item 1 |
+| **Singapore** | 24.00-24.25 GHz: 100 mW EIRP, but "**Radar gun devices are not allowed** to operate under this provision". The text does not say whether a golf speed radar counts as one; ask the regulator | [IMDA TS SRD](https://www.imda.gov.sg/-/media/imda/files/regulation-licensing-and-consultations/ict-standards/telecommunication-standards/radio-comms/imdatssrd.pdf), table 1 row 38c |
 | New Zealand | 24.00-24.25 GHz: 1 W EIRP | [Short Range Devices Notice 2022](https://gazette.govt.nz/notice/id/2022-go3100) |
 | Everywhere else | **Not looked up** | |
 
