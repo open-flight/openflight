@@ -25,12 +25,14 @@ describe('RadarLedsControl', () => {
     expect(html).toMatch(/aria-pressed="true"[^>]*>Off</);
     expect(html).toMatch(/aria-pressed="false"[^>]*>On</);
     expect(html).not.toContain('slider-control--disabled');
+    expect(html).not.toMatch(/<button[^>]*\sdisabled/);
   });
 
-  it('dims the control when tuning is disabled', () => {
+  it('dims the control and disables both buttons when tuning is disabled', () => {
     const html = renderToString(<RadarLedsControl leds disabled onUpdateConfig={() => {}} />);
 
     expect(html).toContain('slider-control--disabled');
+    expect(html.match(/<button[^>]*\sdisabled=""/g)).toHaveLength(2);
   });
 
   it('sends only the flipped leds value when the other option is tapped', () => {

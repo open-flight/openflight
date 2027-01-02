@@ -315,6 +315,7 @@ export function RadarLedsControl({
       <span className="slider-control__label">Radar LEDs</span>
       <SegmentedControl
         ariaLabel="Radar LEDs"
+        disabled={disabled}
         value={leds ? 'on' : 'off'}
         options={[
           { id: 'off', label: 'Off' },

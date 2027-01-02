@@ -720,7 +720,8 @@ for (const viewport of KIOSK_VIEWPORTS) {
 
       const leds = page.getByRole('group', { name: 'Radar LEDs' });
       await expect(leds).toBeInViewport({ ratio: 1 });
-      await expect(leds.getByRole('button', { name: 'On' })).toHaveAttribute('aria-pressed', 'true');
+      // Which option is pressed comes from the host's saved radar-leds.json.
+      await expect(leds.getByRole('button', { pressed: true })).toHaveCount(1);
     });
   });
 }

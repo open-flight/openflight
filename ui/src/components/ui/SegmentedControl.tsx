@@ -5,11 +5,13 @@ export function SegmentedControl<T extends string>({
   options,
   onChange,
   ariaLabel,
+  disabled = false,
 }: {
   value: T;
   options: ReadonlyArray<{ id: T; label: string }>;
   onChange: (id: T) => void;
   ariaLabel: string;
+  disabled?: boolean;
 }) {
   return (
     <div className="segmented-control" role="group" aria-label={ariaLabel}>
@@ -21,6 +23,7 @@ export function SegmentedControl<T extends string>({
             type="button"
             className={`segmented-control__button${active ? ' segmented-control__button--active' : ''}`}
             aria-pressed={active}
+            disabled={disabled}
             onClick={() => onChange(option.id)}
           >
             {option.label}
