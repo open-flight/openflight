@@ -46,7 +46,7 @@ EIRP is the power radiated in the antenna's strongest direction. 100 mW is
 
 | Countries | Rule | Source |
 |---|---|---|
-| Austria, Belgium, Bulgaria, Cyprus, Czechia, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden | 57-64 GHz: 100 mW EIRP and 10 dBm transmit power | [EU Implementing Decision 2025/105](https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj), band 74a. Sweden also [PTSFS 2025:1](https://pts.se/contentassets/b05c8a7d01a64783aafc6a19e1b78590/ptsfs-2025-1-foreskrifter-om-undantag-fran-tillstandsplikt-for-anvandning-av-vissa-radiosandare.pdf), 3 kap. 236 § |
+| Austria, Belgium, Bulgaria, Cyprus, Czechia, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden | 57-64 GHz: 100 mW EIRP and 10 dBm transmit power | [EU Implementing Decision 2025/105](https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj), band 74a |
 | Switzerland, Liechtenstein | Same | [OFCOM RIR1008-31](https://www.ofcomnet.ch/api/rir/1008/31), edition 3.0 |
 | Norway | Same. The text ties the use to standard EN 305 550 | [Fribruksforskriften](https://lovdata.no/dokument/SF/forskrift/2012-01-19-77) § 8 (27) |
 | Australia | Same, plus 13 dBm per MHz | [LIPD Class Licence 2025](https://www.legislation.gov.au/F2025L01047/asmade/2025-09-05/text/original/pdf), item 23 and clause 3 |
