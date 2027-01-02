@@ -164,7 +164,7 @@ Do it in this order, and confirm each step works before starting the next:
 
 Re-flashing is needed when a software update brings a newer image in
 `firmware/releases/`: the kiosk is built for the release `firmware/VERSION`
-names (1.1.0 today). At startup it logs the flashed version and warns when it
+names (1.1.1 today). At startup it logs the flashed version and warns when it
 is older, naming the image to flash; `uv run openflight-firmware query` asks
 the board directly. Older firmware still runs, without the features the
 warning lists.

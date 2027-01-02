@@ -73,10 +73,14 @@ FIRMWARE_FEATURES = (
         "the trigger rules cannot be relaxed from the kiosk "
         "(--iwr6843-club-min-points, --iwr6843-leave-confirm)",
     ),  # #491
+    (
+        SemVer(1, 1, 1),
+        "the board's own launch angle and club path are computed from scrambled channels",
+    ),
 )
 # The oldest firmware the kiosk is built for: the release firmware/VERSION
 # names and firmware/releases/ ships. A feature past it is not asked for yet.
-REQUIRED_FIRMWARE = SemVer(1, 1, 0)
+REQUIRED_FIRMWARE = SemVer(1, 1, 1)
 # Between ``triggerLog result`` reads while the tail lands (a read is ~1 kB
 # at 1 Mbaud, about 10 ms on the wire).
 _RESULT_POLL_S = 0.005

@@ -372,6 +372,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at startup.
 
 ### Fixed
+- **IWR6843 firmware 1.1.1: the board's launch angle and club path are computed
+  from the right channels.** TI's armcl 20.2.7 compiled one loop of the angle
+  estimate wrong: it stepped the output pointer twice per antenna channel, so
+  half of the phase-corrected channels were never written and the board mixed
+  them with whatever the stack held. Every image in `firmware/releases/` up
+  to 1.1.0 has it. Range, speed and the trigger are not affected. The PC
+  build of the same source was right, so no replay showed it. The loop is now
+  written so the compiler gets it right, and
+  `tests/test_iwr6843_release_image.py` looks for the bad code in the shipped
+  image. Checked by running both builds' machine code for the ball's angles
+  and line on 15 captures of 2027-01-02: 1.1.0's point angles are off by
+  degrees, 1.1.1's equal the PC's on all 15. Image 534,212 bytes, SHA-256
+  `99a35a5fd1e164183d296e1a28a3bf57340dc5941501983d0e6540b06394bbc1`; free DATA_RAM is unchanged
+  (418 B). Not yet run on a board. The kiosk still withholds the board's
+  angle while the ball detector is off.
 - **IWR6843 docs brought up to date with firmware 1.1.0.** The pages still
   said the Pi's LCMF-v1 estimate produces the launch angle. The board's
   result packet is the shot's only IWR source; the board builds one only with
