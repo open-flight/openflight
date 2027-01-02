@@ -65,6 +65,7 @@ HOST_SOURCES = (
     "l3_timing.c",
     "l3_window.c",
     "l3_rf_limits.c",
+    "l3_units.c",
     "l3_fire.c",
     "l3_nearmiss.c",
     "l3_notice.c",
@@ -305,6 +306,26 @@ class RfCfg(ctypes.Structure):
         ("chirpCount", ctypes.c_uint32),
         ("chirpTxEnable", ctypes.c_uint8 * RF_MAX_CHIRPS),
         ("chirpVariation", ctypes.c_uint32),
+    ]
+
+
+# l3_units.h: the sweep the self-trigger's settings were tuned on.
+UNITS_REF_BIN_M = 6.0 / 128.0
+UNITS_REF_WAVELENGTH_M = 0.00484
+UNITS_REF_FRAME_US = 2000
+UNITS_FRAME_KEEP_US = 3000
+UNITS_SNAP = 0.005
+
+
+class Units(ctypes.Structure):
+    """l3_units_t: what one range bin and one frame are on the running sweep."""
+
+    _fields_ = [
+        ("binWidthM", ctypes.c_float),
+        ("wavelengthM", ctypes.c_float),
+        ("framePeriodUs", ctypes.c_uint32),
+        ("binScale", ctypes.c_float),
+        ("frameScale", ctypes.c_float),
     ]
 
 
@@ -2130,6 +2151,23 @@ _SIGNATURES: dict[str, tuple[list, object]] = {
     "l3_rf_bin_width_um": ([_P(RfCfg), _U32], _U32),
     "l3_rf_wavelength_nm": ([_P(RfReport)], _U32),
     "l3_rf_format": ([ctypes.c_uint8, _P(RfReport), ctypes.c_char_p, _U32], _U32),
+    # l3_units.h
+    "l3_units_reference": ([_P(Units)], None),
+    "l3_units_set": ([_P(Units), _F32, _F32, _U32], None),
+    "l3_units_same_step": ([_F32, _F32], ctypes.c_uint8),
+    "l3_units_bins": ([_P(Units), _F32], _F32),
+    "l3_units_bin_count": ([_P(Units), _U32], _U32),
+    "l3_units_bins_per_frame": ([_P(Units), _F32], _F32),
+    "l3_units_frames": ([_P(Units), _U32], _U32),
+    "l3_units_points": ([_P(Units), _U32], _U32),
+    "l3_units_tolerance_m": ([_P(Units), _F32], _F32),
+    "l3_units_doppler_period": ([_P(Units), _F32], _F32),
+    "l3_units_trig": ([_P(Units), _P(TrigCfg)], None),
+    "l3_units_scan": ([_P(Units), _P(ScanCfg)], None),
+    "l3_units_track": ([_P(Units), _P(TrackCfg)], None),
+    "l3_units_ball": ([_P(Units), _P(BallTrackCfg)], None),
+    "l3_units_leave": ([_P(Units), _P(LeaveCfg)], None),
+    "l3_units_fit": ([_P(Units), _P(ImpactFitCfg)], None),
     # l3_iq16_stats.h
     "l3_iq16_channel_stats": (
         [_P(ctypes.c_int16), _U32, _U32, _P(Iq16ChannelStats)],

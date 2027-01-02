@@ -190,7 +190,7 @@ def test_the_ball_leave_fallback_is_set_up_rearmed_and_logged():
     assert "l3_leave_cfg_defaults(&gLeave.cfg);" in body("l3_ensureRadarCal")
     assert "l3_leave_cfg_t leaveCfg = gLeave.cfg;" in SOURCE
     assert "l3_leave_cfg_defaults(&leaveCfg);" not in SOURCE
-    assert "leaveCfg.binWidthM = cfg.binWidthM;" in SOURCE
+    assert "l3_units_leave(&gUnits, &leaveCfg);" in SOURCE
     assert "l3_leave_init(&gLeave, &leaveCfg);" in SOURCE
     log = body("l3_cli_triggerLog")
     track = log[log.index('strcmp(argv[1], "track") == 0') :]
@@ -260,9 +260,9 @@ def test_fit_cfg_defaults_once_so_a_configured_band_persists():
     )
     assert SOURCE.count("l3_impact_fit_cfg_defaults(") == 1
     configure = body("l3_clubTrackConfigure")
-    assert "gImpactFitCfg.binWidthM = cfg.binWidthM;" in configure
-    assert "l3_impact_init(&gRangeImpact, &gImpactCfg);" in configure
-    assert "l3_impact_init(&gRangeImpact, &gImpactCfg);" in body("l3_cli_trackCfgImpact")
+    assert "l3_units_fit(&gUnits, &gImpactFitCfg);" in configure
+    assert "l3_impactArm();" in configure
+    assert "l3_impactArm();" in body("l3_cli_trackCfgImpact")
 
 
 def test_band_command_is_a_track_cfg_sub_mode():
@@ -957,6 +957,61 @@ def test_the_check_reads_every_frame_chirps_tx_mask():
     assert "for (index = 1U; index <= numChirps; index++) {" in read, "the SDK counts from 1"
     assert "rf->chirpTxEnable[slot] = (uint8_t)chirp.txEnable;" in read
     assert "chirp.startFreqVar != 0U" in read and "chirp.idleTimeVar != 0U" in read
+
+
+def test_the_rules_follow_the_sweeps_units():
+    """l3_units.h: distances, speeds and durations follow the running sweep."""
+    configure = body("l3_clubTrackConfigure")
+    for call in (
+        "l3_unitsConfigure();",
+        "l3_units_track(&gUnits, &cfg);",
+        "l3_units_fit(&gUnits, &gImpactFitCfg);",
+        "l3_units_leave(&gUnits, &leaveCfg);",
+        "l3_units_scan(&gUnits, &gScanCfg);",
+        "l3_units_ball(&gUnits, &gBallTrackCfg);",
+        "l3_impactArm();",
+    ):
+        assert call in configure, call
+    # Each conversion runs on a cfg fresh from its defaults.
+    assert configure.index("l3_track_cfg_defaults(&cfg);") < configure.index("l3_units_track(")
+    assert configure.index("l3_scan_cfg_defaults(&gScanCfg);") < configure.index("l3_units_scan(")
+    assert configure.index("l3_ball_track_cfg_defaults(&gBallTrackCfg);") < configure.index(
+        "l3_units_ball("
+    )
+    assert "2.0F * gUnits.wavelengthM / (4.0F * gTrigLoopPeriodS)" in configure
+    # The wavelength is no longer a constant anywhere on the board's trigger path.
+    assert "L3_OBS_WAVELENGTH_M" not in SOURCE
+    assert "params.loopPeriodS = gTrigLoopPeriodS;" not in SOURCE
+    assert SOURCE.count("l3_units_doppler_period(&gUnits, gTrigLoopPeriodS)") == 3
+
+    trigger = body("l3_cli_triggerCfg")
+    assert trigger.index("l3_units_trig(&gUnits, &cfg);") < trigger.index("strtoul(argv[1]")
+
+    units = body("l3_unitsConfigure")
+    assert "(gTrackRangeResM > 0.0) ? (float)gTrackRangeResM : gCfgBinWidthM" in units
+    assert "l3_units_set(&gUnits, binWidthM, gCfgWavelengthM, (uint32_t)gFramePeriodUs);" in units
+
+    start = body("l3_cli_sensorStart")
+    assert "gCfgBinWidthM = (float)l3_rf_bin_width_um(&rf, N_SAMPLES) * 1.0e-6F;" in start
+    assert "gCfgWavelengthM = (float)l3_rf_wavelength_nm(&gRfReport) * 1.0e-9F;" in start
+    assert "l3_units_reference(&gUnits);" in body("l3_initTask")
+
+
+def test_trackcfg_refuses_a_range_step_that_is_not_the_cfgs():
+    track = body("l3_cli_trackCfg")
+    assert "!l3_units_same_step((float)values[1], gCfgBinWidthM)" in track
+    assert "Error: trackCfg range step %u um is not the cfg's %u um" in track
+    assert track.index("l3_units_same_step(") < track.index("gTrackRangeResM = values[1];")
+
+
+def test_the_default_club_points_follow_the_frame_period():
+    arm = body("l3_impactArm")
+    assert "if (!gImpactMinPointsNamed) {" in arm
+    assert "cfg.minPoints = l3_units_points(&gUnits, cfg.minPoints);" in arm
+    assert "l3_impact_init(&gRangeImpact, &gImpactCfg);" not in SOURCE
+    impact = body("l3_cli_trackCfgImpact")
+    assert impact.count("gImpactMinPointsNamed = 1U;") == 2
+    assert impact.count("gImpactMinPointsNamed = 0U;") == 1
 
 
 def test_stats_rf_prints_the_line():

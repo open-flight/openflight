@@ -946,7 +946,10 @@ class IWR6843CaptureMonitor:
         self._log_sweep()
         # Always sent, 0 included: the firmware keeps the band across
         # sensorStart, so a restart without the flag must clear it.
-        if not self.radar.set_tee_band(self.tee_band_bins):
+        # The setting is in bins of the 6 m sweep (4.7 cm each); the board
+        # takes the band in the loaded cfg's bins.
+        sweep_bins = self.tee_band_bins * RANGE_SPAN_M / range_span_m(self.config_path)
+        if not self.radar.set_tee_band(sweep_bins):
             logger.info(
                 "[IWR6843] Firmware has no tee band (trackCfg impactFit); "
                 "nothing to clear with the band off"

@@ -421,6 +421,11 @@ class ReplayConfig:
     # dest_bin. Ignored without one, as on the board.
     follow_lead_bins: int = 0
     loop_period_s: float | None = None  # None: n_tx x the shipped chirp period
+    # The sweep the capture was recorded on (l3_units.h). None: the 6 m sweep
+    # at 4.84 mm every capture up to firmware 1.1.0 used. The dump does not
+    # say, so a capture from another radio profile needs both.
+    range_step_m: float | None = None
+    wavelength_m: float | None = None
     fft_size: int = DEFAULT_FFT_SIZE
     stop_at_fire: bool = False  # True: ignore frames after the trigger fires, as the board does
     # Radar calibration: "trackCfg cal" values in the firmware's units.
@@ -1174,8 +1179,23 @@ def replay_dump(
     loop_period_s = config.loop_period_s or same_tx_loop_period_s(n_tx)
     timestamps = frame_timestamps_us(meta)
 
+    # The sweep's units, as l3_unitsConfigure: the settings that mean a
+    # distance, a speed or a duration follow it. A dump without a frame
+    # period keeps the reference frame.
+    units = fw.Units()
+    lib.l3_units_set(
+        ctypes.byref(units),
+        config.range_step_m or RANGE_SPAN_M / config.fft_size,
+        config.wavelength_m or 0.0,
+        int(meta.get("frame_period_us") or 0),
+    )
+    reference_wavelength = abs(units.wavelengthM - fw.UNITS_REF_WAVELENGTH_M) < 1e-8
+    wavelength_m = fw.OBS_WAVELENGTH_M if reference_wavelength else float(units.wavelengthM)
+    doppler_period_s = loop_period_s * (fw.OBS_WAVELENGTH_M / wavelength_m)
+
     trig_cfg = fw.TrigCfg()
     lib.l3_trig_cfg_defaults(ctypes.byref(trig_cfg))
+    lib.l3_units_trig(ctypes.byref(units), ctypes.byref(trig_cfg))
     trig_cfg.teeBin = config.tee_bin
     trig_cfg.snr = config.snr
     trig_cfg.stat = fw.STAT_NAMES[config.stat]
@@ -1196,8 +1216,8 @@ def replay_dump(
 
     track_cfg = fw.TrackCfg()
     lib.l3_track_cfg_defaults(ctypes.byref(track_cfg))
-    track_cfg.binWidthM = RANGE_SPAN_M / config.fft_size
-    track_cfg.velocitySpanMps = 2.0 * fw.OBS_WAVELENGTH_M / (4.0 * loop_period_s)
+    lib.l3_units_track(ctypes.byref(units), ctypes.byref(track_cfg))
+    track_cfg.velocitySpanMps = 2.0 * wavelength_m / (4.0 * loop_period_s)
     cal = _radar_cal(lib, config)
     track_cfg.cal = cal
     tunables.apply_overrides(config.overrides, "club", track_cfg)
@@ -1213,6 +1233,9 @@ def replay_dump(
 
     impact_cfg = fw.ImpactCfg()
     lib.l3_impact_cfg_defaults(ctypes.byref(impact_cfg))
+    # As l3_impactArm: the default club points follow the frame period; an
+    # override is taken as given.
+    impact_cfg.minPoints = lib.l3_units_points(ctypes.byref(units), impact_cfg.minPoints)
     tunables.apply_overrides(config.overrides, "impact", impact_cfg)
     # The range-only impact: the self-trigger (l3_impact_update_range).
     impact = fw.Impact()
@@ -1225,7 +1248,7 @@ def replay_dump(
     # The ball-leave fallback (l3_leave_update): fires when the club rules miss.
     leave_cfg = fw.LeaveCfg()
     lib.l3_leave_cfg_defaults(ctypes.byref(leave_cfg))
-    leave_cfg.binWidthM = RANGE_SPAN_M / config.fft_size
+    lib.l3_units_leave(ctypes.byref(units), ctypes.byref(leave_cfg))
     tunables.apply_overrides(config.overrides, "leave", leave_cfg)
     leave = fw.Leave()
     lib.l3_leave_init(ctypes.byref(leave), ctypes.byref(leave_cfg))
@@ -1236,7 +1259,7 @@ def replay_dump(
     aim = int(aim_bin(lib, config).bin)
     fit_cfg = fw.ImpactFitCfg()
     lib.l3_impact_fit_cfg_defaults(ctypes.byref(fit_cfg))
-    fit_cfg.binWidthM = RANGE_SPAN_M / config.fft_size
+    lib.l3_units_fit(ctypes.byref(units), ctypes.byref(fit_cfg))
     fit_cfg.bandBins = 0.0 if config.band_bins is None else config.band_bins
     tunables.apply_overrides(config.overrides, "fit", fit_cfg)
     # The tee band: re-placed on every idle pre-impact frame from the noise
@@ -1263,7 +1286,7 @@ def replay_dump(
     club_reader = fw.fit_reader(lib, "l3_fit_span_point")
     delivery = fw.Delivery()
     ball_position = fw.Vec3()
-    bin_width_m = RANGE_SPAN_M / config.fft_size
+    bin_width_m = float(units.binWidthM)
     chirp_period_s = loop_period_s / n_tx
     frame_us = int(meta.get("frame_period_us") or FALLBACK_FRAME_PERIOD_US)
 
@@ -1276,7 +1299,7 @@ def replay_dump(
     lib.l3_shot_init(ctypes.byref(shot), ctypes.byref(shot_cfg))
     ball_cfg = fw.BallTrackCfg()
     lib.l3_ball_track_cfg_defaults(ctypes.byref(ball_cfg))
-    ball_cfg.core.binWidthM = bin_width_m
+    lib.l3_units_ball(ctypes.byref(units), ctypes.byref(ball_cfg))
     ball_cfg.core.velocitySpanMps = track_cfg.velocitySpanMps
     ball_cfg.core.cal = cal
     if config.ball_hypotheses is not None:
@@ -1298,6 +1321,7 @@ def replay_dump(
     # The scan plan (l3_scan.h): which bins a frame scores with the band on.
     scan_cfg = fw.ScanCfg()
     lib.l3_scan_cfg_defaults(ctypes.byref(scan_cfg))
+    lib.l3_units_scan(ctypes.byref(units), ctypes.byref(scan_cfg))
     tunables.apply_overrides(config.overrides, "scan", scan_cfg)
     map_cursor = ctypes.c_uint32(0)
     # The fallback's median beyond the band: the post window's frozen floor.
@@ -1325,7 +1349,7 @@ def replay_dump(
                 ball_angle = _angle_summary(static_obs)
 
     params = fw.ObsParams(
-        trig_cfg.stat, trig_cfg.snr, loop_period_s, fw.SUBBIN_NAMES[config.subbin]
+        trig_cfg.stat, trig_cfg.snr, doppler_period_s, fw.SUBBIN_NAMES[config.subbin]
     )
     targets = (fw.TargetObs * fw.OBS_MAX_TARGETS)()
     first_local = ctypes.c_uint32()

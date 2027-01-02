@@ -24,6 +24,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   test suite gains two checks. The version is not bumped and no release
   image is published: the image builds in the Docker container, and it
   has not run on a board.
+- **IWR6843 firmware: the self-trigger's settings follow the sweep (source
+  only, for 1.2.0).** The rules were tuned on 4.69 cm bins and 2 ms
+  frames, and many settings written in bins and frames mean a distance, a
+  speed or a duration. On `paused` (11.9 cm bins, 4 ms frames) they meant
+  something else: the trigger watched 1.43 m short of the ball in place
+  of 0.56 m, and the club gate let 89 m/s through in place of 70.
+  `l3_units.c` converts them when the trigger is armed, and the board now
+  reads the range step and the wavelength from the cfg. The club points
+  the range rules need are a track length in time, so the default is
+  three on 4 ms frames (four at 2 and 3 ms); `--iwr6843-club-min-points`
+  still sets it. The kiosk sends the tee band in the loaded cfg's bins.
+  On the shipped sweeps nothing changes: all 723 recorded captures replay
+  to the same fire frame, rule and track. Thinned to 4 ms frames, 89 % of
+  the recorded fires still fire, against 49 % before. The coarser bins
+  and the lower power are not in that test; not run on a board
+  (`docs/development/firmware.md`, Units).
 - **IWR6843: an experimental `paused` radio profile for the Americas.**
   Every profile so far sweeps 60.0-63.8 GHz at full power with bursts 2 or
   3 ms apart, which does not fit the limits the United States, Canada,

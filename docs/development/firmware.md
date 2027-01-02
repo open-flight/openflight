@@ -1445,6 +1445,62 @@ These were read in a public copy of mmWave SDK 03.05.00.04 (mmWaveLink
 1.2.6.6). The firmware builds against 03.06.02.00-LTS, whose release notes
 list the same mmWaveLink version; its own files were not read.
 
+## Units: Bins And Frames In Metres And Seconds
+
+The self-trigger's settings were tuned on one sweep: 60.0-63.8 GHz, which
+gives 6 m over 128 bins (4.69 cm a bin), in frames 2 ms apart. Many of them
+are written in bins and frames but mean a distance, a speed or a duration.
+A radio profile with a narrower sweep has wider bins (11.9 cm on `paused`)
+and one with pauses has longer frames (4 ms), so those settings follow the
+sweep. `l3_units.c` holds the two scales and converts the settings once,
+when the trigger is armed. The trackers still work in bins and frames.
+
+| Kind | Converted | Examples |
+|---|---|---|
+| Distance | Yes, by the bin width | The trigger's region (`approachBins`, `pastBins`), the club stretch (`clubBins`), `clubNearBins`, `bandSearchBins` |
+| Speed, in bins per frame | Yes, by both | The club and ball gates (`gateBins`), the leave rule's `startBins`, `originGateBins`, the acquire steps |
+| Duration | Yes, by the frame period | `clubHoldFrames`; the club points the range rules need (a track length: four points at 2 ms span 6 ms, three at 4 ms span 8) |
+| Tolerance in bins or counts | No | `newBins`, `confirmBins`, `confirmFrames`, `maxMisses`, fit residuals: scatter scales with the bin by itself |
+| Tolerance written in metres | Follows the bin | `maxAngleResidualM`, the ball hypotheses' `gateM` |
+| Storage | No | Bins per frame, ring frames, table sizes |
+
+On the reference sweep every scale is exactly 1, so every setting comes out
+bit for bit as it went in:
+
+- A range step within 0.5 % of 6 m / 128 is the reference step. The host
+  and the board round the speed of light and the slope differently, by
+  0.07 %.
+- A wavelength within 0.5 % of 4.84 mm is the reference.
+- Frames up to 3 ms keep their counts: the shipped cfgs run 2 and 3 ms
+  frames with the same counts. A longer frame scales from 2 ms.
+
+Where the numbers come from: `sensorStart` reads the range step and the
+wavelength from the cfg; `trackCfg` carries the host's range step, and the
+board refuses one that is not the cfg's (`Error: trackCfg range step ...`).
+A value given on a command line (`triggerCfg` approach and past bins,
+`trackCfg impactFit`, `trackCfg impact minPoints`) is taken as given, in
+the running sweep's bins; only defaults are converted. The kiosk converts
+what it sends: the tee bin, the trigger bin and the tee band.
+
+On `paused` the settings come out as: region 5 bins short and 1 past (12
+and 3), club stretch 6 bins (16), club gate 2.4 bins a frame (3), club held
+near for 5 frames (10), three club points (4).
+
+Not converted yet: the angle solvers still use 4.84 mm (2 % on `paused`),
+and the ball placement detector, the no-ball search, the near-miss log and
+the capture window plan still count in the reference sweep's bins and
+frames.
+
+**What is checked.** Every recorded capture (723, on 2 and 3 ms frames)
+replays to the same fire frame, rule, cause and track points as before the
+change. For 4 ms frames there is no capture, so the 166 recorded 2 ms
+captures that fire were thinned to every second frame, which is the frame
+rate of `paused` with the bins and the power of `wide`: 49 % of those runs
+fire with the settings as tuned and 89 % with the conversion. Of the 488
+captures that do not fire today, 6.8 % of thinned runs fire, against 8.0 %
+for the three-point rule at 2 ms that firmware 1.0.7 replaced. The 11.9 cm
+bins and the lower power are not in that test. Nothing is run on a board.
+
 ## Firmware And Host Contract
 
 The wire format is defined in two places that must stay synchronized:
@@ -1511,6 +1567,7 @@ matching host-parser change and regression tests in the same commit.
 | `firmware/iwr6843/l3_ball_anchor.c`, `l3_ball_anchor.h` | Impact anchor (where and when) that the ball search back-projects to |
 | `firmware/iwr6843/l3_ball_recover.c`, `l3_ball_recover.h`, `l3_ball_hyp.c` | Ball hypotheses and the frames a chosen one missed; compiled out of the board image (`L3_FEATURE_DEFS`), kept in the host build |
 | `firmware/iwr6843/l3_window.c`, `l3_window.h` | Range-FFT window coefficients for the HWA (`captureCfg window`) |
+| `firmware/iwr6843/l3_units.c`, `l3_units.h` | What one bin and one frame are on the running sweep, and the settings converted to it |
 | `firmware/iwr6843/l3_rf_limits.c`, `l3_rf_limits.h` | Radio profiles: what the cfg transmits and the check that refuses a cfg outside the profile (`captureCfg rf`, `stats rf`) |
 | `firmware/iwr6843/l3_zone.c`, `l3_zone.h` | Swing zone box around the tee; host-only, not wired into the trigger |
 | `firmware/iwr6843/l3_result.c`, `l3_result.h` | Measurements with confidence, shot validation, the versioned result packet |
