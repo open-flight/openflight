@@ -1566,6 +1566,7 @@ class OPS243Radar:
         on_first_byte: Optional[Callable[[], None]] = None,
         discard_pending_input: bool = True,
         detect_orphaned_dump: bool = False,
+        idle_poll_s: float = 0.02,
     ) -> str:
         """
         Wait for hardware trigger to fire and read the buffer dump.
@@ -1592,6 +1593,10 @@ class OPS243Radar:
                 ``last_hardware_trigger_orphaned_dump`` set, when a ``Q`` array
                 arrives before any capture marker. That is the tail of a dump
                 whose head was discarded; the board goes idle after it.
+            idle_poll_s: How often the port is checked while nothing has
+                arrived. ``on_first_byte`` runs at most this long after the
+                dump's first bytes reach the host; a caller that acts on
+                that moment (the IWR6843 freeze) passes about a millisecond.
 
         Returns:
             Raw response string containing JSON lines, or empty string on timeout
@@ -1641,7 +1646,9 @@ class OPS243Radar:
                         max_marker = max(len(marker) for marker in capture_markers)
                         if len(idle_bytes) > max_marker:
                             del idle_bytes[:-max_marker]
-                        time.sleep(0.01)
+                        # A marker split across two reads completes within a
+                        # millisecond at any supported baud.
+                        time.sleep(min(0.01, idle_poll_s))
                         continue
                     capture_start = min(marker_offsets)
                     chunk = bytes(idle_bytes[capture_start:])
@@ -1701,7 +1708,8 @@ class OPS243Radar:
                     full_response = "".join(response_lines)
                     if '"Q"' in full_response:
                         break
-                time.sleep(0.02)
+                # Once the dump is in flight nothing waits on the next read.
+                time.sleep(0.02 if capture_started else idle_poll_s)
 
         full_response = "".join(response_lines) if capture_started else ""
 

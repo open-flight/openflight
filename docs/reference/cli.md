@@ -55,7 +55,7 @@ How a capture is initiated and framed.
 | `--trigger` | choices: `sound`, `speed`, `hardware`; default `sound` | Trigger strategy. The sound detector is deprecated: an IWR6843 build adds `--iwr6843-self-trigger`, which keeps `--trigger sound` but needs no detector |
 | `--trigger-threshold`, `--speed-trigger-threshold`, `--trigger-speed` | float | Internal or host speed-trigger threshold in mph; hardware default `25` |
 | `--trigger-magnitude` | int; default `25` | OPS243 internal trigger magnitude (`SMn`) |
-| `--pre-trigger-segments` | int; default `6` | Hardware-trigger pre-trigger segments (`S#n`) |
+| `--pre-trigger-segments` | int; default `6` | Hardware-trigger pre-trigger segments (`S#n`). With `--iwr6843-ops-freeze` the default is the split whose post-trigger window the IWR6843's ring can still follow: `25` on the 2 ms profile, `20` on the 3 ms one |
 | `--sound-pre-trigger` | int | Pre-trigger segments S#n, 0-32 (default: 16 = 50/50 split, also with --iwr6843-self-trigger; each segment ~4.27ms at 30ksps) |
 
 ## IWR6843 angle radar
@@ -69,6 +69,7 @@ The supported angle radar.
 | `--iwr6843-config` | default `config/iwr6843_l3dump_wide_24f2ms_53bin_iq16_window_hann.cfg` | TI RF config matching the flashed L3 firmware |
 | `--iwr6843-cal` | default: this board's `~/.config/openflight/iwr6843_calibration.json` when it has been measured, else `config/iwr6843_calibration_reference.json` | TI complex array/range calibration JSON |
 | `--iwr6843-trigger-pin` | int; default `17` | BCM GPIO receiving the shared sound-trigger edge (default: 17) |
+| `--iwr6843-ops-freeze` | flag | **Experimental.** The OPS243's own trigger freezes the IWR6843 through the Pi: the Pi freezes it when the OPS243's data starts arriving, the capture plan keeps the frames before the freeze, and the ring is read back after every shot. The launch angle is the host pipeline's, since the board builds no result without its own trigger. Requires --iwr6843 and --trigger hardware; not with --iwr6843-self-trigger or an adaptive16/compact16 profile. Not run on a board. See [the hardware trigger guide](../hardware-trigger.md#freezing-the-iwr6843-from-this-trigger-experimental) |
 | `--iwr6843-tee-m` | float; default `1.575` | Distance in metres from the enclosure front to the centre of the ball, not the golfer's feet (horizontal is fine: the ball's height barely changes it). The array's depth behind the front (`--iwr6843-array-depth-m`) is added internally (default: 1.575, minimum: 1.4) |
 | `--iwr6843-net-m` | float; default `4.6` | Distance in metres from the enclosure front to the net or screen; the array's depth (`--iwr6843-array-depth-m`) is added internally. Only used with `--iwr6843-flight net`: ball tracks are kept 0.25 m short of it (default: 4.6) |
 | `--iwr6843-array-depth-m` | float | Depth in metres of the IWR6843 antenna array behind the enclosure front, added to `--iwr6843-tee-m` and `--iwr6843-net-m` (default: this board's calibration `array_depth_m`, else 0.027, the openflight-enclosure#12 radar front's CAD; about 0.016 on the enclosure repo's v1 front). Requires --iwr6843 |

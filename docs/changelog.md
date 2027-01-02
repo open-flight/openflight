@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Experimental: the OPS243's own trigger can freeze the IWR6843 through
+  the Pi (#494).** `--trigger hardware --iwr6843 --iwr6843-ops-freeze`
+  runs the IWR6843 without its own trigger. The OPS243 sends nothing when
+  it triggers, so the Pi freezes the IWR6843 when the OPS243's data starts
+  arriving, which the driver now notices within about a millisecond
+  instead of up to 20. The capture plan is rewritten to keep the frames
+  before the freeze (44 ms on the wide 2 ms profile, 66 ms on the 3 ms
+  one), `--pre-trigger-segments` defaults to the split that ring can
+  still follow (`S#25` and `S#20`, against `S#6`), and the ring is read
+  back after every shot: the launch angle is the host pipeline's, since
+  the board builds a result only with its own trigger. Each shot logs
+  `OPS trigger -> IWR freeze: <n> ms` and where impact sat in the ring,
+  and `iwr6843_capture` gains `freeze_timestamp` and `freeze_delta_ms`.
+  No firmware change. Not run on a board: when the OPS243 fires against
+  impact is not measured, and that decides whether the ring holds the
+  shot.
 - **IWR6843 firmware 1.1.0: the trigger rules' strictness can be set on a
   running board (#491).** Firmware 1.0.7 made both fire rules stricter; a
   rig where that loses real shots could only go back by flashing 1.0.6. Now

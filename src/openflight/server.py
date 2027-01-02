@@ -1675,6 +1675,149 @@ def _ops_trigger_kwargs(args) -> dict:
     }
 
 
+# --iwr6843-ops-freeze: the OPS243's own trigger freezes the IWR6843 through the
+# Pi (#494). The OPS sends nothing when it triggers: its dump starts once the
+# post-trigger part of its buffer has filled, and the Pi freezes the IWR then.
+# Estimates, none measured on a board: the Pi's chain from the dump's first
+# bytes to the board stopping (the port poll, the CLI command, the frame
+# boundary), how much club approach should stay in the ring, how much ball
+# flight the angle needs (eight 2 ms frames), and what the board records after
+# the freeze (monitor.HOST_FREEZE_POST_FRAMES at 2 ms).
+_OPS_FREEZE_CHAIN_MS = 5.0
+_OPS_FREEZE_CLUB_MS = 6.0
+_OPS_FREEZE_BALL_MS = 16.0
+_HARDWARE_PRE_TRIGGER_SEGMENTS = 6
+
+
+def ops_freeze_default_segments(kept_before_ms: float) -> int:
+    """The OPS split (S#n) --iwr6843-ops-freeze runs without --pre-trigger-segments.
+
+    The longest post-trigger window whose end still finds impact in the IWR's
+    ring when the OPS fires at impact itself, the latest it can: a longer one
+    gives the OPS more of the ball and loses the shot from the ring.
+    """
+    from .iwr6843.monitor import OPS_SEGMENT_MS  # pylint: disable=import-outside-toplevel
+
+    post_ms = kept_before_ms - _OPS_FREEZE_CHAIN_MS - _OPS_FREEZE_CLUB_MS
+    post_segments = max(1, min(_OPS_BUFFER_SEGMENTS, int(post_ms // OPS_SEGMENT_MS)))
+    return _OPS_BUFFER_SEGMENTS - post_segments
+
+
+def ops_freeze_lead_window_ms(
+    post_trigger_ms: float, kept_before_ms: float, after_ms: float
+) -> tuple[float, float]:
+    """How long before impact the OPS may fire for the IWR's ring to hold the shot.
+
+    (earliest, latest) in ms before impact; negative is after it. Earlier than
+    ``earliest`` the freeze lands before the ball has flown
+    _OPS_FREEZE_BALL_MS; later than ``latest`` impact has left the ring.
+    """
+    freeze_after_trigger_ms = post_trigger_ms + _OPS_FREEZE_CHAIN_MS
+    earliest = freeze_after_trigger_ms + after_ms - _OPS_FREEZE_BALL_MS
+    latest = freeze_after_trigger_ms - kept_before_ms
+    return earliest, latest
+
+
+def _ops_freeze_kept_before_ms(config_path: str) -> float | None:
+    """How far back the IWR's ring reaches from a host freeze on this cfg."""
+    from .iwr6843.monitor import kept_before_freeze_s  # pylint: disable=import-outside-toplevel
+
+    kept_s = kept_before_freeze_s(config_path)
+    return None if kept_s is None else kept_s * 1000.0
+
+
+def _ops_freeze_after_ms(config_path: str) -> float | None:
+    """What the board still records after a host freeze on this cfg."""
+    from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
+        HOST_FREEZE_POST_FRAMES,
+        read_capture_config,
+    )
+
+    period_s = read_capture_config(config_path).frame_period_s
+    return None if period_s is None else HOST_FREEZE_POST_FRAMES * period_s * 1000.0
+
+
+def _ops_freeze_error(args) -> str | None:
+    """Why --iwr6843-ops-freeze cannot run with the other flags, or None."""
+    if not args.iwr6843_ops_freeze:
+        return None
+    if not args.iwr6843:
+        return "--iwr6843-ops-freeze requires --iwr6843"
+    if args.iwr6843_self_trigger:
+        return (
+            "--iwr6843-ops-freeze and --iwr6843-self-trigger cannot run together: one lets "
+            "the OPS243 freeze the IWR6843, the other lets the IWR6843 freeze itself"
+        )
+    if args.trigger != "hardware":
+        return (
+            "--iwr6843-ops-freeze freezes the IWR6843 on the OPS243's own trigger; "
+            "use --trigger hardware"
+        )
+    from .iwr6843.monitor import read_capture_config  # pylint: disable=import-outside-toplevel
+
+    try:
+        capture_format = read_capture_config(args.iwr6843_config).capture_format
+        kept_before_ms = _ops_freeze_kept_before_ms(args.iwr6843_config)
+    except (OSError, ValueError, IndexError) as error:
+        return f"--iwr6843-ops-freeze: {args.iwr6843_config}: {error}"
+    if capture_format in ("compact16", "adaptive16"):
+        return (
+            f"--iwr6843-ops-freeze cannot use a {capture_format} profile: it keeps only a "
+            "narrow window where the board's trackers point, and they run only with the "
+            "self-trigger. Use a wide IQ16 profile"
+        )
+    if kept_before_ms is None:
+        return f"--iwr6843-ops-freeze: {args.iwr6843_config} has no phaseCaptureCfg plan"
+    return None
+
+
+def _hardware_pre_trigger_segments(args) -> int:
+    """--pre-trigger-segments when given; else 6, or with --iwr6843-ops-freeze
+    the split the IWR's ring can still follow (ops_freeze_default_segments)."""
+    if args.pre_trigger_segments is not None:
+        return args.pre_trigger_segments
+    if not args.iwr6843_ops_freeze:
+        return _HARDWARE_PRE_TRIGGER_SEGMENTS
+    return ops_freeze_default_segments(_ops_freeze_kept_before_ms(args.iwr6843_config))
+
+
+def _watch_ops_dump_start(ops_monitor, capture_monitor) -> None:
+    """--iwr6843-ops-freeze: freeze the IWR when the OPS's dump starts arriving.
+
+    Set before the OPS monitor starts waiting; the IWR refuses the freeze
+    until it is armed. Logs what the two buffers can hold between them, as a
+    warning when a shot the OPS fires on at impact is already out of the ring.
+    """
+    trigger = getattr(ops_monitor, "trigger", None)
+    if trigger is None or not hasattr(trigger, "watch_dump_start"):
+        raise RuntimeError(
+            "--iwr6843-ops-freeze needs the OPS243's own trigger (--trigger hardware)"
+        )
+    trigger.watch_dump_start(lambda: capture_monitor.notify_trigger())
+    kept_before_ms = iwr6843_runtime_config.get("kept_before_freeze_ms")
+    after_ms = iwr6843_runtime_config.get("after_freeze_ms")
+    if kept_before_ms is None or after_ms is None:
+        return
+    earliest, latest = ops_freeze_lead_window_ms(trigger.post_trigger_ms, kept_before_ms, after_ms)
+    log = logger.warning if latest > 0.0 else logger.info
+    log(
+        "[IWR6843] OPS freeze: the OPS sends its data %.0f ms after it triggers (S#%d) and "
+        "the Pi freezes the IWR then; the IWR's ring reaches %.0f ms back from the freeze "
+        "and %.0f ms past it. It holds a shot the OPS fires on from %.0f ms before impact "
+        "to %.0f ms %s it (estimates, not measured)%s",
+        trigger.post_trigger_ms,
+        trigger.pre_trigger_segments,
+        kept_before_ms,
+        after_ms,
+        earliest,
+        abs(latest),
+        "before" if latest > 0.0 else "after",
+        ": a fire at impact is already out of the ring; raise --pre-trigger-segments"
+        if latest > 0.0
+        else "",
+    )
+
+
 def _resolve_iwr_mount_tilt(
     calibration_tilt_deg: float,
     *,
@@ -1728,8 +1871,14 @@ def init_iwr6843(
     no_ball_practice: bool = False,
     array_depth_m: float | None = None,
     array_depth_source: str = "default",
+    ops_freeze: bool = False,
 ) -> bool:
     """Initialize GPIO-triggered TI capture and the frozen LCMF-v1 estimator.
+
+    ``ops_freeze`` lets the OPS243's own trigger freeze the board through
+    the Pi (start_monitor wires it): no trigger pin, a capture plan that
+    keeps the frames before the freeze, and the ring read back after every
+    shot, since the host pipeline is then the shot's only IWR source.
 
     ``array_depth_m`` is the antenna array's depth behind the enclosure front
     that turns the tee and net tapes into ranges (None: ARRAY_DEPTH_M, the
@@ -1848,7 +1997,8 @@ def init_iwr6843(
             output_dir=output_dir,
             port=port,
             gpio_pin=trigger_pin,
-            readback=debug,
+            readback=debug or ops_freeze,
+            host_freeze=ops_freeze,
             save_dumps=debug,
             full_capture=full_capture,
             trigger_observers=(
@@ -1959,7 +2109,14 @@ def init_iwr6843(
             "follow_lead_bins": follow_lead_bins,
             "capture_format": capture_format,
             "freeze_delay_ms": 0.0,
-            "readback": debug,
+            # The OPS243's own trigger freezes the board through the Pi, and
+            # what the rewritten plan then keeps around the freeze.
+            "ops_freeze": ops_freeze,
+            "kept_before_freeze_ms": (
+                _ops_freeze_kept_before_ms(str(config_path)) if ops_freeze else None
+            ),
+            "after_freeze_ms": (_ops_freeze_after_ms(str(config_path)) if ops_freeze else None),
+            "readback": debug or ops_freeze,
             "raw_dump_saved": debug,
             "output_dir": str(Path(output_dir).expanduser()),
         }
@@ -3897,6 +4054,113 @@ def _log_host_readback(capture, measurement, club_path) -> None:
         )
 
 
+def _log_ops_freeze_timing(shot: Shot, capture, measurement) -> None:
+    """--iwr6843-ops-freeze: how long after the OPS's trigger the IWR froze,
+    and where the host pipeline found impact in the ring.
+
+    ``impact_timestamp`` is the OPS's trigger (its clock, or the first byte
+    less the post-trigger window), the capture's trigger time is when the
+    Pi saw the dump start, and its freeze time is when the worker began the
+    readback command. Host timestamps: good to a few ms, not a measurement.
+    """
+    freeze_timestamp = getattr(capture, "freeze_timestamp", None)
+    if shot.impact_timestamp is None or freeze_timestamp is None:
+        return
+    ring_ms = (iwr6843_runtime_config.get("kept_before_freeze_ms") or 0.0) + (
+        iwr6843_runtime_config.get("after_freeze_ms") or 0.0
+    )
+    impact_t_s = getattr(measurement, "impact_t_s", None)
+    logger.info(
+        "[SERVER] OPS trigger -> IWR freeze: %.1f ms (OPS data began after %.1f ms); "
+        "impact in the IWR's ring: %s",
+        (freeze_timestamp - shot.impact_timestamp) * 1000.0,
+        (capture.trigger_timestamp - shot.impact_timestamp) * 1000.0,
+        "not found"
+        if impact_t_s is None
+        else f"{impact_t_s * 1000.0:.0f} ms into its {ring_ms:.0f} ms",
+    )
+
+
+def _apply_host_metrics(shot: Shot, capture, measurement, club_path) -> None:
+    """--iwr6843-ops-freeze: the host pipeline's numbers on the shot.
+
+    Without the self-trigger the board builds no result, so the ring the Pi
+    froze and read back, run through LCMF-v1 and the host club path, is the
+    shot's only IWR data. Every other mode publishes the board's result and
+    never this. Launch angles go out as measured radar angles, club path and
+    attack angle through the experimental fields. Ball speed stays the OPS's.
+    """
+    if not capture.valid:
+        logger.warning(
+            "[SERVER] IWR6843 capture #%d failed: %s; preserving OPS shot",
+            capture.sequence,
+            capture.error,
+        )
+        _emit_iwr6843_trigger_status(
+            shot, state="error", reason=capture.error or "invalid IWR6843 capture"
+        )
+    elif measurement is None:
+        logger.warning("[SERVER] IWR6843 capture had no LCMF measurement")
+        _emit_iwr6843_trigger_status(shot, state="rejected", reason="no LCMF measurement")
+    elif measurement.accepted:
+        shot.launch_angle_vertical = measurement.angle_deg
+        shot.launch_angle_vertical_source = "radar"
+        shot.launch_angle_vertical_confidence = vertical_confidence(measurement)
+        shot.launch_angle_confidence = shot.launch_angle_vertical_confidence
+        shot.angle_source = "radar"
+        horizontal_deg = getattr(measurement, "horizontal_deg", None)
+        if horizontal_deg is not None:
+            shot.iwr6843_horizontal_deg = horizontal_deg
+            shot.iwr6843_horizontal_confidence = horizontal_confidence_from(
+                getattr(measurement, "horizontal_confidence", None)
+            )
+            shot.launch_angle_horizontal = horizontal_deg
+            shot.launch_angle_horizontal_confidence = shot.iwr6843_horizontal_confidence
+            shot.launch_angle_horizontal_source = "radar"
+        logger.info(
+            "[SERVER] IWR6843 host LCMF-v1 launch: %.2f° "
+            "(%d snapshots/%d frames, component std %.2f°)",
+            measurement.angle_deg,
+            measurement.n_snapshots,
+            measurement.n_frames,
+            measurement.component_std_deg,
+        )
+        _emit_iwr6843_trigger_status(
+            shot, state="accepted", reason="accepted", angle_deg=measurement.angle_deg
+        )
+    else:
+        logger.warning("[SERVER] IWR6843 host LCMF-v1 withheld angle: %s", measurement.status)
+        _emit_iwr6843_trigger_status(shot, state="rejected", reason=measurement.status)
+    if club_path is None:
+        return
+    # Experimental even when the estimator's own gates accept them: never the
+    # canonical club fields.
+    accepted_path = club_path.path_deg if club_path.accepted else None
+    candidate_path = (
+        accepted_path
+        if accepted_path is not None
+        else getattr(club_path, "candidate_path_deg", None)
+    )
+    candidate_attack = getattr(club_path, "candidate_attack_angle_deg", None)
+    candidate_path_status = getattr(club_path, "candidate_path_status", None)
+    shot.experimental_club_path_status = (
+        club_path.status
+        if accepted_path is not None
+        else (
+            candidate_path_status
+            if candidate_path_status not in (None, "candidate_available")
+            else club_path.status
+        )
+    )
+    shot.experimental_attack_angle_status = (
+        getattr(club_path, "attack_angle_status", None) or club_path.status
+    )
+    if candidate_path is not None:
+        shot.experimental_club_path_deg = round(candidate_path, 1)
+    if candidate_attack is not None:
+        shot.experimental_attack_angle_deg = round(candidate_attack, 1)
+
+
 def _read_iwr6843_near_misses(shot: Shot) -> None:
     """A shot the IWR's self-trigger did not capture: ask the board what its
     rules came closest to (#427) and write it to the session log. The read
@@ -3971,6 +4235,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                 shot_number=_shot_number_for_log(shot, session_log),
                 shot_timestamp=shot.impact_timestamp,
                 trigger_timestamp=(capture.trigger_timestamp if capture is not None else None),
+                freeze_timestamp=getattr(capture, "freeze_timestamp", None),
                 capture_path=(str(capture.path) if capture and capture.path else None),
                 capture_bytes=(len(capture.raw) if capture and capture.raw else 0),
                 dump_duration_s=(capture.dump_duration_s if capture is not None else None),
@@ -4001,6 +4266,10 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             )
             return (time.time() - started) * 1000.0
 
+        if iwr6843_runtime_config.get("ops_freeze"):
+            _log_ops_freeze_timing(shot, capture, measurement)
+            _apply_host_metrics(shot, capture, measurement, club_path)
+            return (time.time() - started) * 1000.0
         _log_host_readback(capture, measurement, club_path)
         onboard = getattr(shot_result, "onboard", None)
         if onboard is None:
@@ -5592,6 +5861,10 @@ def start_monitor(
             """Forward trigger diagnostics to connected UI clients."""
             socketio.emit("trigger_diagnostic", data)
 
+        if iwr6843_runtime is not None and getattr(
+            iwr6843_runtime.capture_monitor, "host_freeze", False
+        ):
+            _watch_ops_dump_start(monitor, iwr6843_runtime.capture_monitor)
         monitor.start(  # pylint: disable=unexpected-keyword-arg
             shot_callback=on_shot_detected,
             live_callback=on_live_reading,
@@ -6413,8 +6686,10 @@ def main():
     parser.add_argument(
         "--pre-trigger-segments",
         type=int,
-        default=6,
-        help="Internal hardware-trigger pre-trigger segments S#n, 0-32 (default: 6)",
+        default=None,
+        help="Internal hardware-trigger pre-trigger segments S#n, 0-32 (default: 6; with "
+        "--iwr6843-ops-freeze, the split whose post-trigger window the IWR6843's ring "
+        "can still follow: 25 on the 2 ms profile, 20 on the 3 ms one)",
     )
     parser.add_argument(
         "--swing-speed",
@@ -6630,6 +6905,16 @@ def main():
         help="BCM GPIO receiving the shared sound-trigger edge (default: 17)",
     )
     parser.add_argument(
+        "--iwr6843-ops-freeze",
+        action="store_true",
+        help="Experimental: the OPS243's own trigger freezes the IWR6843 through the Pi. "
+        "Needs --trigger hardware and no --iwr6843-self-trigger. The Pi freezes the "
+        "IWR6843 when the OPS243's data starts arriving, the capture plan keeps the "
+        "frames before the freeze, and the ring is read back after every shot: the "
+        "launch angle is the host pipeline's, since the board builds no result "
+        "without its own trigger. Not run on a board",
+    )
+    parser.add_argument(
         "--iwr6843-tee-m",
         type=float,
         default=DEFAULT_TEE_RANGE_M,
@@ -6825,6 +7110,10 @@ def main():
         parser.error("--trigger-magnitude must be between 1 and 2000")
     if args.trigger == "hardware" and args.sample_rate != 30:
         parser.error("--trigger hardware requires --sample-rate 30")
+    ops_freeze_error = _ops_freeze_error(args)
+    if ops_freeze_error is not None:
+        parser.error(ops_freeze_error)
+    args.pre_trigger_segments = _hardware_pre_trigger_segments(args)
     if args.trigger == "hardware" and not 0 <= args.pre_trigger_segments <= 32:
         parser.error("--pre-trigger-segments must be between 0 and 32")
 
@@ -7194,6 +7483,7 @@ def main():
             no_ball_practice=args.iwr6843_no_ball_practice,
             array_depth_m=iwr6843_array_depth_m,
             array_depth_source=iwr6843_array_depth_source,
+            ops_freeze=args.iwr6843_ops_freeze,
         ):
             calibration = iwr6843_runtime.calibration
             ball_speed_correction_distance_ft = (
@@ -7202,10 +7492,16 @@ def main():
             ball_speed_correction_ball_above_radar_ft = (
                 calibration.tee_ball_height_m - calibration.radar_height_m
             ) * 3.28084
-            print(
-                "IWR6843 enabled (onboard launch angles, "
-                f"BCM{args.iwr6843_trigger_pin}, {iwr6843_runtime.tx_order} TX order)"
-            )
+            if args.iwr6843_ops_freeze:
+                print(
+                    "IWR6843 enabled (frozen by the OPS243's trigger, host launch angles, "
+                    f"{iwr6843_runtime.tx_order} TX order)"
+                )
+            else:
+                print(
+                    "IWR6843 enabled (onboard launch angles, "
+                    f"BCM{args.iwr6843_trigger_pin}, {iwr6843_runtime.tx_order} TX order)"
+                )
             if iwr_debug:
                 print(f"IWR6843 raw dumps enabled: {iwr_output_dir}")
             startup_status.ready("ti", "TI radar connected")

@@ -1,0 +1,589 @@
+"""--iwr6843-ops-freeze (#494): the OPS243's own trigger freezes the IWR6843
+through the Pi. The OPS side reports its dump starting, the IWR's capture plan
+keeps the frames before the freeze, the freeze needs no trigger pin, and the
+host pipeline's numbers go on the shot."""
+
+from __future__ import annotations
+
+import logging
+import time
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from iwr6843_fakes import FakeIWRRuntime
+from test_iwr6843_monitor import FakeButton, FakeRadar, SelfTriggerRadar, _raw_dump
+
+from openflight import ops243 as ops243_module, server as server_module
+from openflight.clubs import ClubType
+from openflight.iwr6843.monitor import (
+    DEFAULT_IWR6843_CONFIG,
+    HOST_FREEZE_BEFORE_TEE_BINS,
+    IWR6843CaptureMonitor,
+    SelfTriggerConfig,
+    keep_before_freeze_config,
+    kept_before_freeze_s,
+)
+from openflight.launch_monitor import Shot
+from openflight.ops243 import OPS243Radar
+from openflight.rolling_buffer import HardwareTriggeredCapture, IQCapture
+
+WIDE_3MS_CONFIG = "config/iwr6843_l3dump_wide_24f3ms_53bin_iq16_window_hann.cfg"
+ADAPTIVE_CONFIG = "config/iwr6843_l3dump_adaptive_64f2ms_53bin_a16_window_hann.cfg"
+PHASE = "phaseCaptureCfg 20 53 9 32 53 7 47 53 47 8 1"
+
+
+def _phase_values(lines: list[str]) -> list[int]:
+    (line,) = [line for line in lines if line.startswith("phaseCaptureCfg")]
+    return [int(field) for field in line.split()[1:]]
+
+
+# --- the capture plan ------------------------------------------------------------------------
+
+
+def test_the_plan_keeps_all_but_two_frames_before_the_freeze():
+    values = _phase_values(keep_before_freeze_config([PHASE], 43))
+    pre_frames, impact_frames, ball_frames, stride = values[2], values[5], values[9], values[10]
+    assert (pre_frames, impact_frames, ball_frames, stride) == (22, 1, 1, 1)
+    assert pre_frames + impact_frames + ball_frames == 9 + 7 + 8
+
+
+def test_every_frame_keeps_the_same_window_short_of_the_tee():
+    values = _phase_values(keep_before_freeze_config([PHASE], 43))
+    start = 43 - HOST_FREEZE_BEFORE_TEE_BINS
+    # pre, impact, post and late: the single ball frame reads the late start.
+    assert [values[0], values[3], values[6], values[8]] == [start] * 4
+    assert [values[1], values[4], values[7]] == [53, 53, 53]
+
+
+def test_the_window_stays_inside_the_fft():
+    near = _phase_values(keep_before_freeze_config([PHASE], 5))
+    far = _phase_values(keep_before_freeze_config([PHASE], 120))
+    assert near[0] == 0
+    assert far[0] == 128 - 53
+
+
+def test_adaptive_windows_are_sent_switched_off():
+    """The board keeps ``captureCfg adaptive`` from an earlier session."""
+    lines = ["captureFormat iq16", "captureCfg adaptive 1 23 4", PHASE, "sensorStart"]
+    out = keep_before_freeze_config(lines, 43)
+    adaptive = [line for line in out if line.startswith("captureCfg adaptive")]
+    assert adaptive == [f"captureCfg adaptive 0 {HOST_FREEZE_BEFORE_TEE_BINS} 4"]
+    assert out.index(adaptive[0]) < next(i for i, x in enumerate(out) if x.startswith("phase"))
+    assert out[0] == "captureFormat iq16" and out[-1] == "sensorStart"
+
+
+@pytest.mark.parametrize(
+    "lines, message",
+    [
+        (["sensorStart"], "expected one phaseCaptureCfg"),
+        ([PHASE, PHASE], "expected one phaseCaptureCfg"),
+        (["phaseCaptureCfg 20 53 9"], "needs 11 values"),
+        (["phaseCaptureCfg 20 53 1 32 53 1 47 53 47 0 1"], "holds 2 frames"),
+    ],
+)
+def test_a_plan_it_cannot_rewrite_is_refused(lines, message):
+    with pytest.raises(ValueError, match=message):
+        keep_before_freeze_config(lines, 43)
+
+
+def test_the_shipped_profiles_reach_44_and_66_ms_back():
+    assert kept_before_freeze_s(DEFAULT_IWR6843_CONFIG) == pytest.approx(0.044)
+    assert kept_before_freeze_s(WIDE_3MS_CONFIG) == pytest.approx(0.066)
+
+
+def test_a_cfg_without_a_phased_plan_reaches_nowhere(tmp_path):
+    config = tmp_path / "radar.cfg"
+    config.write_text("frameCfg 0 2 12 0 2 1 0\nsensorStart\n", encoding="utf-8")
+    assert kept_before_freeze_s(config) is None
+
+
+# --- the capture monitor ---------------------------------------------------------------------
+
+
+class _LinesRadar(FakeRadar):
+    """Keeps the cfg lines the monitor sent, and counts result reads."""
+
+    def __init__(self, raw: bytes):
+        super().__init__(raw)
+        self.lines: list[list[str] | None] = []
+        self.result_reads = 0
+
+    def send_config(self, path: str, lines=None):
+        super().send_config(path, lines)
+        self.lines.append(lines)
+
+    def shot_result(self):
+        self.result_reads += 1
+        return None
+
+
+def _host_freeze_monitor(tmp_path, radar, **kwargs) -> IWR6843CaptureMonitor:
+    def no_pin(*_args, **_kwargs):
+        raise AssertionError("a host freeze must not open the trigger pin")
+
+    kwargs.setdefault("config_path", Path(DEFAULT_IWR6843_CONFIG))
+    return IWR6843CaptureMonitor(
+        output_dir=tmp_path / "dumps",
+        radar=radar,
+        button_factory=no_pin,
+        tee_range_m=2.027,
+        host_freeze=True,
+        **kwargs,
+    )
+
+
+def test_a_host_freeze_captures_without_the_trigger_pin(tmp_path):
+    radar = _LinesRadar(_raw_dump())
+    monitor = _host_freeze_monitor(tmp_path, radar)
+    monitor.start()
+
+    before = time.time()
+    assert monitor.notify_trigger()
+    capture = monitor.capture_for_shot(before, timeout_s=2.0)
+    monitor.stop()
+
+    assert capture is not None and capture.valid
+    assert capture.freeze_timestamp is not None
+    assert before <= capture.trigger_timestamp <= capture.freeze_timestamp
+    # The board has no result without its own trigger: asking only delays the freeze.
+    assert radar.result_reads == 0
+
+
+def test_a_host_freeze_sends_the_plan_that_keeps_the_frames_before_it(tmp_path, caplog):
+    radar = _LinesRadar(_raw_dump())
+    monitor = _host_freeze_monitor(tmp_path, radar)
+    with caplog.at_level(logging.INFO, logger="openflight.iwr6843.monitor"):
+        monitor.start()
+    monitor.stop()
+
+    (lines,) = radar.lines
+    assert _phase_values(lines)[2] == 22
+    assert any(line.startswith("captureCfg adaptive 0") for line in lines)
+    assert "the plan keeps the frames before the freeze" in caplog.text
+    assert "the host's freeze (no pin)" in caplog.text
+
+
+def test_a_freeze_is_refused_until_the_monitor_is_armed(tmp_path):
+    """The OPS can dump while it starts up; the IWR waits for arm()."""
+    radar = _LinesRadar(_raw_dump())
+    monitor = _host_freeze_monitor(tmp_path, radar)
+    monitor.start(armed=False)
+    assert monitor.notify_trigger() is False
+    monitor.arm()
+    assert monitor.notify_trigger() is True
+    monitor.stop()
+
+
+def test_a_pin_edge_still_records_no_freeze_time_when_nothing_is_read_back(tmp_path):
+    config = tmp_path / "radar.cfg"
+    config.write_text("sensorStart\n", encoding="utf-8")
+    monitor = IWR6843CaptureMonitor(
+        config_path=config,
+        output_dir=tmp_path / "dumps",
+        radar=_LinesRadar(_raw_dump()),
+        button_factory=FakeButton,
+        readback=False,
+    )
+    monitor.start()
+    edge = time.time()
+    assert monitor.notify_trigger(edge)
+    capture = monitor.capture_for_shot(edge, timeout_s=2.0)
+    monitor.stop()
+    assert capture is not None and capture.freeze_timestamp is None
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"self_trigger": SelfTriggerConfig(tee_bin=43, snr=2.0)}, "cannot run together"),
+        ({"readback": False}, "needs the readback"),
+        ({"tee_range_m": None}, "needs the tee range"),
+    ],
+)
+def test_a_host_freeze_refuses_what_it_cannot_run_with(tmp_path, kwargs, message):
+    arguments = {
+        "config_path": Path(DEFAULT_IWR6843_CONFIG),
+        "output_dir": tmp_path,
+        "radar": SelfTriggerRadar(_raw_dump()),
+        "tee_range_m": 2.027,
+        "host_freeze": True,
+    }
+    arguments.update(kwargs)
+    with pytest.raises(ValueError, match=message):
+        IWR6843CaptureMonitor(**arguments)
+
+
+def test_a_compact_profile_is_refused_at_start(tmp_path):
+    radar = _LinesRadar(_raw_dump())
+    monitor = _host_freeze_monitor(tmp_path, radar, config_path=Path(ADAPTIVE_CONFIG))
+    with pytest.raises(ValueError, match="adaptive16 profile"):
+        monitor.start()
+    assert radar.lines == []
+
+
+# --- the OPS side ----------------------------------------------------------------------------
+
+
+def _ball_capture() -> IQCapture:
+    return IQCapture(sample_time=0.0, trigger_time=0.1, i_samples=[2048], q_samples=[2048])
+
+
+def test_without_an_observer_the_ops_wait_is_unchanged():
+    radar = MagicMock()
+    radar.wait_for_hardware_trigger.return_value = ""
+    radar.last_hardware_trigger_orphaned_dump = False
+    HardwareTriggeredCapture().wait_for_trigger(radar, MagicMock(), timeout=1.0)
+    radar.wait_for_hardware_trigger.assert_called_once_with(
+        timeout=1.0, discard_pending_input=False, detect_orphaned_dump=True
+    )
+
+
+def test_watching_the_dump_start_hands_the_observer_and_a_fast_poll_to_the_driver():
+    radar = MagicMock()
+    radar.wait_for_hardware_trigger.return_value = ""
+    radar.last_hardware_trigger_orphaned_dump = False
+    trigger = HardwareTriggeredCapture()
+    observer = MagicMock()
+    trigger.watch_dump_start(observer)
+    trigger.wait_for_trigger(radar, MagicMock(), timeout=1.0)
+    radar.wait_for_hardware_trigger.assert_called_once_with(
+        timeout=1.0,
+        discard_pending_input=False,
+        detect_orphaned_dump=True,
+        on_first_byte=observer,
+        idle_poll_s=0.001,
+    )
+
+
+def test_the_dump_start_poll_must_be_positive():
+    with pytest.raises(ValueError, match="poll_s must be positive"):
+        HardwareTriggeredCapture().watch_dump_start(lambda: None, poll_s=0.0)
+
+
+@pytest.mark.parametrize("segments, post_ms", [(6, 110.93), (25, 29.87), (20, 51.2), (32, 0.0)])
+def test_the_post_trigger_window_follows_the_split(segments, post_ms):
+    trigger = HardwareTriggeredCapture(pre_trigger_segments=segments)
+    assert trigger.post_trigger_ms == pytest.approx(post_ms, abs=0.01)
+
+
+class _ScheduledSerial:
+    """Releases bytes on a wall-clock schedule, as test_ops243's does."""
+
+    def __init__(self, schedule):
+        self.is_open = True
+        self._schedule = sorted(schedule, key=lambda item: item[0])
+        self._t0 = time.time()
+        self._consumed = 0
+
+    def _released(self) -> bytes:
+        elapsed = time.time() - self._t0
+        return b"".join(data for at, data in self._schedule if at <= elapsed)
+
+    @property
+    def in_waiting(self) -> int:
+        return len(self._released()) - self._consumed
+
+    def read(self, count: int) -> bytes:
+        chunk = self._released()[self._consumed : self._consumed + count]
+        self._consumed += len(chunk)
+        return chunk
+
+
+_DUMP = b'{"sample_time":"1.0"}\n{"trigger_time":"1.1"}\n{"I":[1,2]}\n{"Q":[3,4]}\n'
+
+
+def _ops_radar(serial_obj) -> OPS243Radar:
+    radar = OPS243Radar.__new__(OPS243Radar)
+    radar.serial = serial_obj
+    radar.last_hardware_trigger_first_byte_timestamp = None
+    return radar
+
+
+def test_the_idle_wait_polls_at_the_asked_rate_until_the_dump_starts(monkeypatch):
+    sleeps: list[tuple[float, bool]] = []
+    started: list[float] = []
+    real_sleep = time.sleep
+
+    def recording_sleep(seconds):
+        sleeps.append((seconds, bool(started)))
+        real_sleep(min(seconds, 0.001))
+
+    monkeypatch.setattr(ops243_module.time, "sleep", recording_sleep)
+    radar = _ops_radar(_ScheduledSerial([(0.05, _DUMP)]))
+    response = radar.wait_for_hardware_trigger(
+        timeout=2.0,
+        discard_pending_input=False,
+        on_first_byte=lambda: started.append(time.time()),
+        idle_poll_s=0.001,
+    )
+
+    assert response == _DUMP.decode("ascii")
+    assert len(started) == 1
+    before = [seconds for seconds, dump_started in sleeps if not dump_started]
+    assert before and set(before) == {0.001}
+
+
+def test_the_default_idle_poll_is_the_old_20_ms(monkeypatch):
+    sleeps: list[float] = []
+    real_sleep = time.sleep
+
+    def recording_sleep(seconds):
+        sleeps.append(seconds)
+        real_sleep(min(seconds, 0.001))
+
+    monkeypatch.setattr(ops243_module.time, "sleep", recording_sleep)
+    radar = _ops_radar(_ScheduledSerial([]))
+    assert radar.wait_for_hardware_trigger(timeout=0.05, discard_pending_input=False) == ""
+    assert sleeps and set(sleeps) == {0.02}
+
+
+# --- the kiosk's settings --------------------------------------------------------------------
+
+
+def _args(**overrides) -> SimpleNamespace:
+    values = {
+        "iwr6843": True,
+        "iwr6843_ops_freeze": True,
+        "iwr6843_self_trigger": False,
+        "iwr6843_config": DEFAULT_IWR6843_CONFIG,
+        "trigger": "hardware",
+        "pre_trigger_segments": None,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def test_the_default_split_is_the_longest_the_ring_still_follows():
+    assert server_module.ops_freeze_default_segments(44.0) == 25
+    assert server_module.ops_freeze_default_segments(66.0) == 20
+    # A ring too short for one segment still leaves the OPS one.
+    assert server_module.ops_freeze_default_segments(5.0) == 31
+
+
+def test_the_kiosk_picks_the_split_from_the_profile():
+    assert server_module._hardware_pre_trigger_segments(_args()) == 25
+    assert server_module._hardware_pre_trigger_segments(_args(iwr6843_config=WIDE_3MS_CONFIG)) == 20
+
+
+def test_an_explicit_split_wins_and_the_plain_hardware_trigger_keeps_six():
+    assert server_module._hardware_pre_trigger_segments(_args(pre_trigger_segments=12)) == 12
+    assert server_module._hardware_pre_trigger_segments(_args(iwr6843_ops_freeze=False)) == 6
+
+
+def test_the_lead_window_says_when_the_ops_may_fire():
+    # S#25 on the 2 ms profile: 29.9 ms of post-trigger data, 44 ms back, 4 ms past.
+    earliest, latest = server_module.ops_freeze_lead_window_ms(29.87, 44.0, 4.0)
+    assert earliest == pytest.approx(22.87)
+    assert latest == pytest.approx(-9.13)
+    # S#6: the OPS would have to fire 72 ms before impact at the latest.
+    earliest, latest = server_module.ops_freeze_lead_window_ms(110.93, 44.0, 4.0)
+    assert latest == pytest.approx(71.93) and earliest == pytest.approx(103.93)
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        ({"iwr6843": False}, "requires --iwr6843"),
+        ({"iwr6843_self_trigger": True}, "cannot run together"),
+        ({"trigger": "sound"}, "use --trigger hardware"),
+        ({"trigger": "speed"}, "use --trigger hardware"),
+        ({"iwr6843_config": ADAPTIVE_CONFIG}, "cannot use a adaptive16 profile"),
+        ({"iwr6843_config": "config/no_such_profile.cfg"}, "no_such_profile.cfg"),
+    ],
+)
+def test_the_flag_is_refused_with_what_it_cannot_run_with(overrides, message):
+    assert message in server_module._ops_freeze_error(_args(**overrides))
+
+
+def test_the_flag_is_accepted_with_the_hardware_trigger_and_off_by_default():
+    assert server_module._ops_freeze_error(_args()) is None
+    assert server_module._ops_freeze_error(_args(iwr6843_ops_freeze=False, iwr6843=False)) is None
+
+
+def test_a_cfg_without_a_plan_is_refused(tmp_path):
+    config = tmp_path / "radar.cfg"
+    config.write_text("captureFormat iq16\nsensorStart\n", encoding="utf-8")
+    error = server_module._ops_freeze_error(_args(iwr6843_config=str(config)))
+    assert "has no phaseCaptureCfg plan" in error
+
+
+# --- the wiring ------------------------------------------------------------------------------
+
+
+def _wired(monkeypatch, segments: int):
+    monkeypatch.setattr(
+        server_module,
+        "iwr6843_runtime_config",
+        {"ops_freeze": True, "kept_before_freeze_ms": 44.0, "after_freeze_ms": 4.0},
+    )
+    trigger = HardwareTriggeredCapture(pre_trigger_segments=segments)
+    capture_monitor = MagicMock()
+    server_module._watch_ops_dump_start(SimpleNamespace(trigger=trigger), capture_monitor)
+    return trigger, capture_monitor
+
+
+def test_the_ops_dump_start_freezes_the_iwr(monkeypatch, caplog):
+    with caplog.at_level(logging.INFO, logger="openflight.server"):
+        trigger, capture_monitor = _wired(monkeypatch, 25)
+    trigger._dump_start_observer()  # pylint: disable=protected-access
+    capture_monitor.notify_trigger.assert_called_once_with()
+    (record,) = [r for r in caplog.records if "OPS freeze" in r.getMessage()]
+    assert record.levelno == logging.INFO
+    assert "30 ms after it triggers (S#25)" in record.getMessage()
+    assert "from 23 ms before impact to 9 ms after it" in record.getMessage()
+
+
+def test_a_split_the_ring_cannot_follow_is_a_startup_warning(monkeypatch, caplog):
+    with caplog.at_level(logging.INFO, logger="openflight.server"):
+        _wired(monkeypatch, 6)
+    (record,) = [r for r in caplog.records if "OPS freeze" in r.getMessage()]
+    assert record.levelno == logging.WARNING
+    assert "raise --pre-trigger-segments" in record.getMessage()
+
+
+def test_a_trigger_that_cannot_report_its_dump_is_refused():
+    with pytest.raises(RuntimeError, match="--trigger hardware"):
+        server_module._watch_ops_dump_start(SimpleNamespace(trigger=object()), MagicMock())
+
+
+# --- the shot --------------------------------------------------------------------------------
+
+
+def _shot(**kwargs) -> Shot:
+    return Shot(ball_speed_mph=100.0, timestamp=datetime.now(), club=ClubType.IRON_9, **kwargs)
+
+
+def _measurement(**overrides) -> SimpleNamespace:
+    values = {
+        "accepted": True,
+        "status": "accepted",
+        "angle_deg": 17.4,
+        "n_snapshots": 40,
+        "n_frames": 9,
+        "component_std_deg": 0.6,
+        "horizontal_deg": -1.2,
+        "horizontal_confidence": 0.8,
+        "horizontal_status": "ok",
+        "impact_t_s": 0.031,
+        "single_channel": False,
+        "to_dict": lambda: {"status": "accepted"},
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _capture(**overrides) -> SimpleNamespace:
+    values = {
+        "valid": True,
+        "raw": b"dump",
+        "error": None,
+        "sequence": 4,
+        "path": None,
+        "trigger_timestamp": 1000.030,
+        "freeze_timestamp": 1000.034,
+        "dump_duration_s": 1.2,
+        "onboard_only": False,
+        "fire_record": None,
+        "outward": None,
+        "onboard_result": None,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _ops_freeze_server(monkeypatch, shot_result):
+    runtime = FakeIWRRuntime(process_shot=lambda **_kwargs: shot_result)
+    monkeypatch.setattr(server_module, "iwr6843_runtime", runtime)
+    monkeypatch.setattr(server_module, "get_session_logger", lambda: None)
+    statuses = []
+    monkeypatch.setattr(
+        server_module.socketio,
+        "emit",
+        lambda _event, payload=None, **_k: statuses.append((payload or {}).get("iwr6843")),
+    )
+    monkeypatch.setattr(
+        server_module,
+        "iwr6843_runtime_config",
+        {"ops_freeze": True, "kept_before_freeze_ms": 44.0, "after_freeze_ms": 4.0},
+    )
+    monkeypatch.setattr(server_module, "vertical_confidence", lambda _measurement: 0.77)
+    return statuses
+
+
+def test_the_host_pipelines_angles_go_on_the_shot(monkeypatch, caplog):
+    result = SimpleNamespace(capture=_capture(), measurement=_measurement(), club_path=None)
+    statuses = _ops_freeze_server(monkeypatch, result)
+    shot = _shot(impact_timestamp=1000.0)
+    with caplog.at_level(logging.INFO, logger="openflight.server"):
+        server_module._process_iwr6843_angle(shot)
+
+    assert shot.launch_angle_vertical == 17.4
+    assert shot.launch_angle_vertical_source == "radar" and shot.angle_source == "radar"
+    assert shot.launch_angle_vertical_confidence == 0.77
+    assert shot.launch_angle_horizontal == -1.2
+    assert shot.launch_angle_horizontal_source == "radar"
+    assert statuses[-1] == {"state": "accepted", "reason": "accepted", "angle_deg": 17.4}
+    assert (
+        "OPS trigger -> IWR freeze: 34.0 ms (OPS data began after 30.0 ms); "
+        "impact in the IWR's ring: 31 ms into its 48 ms" in caplog.text
+    )
+    assert "carried no onboard result" not in caplog.text
+
+
+def test_a_withheld_angle_leaves_the_ops_shot_alone(monkeypatch, caplog):
+    measurement = _measurement(accepted=False, status="no_ball_track", impact_t_s=None)
+    result = SimpleNamespace(capture=_capture(), measurement=measurement, club_path=None)
+    statuses = _ops_freeze_server(monkeypatch, result)
+    shot = _shot(impact_timestamp=1000.0)
+    with caplog.at_level(logging.INFO, logger="openflight.server"):
+        server_module._process_iwr6843_angle(shot)
+
+    assert shot.launch_angle_vertical is None and shot.launch_angle_horizontal is None
+    assert statuses[-1] == {"state": "rejected", "reason": "no_ball_track"}
+    assert "impact in the IWR's ring: not found" in caplog.text
+
+
+def test_a_failed_readback_is_an_error_on_the_trigger_row(monkeypatch):
+    capture = _capture(valid=False, raw=None, error="short IWR6843 dump: 18 bytes")
+    result = SimpleNamespace(capture=capture, measurement=None, club_path=None)
+    statuses = _ops_freeze_server(monkeypatch, result)
+    shot = _shot(impact_timestamp=1000.0)
+    server_module._process_iwr6843_angle(shot)
+
+    assert shot.launch_angle_vertical is None
+    assert statuses[-1] == {"state": "error", "reason": "short IWR6843 dump: 18 bytes"}
+
+
+def test_the_host_club_path_goes_out_as_experimental(monkeypatch):
+    club_path = SimpleNamespace(
+        accepted=True,
+        path_deg=2.34,
+        status="accepted",
+        attack_angle_status="accepted",
+        candidate_path_deg=None,
+        candidate_attack_angle_deg=-3.21,
+        candidate_path_status=None,
+        range_evidence=None,
+        to_dict=lambda: {"status": "accepted"},
+    )
+    result = SimpleNamespace(capture=_capture(), measurement=_measurement(), club_path=club_path)
+    _ops_freeze_server(monkeypatch, result)
+    shot = _shot(impact_timestamp=1000.0)
+    server_module._process_iwr6843_angle(shot)
+
+    assert shot.experimental_club_path_deg == 2.3
+    assert shot.experimental_club_path_status == "accepted"
+    assert shot.experimental_attack_angle_deg == -3.2
+
+
+def test_without_the_flag_the_host_numbers_stay_off_the_shot(monkeypatch):
+    """Every other mode publishes the board's result and never the host's."""
+    result = SimpleNamespace(capture=_capture(), measurement=_measurement(), club_path=None)
+    _ops_freeze_server(monkeypatch, result)
+    monkeypatch.setattr(server_module, "iwr6843_runtime_config", {"ops_freeze": False})
+    shot = _shot(impact_timestamp=1000.0)
+    server_module._process_iwr6843_angle(shot)
+    assert shot.launch_angle_vertical is None

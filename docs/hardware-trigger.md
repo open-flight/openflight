@@ -103,3 +103,30 @@ Also run the unchanged sound path with the same representative shots:
 ```bash
 scripts/start-kiosk.sh --trigger sound
 ```
+
+## Freezing the IWR6843 from this trigger (experimental)
+
+```bash
+scripts/start-kiosk.sh --trigger hardware --iwr6843 --iwr6843-ops-freeze --debug
+```
+
+With `--iwr6843-ops-freeze` the IWR6843 runs without its own trigger and the
+Pi freezes it when the OPS243's data starts arriving
+([#494](https://github.com/open-flight/openflight/issues/494)). The OPS243
+sends nothing at the moment it triggers, so that is the earliest the Pi can
+know. Not run on a board.
+
+- `--pre-trigger-segments` defaults to `25` on the wide 2 ms IWR profile and
+  `20` on the 3 ms one, not `6`: the OPS243 sends its data 30 or 51 ms after
+  its trigger, while impact is still in the IWR6843's ring. The OPS243 keeps
+  less of the ball for it.
+- The launch angle comes from the host pipeline, read back from the ring
+  after every shot. `--debug` also saves the ring.
+- At start the kiosk logs what the two buffers can hold between them, as a
+  warning when the split is too low for the ring.
+- Each shot logs `OPS trigger -> IWR freeze: <n> ms` and where impact sat in
+  the IWR6843's ring, or `not found`.
+
+It does not run with `--iwr6843-self-trigger` or an adaptive16 or compact16
+profile. [How the IWR6843 works](how-it-works/iwr6843.md#the-opss-speed-trigger-freezing-the-iwr)
+has the reasoning.
