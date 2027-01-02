@@ -27,6 +27,10 @@ Two ways to trigger a shot:
   which freezes the OPS buffer. See
   [Help needed](../development/help-needed.md#test-the-iwr6843-self-trigger).
 
+The IWR6843 is a 60 GHz transmitter and each country sets its own limits for
+that band. See [Radio rules by country](radio-rules.md) for the countries
+checked so far and the country setting planned for firmware 1.2.0.
+
 For firmware development, architecture, and build instructions, see
 [firmware developer guide](../development/firmware.md).
 For a plain-language explanation and the July 2026 TrackMan baseline, see the

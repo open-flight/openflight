@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843 docs: radio rules by country.** `docs/iwr6843/radio-rules.md`
+  lists 61 countries with the 60 GHz rule read for each, its source and the
+  date checked (2027-01-02): where the planned `wide` settings fit, where the
+  national text is not read yet, where the `paused` settings are needed
+  (United States, Canada, Brazil, Mexico) and where no setting of this board
+  fits. It also says what firmware 1.1.0 transmits today and what is planned
+  for 1.2.0. The country setting itself is not built. The page describes
+  settings configured from the rule texts; nothing has been measured.
 - **IWR6843 firmware 1.1.0: the trigger rules' strictness can be set on a
   running board (#491).** Firmware 1.0.7 made both fire rules stricter; a
   rig where that loses real shots could only go back by flashing 1.0.6. Now

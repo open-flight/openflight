@@ -33,6 +33,7 @@ nav = [
     "build/ops243-uart.md",
     { "IWR6843 angle radar" = [
       "iwr6843/index.md",
+      "iwr6843/radio-rules.md",
       "iwr6843/wiring.md",
       "iwr6843/flashing.md",
       "iwr6843/mounting.md",
