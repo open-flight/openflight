@@ -372,6 +372,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at startup.
 
 ### Fixed
+- **Stopping the kiosk waits for the server again (#540).** The wait counted
+  its polls in `_`, which bash overwrites, so it gave up after 0.25 s in
+  place of 20 s and force-killed a server that was still shutting the radars
+  down.
 - **IWR6843 docs brought up to date with firmware 1.1.0.** The pages still
   said the Pi's LCMF-v1 estimate produces the launch angle. The board's
   result packet is the shot's only IWR source; the board builds one only with

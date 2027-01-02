@@ -144,8 +144,9 @@ fi
 wait_for_server_exit() {
     # Polls every 0.25 s for up to $1 polls. Returns 0 once the server has
     # exited, 1 on timeout or as soon as a second interrupt asks to force it.
-    local polls="$1" _
-    for ((_ = 0; _ < polls; _++)); do
+    # The counter must not be `_`: bash overwrites it with each command's last argument.
+    local polls="$1" poll
+    for ((poll = 0; poll < polls; poll++)); do
         if ! kill -0 "$SERVER_PID" 2>/dev/null; then
             wait "$SERVER_PID" 2>/dev/null || true
             SERVER_PID=""
