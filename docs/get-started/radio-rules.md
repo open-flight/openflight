@@ -20,6 +20,10 @@ signal or an equipment approval.
     permitted there. If you cannot confirm that a radar is permitted, do not
     transmit with it.
 
+**Know your country's rules?** Post them in
+[#543](https://github.com/open-flight/openflight/issues/543), for either
+radar. Many countries below are unread or unclear.
+
 ## What Your Build Transmits
 
 | Radar | Band | Signal | Power |
@@ -136,7 +140,9 @@ anything similar, and do not assume it does.
 Selling a kit or a finished unit is a different matter and needs its own
 approval.
 
-## Found A Mistake?
+## Report What You Find
 
-Open an [issue](https://github.com/open-flight/openflight/issues) with a link to
-the regulator's text.
+Post your country's rules, a correction or a measurement in
+[#543](https://github.com/open-flight/openflight/issues/543), with a link to
+the regulator's text. The issue has a form to copy and lists the countries where
+help is needed most.
