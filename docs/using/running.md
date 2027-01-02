@@ -127,6 +127,13 @@ OPS243, so no sound detector is needed. It replaces the deprecated sound
 trigger and is still being tested; see
 [Builds without a sound detector](../iwr6843/wiring.md#without-a-sound-detector-self-trigger).
 
+`--trigger hardware --iwr6843-self-trigger` runs both radars' own triggers
+side by side: the Pi sends no `S!` and pairs the two captures by time. A
+shot the IWR6843's rules miss still shows, with ball and club speed and
+without launch angle. A practice swing over 35 mph shows as a shot too. Not
+run on a board yet
+([#520](https://github.com/open-flight/openflight/issues/520)).
+
 ## Running as a service
 
 For auto-start on boot, kiosk fullscreen, and the over-SSH variant, see

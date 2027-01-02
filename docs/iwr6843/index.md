@@ -26,6 +26,9 @@ Two ways to trigger a shot:
   its own ring; the Pi then sends `S!` to the OPS243 over the OPS serial link,
   which freezes the OPS buffer. See
   [Help needed](../development/help-needed.md#test-the-iwr6843-self-trigger).
+  With `--trigger hardware` the OPS243 fires on its own speed trigger as
+  well and no `S!` is sent; see
+  [trigger paths](../how-it-works/iwr6843.md#trigger-paths).
 
 !!! note "Radio rules differ by country"
     The IWR6843 is a 60 GHz radio transmitter, and each country sets its own
