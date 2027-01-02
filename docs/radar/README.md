@@ -18,6 +18,45 @@ revisions because OpenFlight's code, tests and docs cite their page numbers.
 | [`OmniPreSense_Sports_Ball_Detect_2507.pdf`](OmniPreSense_Sports_Ball_Detect_2507.pdf) | — | Jul 2025 | Vendor slide deck, not published on the site |
 | [`OPS-DS-003-01_OPS243-Datasheet.pdf`](OPS-DS-003-01_OPS243-Datasheet.pdf) | 0.1 | — | Not publicly linked; request from OmniPreSense customer service |
 
+## Firmware 1.3.3 release note
+
+OmniPreSense publishes the 1.3.3 firmware and its release note in
+[omnipresense/OPS243-A_Firmware](https://github.com/omnipresense/OPS243-A_Firmware).
+AN-010-AF and AN-027-C are older than 1.3.3 and do not cover what it adds.
+The note, copied from the
+[README of 22 Oct 2026](https://github.com/omnipresense/OPS243-A_Firmware/blob/efaceefb8fa547071cb925c0d20d2e38363ace67/README.md):
+
+> This code file is for the XMC4500 based OPS243. If you have the OPS243-A with
+> the XMC4700 processor, contact us.
+>
+> Changes from v1.3.2 include new timestamp message when the speed trigger is
+> tripped and a high signal on GPIO4_0 (pin 1, J3 header) which will stay high
+> until the Rolling Buffer sampling has completed. Use the going high and going
+> low signal to sync a camera or other device to the time period the data was
+> sampled. New SPnnn command is available to set time period auto-reset of
+> Rolling Buffer. Default is off and Rolling Buffer must be restarted with GC or
+> PA commands. Setting SPnnn with nnn in seconds from 0 to 600 enables Rolling
+> Buffer to automatically start again after nnn seconds.
+
+The note does not give the message's format. This is one from an OPS243-A on
+1.3.3, recorded on 2027-01-02:
+
+```json
+{"trigger_velocity_detected" : {"time":280.070, "magnitude":25.00, "velocity":-8.11}}
+```
+
+`time` equals the `trigger_time` of the data that follows. At 230400 baud the
+message reached a Raspberry Pi 11-14 ms after that time, and about 99 ms before
+the data with `S#6`. When the trigger came within about 0.2 s of a `PA` re-arm,
+the message was late and arrived together with the data.
+
+The firmware file is not copied here, because its repository has no license.
+Download
+[`OPS243_CW_v1.3.3_20261016_1230.hex`](https://github.com/omnipresense/OPS243-A_Firmware/blob/efaceefb8fa547071cb925c0d20d2e38363ace67/OPS243_CW_v1.3.3_20261016_1230.hex)
+from OmniPreSense; its SHA-256 is
+`169a6c6c7ae14bcc7da3e7201e31c623149da65e9f3df7598da70e0ae3e9d81c`. It is for
+the OPS243-A only, not the OPS243-C.
+
 ## Which sports note to read
 
 **AN-029 rev A** supersedes the July 2025 `Sports_Ball_Detect` slide deck for
