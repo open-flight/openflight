@@ -128,5 +128,5 @@ know. Not run on a board.
   the IWR6843's ring, or `not found`.
 
 It does not run with `--iwr6843-self-trigger` or an adaptive16 or compact16
-profile. [How the IWR6843 works](how-it-works/iwr6843.md#the-opss-speed-trigger-freezing-the-iwr)
+profile. [How the IWR6843 works](how-it-works/iwr6843.md#the-same-through-the-pi-without-the-wire)
 has the reasoning.
