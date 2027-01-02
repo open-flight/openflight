@@ -112,3 +112,83 @@ Also run the unchanged sound path with the same representative shots:
 ```bash
 scripts/start-kiosk.sh --trigger sound
 ```
+
+## Freezing the IWR6843 from this trigger (experimental)
+
+```bash
+scripts/start-kiosk.sh --trigger hardware --iwr6843 --iwr6843-ops-freeze --debug
+```
+
+With `--iwr6843-ops-freeze` the IWR6843 runs without its own trigger and the
+Pi freezes it on the OPS243's
+([#494](https://github.com/open-flight/openflight/issues/494)). The first studio
+session (2027-01-02) fired on every shot but got few launch angles, because the
+IWR6843 stopped recording too soon. The capture plan below is the fix, and it
+has not been tried with shots yet. The flag takes what the Pi freezes on:
+
+| | `message` (when no value is given) | `data` |
+|---|---|---|
+| OPS243 firmware | 1.3.3 or newer; older is refused at start | 1.3.2 or newer |
+| The Pi freezes the IWR6843 | 8 ms (adjustable, see below) after the message the OPS243 sends when it triggers ([OmniPreSense's 1.3.3 note](https://github.com/omnipresense/OPS243-A_Firmware)) | when the OPS243's data starts arriving |
+| `--pre-trigger-segments` default | `6`, as without the flag | `25` on the wide 2 ms profile, `20` on the 3 ms one, so the data comes 30 or 51 ms after the trigger |
+| IWR6843 capture plan | turned to keep the frames after the freeze | turned to keep the frames before the freeze |
+| OPS243 data after its trigger | 111 ms | 30 or 51 ms |
+
+- The launch angle comes from the host pipeline, read back from the ring
+  after every shot. `--debug` also saves what was read.
+- The IWR6843 sees nothing while it is read back, about 1.5 s. Every fast
+  swing fires the OPS243, a practice swing too, so `--debug` keeps that short
+  readback here. It holds the cells the launch angle is measured from. Add
+  `--iwr6843-full-capture` to save every sample instead: that takes 7 s, so
+  wait for the ready tone between swings.
+- In that session `--trigger-speed 50 --trigger-magnitude 50` worked, and a
+  magnitude limit of 15 fired on noise every 3 s. One run at the default limits
+  never triggered. Its set-up took longer than the others, so the OPS243
+  probably triggered during set-up and then sat idle, as described above. That
+  is not tested. If nothing triggers, restart the kiosk with the bay still.
+- A shot that comes during a readback shows without a launch angle, and the
+  kiosk says that the radar was still reading out the capture before it.
+- At start the kiosk logs what the two buffers can hold between them
+  (`[IWR6843] OPS freeze: ...`).
+- Each shot logs `OPS trigger -> IWR freeze: <n> ms` and where impact sat in
+  the IWR6843's ring, or `not found`.
+- When the OPS243's data comes without a message ahead of it, `message`
+  freezes nothing and logs a warning. The shot shows without a launch angle.
+- In any `--trigger hardware` run, whatever the OPS243 sends before its
+  data is logged with how long before:
+  `[OPS] Output before the capture, <n> ms before its first bytes`.
+
+### Fitting it to your swing
+
+For `message` only. The IWR6843 records about 48 ms, and it has to hold both
+impact and about the first 35 ms of ball flight. Two settings move it:
+
+| | Setting | What it does |
+|---|---|---|
+| 1 | `--trigger-speed` (mph) | How fast something must move to trigger the OPS243. Set it well below your club speed, so the OPS243 triggers on the downswing |
+| 2 | `--iwr6843-ops-freeze-wait-ms` (0-20, default 8) | How long the Pi waits before it freezes the IWR6843. Longer records more ball flight and less of the impact |
+
+Set the trigger speed first. On 2 January 2027, at 50 mph:
+
+| Club speed | Hits | The OPS243 triggered before impact |
+|---|---|---|
+| 52 mph or less | 4 | 4-9 ms: too late, impact came before the recording |
+| 54 mph or more | 25 | 24-40 ms, but once 15 ms |
+
+So for slow swings and short clubs, try a lower trigger speed. Below 50 mph
+has not been tried with shots: watch for triggers without a swing.
+
+Then hit a few shots and open **Debug > Tuning > IWR6843 freeze wait**. It says
+when impact came on the last shot and how much ball flight that leaves:
+
+- **Less than 35 ms of ball flight:** drag the slider to a longer wait.
+- **Impact before the recording starts:** a shorter wait, or the lower trigger
+  speed if the panel says so.
+
+The slider counts from the next shot. Put the value you end up with in the start
+command, because a restart goes back to it. The session log notes every change.
+The times on the panel are worked out, good to a few ms.
+
+It does not run with `--iwr6843-self-trigger` or an adaptive16 or compact16
+profile. [How the IWR6843 works](how-it-works/iwr6843.md#the-same-through-the-pi-without-the-wire)
+has the reasoning.

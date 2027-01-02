@@ -645,6 +645,131 @@ class TestWaitForHardwareTrigger:
         assert events == ["capture"]
         assert radar.last_hardware_trigger_first_byte_timestamp is not None
 
+    def test_output_before_the_dump_is_recorded_with_its_lead(self, caplog):
+        """What the board says before its dump, and how long before, is logged.
+
+        Firmware 1.3.3 is said to announce its own trigger. The line below is
+        a stand-in: what the board really sends has not been recorded.
+        """
+        announcement = b'{"Announcement":946.145}\r\n'
+        dump = b"".join(self._DUMP)
+        radar = self._radar(_ScheduledSerial([(0.02, announcement), (0.13, dump)]))
+
+        with caplog.at_level("INFO", logger="ops243"):
+            response = radar.wait_for_hardware_trigger(timeout=0.5, dump_grace=1.0)
+
+        assert response == dump.decode("ascii")
+        lead_ms, lead_text = radar.last_hardware_trigger_lead_output
+        assert lead_text == '{"Announcement":946.145}'
+        assert 80.0 < lead_ms < 200.0
+        assert "Output before the capture" in caplog.text
+
+    def test_a_silent_board_records_no_output_before_the_dump(self, caplog):
+        dump = b"".join(self._DUMP)
+        radar = self._radar(_ScheduledSerial([(0.02, b"\r\n"), (0.05, dump)]))
+
+        with caplog.at_level("INFO", logger="ops243"):
+            response = radar.wait_for_hardware_trigger(timeout=0.5, dump_grace=1.0)
+
+        assert response == dump.decode("ascii")
+        assert radar.last_hardware_trigger_lead_output is None
+        assert "Output before the capture" not in caplog.text
+
+    def test_a_capture_marker_split_across_reads_is_not_output_before_the_dump(self):
+        dump = b"".join(self._DUMP)
+        radar = self._radar(_ScheduledSerial([(0.02, dump[:9]), (0.06, dump[9:])]))
+
+        response = radar.wait_for_hardware_trigger(timeout=0.5, dump_grace=1.0)
+
+        assert response == dump.decode("ascii")
+        assert radar.last_hardware_trigger_lead_output is None
+
+    def test_output_ahead_of_a_split_marker_is_kept_without_the_marker(self):
+        dump = b"".join(self._DUMP)
+        schedule = [(0.02, b'{"Announcement":1}\r\n' + dump[:9]), (0.06, dump[9:])]
+        radar = self._radar(_ScheduledSerial(schedule))
+
+        response = radar.wait_for_hardware_trigger(timeout=0.5, dump_grace=1.0)
+
+        assert response == dump.decode("ascii")
+        assert radar.last_hardware_trigger_lead_output[1] == '{"Announcement":1}'
+
+    def test_a_recovery_tail_is_not_output_before_the_dump(self):
+        """After a failed re-arm the bytes ahead of the marker are the old dump."""
+        dump = b"".join(self._DUMP)
+        radar = self._radar(_ScheduledSerial([(0.02, b"2048,2050]}\r\n"), (0.06, dump)]))
+        radar._hardware_trigger_recovery_required = True
+
+        response = radar.wait_for_hardware_trigger(timeout=0.5, dump_grace=1.0)
+
+        assert response == dump.decode("ascii")
+        assert radar.last_hardware_trigger_lead_output is None
+
+    # Firmware 1.3.3 opens its trigger announcement like this (read from the
+    # published image). The fields inside are a stand-in, chosen to be the
+    # worst case: one is spelled like the dump's own capture marker.
+    _ANNOUNCEMENT = (
+        b'{"trigger_velocity_detected" : {"trigger_time" : 946.145, '
+        b'"magnitude":31, "velocity":-27.5}}\r\n'
+    )
+
+    def test_a_trigger_announcement_is_not_the_start_of_the_dump(self):
+        dump = b"".join(self._DUMP)
+        radar = self._radar(_ScheduledSerial([(0.02, self._ANNOUNCEMENT), (0.13, dump)]))
+        started = []
+        wait_started = time.time()
+
+        response = radar.wait_for_hardware_trigger(
+            timeout=0.5,
+            dump_grace=1.0,
+            on_first_byte=lambda: started.append(time.time() - wait_started),
+        )
+
+        assert response == dump.decode("ascii")
+        assert len(started) == 1 and started[0] > 0.1
+        lead_ms, lead_text = radar.last_hardware_trigger_lead_output
+        assert lead_text == self._ANNOUNCEMENT.decode("ascii").strip()
+        assert 80.0 < lead_ms < 200.0
+
+    @pytest.mark.parametrize("split", [14, 22, 40, 60])
+    def test_a_trigger_announcement_split_across_reads_is_not_the_dump(self, split):
+        dump = b"".join(self._DUMP)
+        schedule = [
+            (0.02, self._ANNOUNCEMENT[:split]),
+            (0.05, self._ANNOUNCEMENT[split:]),
+            (0.13, dump),
+        ]
+        radar = self._radar(_ScheduledSerial(schedule))
+
+        response = radar.wait_for_hardware_trigger(timeout=0.5, dump_grace=1.0)
+
+        assert response == dump.decode("ascii")
+        assert radar.last_hardware_trigger_lead_output[1] == (
+            self._ANNOUNCEMENT.decode("ascii").strip()
+        )
+
+    def test_a_trigger_announcement_in_the_same_read_as_the_dump(self):
+        dump = b"".join(self._DUMP)
+        radar = self._radar(_ScheduledSerial([(0.02, self._ANNOUNCEMENT + dump)]))
+
+        response = radar.wait_for_hardware_trigger(timeout=0.5, dump_grace=1.0)
+
+        assert response == dump.decode("ascii")
+
+    def test_an_announcement_that_never_closes_does_not_lose_the_dump(self):
+        """A garbled announcement is given up on, not waited for forever."""
+        samples = ",".join(["2048"] * 200)
+        dump = (
+            b'{"sample_time":946.077}\r\n{"trigger_time":946.145}\r\n'
+            + f'{{"I":[{samples}]}}\r\n{{"Q":[{samples}]}}'.encode("ascii")
+        )
+        garbled = b'{"trigger_velocity_detected" : {"magnitude":31\r\n'
+        radar = self._radar(_ScheduledSerial([(0.02, garbled), (0.06, dump)]))
+
+        response = radar.wait_for_hardware_trigger(timeout=0.5, dump_grace=1.0)
+
+        assert response == dump.decode("ascii")
+
     def test_complete_dump_returns_before_grace_expires(self):
         """A dump that finishes early returns immediately on completeness."""
         schedule = [(0.05, b"".join(self._DUMP))]

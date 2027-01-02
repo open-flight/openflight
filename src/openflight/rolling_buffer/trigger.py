@@ -837,6 +837,45 @@ class HardwareTriggeredCapture(TriggerStrategy):
         self.min_ball_speed_mph = float(min_ball_speed_mph)
         self.trigger_magnitude = trigger_magnitude
         self.sample_rate_ksps = sample_rate_ksps
+        # Called when a dump's first bytes arrive: the earliest the host
+        # learns that the board triggered (watch_dump_start).
+        self._dump_start_observer: Optional[Callable[[], None]] = None
+        # Called when firmware 1.3.3 says it triggered (watch_trigger_message).
+        self._trigger_message_observer: Optional[Callable[[], None]] = None
+        self._idle_poll_s = 0.02
+
+    def watch_dump_start(self, observer: Callable[[], None], poll_s: float = 0.001) -> None:
+        """Call ``observer`` when the board's dump starts arriving.
+
+        The dump follows the trigger once the post-trigger part of the
+        buffer has filled, (32 - S#n) segments of 4.27 ms later. Up to
+        firmware 1.3.2 the board sends nothing before it; 1.3.3 announces
+        its trigger first (watch_trigger_message).
+        ``poll_s`` is how often the port is checked while
+        idle, so the observer runs within about that long of the first
+        bytes reaching the host.
+        """
+        if not poll_s > 0.0:
+            raise ValueError(f"poll_s must be positive, got {poll_s}")
+        self._dump_start_observer = observer
+        self._idle_poll_s = float(poll_s)
+
+    def watch_trigger_message(self, observer: Callable[[], None], poll_s: float = 0.001) -> None:
+        """Call ``observer`` when the board says its speed trigger tripped.
+
+        Firmware 1.3.3 or later; the dump follows a whole post-trigger
+        window later. A capture whose message did not come ahead of it is
+        logged as a warning, and the observer is not called for it.
+        """
+        if not poll_s > 0.0:
+            raise ValueError(f"poll_s must be positive, got {poll_s}")
+        self._trigger_message_observer = observer
+        self._idle_poll_s = float(poll_s)
+
+    @property
+    def post_trigger_ms(self) -> float:
+        """How long after its trigger the board keeps sampling before it dumps."""
+        return (32 - self.pre_trigger_segments) * 128.0 / self.sample_rate_ksps
 
     def wait_for_trigger(
         self,
@@ -851,10 +890,20 @@ class HardwareTriggeredCapture(TriggerStrategy):
             timeout,
         )
 
+        wait_kwargs = {}
+        if self._dump_start_observer is not None:
+            wait_kwargs = {
+                "on_first_byte": self._dump_start_observer,
+                "idle_poll_s": self._idle_poll_s,
+            }
+        if self._trigger_message_observer is not None:
+            wait_kwargs["on_trigger_message"] = self._trigger_message_observer
+            wait_kwargs["idle_poll_s"] = self._idle_poll_s
         response = radar.wait_for_hardware_trigger(
             timeout=timeout,
             discard_pending_input=False,
             detect_orphaned_dump=True,
+            **wait_kwargs,
         )
         if not response:
             if getattr(radar, "last_hardware_trigger_orphaned_dump", False) is True:
@@ -868,6 +917,15 @@ class HardwareTriggeredCapture(TriggerStrategy):
                 return None
             logger.info("[TRIGGER] OPS hardware trigger timeout — no dump received")
             return None
+
+        if (
+            self._trigger_message_observer is not None
+            and radar.last_hardware_trigger_message_timestamp is None
+        ):
+            logger.warning(
+                "[TRIGGER] The OPS sent its data without a trigger message ahead of it: "
+                "nothing was frozen on this trigger"
+            )
 
         response_bytes = len(response)
         first_byte_timestamp = getattr(

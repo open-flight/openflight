@@ -326,7 +326,7 @@ export const IWR6843_SETTINGS_TOPIC: InfoTopic = {
     'Watches: the range bin the trigger is placed around. One bin is 4.69 cm.',
     'Tee distance: the tee tape. Every bin follows from it.',
     'Ball SNR: the same threshold for the board’s ball tracker, set apart from the trigger’s.',
-    'These come from the start command. There are no controls for them here.',
+    'These come from the start command. Only the freeze wait, when the OPS243-A freezes this radar, has a slider on the Tuning tab.',
   ],
   docs: [
     {

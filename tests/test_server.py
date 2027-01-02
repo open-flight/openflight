@@ -1169,13 +1169,29 @@ class TestIWR6843ShotIntegration:
         assert server_module.iwr6843_runtime_config["raw_dump_saved"] is debug
         server_module.iwr6843_runtime = None
 
-    @pytest.mark.parametrize("debug", [False, True])
-    def test_init_iwr6843_debug_reads_back_the_full_capture(self, monkeypatch, tmp_path, debug):
+    @pytest.mark.parametrize(
+        "debug, asked, ops_freeze, full",
+        [
+            (False, False, None, False),
+            (True, False, None, True),
+            # The OPS fires on practice swings too, and a full readback blinds
+            # the board for 7 s after each: there it has to be asked for.
+            (True, False, "message", False),
+            (True, True, "message", True),
+        ],
+    )
+    def test_init_iwr6843_debug_reads_back_the_full_capture(
+        self, monkeypatch, tmp_path, debug, asked, ops_freeze, full
+    ):
         """A debug dump carries every sample and TX channel, not host-planned cells.
 
         The firmware tracker is configured either way: its trackCfg limits feed
         the onboard result the shot publishes, so debug must not change them.
         """
+        from openflight.iwr6843.monitor import DEFAULT_IWR6843_CONFIG
+
+        # init_iwr6843 sets this; later tests must not inherit ops_freeze.
+        monkeypatch.setattr(server_module, "iwr6843_runtime_config", {})
         seen = {}
 
         class FakeCaptureMonitor:
@@ -1198,7 +1214,7 @@ class TestIWR6843ShotIntegration:
 
         assert server_module.init_iwr6843(
             port="/dev/ttyUSB0",
-            config_path="snapshot.cfg",
+            config_path=DEFAULT_IWR6843_CONFIG,
             calibration_path="cal.json",
             output_dir=tmp_path,
             trigger_pin=17,
@@ -1207,12 +1223,15 @@ class TestIWR6843ShotIntegration:
             tx_order="auto",
             capture_timeout_s=12.0,
             debug=debug,
+            full_capture=asked,
+            ops_freeze=ops_freeze,
         )
 
         monitor = server_module.iwr6843_runtime.capture_monitor
-        assert server_module.iwr6843_runtime_config["full_capture"] is debug
-        assert seen["full_capture"] is debug
-        assert (monitor.slice_planner is None) is debug
+        assert server_module.iwr6843_runtime_config["full_capture"] is full
+        assert seen["full_capture"] is full
+        assert seen["save_dumps"] is debug
+        assert (monitor.slice_planner is None) is full
         assert monitor.onboard_track_config.startswith("trackCfg ")
         server_module.iwr6843_runtime = None
 

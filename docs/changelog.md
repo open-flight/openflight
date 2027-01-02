@@ -34,6 +34,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SHA-256 `64cd48bcc1cfa109436c07b8202c3eacad614d5f328ce8b2531f56d02625dbaa`.
   A minor version by the versioning rules: it adds CLI commands. Not yet run
   on a board.
+- **Experimental: the OPS243's own trigger can freeze the IWR6843 through
+  the Pi (#494).** `--trigger hardware --iwr6843 --iwr6843-ops-freeze`
+  runs the IWR6843 without its own trigger. The Pi freezes it on the
+  message OPS243 firmware 1.3.3 sends when its speed trigger trips
+  (`{"trigger_velocity_detected"`), 8 ms after it, with a capture plan that
+  keeps the frames after the freeze (44 of 48 ms on the wide 2 ms profile)
+  and the OPS243's `S#6`. `--iwr6843-ops-freeze data` is for firmware 1.3.2,
+  which sends nothing before its data: the Pi freezes when that starts
+  arriving, the capture plan is rewritten to keep the frames before the
+  freeze (44 ms on the wide 2 ms profile, 66 ms on the 3 ms one), and
+  `--pre-trigger-segments` defaults to the split that ring can still follow
+  (`S#25` and `S#20`), which costs the OPS243 some of the ball. The ring is
+  read back after every shot: the launch angle is the host pipeline's,
+  since the board builds a result only with its own trigger. The driver
+  never takes the message for the data, and logs whatever arrives before
+  the data (`[OPS] Output before the capture`). Each shot logs
+  `OPS trigger -> IWR freeze: <n> ms` and where impact sat in the ring,
+  and `iwr6843_capture` gains `freeze_timestamp` and `freeze_delta_ms`.
+  `--debug` keeps the 1.5 s readback in this mode, because a trigger during
+  a readback freezes nothing; `--iwr6843-full-capture` asks for the 7 s one.
+  A shot that lost its capture that way says so on the kiosk and in the
+  session log, in every trigger mode.
+  `--iwr6843-ops-freeze-wait-ms` (0-20) and a slider on the debug panel's
+  Tuning tab change the 8 ms, and the panel says where the last shot's impact
+  fell in the recording.
+  The estimator's single-channel last resort is not shown in this mode: it
+  also gave practice swings an angle.
+  No IWR6843 firmware change. In the first studio session (26 hits) the
+  OPS243 fired 6-37 ms before impact and the profile's own plan stopped too
+  soon, with the ball in 2 frames at the median. The plan was changed for
+  that and has not been tried with shots since.
 - **IWR6843 docs: what each trigger path keeps.** The trigger paths section of
   `docs/how-it-works/iwr6843.md` has a redrawn figure of the paths (what
   starts each, what it freezes, what it saves, its limits) and two new ones:
