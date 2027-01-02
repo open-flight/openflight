@@ -53,8 +53,10 @@ AIM_UNMEASURED = "unmeasured"  # tape + depth + range bias + UNMEASURED_RANGE_CO
 AIM_BIN_FLAG = "bin flag"  # --iwr6843-self-trigger-bin
 
 
-def bin_width_m(fft_size: int = DEFAULT_FFT_SIZE) -> float:
-    return RANGE_SPAN_M / fft_size
+def bin_width_m(fft_size: int = DEFAULT_FFT_SIZE, span_m: float = RANGE_SPAN_M) -> float:
+    """Range bin width. ``span_m`` is the loaded cfg's range span
+    (sweep.range_span_m); the default is the 6 m of the full-band profiles."""
+    return span_m / fft_size
 
 
 def check_range_correction_m(value: float) -> float:
@@ -92,12 +94,14 @@ def tape_bin(
     range_bias_m: float,
     range_correction_m: float | None,
     fft_size: int = DEFAULT_FFT_SIZE,
+    span_m: float = RANGE_SPAN_M,
 ) -> int:
     """Where the setup expects the radar to see the ball: the tape's antenna
     range plus the board's range bias and the measured correction
-    (UNMEASURED_RANGE_CORRECTION_M when None)."""
+    (UNMEASURED_RANGE_CORRECTION_M when None), in bins of the cfg's
+    ``span_m``."""
     extra = radar_extra_m(range_bias_m, range_correction_m)
-    return int(round((antenna_range_m + extra) / bin_width_m(fft_size)))
+    return int(round((antenna_range_m + extra) / bin_width_m(fft_size, span_m)))
 
 
 # Replays of the labelled swings (tests/test_iwr6843_labelled_replay.py,

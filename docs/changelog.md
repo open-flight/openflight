@@ -8,6 +8,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843 firmware: radio profiles (source only, for 1.2.0).**
+  `captureCfg rf <off|wide|paused>` names a radio profile and
+  `sensorStart` then refuses a cfg outside it: the sweep past the band
+  (57-64 GHz for `wide`, 57-61.5 GHz for `paused`), less than 3 dB of TX
+  back-off or unequal back-off on the transmitters in use, a chirp with
+  more or fewer than one transmitter, a chirp that shifts the profile,
+  and for `paused` less than 16.5 ms of pauses of 2 ms or more in any
+  33 ms. The board refuses and never corrects. `stats rf` prints the
+  profile and what the cfg transmits. `off` is the power-up default and
+  checks nothing. Under `paused` the front end starts without its
+  periodic calibration, which transmits between frames. The check reads
+  the cfg; nothing is measured, and the calibration at power-up is not
+  covered (`docs/development/firmware.md`, Radio Profiles). The board
+  test suite gains two checks. The version is not bumped and no release
+  image is published: the image builds in the Docker container, and it
+  has not run on a board.
+- **IWR6843 firmware: the self-trigger's settings follow the sweep (source
+  only, for 1.2.0).** The rules were tuned on 4.69 cm bins and 2 ms
+  frames, and many settings written in bins and frames mean a distance, a
+  speed or a duration. On `paused` (11.9 cm bins, 4 ms frames) they meant
+  something else: the trigger watched 1.43 m short of the ball in place
+  of 0.56 m, and the club gate let 89 m/s through in place of 70.
+  `l3_units.c` converts them when the trigger is armed, and the board now
+  reads the range step and the wavelength from the cfg. The club points
+  the range rules need are a track length in time, so the default is
+  three on 4 ms frames (four at 2 and 3 ms); `--iwr6843-club-min-points`
+  still sets it. The kiosk sends the tee band in the loaded cfg's bins.
+  On the shipped sweeps nothing changes: all 723 recorded captures replay
+  to the same fire frame, rule and track. Thinned to 4 ms frames, 89 % of
+  the recorded fires still fire, against 49 % before. The coarser bins
+  and the lower power are not in that test; not run on a board
+  (`docs/development/firmware.md`, Units).
+- **IWR6843: an experimental `paused` radio profile for the Americas.**
+  Every profile so far sweeps 60.0-63.8 GHz at full power with bursts 2 or
+  3 ms apart, which does not fit the limits the United States, Canada,
+  Brazil and Mexico set for a radar like this one.
+  `config/iwr6843_l3dump_paused_24f4ms_53bin_iq16_window_hann.cfg` sweeps
+  60.0-61.5 GHz with 3 dB of TX back-off and a 1.62 ms burst every 4 ms, so
+  the transmitter is off for 16.66 ms of any 33 ms. It is configured for
+  those limits and not measured, and it has not run on a board. The
+  narrower sweep makes a range bin 11.9 cm, so the kiosk now takes the
+  range scale from the loaded cfg (`openflight.iwr6843.sweep`) for the tee
+  bin, the self-trigger bin and the bin width in `trackCfg`; for every
+  other profile the numbers sent are unchanged. The kiosk logs what the
+  loaded cfg transmits at start. Known limits: the firmware still solves
+  angles with the wide sweep's 4.84 mm wavelength (4.94 mm here), its
+  thresholds were set on the wide profiles, and the `--debug` readback
+  and the dump tools still assume 4.7 cm bins.
 - **The IWR6843 self-trigger runs beside the OPS243's own speed trigger
   (#520).** `--iwr6843-self-trigger` was refused with anything but
   `--trigger sound`, so a ball the IWR's rules missed was not shown at all.

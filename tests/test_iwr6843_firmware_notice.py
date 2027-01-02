@@ -132,7 +132,7 @@ def test_the_polled_replies_yield_before_every_line():
     writes = status.count("CLI_write(")
     assert writes == 4 and status.count("l3_cliLetNoticesOut();") == writes
     stats = body("l3_cli_stats")
-    counters = stats[stats.index('CLI_write("Error: stats [version]\\n");') :]
+    counters = stats[stats.index('CLI_write("Error: stats [version|rf]\\n");') :]
     counters = counters[counters.index("return -1;") :]
     assert counters.count("CLI_write(") == counters.count("l3_cliLetNoticesOut();") > 5
 

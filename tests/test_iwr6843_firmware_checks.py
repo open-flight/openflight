@@ -603,6 +603,8 @@ def test_profiles_section_names_match_the_spec():
         "profiles/phaseCaptureCfg validation",
         "profiles/captureFormat",
         "profiles/iq8Scale",
+        "profiles/captureCfg rf validation",
+        "profiles/radio profile holds the cfg",
         "profiles/profile iwr6843_l3dump_wide_24f3ms_53bin_iq16 loads",
     ]
     assert section.sensor == "stopped"
@@ -652,6 +654,101 @@ def test_capture_format_and_iq8_scale_echo_their_values():
     silent = _validating("captureFormat", lambda _l: b"Done\n")
     result = fmt.run(_ctx(silent))
     assert result.status == "FAIL" and "echo" in result.detail
+
+
+def _rf_board(*, holds=True, old_image=False, stats_line=None):
+    """A board that refuses 0 dB of back-off under a profile when ``holds``."""
+    state = {"profile": "off", "sent": []}
+
+    def handler(line):
+        if line.startswith("captureCfg rf"):
+            if old_image:
+                return b"Error: captureCfg needs 6 or 7 values\n"
+            good = dict(fc.RF_PROFILE_CASES).get(line, False)
+            if good:
+                state["profile"] = line.split()[2]
+            return b"Done\n" if good else b"Error: captureCfg rf <off|wide|paused>\n"
+        if line == "stats rf":
+            text = stats_line or (
+                f"profile={state['profile']} start_mhz=60000 end_mhz=63799 backoff_db=3,3,3 "
+                "tx_masks=1,2,4 frame_us=3000 burst_us=1620 off_us_per_33ms=0"
+            )
+            return f"{text}\n".encode()
+        return b"Done\n"
+
+    radar = scripted_radar({}, handler=handler)
+
+    def send_config(_path, lines=None):
+        state["sent"].append(lines)
+        state["profile"] = lines[0].split()[2]
+        profile = next(line for line in lines if line.startswith("profileCfg"))
+        if holds and profile.split()[6] == "0":
+            raise RuntimeError(
+                "config rejected: 'sensorStart': Error: the cfg does not fit radio "
+                "profile wide: a TX in use has less than 3 dB of back-off"
+            )
+
+    radar.send_config = send_config
+    radar.stop_sensor = lambda: None
+    return radar, state
+
+
+def test_rf_profile_cases_leave_the_check_off():
+    lines = dict(fc.RF_PROFILE_CASES)
+    assert lines["captureCfg rf wide"] is True
+    assert lines["captureCfg rf paused"] is True
+    assert lines["captureCfg rf narrow"] is False
+    assert lines["captureCfg rf"] is False
+    assert fc.RF_PROFILE_CASES[-1] == ("captureCfg rf off", True), (
+        "the cfgs the later sections load carry no back-off"
+    )
+
+
+def test_rf_profile_validation_passes_and_skips_an_older_image():
+    check = fc.profiles_section(()).checks[4]
+
+    radar, _state = _rf_board()
+    assert check.run(_ctx(radar)).status == "PASS"
+
+    radar, _state = _rf_board(old_image=True)
+    result = check.run(_ctx(radar))
+    assert result.status == "SKIP" and "1.2.0" in result.detail
+
+
+def test_the_radio_profile_check_wants_a_refusal_then_a_start():
+    check = fc.profiles_section(()).checks[5]
+
+    radar, state = _rf_board()
+    ctx = _ctx(radar)
+    result = check.run(ctx)
+    assert result.status == "PASS", result.detail
+    assert "not measured" in result.detail
+    first, second = state["sent"]
+    assert first[0] == second[0] == "captureCfg rf wide"
+    assert any(line.startswith("profileCfg 0 60.0 7 3 38 0 ") for line in first)
+    assert any(line.startswith("profileCfg 0 60.0 7 3 38 197379 ") for line in second)
+    assert state["profile"] == "off", "the check is switched off again afterwards"
+    assert ctx.loaded is None
+
+
+def test_the_radio_profile_check_fails_a_board_that_starts_at_full_power():
+    check = fc.profiles_section(()).checks[5]
+
+    radar, state = _rf_board(holds=False)
+    result = check.run(_ctx(radar))
+    assert result.status == "FAIL" and "0 dB" in result.detail
+    assert state["profile"] == "off"
+
+
+def test_the_radio_profile_check_reads_stats_rf():
+    check = fc.profiles_section(()).checks[5]
+
+    radar, _state = _rf_board(stats_line="profile=off backoff_db=0,0,0")
+    result = check.run(_ctx(radar))
+    assert result.status == "FAIL" and "stats rf" in result.detail
+
+    radar, _state = _rf_board(old_image=True)
+    assert check.run(_ctx(radar)).status == "SKIP"
 
 
 def test_expected_profile_shape_reads_the_cfg(tmp_path):

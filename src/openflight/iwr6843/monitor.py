@@ -34,6 +34,7 @@ from openflight.iwr6843.self_trigger import (
     tee_power_from_stats,
 )
 from openflight.iwr6843.sparse import OnboardTrack, SlicePlanner
+from openflight.iwr6843.sweep import range_span_m, read_sweep
 from openflight.iwr6843.tracking import RANGE_SPAN_M, same_tx_loop_period_s
 from openflight.iwr6843.trigger_aim import (
     AIM_BIN_FLAG,
@@ -212,7 +213,7 @@ def tee_global_bin(tee_range_m: float, config_path: str | Path, fft_size: int = 
     outside the first capture window: the firmware would watch bins it never
     captures.
     """
-    absolute = int(round(tee_range_m / (RANGE_SPAN_M / fft_size)))
+    absolute = int(round(tee_range_m / (range_span_m(config_path) / fft_size)))
     return check_first_window_bin(
         absolute, config_path, f"tee at {tee_range_m:.2f} m (bin {absolute})"
     )
@@ -393,10 +394,15 @@ def self_trigger_bin(
             f"self-trigger offset must be within +/-{SELF_TRIGGER_MAX_OFFSET_M:g} m, got {offset_m}"
         )
     depth_m = ARRAY_DEPTH_M if array_depth_m is None else array_depth_m
+    span_m = range_span_m(config_path)
     tape = tape_bin(
-        antenna_range_m(tee_from_front_m, depth_m), range_bias_m, range_correction_m, fft_size
+        antenna_range_m(tee_from_front_m, depth_m),
+        range_bias_m,
+        range_correction_m,
+        fft_size,
+        span_m,
     )
-    watched = tape + int(round(offset_m / (RANGE_SPAN_M / fft_size)))
+    watched = tape + int(round(offset_m / (span_m / fft_size)))
     return check_first_window_bin(
         watched,
         config_path,
@@ -484,7 +490,10 @@ def self_trigger_from_flags(
 
     depth_m = ARRAY_DEPTH_M if array_depth_m is None else array_depth_m
     expected = tape_bin(
-        antenna_range_m(tee_from_front_m, depth_m), range_bias_m, range_correction_m
+        antenna_range_m(tee_from_front_m, depth_m),
+        range_bias_m,
+        range_correction_m,
+        span_m=range_span_m(config_path),
     )
     if bin_index is not None and offset_m is not None:
         raise ValueError(
@@ -934,9 +943,13 @@ class IWR6843CaptureMonitor:
         """
         self.radar.send_config(str(self.config_path), lines=self._config_lines)
         self._sensor_configured = True
+        self._log_sweep()
         # Always sent, 0 included: the firmware keeps the band across
         # sensorStart, so a restart without the flag must clear it.
-        if not self.radar.set_tee_band(self.tee_band_bins):
+        # The setting is in bins of the 6 m sweep (4.7 cm each); the board
+        # takes the band in the loaded cfg's bins.
+        sweep_bins = self.tee_band_bins * RANGE_SPAN_M / range_span_m(self.config_path)
+        if not self.radar.set_tee_band(sweep_bins):
             logger.info(
                 "[IWR6843] Firmware has no tee band (trackCfg impactFit); "
                 "nothing to clear with the band off"
@@ -985,6 +998,21 @@ class IWR6843CaptureMonitor:
         if self._onboard_track_config is not None:
             self._configure_onboard_tracking(self._onboard_track_config)
         self._apply_self_trigger()
+
+    def _log_sweep(self) -> None:
+        """Log what the cfg transmits, and warn where the host still assumes 6 m."""
+        try:
+            sweep = read_sweep(self.config_path)
+        except (OSError, ValueError, IndexError):
+            return
+        logger.info("[IWR6843] Radio: %s", sweep.describe())
+        if self.readback and sweep.range_span_m != RANGE_SPAN_M:
+            logger.warning(
+                "[IWR6843] This cfg's range bin is %.1f cm, not the full-band 4.7 cm. The "
+                "board is told (trackCfg), but the host's readback pipeline and the dump "
+                "tools still assume 4.7 cm: the ranges they report for this capture are wrong",
+                sweep.range_span_m / sweep.adc_samples * 100.0,
+            )
 
     def _apply_trigger_rules(self) -> None:
         """Send the fire rules' strictness and log what the board has in force.

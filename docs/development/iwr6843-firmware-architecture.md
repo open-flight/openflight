@@ -415,6 +415,8 @@ source-structure tests.
 | `l3_fire.c` | The fire record: the trigger's state at the fire, carried in the dump (`triggerLog fire`) |
 | `l3_notice.c` | The notice queue: lines from the detect task written whole, `Triggered` first |
 | `l3_window.c` | The range-FFT window's coefficients for the HWA (`captureCfg window`) |
+| `l3_units.c` | What one bin and one frame are on the running sweep; converts the settings that mean a distance, a speed or a duration |
+| `l3_rf_limits.c` | The radio profiles: what the cfg transmits, and the check that refuses a cfg outside the profile (`captureCfg rf`, `stats rf`) |
 | `l3_ball.c` | Ball-placement detector with a scalable cadence; angle-due clock |
 | `l3_angle.c` | Angle estimation; steering-rotor table |
 | `l3_angle_queue.c` | The club's pending angles: push, peek/finish, drain, apply by timestamp |

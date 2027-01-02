@@ -190,7 +190,7 @@ def test_the_ball_leave_fallback_is_set_up_rearmed_and_logged():
     assert "l3_leave_cfg_defaults(&gLeave.cfg);" in body("l3_ensureRadarCal")
     assert "l3_leave_cfg_t leaveCfg = gLeave.cfg;" in SOURCE
     assert "l3_leave_cfg_defaults(&leaveCfg);" not in SOURCE
-    assert "leaveCfg.binWidthM = cfg.binWidthM;" in SOURCE
+    assert "l3_units_leave(&gUnits, &leaveCfg);" in SOURCE
     assert "l3_leave_init(&gLeave, &leaveCfg);" in SOURCE
     log = body("l3_cli_triggerLog")
     track = log[log.index('strcmp(argv[1], "track") == 0') :]
@@ -260,9 +260,9 @@ def test_fit_cfg_defaults_once_so_a_configured_band_persists():
     )
     assert SOURCE.count("l3_impact_fit_cfg_defaults(") == 1
     configure = body("l3_clubTrackConfigure")
-    assert "gImpactFitCfg.binWidthM = cfg.binWidthM;" in configure
-    assert "l3_impact_init(&gRangeImpact, &gImpactCfg);" in configure
-    assert "l3_impact_init(&gRangeImpact, &gImpactCfg);" in body("l3_cli_trackCfgImpact")
+    assert "l3_units_fit(&gUnits, &gImpactFitCfg);" in configure
+    assert "l3_impactArm();" in configure
+    assert "l3_impactArm();" in body("l3_cli_trackCfgImpact")
 
 
 def test_band_command_is_a_track_cfg_sub_mode():
@@ -421,7 +421,10 @@ def test_the_kept_channels_live_in_hs_ram_and_are_cleared_with_the_ball_track():
     assert "static l3_ball_angles_t gBallAngles L3_HSRAM_DIAG;" in SOURCE
     assert "static l3_ball_angles_report_t gBallAnglesReport L3_HSRAM_DIAG;" in SOURCE
     flat = " ".join(SOURCE.split())
-    for site in ("l3_ball_track_reset(&gBallTrack);", "l3_ball_track_init(&gBallTrack, &gBallTrackCfg);"):
+    for site in (
+        "l3_ball_track_reset(&gBallTrack);",
+        "l3_ball_track_init(&gBallTrack, &gBallTrackCfg);",
+    ):
         assert flat.count(site) == 1, site
         after = flat[flat.index(site) :][:200]
         assert "l3_ball_angles_init(&gBallAngles);" in after, site
@@ -431,7 +434,9 @@ def test_the_kept_channels_live_in_hs_ram_and_are_cleared_with_the_ball_track():
 def test_the_shot_status_prints_what_settling_did():
     flat = " ".join(SOURCE.split())
     launch = flat.index("(void)l3_launch_format(&gLaunch, line, sizeof(line));")
-    report = flat.index("(void)l3_ball_angles_format(&gBallAnglesReport, line, sizeof(line));", launch)
+    report = flat.index(
+        "(void)l3_ball_angles_format(&gBallAnglesReport, line, sizeof(line));", launch
+    )
     assert report - launch < 200
 
 
@@ -776,8 +781,15 @@ def test_the_fire_record_is_taken_when_the_self_trigger_fires():
     assert delivery < take < shot
     call = self_trigger[take : self_trigger.index(";", take)]
     assert "ranged ? L3_FIRE_SOURCE_RANGE : L3_FIRE_SOURCE_LEAVE" in call
-    for argument in ("gPreFramesCaptured", "teeBin", "&gTrig", "&gClubTrack", "&gRangeImpact",
-                     "&gLeave", "&gBand"):
+    for argument in (
+        "gPreFramesCaptured",
+        "teeBin",
+        "&gTrig",
+        "&gClubTrack",
+        "&gRangeImpact",
+        "&gLeave",
+        "&gBand",
+    ):
         assert argument in call, argument
 
 
@@ -903,3 +915,123 @@ def test_the_dump_writes_version_12_with_the_whole_record():
     dump = _dump_body()
     assert "h.version = L3_DUMP_VERSION_AIM;" in dump
     assert "UART_writePolling(gDataUart, (uint8_t *)&gFireRecord, sizeof(gFireRecord));" in dump
+
+
+# --- the radio profile (l3_rf_limits.h, "captureCfg rf") ------------------------
+
+
+def test_the_radio_profile_is_off_until_a_session_asks():
+    assert "static uint8_t             gRfProfile = L3_RF_PROFILE_OFF;" in SOURCE
+
+
+def test_captureCfg_rf_sets_it_while_stopped():
+    rf = body("l3_cli_captureCfgRf")
+    assert rf.index("if (gCaptureActive) {") < rf.index("gRfProfile = profile;")
+    assert "l3_rf_parse(argv[2], &profile) != 0" in rf
+    dispatch = body("l3_cli_captureCfg")
+    assert 'strcmp(argv[1], "rf") == 0' in dispatch
+    # Only the CLI sets it: a stop, a restart or a flushCfg leaves it alone.
+    assert len(re.findall(r"gRfProfile\s*=[^=]", SOURCE)) == 2
+
+
+def test_sensorStart_checks_the_profile_before_the_front_end_is_configured():
+    start = body("l3_cli_sensorStart")
+    read = start.index("MMWave_getProfileCfg(gCtrlCfg.u.frameCfg.profileHandle[0],")
+    check = start.index("rfError = l3_rf_check(gRfProfile, &gRfReport);")
+    refuse = start.index('CLI_write("Error: the cfg does not fit radio profile %s: %s\\n",')
+    plan = start.index("l3_finalizeCapturePlan(")
+    config = start.index("MMWave_config(gMMWaveHandle, &gCtrlCfg, &errCode)")
+    assert read < check < refuse < plan < config
+    assert "return -1;" in start[refuse : refuse + 200]
+
+
+def test_sensorStart_refuses_and_never_corrects():
+    """The host sets the values: nothing on the board writes the profile's fields."""
+    writes = re.findall(r"(\S+)txOutPowerBackoffCode\s*=[^=]", SOURCE)
+    assert writes == ["rf->"], "only the copy the check reads"
+
+
+def test_the_check_reads_every_frame_chirps_tx_mask():
+    read = body("l3_rfReadCfg")
+    assert "MMWave_getNumChirps(gCtrlCfg.u.frameCfg.profileHandle[0], &numChirps, &errCode)" in read
+    assert "for (index = 1U; index <= numChirps; index++) {" in read, "the SDK counts from 1"
+    assert "rf->chirpTxEnable[slot] = (uint8_t)chirp.txEnable;" in read
+    assert "chirp.startFreqVar != 0U" in read and "chirp.idleTimeVar != 0U" in read
+
+
+def test_the_rules_follow_the_sweeps_units():
+    """l3_units.h: distances, speeds and durations follow the running sweep."""
+    configure = body("l3_clubTrackConfigure")
+    for call in (
+        "l3_unitsConfigure();",
+        "l3_units_track(&gUnits, &cfg);",
+        "l3_units_fit(&gUnits, &gImpactFitCfg);",
+        "l3_units_leave(&gUnits, &leaveCfg);",
+        "l3_units_scan(&gUnits, &gScanCfg);",
+        "l3_units_ball(&gUnits, &gBallTrackCfg);",
+        "l3_impactArm();",
+    ):
+        assert call in configure, call
+    # Each conversion runs on a cfg fresh from its defaults.
+    assert configure.index("l3_track_cfg_defaults(&cfg);") < configure.index("l3_units_track(")
+    assert configure.index("l3_scan_cfg_defaults(&gScanCfg);") < configure.index("l3_units_scan(")
+    assert configure.index("l3_ball_track_cfg_defaults(&gBallTrackCfg);") < configure.index(
+        "l3_units_ball("
+    )
+    assert "2.0F * gUnits.wavelengthM / (4.0F * gTrigLoopPeriodS)" in configure
+    # The wavelength is no longer a constant anywhere on the board's trigger path.
+    assert "L3_OBS_WAVELENGTH_M" not in SOURCE
+    assert "params.loopPeriodS = gTrigLoopPeriodS;" not in SOURCE
+    assert SOURCE.count("l3_units_doppler_period(&gUnits, gTrigLoopPeriodS)") == 3
+
+    trigger = body("l3_cli_triggerCfg")
+    assert trigger.index("l3_units_trig(&gUnits, &cfg);") < trigger.index("strtoul(argv[1]")
+
+    units = body("l3_unitsConfigure")
+    assert "(gTrackRangeResM > 0.0) ? (float)gTrackRangeResM : gCfgBinWidthM" in units
+    assert "l3_units_set(&gUnits, binWidthM, gCfgWavelengthM, (uint32_t)gFramePeriodUs);" in units
+
+    start = body("l3_cli_sensorStart")
+    assert "gCfgBinWidthM = (float)l3_rf_bin_width_um(&rf, N_SAMPLES) * 1.0e-6F;" in start
+    assert "gCfgWavelengthM = (float)l3_rf_wavelength_nm(&gRfReport) * 1.0e-9F;" in start
+    assert "l3_units_reference(&gUnits);" in body("l3_initTask")
+
+
+def test_trackcfg_refuses_a_range_step_that_is_not_the_cfgs():
+    track = body("l3_cli_trackCfg")
+    assert "!l3_units_same_step((float)values[1], gCfgBinWidthM)" in track
+    assert "Error: trackCfg range step %u um is not the cfg's %u um" in track
+    assert track.index("l3_units_same_step(") < track.index("gTrackRangeResM = values[1];")
+
+
+def test_the_default_club_points_follow_the_frame_period():
+    arm = body("l3_impactArm")
+    assert "if (!gImpactMinPointsNamed) {" in arm
+    assert "cfg.minPoints = l3_units_points(&gUnits, cfg.minPoints);" in arm
+    assert "l3_impact_init(&gRangeImpact, &gImpactCfg);" not in SOURCE
+    impact = body("l3_cli_trackCfgImpact")
+    assert impact.count("gImpactMinPointsNamed = 1U;") == 2
+    assert impact.count("gImpactMinPointsNamed = 0U;") == 1
+
+
+def test_stats_rf_prints_the_line():
+    stats = body("l3_cli_stats")
+    assert 'if (argc == 2 && strcmp(argv[1], "rf") == 0) {' in stats
+    line = body("l3_statsRf")
+    assert "l3_rf_format(gRfProfile, &gRfReport, line, (uint32_t)sizeof(line))" in line
+    # DATA_RAM is full: the report and its line live in the spare shared RAM, which boot clears.
+    assert "static char line[200] L3_HSRAM_DIAG;" in line
+    assert "static L3RfReport          gRfReport L3_HSRAM_DIAG;" in SOURCE
+    assert "memset(&gRfReport, 0, sizeof(gRfReport));" in body("l3_initTask")
+
+
+def test_paused_runs_without_the_periodic_calibration():
+    """A calibration transmission in a pause would break the off-time sum."""
+    start = body("l3_startFrontEnd")
+    assert "(gRfProfile != L3_RF_PROFILE_PAUSED);" in start
+    assert "enableCalibration    = true;" in start
+
+
+def test_the_board_makefile_builds_the_module():
+    makefile = (FIRMWARE_DIR / "makefile").read_text(encoding="utf-8")
+    assert " l3_rf_limits.c " in makefile

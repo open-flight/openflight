@@ -373,8 +373,8 @@ def test_club_track_rides_the_trigger_pass_and_prints_from_trigger_log():
 
     assert "l3_track_reset(&gClubTrack);" in _function("static void l3_trigRearm(")
     configure = _function("static void l3_clubTrackConfigure(")
-    assert "cfg.binWidthM = (float)gTrackRangeResM;" in configure
-    assert "cfg.velocitySpanMps = 2.0F * L3_OBS_WAVELENGTH_M / (4.0F * gTrigLoopPeriodS);" in (
+    assert "l3_units_track(&gUnits, &cfg);" in configure
+    assert "cfg.velocitySpanMps = 2.0F * gUnits.wavelengthM / (4.0F * gTrigLoopPeriodS);" in (
         configure
     )
     assert "l3_clubTrackConfigure();" in _function("static int32_t l3_cli_triggerCfg(")
@@ -398,7 +398,7 @@ def test_loop_period_for_doppler_comes_from_the_accepted_profile():
     source = _source()
 
     assert "gTrigLoopPeriodS = (float)(profCfg.idleTimeConst + profCfg.rampEndTime)" in source
-    assert "params.loopPeriodS = gTrigLoopPeriodS;" in _function(
+    assert "params.loopPeriodS = l3_units_doppler_period(&gUnits, gTrigLoopPeriodS);" in _function(
         "static void l3_considerSelfTrigger("
     )
 
@@ -582,7 +582,7 @@ def test_calibration_and_impact_are_configured_through_track_cfg_sub_modes():
     assert "gImpactCfg.endMinMps = values[2];" in impact
     assert "values[3] != 0.0F && values[3] != 1.0F" in impact
     assert "gImpactCfg.endOnRelease = (values[3] != 0.0F) ? 1U : 0U;" in impact
-    assert "l3_impact_init(&gRangeImpact, &gImpactCfg);" in impact
+    assert "l3_impactArm();" in impact
     # The club points alone, and the leave rule's confirmation (#491).
     assert 'strcmp(argv[2], "minPoints") == 0' in impact
     assert "gImpactCfg.minPoints = defaults.minPoints;" in impact
