@@ -1653,9 +1653,51 @@ def _ops_pre_trigger_segments(args) -> int:
     return ops_pre_trigger_segments(args.sound_pre_trigger, self_trigger=args.iwr6843_self_trigger)
 
 
+def _self_trigger_ops_trigger_error(trigger: str) -> str | None:
+    """Why the IWR self-trigger cannot run with this OPS trigger, or None.
+
+    Sound: the IWR's fire freezes the OPS with S!. Hardware: the OPS fires on
+    its own speed trigger and the two captures are paired by time (#520).
+    Speed polls the OPS and sends its own GC and S!, which would race both.
+    """
+    if trigger in ("sound", "hardware"):
+        return None
+    return (
+        "--iwr6843-self-trigger runs with --trigger sound (the IWR freezes the OPS "
+        "with S!) or --trigger hardware (each radar triggers itself)"
+    )
+
+
+def _wire_self_trigger_to_ops(capture_monitor, ops_monitor) -> None:
+    """Send S! to the OPS on an IWR fire, unless the OPS triggers itself.
+
+    With the OPS's own speed trigger armed (--trigger hardware) the OPS has
+    already frozen its buffer, and an S! on top would ask for a second
+    capture. The shot and the IWR capture are then paired by time alone.
+    """
+    if not capture_monitor.watch_self_trigger:
+        return
+    if getattr(ops_monitor, "trigger_type", "sound") == "hardware":
+        logger.info(
+            "[IWR6843] Self-trigger beside the OPS's own trigger: no S! is sent, "
+            "captures are paired by time"
+        )
+        return
+    ops_radar = getattr(ops_monitor, "radar", None)
+    if ops_radar is None or not hasattr(ops_radar, "request_capture"):
+        raise RuntimeError("IWR6843 self-trigger needs an OPS radar that accepts S!")
+    capture_monitor.add_trigger_observer(
+        lambda _timestamp, radar=ops_radar: radar.request_capture()
+    )
+
+
 def _warn_short_self_trigger_pre_trigger(args, self_trigger_config) -> str | None:
-    """Warn once at startup when the self-trigger runs below S#16 (#386 step 9)."""
-    if self_trigger_config is None:
+    """Warn once at startup when the self-trigger runs below S#16 (#386 step 9).
+
+    Only where the IWR's fire freezes the OPS with S!: with the OPS's own
+    trigger the pre-trigger split is --pre-trigger-segments, not this one.
+    """
+    if self_trigger_config is None or getattr(args, "trigger", "sound") != "sound":
         return None
     from .iwr6843.monitor import (  # pylint: disable=import-outside-toplevel
         self_trigger_pre_trigger_warning,
@@ -3527,6 +3569,11 @@ def _check_self_trigger_latency(shot: Shot, capture) -> None:
     2026-11-01 studio session this line read 0.3 +/- 3.6 ms (n=44) while the
     OPS J3 pin showed 0.17 +/- 0.01 ms. The pin is the measurement; this line
     only catches a gross failure (a freeze tens of ms late).
+
+    With the OPS's own trigger (--trigger hardware) no S! is sent: each radar
+    fired by itself, and the line is the gap between the two triggers
+    (positive: the IWR fired after the OPS). The OPS time is worked back from
+    the first dump byte, so read the spread over many shots, not one value.
     """
     if (
         iwr6843_runtime is None
@@ -3534,6 +3581,12 @@ def _check_self_trigger_latency(shot: Shot, capture) -> None:
         or capture is None
         or shot.impact_timestamp is None
     ):
+        return
+    if getattr(monitor, "trigger_type", "sound") == "hardware":
+        logger.info(
+            "[SERVER] OPS trigger -> IWR fire: %.1f ms (each radar triggered itself)",
+            (capture.trigger_timestamp - shot.impact_timestamp) * 1000.0,
+        )
         return
     segments = getattr(getattr(monitor, "trigger", None), "pre_trigger_segments", None)
     sample_rate_ksps = getattr(monitor, "sample_rate_ksps", None)
@@ -5600,13 +5653,7 @@ def start_monitor(
         )
         if iwr6843_runtime is not None:
             capture_monitor = iwr6843_runtime.capture_monitor
-            if capture_monitor.watch_self_trigger:
-                ops_radar = getattr(monitor, "radar", None)
-                if ops_radar is None or not hasattr(ops_radar, "request_capture"):
-                    raise RuntimeError("IWR6843 self-trigger needs an OPS radar that accepts S!")
-                capture_monitor.add_trigger_observer(
-                    lambda _timestamp, radar=ops_radar: radar.request_capture()
-                )
+            _wire_self_trigger_to_ops(capture_monitor, monitor)
             capture_monitor.arm()
     else:
         monitor.start(  # pylint: disable=unexpected-keyword-arg
@@ -6526,8 +6573,10 @@ def main():
         "--iwr6843-self-trigger",
         action="store_true",
         help="Freeze the IWR ring when the firmware club track is predicted to cross "
-        "the tee's range and send S! to the OPS, instead of the sound-gate edge. The "
-        "bin it watches is --iwr6843-self-trigger-bin",
+        "the tee's range and send S! to the OPS, instead of the sound-gate edge. With "
+        "--trigger hardware the OPS fires on its own speed trigger as well, no S! is "
+        "sent and the two captures are paired by time. The bin it watches is "
+        "--iwr6843-self-trigger-bin",
     )
     parser.add_argument(
         "--iwr6843-self-trigger-bin",
@@ -6950,8 +6999,10 @@ def main():
         parser.error("--iwr6843-veto-no-ball requires --iwr6843-self-trigger")
     if args.iwr6843_no_ball_practice and not args.iwr6843_self_trigger:
         parser.error("--iwr6843-no-ball-practice requires --iwr6843-self-trigger")
-    if self_trigger_config is not None and args.trigger != "sound":
-        parser.error("--iwr6843-self-trigger drives the OPS with S!; use --trigger sound")
+    if self_trigger_config is not None:
+        trigger_error = _self_trigger_ops_trigger_error(args.trigger)
+        if trigger_error is not None:
+            parser.error(trigger_error)
     _warn_short_self_trigger_pre_trigger(args, self_trigger_config)
     if args.camera_capture and (
         args.camera_capture_width <= 0

@@ -56,6 +56,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   angles with the wide sweep's 4.84 mm wavelength (4.94 mm here), its
   thresholds were set on the wide profiles, and the `--debug` readback
   and the dump tools still assume 4.7 cm bins.
+- **The IWR6843 self-trigger runs beside the OPS243's own speed trigger
+  (#520).** `--iwr6843-self-trigger` was refused with anything but
+  `--trigger sound`, so a ball the IWR's rules missed was not shown at all.
+  With `--trigger hardware` each radar now triggers itself, the kiosk sends
+  no `S!` and pairs the two captures by time (0.75 s), and logs
+  `OPS trigger -> IWR fire` for each paired shot. A shot only the OPS
+  catches shows with speeds and no launch angle. `--trigger speed` is still
+  refused. Not run on a board yet.
 - **IWR6843 firmware 1.1.0: the trigger rules' strictness can be set on a
   running board (#491).** Firmware 1.0.7 made both fire rules stricter; a
   rig where that loses real shots could only go back by flashing 1.0.6. Now
