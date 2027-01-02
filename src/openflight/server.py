@@ -1925,7 +1925,8 @@ def init_iwr6843(
     it came from (flag, calibration or default) for the log.
 
     ``full_capture`` transfers every stored sample instead of selected cells:
-    a diagnostic mode, about 7 s per shot on the default profile.
+    a diagnostic mode, about 7 s per shot on the default profile. ``debug``
+    turns it on, except with ``ops_freeze``.
     ``ball_detector`` is off, on or follow: on starts the firmware's placement
     detector (it finds the resting ball and the kiosk gets a setup banner
     from a ``ball status`` poll every ``setup_poll_s``); follow also aims the
@@ -1947,7 +1948,10 @@ def init_iwr6843(
     global iwr6843_runtime, iwr6843_runtime_config  # pylint: disable=global-statement
     if full_capture and not debug:
         raise ValueError("full_capture needs debug: without it the ring is not read back")
-    full_capture = debug
+    # Except with ops_freeze: there the board sees nothing during the readback,
+    # while the OPS fires on every fast swing, so a full capture (7 s against
+    # 1.5 s) after a practice swing would cost the next shot its angle.
+    full_capture = full_capture if ops_freeze else debug
     from .iwr6843.setup_poll import BALL_DETECTOR_MODES  # pylint: disable=import-outside-toplevel
 
     if follow_lead_bins and ball_detector != "follow":
@@ -4230,6 +4234,18 @@ def _read_iwr6843_near_misses(shot: Shot) -> None:
     iwr6843_runtime.read_near_misses(on_read)
 
 
+def _missing_capture_reason(shot: Shot) -> str:
+    """Why an OPS shot has no IWR capture, for the kiosk and the session log."""
+    monitor = getattr(iwr6843_runtime, "capture_monitor", None)
+    refused_as_busy = getattr(monitor, "refused_as_busy", None)
+    if refused_as_busy is not None and refused_as_busy(shot.impact_timestamp) is True:
+        return (
+            "the radar was still reading out the capture before this shot; "
+            "wait for the ready tone between swings"
+        )
+    return "no capture matched the OPS impact timestamp"
+
+
 def _process_iwr6843_angle(shot: Shot) -> float | None:
     """Apply the board's correlated shot result without risking the OPS shot.
 
@@ -4254,6 +4270,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
             ),
         )
         capture = shot_result.capture
+        missing_reason = _missing_capture_reason(shot) if capture is None else None
         measurement = shot_result.measurement
         club_path = getattr(shot_result, "club_path", None)
         if measurement is not None:
@@ -4284,11 +4301,7 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
                 capture_path=(str(capture.path) if capture and capture.path else None),
                 capture_bytes=(len(capture.raw) if capture and capture.raw else 0),
                 dump_duration_s=(capture.dump_duration_s if capture is not None else None),
-                capture_error=(
-                    capture.error
-                    if capture is not None
-                    else "no capture matched the OPS impact timestamp"
-                ),
+                capture_error=(capture.error if capture is not None else missing_reason),
                 ball_speed_mph=shot.ball_speed_mph,
                 measurement=(measurement.to_dict() if measurement is not None else None),
                 club_path=(club_path.to_dict() if club_path is not None else None),
@@ -4302,12 +4315,12 @@ def _process_iwr6843_angle(shot: Shot) -> float | None:
 
         _check_self_trigger_latency(shot, capture)
         if capture is None:
-            logger.warning("[SERVER] IWR6843 capture timed out; preserving OPS shot")
+            logger.warning("[SERVER] No IWR6843 capture, OPS shot kept: %s", missing_reason)
             _read_iwr6843_near_misses(shot)
             _emit_iwr6843_trigger_status(
                 shot,
                 state="error",
-                reason="no capture matched the OPS impact timestamp",
+                reason=missing_reason,
             )
             return (time.time() - started) * 1000.0
 
@@ -6932,8 +6945,8 @@ def main():
         "--iwr6843-full-capture",
         action="store_true",
         help="Transfer all IWR samples instead of selected cells, for diagnosis "
-        "(about 7 seconds per shot on the default profile). On by itself with --debug, "
-        "which it requires",
+        "(about 7 seconds per shot on the default profile). Requires --debug, which turns "
+        "it on by itself except with --iwr6843-ops-freeze",
     )
     parser.add_argument(
         "--no-iwr6843-onboard-track",
@@ -7283,7 +7296,7 @@ def main():
     if args.iwr6843_full_capture and not args.debug:
         parser.error(
             "--iwr6843-full-capture requires --debug: without it the ring is not read back "
-            "(--debug turns full capture on by itself)"
+            "(--debug turns full capture on by itself, except with --iwr6843-ops-freeze)"
         )
     if args.iwr6843_veto_no_ball and not args.iwr6843_self_trigger:
         parser.error("--iwr6843-veto-no-ball requires --iwr6843-self-trigger")

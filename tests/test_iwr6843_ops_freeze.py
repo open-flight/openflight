@@ -6,6 +6,7 @@ The freeze needs no trigger pin, and the host pipeline's numbers go on the shot.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -181,6 +182,40 @@ def test_a_freeze_near_impact_keeps_the_cfgs_own_plan(tmp_path):
     assert (values[2], values[5], values[9]) == (9, 7, 8)
     assert capture is not None and capture.freeze_timestamp is not None
     assert radar.result_reads == 0
+
+
+class _SlowReadRadar(_LinesRadar):
+    """A readback that lasts until the test lets go."""
+
+    def __init__(self, raw):
+        super().__init__(raw)
+        self.reading = threading.Event()
+        self.let_go = threading.Event()
+
+    def read_dump(self):
+        self.reading.set()
+        self.let_go.wait(timeout=5.0)
+        return super().read_dump()
+
+
+def test_a_trigger_during_a_readback_is_remembered_as_busy(tmp_path):
+    radar = _SlowReadRadar(_raw_dump())
+    monitor = _host_freeze_monitor(tmp_path, radar, full_capture=True)
+    monitor.start()
+    first = time.time()
+    try:
+        assert monitor.notify_trigger(first)
+        assert radar.reading.wait(timeout=2.0)
+        # The first swing's own second edge is not another shot.
+        assert monitor.notify_trigger(first + 0.05) is False
+        assert monitor.refused_as_busy(first) is False
+        assert monitor.notify_trigger(first + 3.0) is False
+    finally:
+        radar.let_go.set()
+    assert monitor.refused_as_busy(first + 2.99) is True
+    assert monitor.refused_as_busy(first) is False
+    assert monitor.refused_as_busy(None) is False
+    monitor.stop()
 
 
 def test_a_freeze_is_refused_until_the_monitor_is_armed(tmp_path):
@@ -724,6 +759,31 @@ def test_a_failed_readback_is_an_error_on_the_trigger_row(monkeypatch):
 
     assert shot.launch_angle_vertical is None
     assert statuses[-1] == {"state": "error", "reason": "short IWR6843 dump: 18 bytes"}
+
+
+@pytest.mark.parametrize(
+    "busy, reason",
+    [
+        (True, "the radar was still reading out the capture before this shot"),
+        (False, "no capture matched the OPS impact timestamp"),
+    ],
+)
+def test_a_shot_without_a_capture_says_why(monkeypatch, caplog, busy, reason):
+    result = SimpleNamespace(capture=None, measurement=None, club_path=None)
+    statuses = _ops_freeze_server(monkeypatch, result)
+    asked = []
+    server_module.iwr6843_runtime.capture_monitor = SimpleNamespace(
+        refused_as_busy=lambda impact: asked.append(impact) or busy
+    )
+    shot = _shot(impact_timestamp=1000.0)
+    with caplog.at_level(logging.WARNING, logger="openflight.server"):
+        server_module._process_iwr6843_angle(shot)
+
+    assert asked == [1000.0]
+    assert shot.launch_angle_vertical is None
+    assert statuses[-1]["state"] == "error"
+    assert statuses[-1]["reason"].startswith(reason)
+    assert reason in caplog.text
 
 
 def test_the_host_club_path_goes_out_as_experimental(monkeypatch):

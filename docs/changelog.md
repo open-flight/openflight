@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the data (`[OPS] Output before the capture`). Each shot logs
   `OPS trigger -> IWR freeze: <n> ms` and where impact sat in the ring,
   and `iwr6843_capture` gains `freeze_timestamp` and `freeze_delta_ms`.
+  `--debug` keeps the 1.5 s readback in this mode, because a trigger during
+  a readback freezes nothing; `--iwr6843-full-capture` asks for the 7 s one.
+  A shot that lost its capture that way says so on the kiosk and in the
+  session log, in every trigger mode.
   No IWR6843 firmware change. Tried on a board with hand waves (28 of 28
   froze), not with shots: when the OPS243 fires against impact is not measured, and that decides whether the ring holds
   the shot.

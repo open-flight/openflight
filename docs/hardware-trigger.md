@@ -124,7 +124,14 @@ with hand waves, not with shots. The flag takes what the Pi freezes on:
 | OPS243 data after its trigger | 111 ms | 30 or 51 ms |
 
 - The launch angle comes from the host pipeline, read back from the ring
-  after every shot. `--debug` also saves the ring.
+  after every shot. `--debug` also saves what was read.
+- The IWR6843 sees nothing while it is read back, about 1.5 s. Every fast
+  swing fires the OPS243, a practice swing too, so `--debug` keeps that short
+  readback here. It holds the cells the launch angle is measured from. Add
+  `--iwr6843-full-capture` to save every sample instead: that takes 7 s, so
+  wait for the ready tone between swings.
+- A shot that comes during a readback shows without a launch angle, and the
+  kiosk says that the radar was still reading out the capture before it.
 - At start the kiosk logs what the two buffers can hold between them
   (`[IWR6843] OPS freeze: ...`).
 - Each shot logs `OPS trigger -> IWR freeze: <n> ms` and where impact sat in

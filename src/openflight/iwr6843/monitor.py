@@ -861,6 +861,9 @@ class IWR6843CaptureMonitor:
         self._edge_pending = False
         self._sequence = 0
         self._last_edge_timestamp = 0.0
+        # Edges refused because the board was still on an earlier capture
+        # (refused_as_busy).
+        self._busy_edges: deque[float] = deque(maxlen=16)
         self._events: queue.Queue = queue.Queue()
         self._captures: deque[IWR6843Capture] = deque()
         self._condition = threading.Condition()
@@ -1354,6 +1357,9 @@ class IWR6843CaptureMonitor:
                 or edge_timestamp - self._last_edge_timestamp < 0.1
             ):
                 logger.debug("[IWR6843] Ignoring duplicate/busy trigger edge")
+                # Within 0.1 s it is the same swing's second edge.
+                if edge_timestamp - self._last_edge_timestamp >= 0.1:
+                    self._busy_edges.append(edge_timestamp)
                 return False
             self._last_edge_timestamp = edge_timestamp
             self._edge_pending = True
@@ -1738,6 +1744,16 @@ class IWR6843CaptureMonitor:
         # frozen or the capture stopped, and then nothing fires again.
         self._ensure_armed()
         self._notify_ready(capture)
+
+    def refused_as_busy(self, impact_timestamp: float | None) -> bool:
+        """True when this shot's trigger came while the board was still reading
+        an earlier capture back: it froze nothing, so no capture will come."""
+        if impact_timestamp is None:
+            return False
+        with self._condition:
+            return any(
+                abs(edge - impact_timestamp) <= self.match_tolerance_s for edge in self._busy_edges
+            )
 
     def capture_for_shot(
         self,
