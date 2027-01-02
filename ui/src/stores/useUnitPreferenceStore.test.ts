@@ -59,4 +59,45 @@ describe('useUnitPreferenceStore', () => {
     expect(useUnitPreferenceStore.getState().unitSystem).toBe('mphMeters');
     expect(store[STORAGE_KEY]).toBe('mphMeters');
   });
+
+  it('shows the server default without storing it when nobody has picked units', async () => {
+    const store = installBrowser();
+    const useUnitPreferenceStore = await loadStore();
+
+    useUnitPreferenceStore.getState().applyDefaultUnitSystem('mphMeters');
+    expect(useUnitPreferenceStore.getState().unitSystem).toBe('mphMeters');
+    expect(store).not.toHaveProperty(STORAGE_KEY);
+
+    // The server was restarted without the option.
+    useUnitPreferenceStore.getState().applyDefaultUnitSystem('imperial');
+    expect(useUnitPreferenceStore.getState().unitSystem).toBe('imperial');
+  });
+
+  it('keeps units stored on this screen over the server default', async () => {
+    installBrowser({ [STORAGE_KEY]: 'metric' });
+    const useUnitPreferenceStore = await loadStore();
+
+    useUnitPreferenceStore.getState().applyDefaultUnitSystem('mphMeters');
+
+    expect(useUnitPreferenceStore.getState().unitSystem).toBe('metric');
+  });
+
+  it('keeps units picked in the menu when the server connects again', async () => {
+    installBrowser();
+    const useUnitPreferenceStore = await loadStore();
+
+    useUnitPreferenceStore.getState().setUnitSystem('imperial');
+    useUnitPreferenceStore.getState().applyDefaultUnitSystem('mphMeters');
+
+    expect(useUnitPreferenceStore.getState().unitSystem).toBe('imperial');
+  });
+
+  it.each([undefined, null, '', 'mph-m', 'toString', 3])('ignores an invalid server default %j', async (value) => {
+    installBrowser();
+    const useUnitPreferenceStore = await loadStore();
+
+    useUnitPreferenceStore.getState().applyDefaultUnitSystem(value);
+
+    expect(useUnitPreferenceStore.getState().unitSystem).toBe('imperial');
+  });
 });

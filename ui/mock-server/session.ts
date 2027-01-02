@@ -135,6 +135,7 @@ export class MockSession {
       ...base,
       mock_mode: true,
       debug_mode: this.debugMode,
+      default_unit_system: 'imperial',
     };
   }
 

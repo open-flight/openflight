@@ -92,6 +92,7 @@ simulated battery. See
 | `--session-location <name>` | Tags the session log — `range`, `home`, … |
 | `--log-dir <path>` | Session log directory (default `~/openflight_sessions`) |
 | `--no-logging` | Disable session logging entirely |
+| `--units <units>` | Default display units: `imperial`, `metric` or `mph-m` (mph and meters) |
 | `--sim` | Enable simulator connectors from `config/sim.json` |
 | `--battery <provider>` | Show battery and external-power status |
 | `--debug` | Verbose FFT/CFAR output |

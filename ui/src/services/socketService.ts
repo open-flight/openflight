@@ -17,9 +17,17 @@ import { handleShotMessage, handleShotUpdate, type ShotMessage, type ShotUpdateM
 import { ingestSessionClub } from './sessionClubSync';
 import { remainingShotsAfterClear } from './sessionClear';
 import { useProfileStore } from '../stores/useProfileStore';
+import { useUnitPreferenceStore } from '../stores/useUnitPreferenceStore';
 import type { ProfilesSnapshot } from '../types/profile';
 
 const SOCKET_URL = getServerOrigin();
+
+/** Sent with session_state when a client connects, not on later refreshes. */
+interface SessionRuntimeMeta {
+  mock_mode?: boolean;
+  debug_mode?: boolean;
+  default_unit_system?: string;
+}
 
 class SocketService {
   private socket: Socket | null = null;
@@ -112,7 +120,7 @@ class SocketService {
       useProfileStore.getState().applySnapshot(data);
     });
 
-    this.socket.on('session_state', (data: SessionState & { mock_mode?: boolean; debug_mode?: boolean }) => {
+    this.socket.on('session_state', (data: SessionState & SessionRuntimeMeta) => {
       console.log('Session state received:', data);
       // Need to get latest state of setShots
       useShotStore.getState().setShots(data.shots);
@@ -124,6 +132,7 @@ class SocketService {
       if (data.debug_mode !== undefined) {
         systemStore.setDebugMode(data.debug_mode);
       }
+      useUnitPreferenceStore.getState().applyDefaultUnitSystem(data.default_unit_system);
       ingestSessionClub(data.club);
     });
 

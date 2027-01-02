@@ -46,6 +46,9 @@ openflight_args=(
     # --iwr6843-radar-height-m 0.229
     # --iwr6843-ball-height-m 0.021
 
+    # Default display units: imperial, metric or mph-m (mph and meters):
+    # --units mph-m
+
     # Optional Geekworm X1202/X1206 monitoring:
     # --battery geekworm
 

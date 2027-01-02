@@ -101,6 +101,10 @@ debug_mode: bool = False
 mock_swing_speed_mode: bool = False
 debug_log_file = None
 debug_log_path: Optional[Path] = None
+# --units values and the UI preset each one names (ui/src/utils/units.ts).
+DISPLAY_UNITS = {"imperial": "imperial", "metric": "metric", "mph-m": "mphMeters"}
+# What a screen shows until someone picks units in its own menu.
+default_unit_system: str = DISPLAY_UNITS["imperial"]
 # Created lazily so importing the server (in tests, in tooling) never writes
 # to the real config directory.
 profile_store: Optional[ProfileStore] = None
@@ -2140,6 +2144,7 @@ def _session_state_payload(*, include_runtime_meta: bool = False) -> dict:
             {
                 "mock_mode": mock_mode,
                 "debug_mode": debug_mode,
+                "default_unit_system": default_unit_system,
             }
         )
     return payload
@@ -5112,6 +5117,17 @@ def _add_battery_arguments(parser):
     )
 
 
+def _add_display_arguments(parser):
+    """Add what the connected screens show by default."""
+    parser.add_argument(
+        "--units",
+        choices=tuple(DISPLAY_UNITS),
+        default="imperial",
+        help="Units a screen shows until someone picks others in its menu: imperial (mph, yds), "
+        "metric (km/h, m) or mph-m (mph, m)",
+    )
+
+
 def _apply_kld7_device_defaults(args, dev_root: Path = Path("/dev")) -> None:
     """Preserve kiosk symlink discovery while keeping CLI policy in the server."""
     vertical = dev_root / "kld7_vertical"
@@ -5287,6 +5303,7 @@ def main():
     )
     parser.add_argument("--no-logging", action="store_true", help="Disable session logging")
     _add_battery_arguments(parser)
+    _add_display_arguments(parser)
     parser.add_argument(
         "--sim",
         action="store_true",
@@ -5670,6 +5687,7 @@ def main():
         parser.error(f"--ops-baud must be one of {supported} (got {args.ops_baud})")
     global ballistics_enabled
     global battery_provider
+    global default_unit_system
     global profile_store
     global ball_speed_correction_enabled
     global ball_speed_correction_distance_ft
@@ -5685,6 +5703,7 @@ def main():
     calculated_spin_enabled = args.calculated_spin
     ballistics_enabled = args.ballistics
     battery_provider = args.battery
+    default_unit_system = DISPLAY_UNITS[args.units]
     profile_store = ProfileStore(args.profiles_path)
     startup_status = StartupStatusReporter(
         args.startup_status_file,

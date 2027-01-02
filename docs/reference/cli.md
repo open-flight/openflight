@@ -125,6 +125,14 @@ Where session logs go and what they capture.
 | `--profiles-path` | path | Profile store (default: `OPENFLIGHT_PROFILES_PATH` or `~/.config/openflight/profiles.json`) |
 | `--no-logging` | flag | Disable session logging |
 
+## Display
+
+What the connected screens show.
+
+| Flag | Type / default | Description |
+| --- | --- | --- |
+| `--units` | default `imperial` | Units a screen shows until someone picks others in its menu: `imperial` (mph, yds), `metric` (km/h, m) or `mph-m` (mph, m). A choice made in the menu is kept in that browser and wins over this flag |
+
 ## Simulators & power
 
 Outbound connectors and battery status.

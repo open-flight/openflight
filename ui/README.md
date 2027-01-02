@@ -131,8 +131,9 @@ preparation/playback errors.
 
 The pin is stored in
 `localStorage` under `openflight.hero-metric`. Theme is stored under
-`openflight.theme` (default dark). Those keys live in the **current browser
-profile**. Electron does not share Chromium's profile; see
+`openflight.theme` (default dark), and units under `openflight.unit-system`.
+Until someone picks units in the menu, the screen uses the server's `--units`.
+Those keys live in the **current browser profile**. Electron does not share Chromium's profile; see
 [Electron Kiosk Shell](../docs/electron-kiosk-shell.md#browser-local-state-breaking-on-first-electron-launch).
 
 **Display mode** lives at `/display`: a compact, fullscreen-friendly dashboard

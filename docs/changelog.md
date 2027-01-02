@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`--units` sets the default display units.** `imperial` (the default),
+  `metric` or `mph-m` (mph and meters) applies to the kiosk, `/display` and
+  every other browser. Units picked in a screen's menu are kept in that
+  browser and win over the flag.
 - **Per-profile club visibility.** Each profile can now hide clubs it doesn't
   carry from the club picker, via a new clubs button (🏌) on its card in the
   Profiles panel. Pick which clubs show and save; the picker filters down to

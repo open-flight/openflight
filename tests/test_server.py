@@ -1817,6 +1817,49 @@ class TestSessionStateClub:
         assert payload["club"] == "driver"
 
 
+class TestDefaultUnits:
+    """--units reaches every screen in the connect snapshot."""
+
+    @pytest.mark.parametrize(
+        ("arguments", "unit_system"),
+        [
+            ([], "imperial"),
+            (["--units", "imperial"], "imperial"),
+            (["--units", "metric"], "metric"),
+            (["--units", "mph-m"], "mphMeters"),
+        ],
+    )
+    def test_units_option_is_sent_on_connect(
+        self, monkeypatch, socket_client, arguments, unit_system
+    ):
+        monkeypatch.setattr(
+            sys, "argv", ["openflight-server", "--mock", "--no-logging", *arguments]
+        )
+        monkeypatch.setattr(server_module, "default_unit_system", "unset")
+        monkeypatch.setattr(server_module, "start_monitor", lambda **kwargs: None)
+        monkeypatch.setattr(server_module, "load_sim_config", lambda: [])
+        monkeypatch.setattr(server_module, "build_connectors", lambda *args, **kwargs: [])
+        monkeypatch.setattr(server_module, "init_session_logger", lambda **kwargs: None)
+        monkeypatch.setattr(server_module, "_cleanup_hardware_for_shutdown", lambda: None)
+        monkeypatch.setattr(server_module.socketio, "run", lambda *args, **kwargs: None)
+
+        server_module.main()
+
+        payload = TestSessionStateClub._connect_session_state(  # pylint: disable=protected-access
+            monkeypatch, socket_client, MockLaunchMonitor()
+        )
+        assert payload["default_unit_system"] == unit_system
+
+    def test_unknown_units_are_refused_at_the_cli(self, monkeypatch, capsys):
+        monkeypatch.setattr(sys, "argv", ["openflight-server", "--units", "furlongs"])
+
+        with pytest.raises(SystemExit) as exc_info:
+            server_module.main()
+
+        assert exc_info.value.code == 2
+        assert "argument --units: invalid choice" in capsys.readouterr().err
+
+
 class TestConnectSnapshot:
     """The connect handler's state has to reach the client that is connecting."""
 
