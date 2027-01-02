@@ -5,6 +5,12 @@ starts with an OpenFlight-ready Raspberry Pi and an unconfigured radar, then
 walks through wiring, firmware flashing, mounting, measurement, startup,
 verification, calibration, and offline replay.
 
+!!! danger "Check your region's radio rules before you power it on"
+
+    With these configs the IWR6843 sweeps 60.0-63.8 GHz at full power, the same
+    in every country. You are responsible for your own build: look up what your
+    region permits. See [Radio rules](../get-started/radio-rules.md).
+
 The production system uses two radars:
 
 | Device | Responsibility |

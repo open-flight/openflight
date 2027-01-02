@@ -10,6 +10,13 @@ path; a Raspberry Pi ties them together and streams shots to your simulator.
 
 Everything here is open source, and every part is off the shelf.
 
+!!! danger "Check your region's radio rules before you power it on"
+
+    Both radars are radio transmitters, and you are responsible for your own
+    build. Look up what the law in your region permits at 24 GHz (OPS243-A) and
+    at 60.0-63.8 GHz (IWR6843). Start with
+    [Radio rules](get-started/radio-rules.md), a historical and incomplete list.
+
 ---
 
 ## What it measures

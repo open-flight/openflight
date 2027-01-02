@@ -22,6 +22,9 @@
 > [!WARNING]
 > **This project is in active development.** Features may be incomplete, unstable, or change without notice. Contributions and bug reports are welcome!
 
+> [!CAUTION]
+> **The radars are radio transmitters, and you are responsible for your own build.** Before you power it on, look up what the law in your region permits for **both** radars: the OPS243-A at 24 GHz and the IWR6843 at 60.0-63.8 GHz. OpenFlight uses the same radio settings in every country. Our [historical, incomplete list of rules by country](docs/get-started/radio-rules.md) is a place to start, not permission to transmit.
+
 ## Overview
 
 OpenFlight is an open-source golf launch monitor built around the OPS243-A
@@ -347,6 +350,7 @@ uv run pytest tests/ -v
 
 Build it locally with `make docs` (serves at `localhost:8000`).
 
+- **[Radio Rules](docs/get-started/radio-rules.md)** — Check what your region permits for both radars
 - **[Parts List](docs/get-started/parts.md)** — What to buy
 - **[Powering OpenFlight](docs/get-started/power.md)** — Pick a power route, and wire the DC input without reversing the rail
 - **[Sound Trigger Wiring](docs/build/sound-trigger.md)** — How to wire the sound trigger

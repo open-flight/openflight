@@ -6,6 +6,8 @@ Hardware components for building the OpenFlight golf launch monitor.
 
 > **Before you order:** Prices here are estimates and change. Check the linked product page for the current price and availability.
 
+> **Both radars are radio transmitters.** Check that your region permits them, at 24 GHz (OPS243-A) and 60.0-63.8 GHz (IWR6843), before you buy. You are responsible for your own build; see [Radio rules](radio-rules.md).
+
 > **Next step after gathering parts:** See the [Raspberry Pi Setup Guide](../setup/raspberry-pi.md) for assembly and software installation.
 
 ## Tools You Need

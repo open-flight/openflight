@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Radio rules page and notices.** The README, the docs home page, the parts
+  list and the setup guides now say that both radars are radio transmitters,
+  that builders must look up what their region permits, and that they are
+  responsible for their own build. [Radio rules](get-started/radio-rules.md)
+  holds a historical, incomplete list for 24 GHz and 60 GHz. No radio setting
+  changes.
 - **Per-profile club visibility.** Each profile can now hide clubs it doesn't
   carry from the club picker, via a new clubs button (🏌) on its card in the
   Profiles panel. Pick which clubs show and save; the picker filters down to

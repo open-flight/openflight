@@ -4,7 +4,7 @@ icon: lucide/flag
 
 # Get Started
 
-Five pages, in order. If you are deciding whether to build one, start with the
+Six pages, in order. If you are deciding whether to build one, start with the
 overview; if you have already decided, go straight to the parts list.
 
 <div class="grid cards" markdown>
@@ -13,6 +13,10 @@ overview; if you have already decided, go straight to the parts list.
 
     What the system measures, how accurate it is, and how a swing becomes a row
     of numbers.
+
+- :material-radio-tower: **[Radio rules](radio-rules.md)**
+
+    Both radars transmit. Check what your region permits before you buy.
 
 - :material-cart-outline: **[Parts list](parts.md)**
 
@@ -49,6 +53,12 @@ Shots are streamed to a React UI and, optionally, to GSPro, OpenGolfSim, or
 another simulator.
 
 ## Before you commit
+
+!!! danger "Check your region's radio rules first"
+
+    Both radars are radio transmitters, and not every country permits them as
+    OpenFlight runs them. You are responsible for your own build: read
+    [Radio rules](radio-rules.md) and look up your region before you buy.
 
 !!! info "What this is not"
 
