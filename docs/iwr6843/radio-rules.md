@@ -10,7 +10,8 @@ can be set up for in each, and what is planned for the rest.
     kiosk does not ask for a country. See [The plan](#the-plan).
 
 Rules checked: 2027-01-02. Settings are configured from the rule texts. Nobody
-has measured a board.
+has measured a board. The sources are re-read every two months; see the
+[re-check hand-off](../development/radio-rules-recheck.md).
 
 ## What The Kiosk Will Do
 

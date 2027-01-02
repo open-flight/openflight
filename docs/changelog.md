@@ -15,7 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (United States, Canada, Brazil, Mexico) and where no setting of this board
   fits. It also says what firmware 1.1.0 transmits today and what is planned
   for 1.2.0. The country setting itself is not built. The page describes
-  settings configured from the rule texts; nothing has been measured.
+  settings configured from the rule texts; nothing has been measured. A
+  notice in the README, the parts list, the overview, the IWR6843 guide and
+  the how-it-works page links to it, and
+  `docs/development/radio-rules-recheck.md` is the hand-off for re-reading
+  the sources every two months.
 - **IWR6843 firmware 1.1.0: the trigger rules' strictness can be set on a
   running board (#491).** Firmware 1.0.7 made both fire rules stricter; a
   rig where that loses real shots could only go back by flashing 1.0.6. Now

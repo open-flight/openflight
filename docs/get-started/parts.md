@@ -109,6 +109,11 @@ angle, and supplies the pre-impact frames club path is derived from.
 | **TI IWR6843LEVM** | 60 GHz mmWave evaluation board, 4 RX × 3 TX. The kit comes with the micro-USB cable that connects it to the Pi, so there is no cable to buy | [TI](https://www.ti.com/tool/IWR6843LEVM) | $172 |
 | **Jumper wire** | Sound-trigger builds only (not needed with the self-trigger). 1 wire: detector `GATE` → Pi BCM17 / physical pin 11, alongside the existing `GATE` → OPS `HOST_INT`. Female/female, out of the same 300 mm SparkFun PRT-09389 pack as the sound-trigger wires above, so it is not a separate purchase | [Mouser](https://www.mouser.com/c/?q=PRT-09389) | in that pack |
 
+!!! note "Check your country before you buy"
+    The IWR6843 is a 60 GHz radio transmitter, and each country sets its own
+    limits for that band. In some countries no setting of this board fits the
+    rules. See [Radio rules by country](../iwr6843/radio-rules.md).
+
 The board needs **custom firmware** — it does not work out of the box.
 OpenFlight's firmware tracks the club and the ball and solves the shot on the
 chip, which the stock TI demo cannot do. A validated

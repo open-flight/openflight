@@ -64,6 +64,10 @@ from off-the-shelf parts.
 | TI IWR6843LEVM | Launch angle, launch direction, experimental club path | $172 |
 | **With the angle radar** | | **~$717** |
 
+The IWR6843 is a 60 GHz radio transmitter and each country sets its own limits
+for that band. Check [radio rules by country](docs/iwr6843/radio-rules.md)
+before you buy it.
+
 Optional on top: battery power from a Geekworm UPS HAT (**+$90**, and it
 replaces the 27 W supply — see [Powering OpenFlight](docs/get-started/power.md)),
 a tilt sensor ($15), a global-shutter camera ($30), and an RTC battery ($5).

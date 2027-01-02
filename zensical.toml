@@ -113,6 +113,7 @@ nav = [
     "development/camera-yolo.md",
     "development/color-palette.md",
     "development/iwr6843-firmware-architecture.md",
+    "development/radio-rules-recheck.md",
     { "IWR6843 design notes" = [
       "superpowers/specs/2026-09-25-iwr6843-longer-movie-design.md",
       "superpowers/specs/2026-09-25-iwr6843-onchip-solve-design.md",

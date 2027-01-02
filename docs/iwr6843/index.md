@@ -27,9 +27,11 @@ Two ways to trigger a shot:
   which freezes the OPS buffer. See
   [Help needed](../development/help-needed.md#test-the-iwr6843-self-trigger).
 
-The IWR6843 is a 60 GHz transmitter and each country sets its own limits for
-that band. See [Radio rules by country](radio-rules.md) for the countries
-checked so far and the country setting planned for firmware 1.2.0.
+!!! note "Radio rules differ by country"
+    The IWR6843 is a 60 GHz radio transmitter, and each country sets its own
+    limits for that band. Check [Radio rules by country](radio-rules.md)
+    before you power the board: it lists the countries checked so far and the
+    country setting planned for firmware 1.2.0. Nothing has been measured.
 
 For firmware development, architecture, and build instructions, see
 [firmware developer guide](../development/firmware.md).
