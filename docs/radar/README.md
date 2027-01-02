@@ -38,11 +38,17 @@ The note, copied from the
 > PA commands. Setting SPnnn with nnn in seconds from 0 to 600 enables Rolling
 > Buffer to automatically start again after nnn seconds.
 
-The note does not give the message's format. The text strings in the firmware
-file include `{"trigger_velocity_detected" : {`, `"magnitude":` and
-`"velocity":` next to each other, so the message most likely opens that way. No
-capture of it from a sensor is recorded yet, and neither is how soon after the
-trigger it reaches the host.
+The note does not give the message's format. This is one from an OPS243-A on
+1.3.3, recorded on 2027-01-02:
+
+```json
+{"trigger_velocity_detected" : {"time":280.070, "magnitude":25.00, "velocity":-8.11}}
+```
+
+`time` equals the `trigger_time` of the data that follows. At 230400 baud the
+message reached a Raspberry Pi 11-14 ms after that time, and about 99 ms before
+the data with `S#6`. When the trigger came within about 0.2 s of a `PA` re-arm,
+the message was late and arrived together with the data.
 
 The firmware file is not copied here, because its repository has no license.
 Download
