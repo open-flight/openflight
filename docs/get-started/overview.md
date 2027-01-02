@@ -90,6 +90,11 @@ itself and solves the shot on the chip; the stock TI demo does none of that.
 A validated prebuilt image ships in the repository, so flashing does not require
 the TI toolchain.
 
+!!! note "Radio rules differ by country"
+    The IWR6843 transmits at 60 GHz, and each country sets its own limits for
+    that band. See [Radio rules by country](../iwr6843/radio-rules.md) for the
+    countries checked so far.
+
 ## Accuracy
 
 The July 2026 TrackMan baseline found ball speed and club speed are the strongest
