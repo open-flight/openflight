@@ -88,15 +88,40 @@ wording is a change to report.
 
 ## National Texts Not Read Yet
 
-These countries are `unverified`. The links are where a person can read the
-national rule; the 2027-01-02 run could not read them.
+These countries are `unverified`. A person has to read each national rule
+before the status changes. The links were collected on 2027-01-02. "Opened"
+means the page loaded for Claude Code that day; "refused" means the site
+turned the download away, so open it in a browser.
 
-| Country | Where to look |
-|---|---|
-| United Kingdom | [Ofcom IR 2030](https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/interface-requirements/ir-2030.pdf), the 57-64 GHz non-specific short-range device entry. Ofcom refuses automated downloads |
-| New Zealand | [General User Radio Licence for Short Range Devices, Notice 2022](https://gazette.govt.nz/notice/id/2022-go3100), the 57-71 GHz rows and special condition 22 |
-| Malaysia | [Class Assignment No. 2 of 2025](https://www.mcmc.gov.my/skmmgovmy/media/General/pdf2/Class-Assignment-No-2-of-2025.pdf), the 57-64 GHz short-range device entry |
-| Croatia, Iceland, Türkiye, Serbia, Albania, Andorra, Bosnia and Herzegovina, Monaco, Moldova, North Macedonia, San Marino, Vatican City, Montenegro | The national regulator's rule on licence-exempt short-range devices. Until it is read, the [ERC 70-03 implementation table](https://docdb.cept.org/document/845) is the only basis |
+What to look for in each text: the 57-64 GHz row for non-specific short-range
+devices, its power limits (e.i.r.p., transmit power, any density in dBm/MHz),
+and any condition on indoor use, fixed installation or radar.
+
+| Country | Regulator | Text to read | State on 2027-01-02 |
+|---|---|---|---|
+| United Kingdom | [Ofcom](https://www.ofcom.org.uk) | [IR 2030](https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/interface-requirements/ir-2030.pdf), and the [Wireless Telegraphy (Exemption) Regulations 2021](https://www.legislation.gov.uk/uksi/2021/493) with their amendments | Refused. Nothing read |
+| Croatia | [HAKOM](https://www.hakom.hr) | [Frequency allocation table](https://www.hakom.hr/hr/tablica-namjene-rf-spektra/238), then the general licence itself through the [general-licence search](https://www.hakom.hr/hr/pretraga-opcih-dozvola/2923) | Opened. The table gives 57-64 GHz to non-specific devices under a general licence and points to ERC 70-03. The licence with the limits was not found. ERC 70-03 marks Croatia "limited" |
+| Iceland | [Fjarskiptastofa](https://island.is/s/fjarskiptastofa) | [Frequency permits page](https://island.is/s/fjarskiptastofa/tidniheimildir) and [regulation 1047/2011](https://island.is/reglugerdir/nr/1047-2011) | Refused. Nothing read |
+| Türkiye | [BTK](https://www.btk.gov.tr) | [Licence-exempt radio page](https://btk.gov.tr/en/frekans-tahsisinden-muaf-telsiz-cihaz-ve-sistemleri) and its [technical criteria, annex 5](https://www.btk.gov.tr/s3/web-btk-site/uploads/pages/ftm-teknik-olcutler-ek-5.pdf) | Page opened, annex refused. The 2012 regulation is repealed; the one of 27.11.2018 (Official Gazette 30608) replaces it |
+| Serbia | [RATEL](https://www.ratel.rs) | [General-authorisation rulebook of 29.10.2024](https://www.ratel.rs/storage/upload/2024/11/Pravilnik-o-uslovima-dodele-i-koriscenja-radiofrekvencijskog-spektra-po-rezimu-ospteg-ovlascenja-.pdf), annex 1 table 1.1 row n1, and the 2025 amendments on the [index page](https://www.ratel.rs/sr/evidentiranje-radio-stanica-po-rezimu-opsteg-ovlascenja) | Opened. Row n1 read once: 100 mW e.i.r.p., 10 mW transmitter output, EN 305 550. The 2025 amendments were not read |
+| Albania | [AKEP](https://akep.al) | [Frequency use plan](https://akep.al/wp-content/uploads/2023/09/PPF-i-ndryshuar.pdf), section 7.7, band 74a | Opened. Band 74a read once: 100 mW e.i.r.p. and 10 dBm transmit power. The sentence that makes the row licence-exempt was not found |
+| Bosnia and Herzegovina | [RAK](https://www.rak.ba) | [Rule 81/2017](https://sluzbenilist.ba/page/akt/tAb1DAP1Jg8=), annex II row 33 | Opened. Row 33 read once: 100 mW e.i.r.p., 10 mW transmitter output and 13 dBm/MHz. Not checked for a later amendment |
+| Moldova | [ARCOM](https://www.arcom.md) | [National frequency table 2025](https://www.arcom.md/files/doc/snmfr/TNABF_RO_2025.pdf), note RN035, and [decision 126 of 2009](https://www.legis.md/cautare/getResults?doc_id=151823&lang=ro) | Table opened: note RN035 points to ERC 70-03. Decision 126 refused |
+| North Macedonia | [AEK](https://aek.mk) | The rulebook on frequencies used without approval, Official Gazette 62/2025, and its 2026 replacement, on [aek.mk](https://aek.mk) | Only a draft of 24.03.2026 was found: 100 mW e.i.r.p., 10 mW transmitter output. The adopted text was not found |
+| Montenegro | [EKIP](https://www.ekip.me) | [Rulebook on frequencies used without approval](https://www.ekip.me/media/documents/general/1753436458_Pravilnik%20o%20radio-frekvencijama%20koje%20se%20mogu%20koristiti%20bez%20odobrenja%20za%20koriscenje%20radio-frekvencija.pdf), Official Gazette 077/25 | The site did not answer. Nothing read |
+| Monaco | Direction des Plateformes et des Ressources Numériques | [Sovereign ordinance 5.356 of 1974](https://legimonaco.mc/tnc/ordonnance/1974/05-02-5.356/index.html), article 4, and the ministerial order it refers to | Opened. Article 4 exempts low-power devices in categories a ministerial order sets. That order was not found |
+| San Marino | Settore Telecomunicazioni | [Delegated decree 68/2023](https://www.consigliograndeegenerale.sm/on-line/home/documento17139632.html) | Opened. It covers CB and PMR radios, not short-range devices. No 57-64 GHz text found |
+| Andorra | Not confirmed | No national text found. [CEPT's page for Andorra](https://docdb.cept.org/implementation/overview/2) | Ask the regulator |
+| Vatican City | Direzione delle Telecomunicazioni | No national text found | Ask the regulator |
+| New Zealand | [RSM](https://www.rsm.govt.nz) | [General User Radio Licence for Short Range Devices, Notice 2022](https://gazette.govt.nz/notice/id/2022-go3100), the 57-71 GHz rows and special condition 22. [RSM's list of notices](https://www.rsm.govt.nz/about/publications/gazette-notices/general-user-radio-licence-gurl-notices) | Gazette page did not load. Nothing read |
+| Malaysia | [MCMC](https://www.mcmc.gov.my) | [Class Assignment No. 2 of 2025](https://www.mcmc.gov.my/skmmgovmy/media/General/pdf2/Class-Assignment-No-2-of-2025.pdf), the short-range device schedule | Refused. Nothing read |
+
+"Read once" means one reading by Claude Code that nobody has checked. It is
+not enough to change a status.
+
+For every European country in the table, CEPT's
+[per-country search](https://efis.cept.org/view/search-7003-implementation.do)
+shows what the country reported for ERC 70-03 annex 1, band n1.
 
 ## Report
 
