@@ -2341,14 +2341,14 @@ def test_the_required_firmware_is_the_release_firmware_version_names():
 @pytest.mark.parametrize("version", ["1.0.5", "1.0.4", "1.0.2", "0.9.9"])
 def test_firmware_before_1_0_6_is_told_to_flash(tmp_path, caplog, version):
     (message,) = _firmware_warnings(tmp_path, caplog, version)
-    assert version in message and "openflight_iwr6843_v1.1.0.bin" in message
+    assert version in message and "openflight_iwr6843_v1.1.1.bin" in message
     assert "no follow lead and no aim in the fire record" in message
 
 
 def test_firmware_1_0_6_is_told_about_the_trigger_rules_only(tmp_path, caplog):
     """1.0.6 runs, with the rules that fired in the backswing and early (#426)."""
     (message,) = _firmware_warnings(tmp_path, caplog, "1.0.6")
-    assert "1.0.6" in message and "openflight_iwr6843_v1.1.0.bin" in message
+    assert "1.0.6" in message and "openflight_iwr6843_v1.1.1.bin" in message
     assert "fires on three club points and on a ball it has not seen again" in message
     assert "follow lead" not in message
 
@@ -2357,40 +2357,49 @@ def test_the_required_firmware_is_the_release_in_the_repo():
     """REQUIRED_FIRMWARE moves with firmware/VERSION and its shipped image."""
     root = Path(__file__).parents[1] / "firmware"
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
-    assert str(iwr_monitor.REQUIRED_FIRMWARE) == version == "1.1.0"
+    assert str(iwr_monitor.REQUIRED_FIRMWARE) == version == "1.1.1"
     assert (root / "releases" / f"openflight_iwr6843_v{version}.bin").is_file()
 
 
 def test_a_feature_past_the_required_firmware_is_not_asked_for(tmp_path, caplog, monkeypatch):
     """A feature listed for a later version is not named until REQUIRED_FIRMWARE says it."""
-    monkeypatch.setattr(iwr_monitor, "REQUIRED_FIRMWARE", iwr_monitor.FIRMWARE_FEATURES[-4][0])
+    monkeypatch.setattr(iwr_monitor, "REQUIRED_FIRMWARE", iwr_monitor.FIRMWARE_FEATURES[-5][0])
     (message,) = _firmware_warnings(tmp_path, caplog, "1.0.4")
     assert "follow lead" not in message and "three club points" not in message
 
 
 def test_the_warning_names_every_feature_up_to_the_required_one(tmp_path, caplog):
-    """With REQUIRED_FIRMWARE at 1.1.0, a 1.0.5 board is told about the aim, the
+    """With REQUIRED_FIRMWARE at 1.1.1, a 1.0.5 board is told about the aim, the
     trigger rules and their settings, not about what it already has."""
     assert iwr_monitor.REQUIRED_FIRMWARE == iwr_monitor.FIRMWARE_FEATURES[-1][0]
     (message,) = _firmware_warnings(tmp_path, caplog, "1.0.5")
-    assert "openflight_iwr6843_v1.1.0.bin" in message
+    assert "openflight_iwr6843_v1.1.1.bin" in message
     assert "no follow lead and no aim in the fire record" in message
     assert "three club points" in message
     assert "cannot be relaxed from the kiosk" in message
+    assert "scrambled channels" in message
     assert "fitGeom" not in message
     (older,) = _firmware_warnings(tmp_path, caplog, "1.0.4")
     assert "no fire record in the dumps" in older and "no follow lead" in older
 
 
-def test_firmware_1_0_7_is_told_about_the_rule_settings_only(tmp_path, caplog):
+def test_firmware_1_1_0_is_told_about_the_angles_only(tmp_path, caplog):
+    """1.1.0 has every rule and setting; its angle estimate was miscompiled."""
+    (message,) = _firmware_warnings(tmp_path, caplog, "1.1.0")
+    assert "1.1.0" in message and "openflight_iwr6843_v1.1.1.bin" in message
+    assert "scrambled channels" in message
+    assert "cannot be relaxed from the kiosk" not in message
+
+
+def test_firmware_1_0_7_is_told_about_the_rule_settings(tmp_path, caplog):
     """1.0.7 runs the current rules; it cannot be sent back to the ones before (#491)."""
     (message,) = _firmware_warnings(tmp_path, caplog, "1.0.7")
-    assert "1.0.7" in message and "openflight_iwr6843_v1.1.0.bin" in message
+    assert "1.0.7" in message and "openflight_iwr6843_v1.1.1.bin" in message
     assert "cannot be relaxed from the kiosk" in message
     assert "three club points" not in message
 
 
-@pytest.mark.parametrize("version", ["1.1.0", "1.1.1", "1.2.3", "2.0.0", "dev-build"])
+@pytest.mark.parametrize("version", ["1.1.1", "1.1.2", "1.2.3", "2.0.0", "dev-build"])
 def test_the_required_firmware_or_later_or_unparseable_is_not_told_to_flash(
     tmp_path, caplog, version
 ):

@@ -410,6 +410,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at startup.
 
 ### Fixed
+- **IWR6843 firmware 1.1.1: the board's launch angle, club path and angle of
+  attack are computed from the right channels (#537).** TI's armcl 20.2.7
+  compiled one loop of the angle estimate wrong: it stepped the output pointer
+  twice per antenna channel, so half of the phase-corrected values were never
+  written and most of the others landed on the wrong channel. Every image in
+  `firmware/releases/` up to 1.1.0 has it. The board's club speed is wrong too
+  when it is worked out along the club's path: on 2027-01-02 it read 130 to
+  257 mph on four shots the OPS243 put at 60 to 66 mph. In replays its ball
+  speed moves by under 2 mph. Range, the trigger and the OPS243's speeds are
+  not affected. The PC build of the same source was right, so no replay
+  showed it. The loop is now written so the compiler gets it right, and
+  `tests/test_iwr6843_release_image.py` looks for the bad code in the shipped
+  image. Checked by running the builds' machine code on a PC: 1.1.0's ball
+  angles are off by degrees on 15 captures of 2027-01-02, 1.1.1's equal the
+  PC build's on all 15, and so do its club path, attack and speed on all 26
+  captures of that session. Image 534,212 bytes, SHA-256
+  `99a35a5fd1e164183d296e1a28a3bf57340dc5941501983d0e6540b06394bbc1`; free
+  DATA_RAM is unchanged (418 B). Not yet run on a board. The kiosk still
+  withholds the board's angle while the ball detector is off.
 - **Stopping the kiosk waits for the server again (#540).** The wait counted
   its polls in `_`, which bash overwrites, so it gave up after 0.25 s in
   place of 20 s and force-killed a server that was still shutting the radars
