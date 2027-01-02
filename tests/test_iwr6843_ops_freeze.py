@@ -359,8 +359,10 @@ def test_the_default_idle_poll_is_the_old_20_ms(monkeypatch):
 
 # --- the OPS's trigger message (firmware 1.3.3) ----------------------------------------------
 
-# Its opening is read from the published 1.3.3 image; the values are made up.
-_MESSAGE = b'{"trigger_velocity_detected" : {"magnitude":31, "velocity":-27.5}}\r\n'
+# As an OPS243 on 1.3.3 sent it on 2027-01-02.
+_MESSAGE = (
+    b'{"trigger_velocity_detected" : {"time":280.070, "magnitude":25.00, "velocity":-8.11}}\r\n'
+)
 
 
 def _wait(schedule, **kwargs):
@@ -592,7 +594,7 @@ def test_the_ops_trigger_message_freezes_the_iwr(monkeypatch, caplog):
     (record,) = [r for r in caplog.records if "OPS freeze" in r.getMessage()]
     assert record.levelno == logging.INFO
     assert "on the OPS's trigger message (S#6" in record.getMessage()
-    assert "from 19 ms before impact to 13 ms after it" in record.getMessage()
+    assert "from 31 ms before impact to 1 ms after it" in record.getMessage()
 
 
 @pytest.mark.parametrize("sends_trigger_message", [False, None])

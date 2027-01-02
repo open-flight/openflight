@@ -112,8 +112,8 @@ scripts/start-kiosk.sh --trigger hardware --iwr6843 --iwr6843-ops-freeze --debug
 
 With `--iwr6843-ops-freeze` the IWR6843 runs without its own trigger and the
 Pi freezes it on the OPS243's
-([#494](https://github.com/open-flight/openflight/issues/494)). Not run on a
-board. The flag takes what the Pi freezes on:
+([#494](https://github.com/open-flight/openflight/issues/494)). Tried on a board
+with hand waves, not with shots. The flag takes what the Pi freezes on:
 
 | | `message` (when no value is given) | `data` |
 |---|---|---|

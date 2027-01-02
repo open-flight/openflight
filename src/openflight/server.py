@@ -1681,13 +1681,17 @@ def _ops_trigger_kwargs(args) -> dict:
 # "data": older firmware sends nothing before its dump, which starts once the
 # post-trigger part of its buffer has filled, so the freeze comes after the
 # ball has left and the plan is turned to keep the frames before it.
-# Estimates, none measured on a board: the Pi's chain from the OPS's first
+# The message reaches the Pi about 12 ms after the OPS's own trigger time
+# (firmware 1.3.3 at 230400 baud, 2027-01-02: 11-14 ms by the clock sync, and
+# it leads the data by 99 of the 111 ms at S#6).
+# The rest are estimates, none measured on a board: the Pi's chain from the OPS's first
 # bytes to the board stopping (the port poll, the CLI command, the frame
 # boundary), how much club approach should stay in the ring, how much ball
 # flight the angle needs (eight 2 ms frames), and what the board records after
 # the freeze (monitor.HOST_FREEZE_POST_FRAMES at 2 ms).
 _OPS_FREEZE_ON_MESSAGE = "message"
 _OPS_FREEZE_ON_DATA = "data"
+_OPS_FREEZE_MESSAGE_LAG_MS = 12.0
 _OPS_FREEZE_CHAIN_MS = 5.0
 _OPS_FREEZE_CLUB_MS = 6.0
 _OPS_FREEZE_BALL_MS = 16.0
@@ -1714,8 +1718,8 @@ def ops_freeze_lead_window_ms(
     """How long before impact the OPS may fire for the IWR's ring to hold the shot.
 
     ``signal_ms`` is how long after its trigger the OPS sends what the Pi
-    freezes on: 0 for its trigger message, the post-trigger window for its
-    data.
+    freezes on: _OPS_FREEZE_MESSAGE_LAG_MS for its trigger message, the
+    post-trigger window for its data.
     (earliest, latest) in ms before impact; negative is after it. Earlier than
     ``earliest`` the freeze lands before the ball has flown
     _OPS_FREEZE_BALL_MS; later than ``latest`` impact has left the ring.
@@ -1826,7 +1830,7 @@ def _watch_ops_trigger(ops_monitor, capture_monitor) -> None:
         trigger.watch_trigger_message(lambda: capture_monitor.notify_trigger())
     else:
         trigger.watch_dump_start(lambda: capture_monitor.notify_trigger())
-    signal_ms = 0.0 if on_message else trigger.post_trigger_ms
+    signal_ms = _OPS_FREEZE_MESSAGE_LAG_MS if on_message else trigger.post_trigger_ms
     kept_before_ms = iwr6843_runtime_config.get("kept_before_freeze_ms")
     after_ms = iwr6843_runtime_config.get("after_freeze_ms")
     if kept_before_ms is None or after_ms is None:
@@ -6958,7 +6962,7 @@ def main():
         "arriving, the capture plan keeps the frames before the freeze, and the OPS243 "
         "keeps less of the ball. The ring is read back after every shot: the launch "
         "angle is the host pipeline's, since the board builds no result without its own "
-        "trigger. Not run on a board",
+        "trigger. Not tried with shots",
     )
     parser.add_argument(
         "--iwr6843-tee-m",

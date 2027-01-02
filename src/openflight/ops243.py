@@ -99,8 +99,8 @@ _ORPHANED_DUMP_MARKER = b'{"Q"'
 # How much of the board's output before a dump is kept for the log.
 _LEAD_OUTPUT_KEPT_BYTES = 200
 # Firmware 1.3.3 announces its own speed trigger with a JSON object that
-# opens like this (read from the published 1.3.3 image; the fields inside
-# are not documented). It is not the dump, whatever its fields are called.
+# opens like this, e.g. {"trigger_velocity_detected" : {"time":280.070,
+# "magnitude":25.00, "velocity":-8.11}}. It is not the dump.
 _TRIGGER_ANNOUNCEMENT = b'{"trigger_velocity_detected"'
 # An announcement that has not closed after this many bytes is given up on.
 _TRIGGER_ANNOUNCEMENT_MAX_BYTES = 512
