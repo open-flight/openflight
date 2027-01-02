@@ -49,8 +49,15 @@ EIRP is the power radiated in the antenna's strongest direction. 100 mW is
 | Austria, Belgium, Bulgaria, Cyprus, Czechia, Denmark, Estonia, Finland, France, Germany, Greece, Hungary, Ireland, Italy, Latvia, Lithuania, Luxembourg, Malta, Netherlands, Poland, Portugal, Romania, Slovakia, Slovenia, Spain, Sweden | 57-64 GHz: 100 mW EIRP and 10 dBm transmit power | [EU Implementing Decision 2025/105](https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj), band 74a |
 | Switzerland, Liechtenstein | Same | [OFCOM RIR1008-31](https://www.ofcomnet.ch/api/rir/1008/31), edition 3.0 |
 | Norway | Same. The text ties the use to standard EN 305 550 | [Fribruksforskriften](https://lovdata.no/dokument/SF/forskrift/2012-01-19-77) § 8 (27) |
+| Serbia | Same | [RATEL rulebook of 29.10.2024](https://www.ratel.rs/storage/upload/2024/11/Pravilnik-o-uslovima-dodele-i-koriscenja-radiofrekvencijskog-spektra-po-rezimu-ospteg-ovlascenja-.pdf), annex 1 table 1.1 row n1. The 2025 amendments were not read |
+| Albania | Same | [AKEP frequency use plan](https://akep.al/wp-content/uploads/2023/09/PPF-i-ndryshuar.pdf), section 7.7, band 74a |
+| Iceland | The national table gives 57-64 GHz to non-specific short-range devices under the EU decision and its amendments | [Fjarskiptastofa frequency table](https://island.is/s/fjarskiptastofa/tidniheimildir), file of 2026-10-02 |
+| Moldova | The national table allows short-range devices with the limits of ERC 70-03 (100 mW EIRP, 10 mW output power), as a secondary use | [National frequency table 2025](https://www.arcom.md/files/doc/snmfr/TNABF_RO_2025.pdf), note RN035 |
+| United Kingdom | Same, plus 13 dBm per MHz | [Ofcom IR 2030](https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/interface-requirements/ir-2030.pdf), published 23 October 2026, entry IR2030/1/45 |
+| Bosnia and Herzegovina | Same, plus 13 dBm per MHz | [Rule 81/2017](https://sluzbenilist.ba/page/akt/tAb1DAP1Jg8=), Official Gazette 4/18, annex II row 33 |
 | Australia | Same, plus 13 dBm per MHz | [LIPD Class Licence 2025](https://www.legislation.gov.au/F2025L01047/asmade/2025-09-05/text/original/pdf), item 23 and clause 3 |
 | South Africa | 57-64 GHz: 100 mW EIRP. The same text says all radio apparatus must be type-approved by ICASA | [Annexure B](https://www.icasa.org.za/uploads/files/Notice-to-amend-Annexure-B-of-the-Radio-Frequency-Spectrum.pdf), Gazette 48643 (2023) |
+| New Zealand | 57-71 GHz: 13 dBW (20 W) EIRP with no special condition | [General User Radio Licence for Short Range Devices, Notice 2022](https://gazette.govt.nz/notice/id/2022-go3100), in force 2022-08-01 |
 | United Arab Emirates | 57-64 GHz: 100 mW EIRP | [UWB and SRD Regulations 5.0](https://tdra.gov.ae/-/media/About/regulations-and-ruling/EN/UWB-and-SRD-Regulations-50.ashx) (2023) |
 | Singapore | 57-64 GHz: 100 mW EIRP | [IMDA TS SRD](https://www.imda.gov.sg/-/media/imda/files/regulation-licensing-and-consultations/ict-standards/telecommunication-standards/radio-comms/imdatssrd.pdf), issue 1 revision 3, Table 1 row 39b |
 
@@ -58,10 +65,8 @@ EIRP is the power radiated in the antenna's strongest direction. 100 mW is
 
 | Countries | Why | Source |
 |---|---|---|
-| Albania, Andorra, Bosnia and Herzegovina, Iceland, Moldova, Monaco, Montenegro, North Macedonia, San Marino, Serbia, Türkiye, Vatican City | Listed as having implemented the European rule (100 mW EIRP, 10 mW output power). National text not read | [CEPT ERC Recommendation 70-03](https://docdb.cept.org/document/845), edition of October 2026, band n1 |
-| United Kingdom | Listed as implemented. [Ofcom IR 2030](https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/interface-requirements/ir-2030.pdf) could not be downloaded for this check | Same |
-| Croatia | Listed as "limited implementation", with no explanation. Croatia is also bound by the EU decision | Same |
-| New Zealand | Indexed as 57-71 GHz, 13 dBW EIRP. The Gazette page could not be opened for this check | [GURL Short Range Devices Notice 2022](https://gazette.govt.nz/notice/id/2022-go3100) |
+| Andorra, Monaco, Montenegro, North Macedonia, San Marino, Türkiye, Vatican City | Listed as having implemented the European rule (100 mW EIRP, 10 mW output power). National text not read | [CEPT ERC Recommendation 70-03](https://docdb.cept.org/document/845), edition of October 2026, band n1 |
+| Croatia | Listed as "limited implementation", with no explanation. Croatia's own table gives the band to non-specific devices under a general licence; the licence with the limits was not found. Croatia is also bound by the EU decision | Same |
 | Malaysia | Indexed as 57-64 GHz, 10 W EIRP, for communication devices. The regulator's site could not be opened, and whether a radar counts is not settled | [Class Assignment No. 2 of 2025](https://www.mcmc.gov.my/skmmgovmy/media/General/pdf2/Class-Assignment-No-2-of-2025.pdf) |
 
 ### Waiting for the paused profile (`pending`)
@@ -122,7 +127,8 @@ measurements.
   Americas countries allow 20 dBm EIRP indoors and 30 dBm outdoors with no
   pauses, and that range lies inside Europe's 57-64 GHz. The IWR6843 cannot
   tune below 60 GHz, so this needs a different radar board.
-- **Australia's density limit.** A sweep of about 14.5 dBm spread over 3.8 GHz
+- **The density limit in Australia, the United Kingdom and Bosnia and
+  Herzegovina.** A sweep of about 14.5 dBm spread over 3.8 GHz
   averages about -21 dBm per MHz, against a limit of 13 dBm per MHz. How a lab
   would measure it decides.
 
