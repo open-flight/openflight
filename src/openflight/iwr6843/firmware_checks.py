@@ -36,6 +36,7 @@ from openflight.iwr6843.sparse import (
     parse_power,
     power_packet_size,
 )
+from openflight.iwr6843.sweep import range_span_m
 from openflight.iwr6843.tee_scan import (
     DEFAULT_MIN_RATIO,
     DEFAULT_SCANS,
@@ -48,7 +49,7 @@ from openflight.iwr6843.tee_scan import (
     parse_ball_status,
     parse_tee_scan,
 )
-from openflight.iwr6843.tracking import LOOP_PRI_S, RANGE_SPAN_M
+from openflight.iwr6843.tracking import LOOP_PRI_S
 
 _INT_FIELD = re.compile(r"(\w+)=(\d+)")
 _USED = re.compile(r"used=(\d+)/(\d+)")
@@ -1027,9 +1028,9 @@ def _check_track_cfg_validation(ctx: Context) -> CheckResult:
 
 
 def track_config_command(cfg_path: str | Path) -> str:
-    """``trackCfg`` with this cfg's loop period, the shared range resolution, and no clamps."""
+    """``trackCfg`` with this cfg's loop period and range resolution, and no clamps."""
     loop_period = read_capture_config(cfg_path).loop_period_s or LOOP_PRI_S
-    fields = (loop_period, RANGE_SPAN_M / RANGE_FFT_SIZE, 0.0, 0.0, 0.0)
+    fields = (loop_period, range_span_m(cfg_path) / RANGE_FFT_SIZE, 0.0, 0.0, 0.0)
     return "trackCfg " + " ".join(f"{value:.17g}" for value in fields)
 
 
