@@ -5,9 +5,10 @@ for that band. This page lists the countries we have looked at, what the radar
 can be set up for in each, and what is planned for the rest.
 
 !!! warning "Planned for firmware 1.2.0"
-    The country setting described here is **not built yet**. Firmware 1.1.0
-    has one setting everywhere: a 60.0-63.8 GHz sweep at full power, and the
-    kiosk does not ask for a country. See [The plan](#the-plan).
+    The country setting described here is written and in review, and **not
+    released yet**. Firmware 1.1.0 has one setting everywhere: a 60.0-63.8 GHz
+    sweep at full power, and the kiosk does not look at the country. See
+    [The plan](#the-plan).
 
 Rules checked: 2027-01-02. Settings are configured from the rule texts. Nobody
 has measured a board. The sources are re-read every two months; see the
@@ -15,18 +16,24 @@ has measured a board. The sources are re-read every two months; see the
 
 ## What The Kiosk Will Do
 
-1. On first start the IWR6843 stays off until you confirm a country. The kiosk
-   may suggest the Raspberry Pi's Wi-Fi country. It never chooses for you and
-   never looks up your location.
-2. The kiosk stores only the country code. At every start it looks the country
-   up in `config/radio_regions.toml`, so a corrected rule takes effect with a
+1. The country is the Raspberry Pi's Wi-Fi country, read at every start.
+   OpenFlight keeps no country of its own and never looks up your location.
+   Set it in Raspberry Pi Imager when you flash the card, or later:
+   `sudo raspi-config nonint do_wifi_country SE` (or `raspi-config` >
+   Localisation Options > WLAN Country). Set it also when the Pi is on
+   Ethernet.
+2. If you take the unit to another country, change the Pi's Wi-Fi country and
+   restart. That also keeps the Pi's own Wi-Fi within that country's rules.
+3. At every start the kiosk looks the country up in
+   `config/radio_regions.toml`, so a corrected rule takes effect with a
    normal software update. No firmware flash is needed.
-3. The kiosk sends the radio settings to the board. From firmware 1.2.0 the
+4. The kiosk sends the radio settings to the board. From firmware 1.2.0 the
    board checks them and refuses to start if they are outside the limits of
    the settings profile.
-4. You can change country later in Settings, or start with
-   `--iwr6843-country SE`. There is no default country and no switch that
-   skips the choice.
+5. `--iwr6843-country SE` names the country for one start in place of the
+   Wi-Fi country. There is no default country and no switch that skips the
+   lookup. With no country set the IWR6843 stays off, the OPS243 keeps
+   working, and the kiosk says how to set one.
 
 | Status | Meaning | What happens |
 |---|---|---|
@@ -137,9 +144,9 @@ measurements.
 | When | What | State |
 |---|---|---|
 | Today | One setting everywhere, at full power. By the datasheet estimate it is over the 10 dBm transmit-power cap and over the no-pause limit in the Americas | Firmware 1.1.0 |
-| Firmware 1.2.0 | Country setting, the `wide` profile with 3 dB back-off, and a limit check on the board. `blocked` countries start without the IWR6843 | Planned, not built |
+| Firmware 1.2.0 | Country setting, the `wide` profile with 3 dB back-off, and a limit check on the board. `blocked` countries start without the IWR6843 | In review ([#523](https://github.com/open-flight/openflight/pull/523), [#530](https://github.com/open-flight/openflight/pull/530)); not run on a board |
 | Right after 1.2.0 | Measure what the lower power costs: club and ball signal, missed shots, empty-bay fires. Redo the [azimuth check](azimuth-check.md). The result decides between 3 dB and 6 dB | Needs a board test |
-| After 1.2.0 | The `paused` profile for the United States, Canada, Brazil and Mexico: first real units in firmware and host, then replay on the shared captures, then a board test beside a launch monitor | Planned, not built |
+| After 1.2.0 | The `paused` profile for the United States, Canada, Brazil and Mexico: first real units in firmware and host, then replay on the shared captures, then a board test beside a launch monitor | Real units in review ([#532](https://github.com/open-flight/openflight/pull/532)); the profile is not usable yet |
 | Idea | A radar board for 57.0-59.4 GHz: one setting for Europe and the Americas, with no pauses. A hardware project | Not started |
 | No plan yet | Japan, Taiwan, China, India, South Korea, Georgia, Ukraine, Azerbaijan | Radar stays off |
 

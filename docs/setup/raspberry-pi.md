@@ -31,6 +31,13 @@ Make sure you have all the hardware. See the **[Parts List](../get-started/parts
 
 Use Raspberry Pi Imager to flash **Raspberry Pi OS (64-bit) Trixie** to your SD card.
 
+In Imager's settings, set the **Wireless LAN country** to the country you are
+in, also if the Pi will be on Ethernet. With an IWR6843, OpenFlight sets the
+radar up for that country's radio rules and leaves the radar off without one:
+see [Radio rules by country](../iwr6843/radio-rules.md). To set or change it
+later, run `sudo raspi-config nonint do_wifi_country SE` with your own
+two-letter code.
+
 <details markdown="1">
 <summary>Tip: no microSD card reader? Flash through the Pi itself</summary>
 
