@@ -61,6 +61,8 @@ export class MockSession {
   activeProfileId = 'mock-profile-1';
   private nextProfileNumber = 2;
   trainingImplement = 'driver';
+  /** What every open screen shows; the picker starts open, as on the Flask server. */
+  screen = { view: 'live', picker_open: true };
   debugMode = false;
   radarConfig: RadarConfig = {
     min_speed: 10,

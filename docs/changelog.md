@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Every screen shows the same tab and the same club picker.** With the UI
+  open on the kiosk and a laptop, changing the tab or opening or closing the
+  club picker on one now does the same on the other. The server holds both, so
+  a screen that connects or reloads shows what the others show. The picker
+  therefore opens when OpenFlight starts and no longer on every reload. In
+  swing-speed mode the chosen implement is shared the same way. `/display` is
+  left alone.
 - **The IWR6843 self-trigger runs beside the OPS243's own speed trigger
   (#520).** `--iwr6843-self-trigger` was refused with anything but
   `--trigger sound`, so a ball the IWR's rules missed was not shown at all.
@@ -428,10 +435,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The club picker closes on every screen once the club is chosen (#473).**
   With the UI open on the kiosk and in a browser, choosing the club on one
   left the opening picker over the Live view on the other until it was tapped
-  there. A `club_changed` event for a club chosen just now (on a screen, a
-  phone or the simulator) carries `selected: true`, and every connected screen
-  closes its club picker on it. The club a screen is sent on connect is not a
-  choice, so the picker still opens on every load.
+  there. A club chosen on a screen, a phone or the simulator now closes it on
+  all of them.
 - **Dump viewer: each capture replays at its own settings.** Opening a
   capture saved its session's settings as the user's, so every later capture
   replayed at the first one's tee, trigger snr, tilt and heights (a Studio

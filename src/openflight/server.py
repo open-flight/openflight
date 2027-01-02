@@ -212,6 +212,14 @@ ble_publisher = None
 active_club = ClubType.DRIVER
 club_selection_lock = threading.Lock()
 
+# What every open UI shows: the panel tab, and whether the club picker (the
+# implement picker in swing-speed mode) is over it. A fresh start opens the
+# picker so the club is confirmed before the first shot. SCREEN_VIEWS are the
+# ids in ui/src/components/panel/views.ts.
+SCREEN_VIEWS = ("live", "stats", "shots", "camera", "profiles", "debug")
+screen_state = {"view": "live", "picker_open": True}
+screen_state_lock = threading.Lock()
+
 # Network shot delivery for phone apps. Always available: it exposes the same
 # shots the browser UI already broadcasts over WebSocket, so it adds no reach
 # beyond the existing HTTP server.
@@ -1251,15 +1259,26 @@ def current_club_selection(_payload=None):
     return {"status": "current", "club": club_value}, 200
 
 
+def _update_screen(**changes) -> None:
+    """Change what the screens show and send every screen the result.
+
+    Sent under the lock so all screens hear the changes in the same order and
+    end on the same one.
+    """
+    with screen_state_lock:
+        screen_state.update(changes)
+        socketio.emit("screen_state", dict(screen_state))
+
+
 def _broadcast_club_selection(club: ClubType) -> None:
     """Fan one authoritative club update out over every active transport."""
-    # "selected" marks a club chosen just now, on a screen, a phone or the
-    # simulator. The snapshot a UI client gets on connect has no such mark, so
-    # a client closes its club picker on a choice made elsewhere and keeps it
-    # open on a snapshot, also when both name the same club (#473).
-    club_data = {"club": club.value, "selected": True}
     try:
-        socketio.emit("club_changed", club_data)
+        socketio.emit("club_changed", {"club": club.value})
+        # Chosen on a screen, a phone or the simulator: no screen has to ask
+        # any more (#473). In swing-speed mode the picker holds implements,
+        # which a club choice leaves alone.
+        if not hasattr(monitor, "set_training_implement"):
+            _update_screen(picker_open=False)
     except Exception:  # pylint: disable=broad-exception-caught
         logger.warning("[SERVER] Failed to broadcast club over WebSocket", exc_info=True)
     try:
@@ -3052,6 +3071,14 @@ def handle_connect():
     if power_monitor and power_monitor.status:
         socketio.emit("power_status", power_monitor.status.to_dict(), to=sid)
     socketio.emit("club_changed", {"club": active_club.value}, to=sid)
+    with screen_state_lock:
+        socketio.emit("screen_state", dict(screen_state), to=sid)
+    if hasattr(monitor, "set_training_implement"):
+        socketio.emit(
+            "training_implement_changed",
+            {"implement": monitor.training_implement, "label": monitor.training_implement_label},
+            to=sid,
+        )
     if monitor:
         socketio.emit("session_state", _session_state_payload(include_runtime_meta=True), to=sid)
         socketio.emit("trigger_status", _get_trigger_status(), to=sid)
@@ -3079,6 +3106,22 @@ def handle_get_iwr_setup():
 def handle_set_club(data):
     """Handle club selection change."""
     apply_club_selection(data)
+
+
+@socketio.on("set_screen")
+def handle_set_screen(data):
+    """Show a view, or open or close the picker, on every screen.
+
+    Carries ``view``, ``picker_open`` or both. A value that is not valid is
+    left out, and the state goes out either way so the sender is corrected.
+    """
+    payload = _payload_dict(data)
+    changes = {}
+    if payload.get("view") in SCREEN_VIEWS:
+        changes["view"] = payload["view"]
+    if isinstance(payload.get("picker_open"), bool):
+        changes["picker_open"] = payload["picker_open"]
+    _update_screen(**changes)
 
 
 def _payload_dict(data) -> dict:
@@ -3181,6 +3224,7 @@ def handle_set_training_implement(data):
         "training_implement_changed",
         {"implement": implement, "label": label},
     )
+    _update_screen(picker_open=False)
 
 
 def _profile_has_session_rows(profile_id: str) -> bool:
@@ -3238,6 +3282,7 @@ def apply_clear_session(payload=None):
         "session_cleared",
         {"profile_id": profile_id, "shots": _session_shots()},
     )
+    _update_screen(view="live")
     _publish_phone_event(build_session_cleared_event(profile_id))
     return {"status": "cleared", "profile_id": profile_id}, 200
 
