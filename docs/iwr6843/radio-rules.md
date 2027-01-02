@@ -104,9 +104,9 @@ It may use 20 dBm EIRP between 57.0 and 61.56 GHz if the transmitter is off for
 | Ukraine | The sources disagree. A national list of 2024 opens 57-64 GHz, and CEPT lists it as not implemented. An amendment of July 2026 was not read | [NKEK resolution 361](https://nkek.gov.ua/static-objects/nkek/imported_content/66df13f5e5601.pdf), entry 145 |
 | Georgia, Azerbaijan | Listed as not having implemented the European rule | [CEPT ERC Recommendation 70-03](https://docdb.cept.org/document/845), edition of October 2026 |
 
-Is your country missing or wrong? Open an
-[issue](https://github.com/open-flight/openflight/issues) with a link to the
-regulator's text.
+Is your country missing or wrong? Post it in
+[#543](https://github.com/open-flight/openflight/issues/543) with a link to the
+regulator's text. That issue collects findings for both radars.
 
 ## What The Radar Transmits
 
@@ -176,4 +176,5 @@ above the power those countries allow for a radar that sweeps without pauses.
 - Selling a kit or a finished product needs its own conformity assessment. A
   unit sold in the United States probably needs the country locked at the
   factory; ask a test lab.
-- The OPS243 (24 GHz) is outside this page.
+- The OPS243 (24 GHz) is outside this page. Its rules are collected in
+  [#543](https://github.com/open-flight/openflight/issues/543).
