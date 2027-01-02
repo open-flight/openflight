@@ -417,6 +417,7 @@ class TestRadarSettings:
             "tee_m": 2.0,
             "ball_snr": None,
             "error": None,
+            "radio": None,
         }
         json.dumps(settings, allow_nan=False)
 
@@ -443,7 +444,23 @@ class TestRadarSettings:
             "tee_m": None,
             "ball_snr": None,
             "error": "no port",
+            "radio": None,
         }
+
+    def test_the_radio_country_is_reported_also_when_it_keeps_the_radar_off(self):
+        radio = {"country": "JP", "transmit": False, "notice": "blocked", "profile": None}
+        settings = build_radar_settings(
+            ops=None, iwr={"enabled": False, "error": "IWR6843 not started", "radio": radio}
+        )
+
+        assert settings["iwr6843"]["enabled"] is False
+        assert settings["iwr6843"]["radio"] == radio
+
+    def test_a_running_radar_reports_its_radio_country(self):
+        radio = {"country": "SE", "transmit": True, "notice": None, "profile": "wide"}
+        settings = build_radar_settings(ops=None, iwr={"enabled": True, "radio": radio})
+
+        assert settings["iwr6843"]["radio"] == radio
 
     def test_unknown_ops_values_stay_unknown(self):
         settings = build_radar_settings(

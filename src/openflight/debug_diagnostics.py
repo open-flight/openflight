@@ -373,6 +373,9 @@ def _iwr_settings(iwr: Mapping) -> dict:
         "tee_m": None,
         "ball_snr": None,
         "error": _text(iwr.get("error")),
+        # Which country's radio rules are in force, also when they keep
+        # the radar off. None when the server was started without it.
+        "radio": dict(_mapping(iwr.get("radio"))) or None,
     }
     if not enabled:
         return settings

@@ -30,6 +30,7 @@ from openflight.iwr6843.firmware_version import (
 )
 from openflight.iwr6843.near_miss import NearMissReport, parse_near_miss_reply
 from openflight.iwr6843.outward_line import parse_outward_reply
+from openflight.iwr6843.radio_regions import parse_rf_stats, with_backoff
 from openflight.iwr6843.shot_result import parse_result_reply
 from openflight.iwr6843.sparse import (
     POWER_MAGIC,
@@ -102,6 +103,14 @@ class IWR6843Radar:
     # A ``Triggered`` notice (or its split head) read by a command, kept for
     # the listener: the firmware stays frozen until someone releases it.
     _trigger_pending = b""
+
+    # What every cfg is sent with (radio_regions.RadioSetup): the radio
+    # profile the board holds the cfg to and the TX back-off. None sends
+    # the cfg as it is and names no profile.
+    radio = None
+    # After send_config with a setup: whether the board took the profile.
+    # False on firmware before 1.2.0, which has no "captureCfg rf".
+    radio_checked: bool | None = None
 
     def __init__(self, port: str | None = None, baud: int = BAUD):
         if port is None:
@@ -285,6 +294,8 @@ class IWR6843Radar:
         if lines is None:
             with open(cfg_path, encoding="utf-8") as cfg:
                 lines = cfg.read().splitlines()
+        if self.radio is not None:
+            lines = self._with_radio_setup(lines)
         for rawline in lines:
             line = rawline.strip()
             if not line or line.startswith("%"):
@@ -307,6 +318,29 @@ class IWR6843Radar:
             time.sleep(0.1)
         else:
             raise RuntimeError(f"IWR6843 did not enter active capture mode: {health.strip()}")
+
+    def _with_radio_setup(self, lines: list[str]) -> list[str]:
+        """Name the radio profile to the board and set the TX back-off in the cfg.
+
+        The file on disk is not touched. Firmware before 1.2.0 refuses
+        ``captureCfg rf``: the back-off is still sent, and the board cannot
+        check it.
+        """
+        radio = self.radio
+        lines = with_backoff(lines, radio.backoff_db)
+        reply = self.cmd(f"captureCfg rf {radio.profile}", 1.5)
+        self.radio_checked = "Error" not in reply and "Done" in reply
+        if not self.radio_checked:
+            logger.warning(
+                "[IWR6843] This firmware cannot check the radio profile (it predates "
+                "1.2.0); the %d dB TX back-off is sent unchecked",
+                radio.backoff_db,
+            )
+        return lines
+
+    def radio_stats(self) -> dict[str, str]:
+        """The board's ``stats rf`` fields; empty on firmware before 1.2.0."""
+        return parse_rf_stats(self.cmd("stats rf", 2.0))
 
     def read_dump(self, timeout_s: float = 40.0, stall_tolerance_s: float = 4.0) -> bytes:
         """Fire `l3dump` and return one complete dump (best effort on stalls).

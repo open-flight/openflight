@@ -245,6 +245,16 @@ export const en = {
   'onboard.attack': 'AoA',
   'onboard.smash': 'Smash',
   'onboard.points': '{club} club / {ball} ball points',
+  'radio.title': 'Radar country',
+  'radio.noCountry': 'TI radar off: no country set',
+  'radio.noCountryDetail': "Set this Pi's Wi-Fi country and restart. Docs: Radio rules by country",
+  'radio.unknown': 'TI radar off: no radio rule read for {country}',
+  'radio.blocked': 'TI radar off: no setting fits {country}',
+  'radio.offDetail': 'Ball speed still works. Docs: Radio rules by country',
+  'radio.unverified': 'TI radar set up for {country}',
+  'radio.unverifiedDetail': 'Its national rule is not read yet; not measured',
+  'radio.pending': 'TI radar settings do not fit {country} yet',
+  'radio.pendingDetail': 'A fitting setting is planned. Docs: Radio rules by country',
 } as const;
 
 export type MessageKey = keyof typeof en;

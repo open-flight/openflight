@@ -65,3 +65,18 @@
     white-space: normal;
   }
 }
+
+/* The radio-country notice can be put away. */
+.setup-banner__dismiss {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 0.1rem var(--space-sm);
+  font: inherit;
+  font-size: 0.75rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+  opacity: 0.8;
+  cursor: pointer;
+}

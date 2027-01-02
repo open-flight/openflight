@@ -21,6 +21,7 @@ from openflight.iwr6843.driver import IWR6843Radar, UnsupportedCommand
 from openflight.iwr6843.dump import HEADER, parse_header, payload_nbytes
 from openflight.iwr6843.firmware_version import FirmwareVersion, SemVer
 from openflight.iwr6843.near_miss import NearMiss, new_since
+from openflight.iwr6843.radio_regions import RadioSetup
 from openflight.iwr6843.self_trigger import (
     FIRMWARE_TRIGGER_DEFAULT_BIN,
     FIRMWARE_TRIGGER_DEFAULT_SNR,
@@ -674,7 +675,13 @@ class IWR6843CaptureMonitor:
         readback: bool = True,
         full_capture: bool = False,
         result_wait_s: float | None = None,
+        radio: RadioSetup | None = None,
     ):
+        # The radio profile and TX back-off every cfg is sent with; None
+        # sends the cfg as it is. What the board said after the start.
+        self.radio = radio
+        self.radio_checked: bool | None = None
+        self.radio_stats: dict[str, str] = {}
         if save_dumps and not readback:
             raise ValueError("save_dumps needs the readback: without it there is no dump to save")
         if full_capture and not readback:
@@ -813,6 +820,24 @@ class IWR6843CaptureMonitor:
         """Connected TI serial port."""
         return self.radar.port
 
+    def _log_radio(self) -> None:
+        """What the board says it transmits, after a start under a radio profile."""
+        if self.radio is None:
+            return
+        self.radio_checked = self.radar.radio_checked
+        self.radio_stats = self.radar.radio_stats() if self.radio_checked else {}
+        if self.radio_stats:
+            logger.info(
+                "[IWR6843] Radio: %s (from the cfg, not measured)",
+                " ".join(f"{key}={value}" for key, value in self.radio_stats.items()),
+            )
+        else:
+            logger.warning(
+                "[IWR6843] Radio: profile %s, %d dB TX back-off, not checked by the board",
+                self.radio.profile,
+                self.radio.backoff_db,
+            )
+
     def _log_firmware_version(self) -> None:
         """Record the flashed image; a failed query never blocks startup."""
         try:
@@ -932,8 +957,11 @@ class IWR6843CaptureMonitor:
         says whether the cfg got as far as starting the sensor (which then
         needs stopping).
         """
+        if self.radio is not None:
+            self.radar.radio = self.radio
         self.radar.send_config(str(self.config_path), lines=self._config_lines)
         self._sensor_configured = True
+        self._log_radio()
         # Always sent, 0 included: the firmware keeps the band across
         # sensorStart, so a restart without the flag must clear it.
         if not self.radar.set_tee_band(self.tee_band_bins):

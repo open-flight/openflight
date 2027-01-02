@@ -136,6 +136,25 @@ def test_the_bin_and_its_offset_are_exclusive():
         )
 
 
+def test_the_session_runs_under_the_radio_rules_of_the_pis_country():
+    # conftest.py sets the test host's Wi-Fi country to Germany.
+    setup, entry = calibrate._radio(_args())  # pylint: disable=protected-access
+    assert (setup.profile, setup.backoff_db) == ("wide", 3)
+    assert (entry["country"], entry["source"], entry["tx_backoff_db"]) == ("DE", "wifi", 3)
+
+    setup, entry = calibrate._radio(_args("--country", "se", "--tx-backoff-db", "6"))  # pylint: disable=protected-access
+    assert (entry["country"], entry["source"], setup.backoff_db) == ("SE", "flag", 6)
+
+
+def test_the_session_does_not_start_where_the_kiosk_leaves_the_radar_off(monkeypatch):
+    with pytest.raises(ValueError, match="stays off"):
+        calibrate._radio(_args("--country", "JP"))  # pylint: disable=protected-access
+
+    monkeypatch.setattr("openflight.iwr6843.radio_regions.wifi_country", lambda: None)
+    with pytest.raises(ValueError, match="no country"):
+        calibrate._radio(_args())  # pylint: disable=protected-access
+
+
 def test_the_self_trigger_refuses_a_tee_among_the_golfer():
     with pytest.raises(ValueError, match="at least 1.4"):
         calibrate._self_trigger_config(  # pylint: disable=protected-access
@@ -266,7 +285,8 @@ def test_a_self_trigger_session_arms_the_board_only_once_the_ops_takes_s(monkeyp
     assert recorder.ops_kwargs["source"] == "iwr6843"
     assert recorder.ops_kwargs["ops_baud"] == 230400
     assert (
-        recorder.ops_kwargs["pre_trigger_segments"] == calibrate.SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS
+        recorder.ops_kwargs["pre_trigger_segments"]
+        == calibrate.SELF_TRIGGER_OPS_PRE_TRIGGER_SEGMENTS
     )
     start = json.loads((tmp_path / "calibration_session.jsonl").read_text().splitlines()[0])
     assert start["trigger"] == "iwr6843_self_trigger"
@@ -302,7 +322,9 @@ def test_a_session_without_the_flag_logs_where_its_depth_came_from(monkeypatch, 
 
 def test_a_bad_array_depth_stops_the_session(monkeypatch, tmp_path):
     monkeypatch.setattr(
-        sys, "argv", ["calibrate.py", "--tee-m", "1.9", "--outdir", str(tmp_path), "--array-depth-m", "16"]
+        sys,
+        "argv",
+        ["calibrate.py", "--tee-m", "1.9", "--outdir", str(tmp_path), "--array-depth-m", "16"],
     )
     with pytest.raises(SystemExit, match="array depth"):
         calibrate.main()

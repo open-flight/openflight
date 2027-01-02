@@ -116,6 +116,18 @@ def mock_sim():
 
 
 @pytest.fixture(autouse=True)
+def _test_host_wifi_country(monkeypatch):
+    """The radio-country lookup never asks this machine's raspi-config or iw.
+
+    Tests run as a Raspberry Pi whose Wi-Fi country is Germany, a country the
+    IWR6843 runs in; a test about another country, or none, replaces this.
+    """
+    from openflight.iwr6843 import radio_regions
+
+    monkeypatch.setattr(radio_regions, "wifi_country", lambda run=None: "DE")
+
+
+@pytest.fixture(autouse=True)
 def _isolate_profile_store(tmp_path_factory, monkeypatch):
     """Keep ProfileStore() off ~/.config/openflight/profiles.json during tests."""
     roster = tmp_path_factory.mktemp("profiles") / "profiles.json"

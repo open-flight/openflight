@@ -24,6 +24,7 @@ from openflight.iwr6843.monitor import (
     self_trigger_bin,
     tee_global_bin,
 )
+from openflight.iwr6843.rf_limits import parse_rf_stats, with_backoff
 from openflight.iwr6843.sparse import (
     POWER_MAGIC,
     RANGE_FFT_SIZE,
@@ -623,6 +624,16 @@ CAPTURE_CFG_CASES: tuple[tuple[str, bool], ...] = (
     ("captureCfg window", False),
     ("captureCfg window none", True),
 )
+# The radio profiles (l3_cli_captureCfgRf, firmware 1.2.0); the last line
+# switches the check off again, because the cfgs the later sections load
+# carry no TX back-off.
+RF_PROFILE_CASES: tuple[tuple[str, bool], ...] = (
+    ("captureCfg rf wide", True),
+    ("captureCfg rf paused", True),
+    ("captureCfg rf narrow", False),
+    ("captureCfg rf", False),
+    ("captureCfg rf off", True),
+)
 PHASE_CAPTURE_CFG_CASES: tuple[tuple[str, bool], ...] = (
     ("phaseCaptureCfg 20 53 9 32 53 7 47 53 47 8 1", True),
     ("phaseCaptureCfg 20 53 9 32 53 7 47 53 47 8", False),
@@ -690,6 +701,59 @@ def _check_iq8_scale(ctx: Context) -> CheckResult:
     return _run_validation_table(ctx, "profiles/iq8Scale", IQ8_SCALE_CASES, echo="IQ8 fixed scale:")
 
 
+def _has_rf_profiles(ctx: Context) -> bool:
+    """An image before 1.2.0 reads ``captureCfg rf`` as a malformed captureCfg."""
+    return "Error" not in cli(ctx, "captureCfg rf off")
+
+
+def _check_rf_profile_cfg(ctx: Context) -> CheckResult:
+    name = "profiles/captureCfg rf validation"
+    if not _has_rf_profiles(ctx):
+        return skipped(name, "this image has no captureCfg rf (before 1.2.0)")
+    return _run_validation_table(ctx, name, RF_PROFILE_CASES)
+
+
+def _start_under_rf_profile(ctx: Context, profile: str, backoff_db: int) -> str | None:
+    """Start ``ctx.config`` under a radio profile; the refusal, or None when it started."""
+    lines = Path(ctx.config).read_text(encoding="utf-8").splitlines()
+    ctx.loaded = None  # not the profile the later sections ask for
+    try:
+        ctx.radar.send_config(
+            ctx.config, lines=[f"captureCfg rf {profile}", *with_backoff(lines, backoff_db)]
+        )
+    except RuntimeError as exc:
+        return str(exc)
+    return None
+
+
+def _check_rf_profile_holds(ctx: Context) -> CheckResult:
+    """Under ``wide`` the board refuses full power and starts with 3 dB of back-off."""
+    name = "profiles/radio profile holds the cfg"
+    if not _has_rf_profiles(ctx):
+        return skipped(name, "this image has no captureCfg rf (before 1.2.0)")
+    try:
+        refusal = _start_under_rf_profile(ctx, "wide", 0)
+        if refusal is None:
+            return failed(name, "started at 0 dB of back-off under wide")
+        if "radio profile" not in refusal:
+            return failed(name, f"refused for another reason: {refusal[:90]}")
+        refusal = _start_under_rf_profile(ctx, "wide", 3)
+        if refusal is not None:
+            return failed(name, f"refused 3 dB of back-off: {refusal[:90]}")
+        fields = parse_rf_stats(cli(ctx, "stats rf"))
+        if fields.get("profile") != "wide" or fields.get("backoff_db") != "3,3,3":
+            return failed(name, f"stats rf says {fields or 'nothing'}")
+        return passed(
+            name,
+            "refused 0 dB; at 3 dB "
+            f"{fields.get('start_mhz')}-{fields.get('end_mhz')} MHz "
+            f"off_us_per_33ms={fields.get('off_us_per_33ms')} (from the cfg, not measured)",
+        )
+    finally:
+        ctx.radar.stop_sensor()
+        cli(ctx, "captureCfg rf off")
+
+
 def expected_profile_shape(cfg_path: str | Path) -> tuple[str | None, int | None]:
     """``(format, stride)`` a .cfg declares; stride None for a 6-value captureCfg."""
     fmt: str | None = None
@@ -744,6 +808,8 @@ def profiles_section(profiles: tuple[str, ...]) -> Section:
         Check("profiles/phaseCaptureCfg validation", _check_phase_capture_cfg),
         Check("profiles/captureFormat", _check_capture_format),
         Check("profiles/iq8Scale", _check_iq8_scale),
+        Check("profiles/captureCfg rf validation", _check_rf_profile_cfg),
+        Check("profiles/radio profile holds the cfg", _check_rf_profile_holds),
     ]
     checks.extend(_profile_check(path) for path in profiles)
     return Section("profiles", "stopped", tuple(checks))

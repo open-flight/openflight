@@ -10,6 +10,8 @@ until power, ports, firmware, config, and geometry are verified.
 | Symptom | Likely cause | Action |
 |---|---|---|
 | `no IWR6843 CLI found` | Wrong USB interface, board still in flash mode, missing functional RESET, stale serial owner, or unstable power | Set functional switches, press RESET, verify interface `00`, stop serial processes, then retry with explicit `--iwr6843-port` |
+| `IWR6843 not started: no country` in the log, and "TI radar off" on the kiosk | The IWR6843's radio settings depend on the country, and none is set | Set the Raspberry Pi's Wi-Fi country (`sudo raspi-config nonint do_wifi_country SE`, or `raspi-config` > Localisation Options > WLAN Country) and restart, or start with `--iwr6843-country SE`. Ball speed works meanwhile |
+| "TI radar off: no setting fits ..." | The country's rule for 60 GHz radars does not fit any setting of this board, or it has not been read | Nothing to change on the kiosk; the OPS243 keeps working |
 | `GPIO busy` | Another kiosk or calibration process owns BCM17 | Stop the old process; use `pgrep -af` and `sudo fuser -v /dev/gpiochip*` to locate it |
 | `captureFormat` or `phaseCaptureCfg` rejected | Older firmware is flashed | Flash the configurable release, reset in functional mode, and retry with the default profile |
 | Bootloader probe returns no response | Wrong CP2105 port or RESET occurred before the script opened UART | Use Enhanced/UARTA, rerun the probe, type `READY`, then RESET only when prompted |

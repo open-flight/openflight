@@ -85,6 +85,7 @@
 #include "l3_result.h"
 #include "l3_shot.h"
 #include "l3_window.h"
+#include "l3_rf_limits.h"
 #include "fw_version.h"
 
 #if defined(L3_DUMP_IQ8) || defined(L3_RING_IQ8)
@@ -478,6 +479,10 @@ static l3_band_noise_t     gBandNoise;
  * RAM on each arm (l3_window.h); rectangular until a session asks. */
 static uint8_t             gRangeWindow = L3_RANGE_WINDOW_NONE;
 static int32_t             gRangeWindowCoeffs[N_SAMPLES / 2U];
+/* The radio profile the host named ("captureCfg rf", l3_rf_limits.h):
+ * sensorStart refuses a cfg that does not fit it. Off until a session
+ * asks, and again after a power cycle. */
+static uint8_t             gRfProfile = L3_RF_PROFILE_OFF;
 static uint8_t             gBandFrozen;
 static l3_impact_t         gRangeImpact;   /* range-only fire (l3_impact_update_range) */
 static l3_leave_t          gLeave;         /* ball-leave fallback (l3_leave_update) */
@@ -554,6 +559,8 @@ static uint8_t             gProfileReady;
 static l3_detect_core_t    gDetectCore;
 static uint8_t             gDetectCoreReady;
 static l3_timing_t         gTiming L3_HSRAM_DIAG;
+/* The cfg the last sensorStart looked at, for "stats rf". */
+static L3RfReport          gRfReport L3_HSRAM_DIAG;
 /* The state the self-trigger fired from (#387): taken at the fire, written
  * into the version 11 dump and printed by "triggerLog fire"; cleared at
  * start and at every rearm, so valid=0 means no fire since. */
@@ -1057,8 +1064,31 @@ static int32_t l3_cli_captureCfgWindow(int32_t argc, char *argv[])
     return 0;
 }
 
+/* "captureCfg rf <off|wide|paused>": the radio profile the next
+ * sensorStart holds the cfg to (l3_rf_limits.h). It survives stop and
+ * start; a power cycle clears it. */
+static int32_t l3_cli_captureCfgRf(int32_t argc, char *argv[])
+{
+    uint8_t profile;
+
+    if (gCaptureActive) {
+        CLI_write("Error: stop the sensor before captureCfg rf\n");
+        return -1;
+    }
+    if (argc != 3 || l3_rf_parse(argv[2], &profile) != 0) {
+        CLI_write("Error: captureCfg rf <off|wide|paused>\n");
+        return -1;
+    }
+    gRfProfile = profile;
+    CLI_write("Done\n");
+    return 0;
+}
+
 static int32_t l3_cli_captureCfg(int32_t argc, char *argv[])
 {
+    if (argc >= 2 && strcmp(argv[1], "rf") == 0) {
+        return l3_cli_captureCfgRf(argc, argv);
+    }
     if (argc >= 2 && strcmp(argv[1], "adaptive") == 0) {
         return l3_cli_captureCfgAdaptive(argc, argv);
     }
@@ -2737,7 +2767,13 @@ static int32_t l3_startFrontEnd(void)
     memset((void *)&calibrationCfg, 0, sizeof(calibrationCfg));
     calibrationCfg.dfeDataOutputMode                          = gCtrlCfg.dfeDataOutputMode;
     calibrationCfg.u.chirpCalibrationCfg.enableCalibration    = true;
-    calibrationCfg.u.chirpCalibrationCfg.enablePeriodicity    = true;
+    /* The front end re-runs its TX power calibration between frames when
+     * the chip's temperature has moved, and that calibration transmits
+     * (TI SPRACF4, section 5). A transmission in a pause would take that
+     * pause out of the paused profile's off-time sum, so paused runs
+     * with the calibrations of the start only. */
+    calibrationCfg.u.chirpCalibrationCfg.enablePeriodicity    =
+        (gRfProfile != L3_RF_PROFILE_PAUSED);
     calibrationCfg.u.chirpCalibrationCfg.periodicTimeInFrames = 10U;
     return MMWave_start(gMMWaveHandle, &calibrationCfg, &errCode);
 }
@@ -6281,15 +6317,33 @@ static int32_t l3_statsVersion(void)
     return 0;
 }
 
-/* CLI "stats [version]": report capture counters (diagnostic), or with
- * "version" the image identity. */
+/* "stats rf": the radio profile in force and what the cfg the last
+ * sensorStart looked at transmits, as one key=value line. Read from the
+ * cfg, not measured. All zero before the first sensorStart. */
+static int32_t l3_statsRf(void)
+{
+    static char line[200] L3_HSRAM_DIAG;
+
+    if (l3_rf_format(gRfProfile, &gRfReport, line, (uint32_t)sizeof(line)) == 0U) {
+        CLI_write("Error: stats rf line too long\n");
+        return -1;
+    }
+    CLI_write("%s\n", line);
+    return 0;
+}
+
+/* CLI "stats [version|rf]": report capture counters (diagnostic), with
+ * "version" the image identity, with "rf" the radio profile. */
 static int32_t l3_cli_stats(int32_t argc, char *argv[])
 {
     if (argc == 2 && strcmp(argv[1], "version") == 0) {
         return l3_statsVersion();
     }
+    if (argc == 2 && strcmp(argv[1], "rf") == 0) {
+        return l3_statsRf();
+    }
     if (argc != 1) {
-        CLI_write("Error: stats [version]\n");
+        CLI_write("Error: stats [version|rf]\n");
         return -1;
     }
 #ifdef HWA_CHAINED_SNAPSHOT_RING
@@ -6698,6 +6752,60 @@ static void l3_mmwaveCtrlTask(UArg arg0, UArg arg1)
     }
 }
 
+/* The accepted cfg in the SDK's codes, for l3_rf_limits.h: the profile,
+ * the frame, and each frame chirp's TX mask from the chirp cfgs the CLI
+ * stored under the profile. A frame chirp no chirpCfg covers keeps mask 0
+ * and the check refuses it. */
+static void l3_rfReadCfg(const rlProfileCfg_t *profCfg, uint16_t chirpCount, L3RfCfg *rf)
+{
+    const rlFrameCfg_t *frame = &gCtrlCfg.u.frameCfg.frameCfg;
+    uint32_t            numChirps = 0U;
+    uint32_t            index;
+    uint32_t            slot;
+    int32_t             errCode;
+
+    memset((void *)rf, 0, sizeof(*rf));
+    rf->startFreqConst        = profCfg->startFreqConst;
+    rf->freqSlopeConst        = (int32_t)profCfg->freqSlopeConst;
+    rf->idleTimeConst         = profCfg->idleTimeConst;
+    rf->adcStartTimeConst     = profCfg->adcStartTimeConst;
+    rf->rampEndTime           = profCfg->rampEndTime;
+    rf->txOutPowerBackoffCode = profCfg->txOutPowerBackoffCode;
+    rf->numAdcSamples         = profCfg->numAdcSamples;
+    rf->digOutSampleRate      = profCfg->digOutSampleRate;
+    rf->framePeriodicity      = frame->framePeriodicity;
+    rf->numLoops              = frame->numLoops;
+    rf->chirpCount            = chirpCount;
+    if (MMWave_getNumChirps(gCtrlCfg.u.frameCfg.profileHandle[0], &numChirps, &errCode) < 0) {
+        numChirps = 0U;
+    }
+    /* The SDK numbers a profile's chirp cfgs from 1. */
+    for (index = 1U; index <= numChirps; index++) {
+        MMWave_ChirpHandle chirpHandle;
+        rlChirpCfg_t       chirp;
+
+        memset((void *)&chirp, 0, sizeof(chirp));
+        if (MMWave_getChirpHandle(gCtrlCfg.u.frameCfg.profileHandle[0], index,
+                                  &chirpHandle, &errCode) < 0 ||
+            MMWave_getChirpCfg(chirpHandle, &chirp, &errCode) < 0) {
+            continue;
+        }
+        for (slot = 0U; slot < chirpCount && slot < L3_RF_MAX_CHIRPS; slot++) {
+            uint32_t frameChirp = (uint32_t)frame->chirpStartIdx + slot;
+
+            if (frameChirp < chirp.chirpStartIdx || frameChirp > chirp.chirpEndIdx) {
+                continue;
+            }
+            rf->chirpTxEnable[slot] = (uint8_t)chirp.txEnable;
+            if (chirp.profileId != profCfg->profileId || chirp.startFreqVar != 0U ||
+                chirp.freqSlopeVar != 0U || chirp.idleTimeVar != 0U ||
+                chirp.adcStartTimeVar != 0U) {
+                rf->chirpVariation = 1U;
+            }
+        }
+    }
+}
+
 /* CLI "sensorStart": open -> config -> ADCBUF + arm capture EDMA -> start. */
 static int32_t l3_cli_sensorStart(int32_t argc, char *argv[])
 {
@@ -6749,6 +6857,22 @@ static int32_t l3_cli_sensorStart(int32_t argc, char *argv[])
             CLI_write("Error: cfg geometry mismatch -- this firmware needs "
                       "%d TX x %d samples\n", N_TX, N_SAMPLES);
             return -1;
+        }
+        /* The radio profile: refuse a cfg outside it before the front end
+         * is configured. Nothing is corrected here; the host sets the
+         * values. */
+        {
+            L3RfCfg rf;
+            int32_t rfError;
+
+            l3_rfReadCfg(&profCfg, chirpCount, &rf);
+            l3_rf_describe(&rf, &gRfReport);
+            rfError = l3_rf_check(gRfProfile, &gRfReport);
+            if (rfError != L3_RF_OK) {
+                CLI_write("Error: the cfg does not fit radio profile %s: %s\n",
+                          l3_rf_name(gRfProfile), l3_rf_error_text(rfError));
+                return -1;
+            }
         }
         /* framePeriodicity LSB = 5 ns -> microseconds. */
         gFramePeriodUs =
@@ -6912,6 +7036,7 @@ static void l3_initTask(UArg arg0, UArg arg1)
      * these before their lazy init. */
     memset(&gProfile, 0, sizeof(gProfile));
     memset(&gTiming, 0, sizeof(gTiming));
+    memset(&gRfReport, 0, sizeof(gRfReport));
     l3_fire_record_clear(&gFireRecord);
     l3_nearmiss_init(&gNearMiss, NULL);
     /* The angle scan's steering rotors, before any task can estimate. */
@@ -7114,7 +7239,7 @@ static void l3_initTask(UArg arg0, UArg arg1)
     cliCfg.tableEntry[2].helpString    = "Freeze and stream one L3 snapshot dump";
     cliCfg.tableEntry[2].cmdHandlerFxn = l3_cli_dump;
     cliCfg.tableEntry[3].cmd           = "stats";
-    cliCfg.tableEntry[3].helpString    = "stats [version]: capture counters, or firmware version";
+    cliCfg.tableEntry[3].helpString    = "stats [version|rf]: capture counters, firmware version, or radio profile";
     cliCfg.tableEntry[3].cmdHandlerFxn = l3_cli_stats;
 #ifdef ENABLE_HWA_SMOKE
     cliCfg.tableEntry[4].cmd           = "hwastats";

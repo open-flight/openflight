@@ -8,6 +8,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **IWR6843: the radar is set up for the radio rules of the country it is
+  in.** The country is `--iwr6843-country`, or without the flag the
+  Raspberry Pi's Wi-Fi country, read at every start. OpenFlight stores
+  none of its own: to run in another country, change the Pi's Wi-Fi
+  country. `config/radio_regions.toml` lists 61 countries with the rule
+  text that was read for each (40 `ok`, 9 `unverified`, 4 `pending`, 8
+  `blocked`). The kiosk names the country's settings profile to the board
+  and sets a TX back-off of 3 dB (`--iwr6843-tx-backoff-db 6` for 6) on
+  every cfg it sends, the late window's too, without editing the cfg
+  files. Firmware before 1.2.0 cannot check the profile; the back-off is
+  still sent and the log says so. Without a country, with an unlisted one
+  or a blocked one, the IWR6843 is not started: the OPS243 keeps working
+  and, under `--iwr6843-self-trigger`, falls back to its own speed
+  trigger. The kiosk shows a one-line notice for those cases and for
+  `unverified` and `pending` countries, and the radar settings card shows
+  the country and where it came from. The session log and the capture
+  manifest carry a `radio` entry. There is no default country and no
+  switch that skips the lookup. Settings are configured from the rule
+  texts; nothing is measured.
+- **IWR6843 firmware: radio profiles (source only, for 1.2.0).**
+  `captureCfg rf <off|wide|paused>` names a radio profile and
+  `sensorStart` then refuses a cfg outside it: the sweep past the band
+  (57-64 GHz for `wide`, 57-61.5 GHz for `paused`), less than 3 dB of TX
+  back-off or unequal back-off on the transmitters in use, a chirp with
+  more or fewer than one transmitter, a chirp that shifts the profile,
+  and for `paused` less than 16.5 ms of pauses of 2 ms or more in any
+  33 ms. The board refuses and never corrects. `stats rf` prints the
+  profile and what the cfg transmits. `off` is the power-up default and
+  checks nothing. Under `paused` the front end starts without its
+  periodic calibration, which transmits between frames. The check reads
+  the cfg; nothing is measured, and the calibration at power-up is not
+  covered (`docs/development/firmware.md`, Radio Profiles). The board
+  test suite gains two checks. The version is not bumped and no release
+  image is published: the image builds in the Docker container, and it
+  has not run on a board.
 - **The IWR6843 self-trigger runs beside the OPS243's own speed trigger
   (#520).** `--iwr6843-self-trigger` was refused with anything but
   `--trigger sound`, so a ball the IWR's rules missed was not shown at all.
