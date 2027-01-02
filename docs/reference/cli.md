@@ -96,6 +96,8 @@ Carry model and spin handling.
 | --- | --- | --- |
 | `--ballistics` | flag | Use the physics-based carry simulator (drag + Magnus, RK4). This is the default; shots without a vertical launch angle fall back to the legacy table estimator. |
 | `--no-ballistics` | flag | Disable the physics simulator and use the legacy carry table for all shots. |
+| `--weather-latitude` | float | Latitude in decimal degrees. With --weather-longitude, fetch outdoor temperature, pressure and humidity from Open-Meteo for carry and the session log. Off by default; the location is rounded to 2 decimals (about 1 km) before it is sent and is never logged. |
+| `--weather-longitude` | float | Longitude in decimal degrees; required with --weather-latitude. |
 | `--calculated-spin` | flag | Replace radar-measured spin with the kinematic estimate (170*v*sin(LA)^1.2) when the launch angle was measured. The 24 GHz OPS return carries no usable spin line (see src/openflight/spin_estimate.py); the measured value is kept in spin_rpm_measured for offline scoring |
 
 ## Swing speed

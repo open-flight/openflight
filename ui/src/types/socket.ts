@@ -43,6 +43,18 @@ export interface RadarConfig {
   max_speed: number;
   min_magnitude: number;
   transmit_power: number;
+  altitude_m: number;
+}
+
+/** Outdoor conditions from Open-Meteo; sent only when the server has a location. */
+export interface WeatherStatus {
+  temperature_c: number;
+  relative_humidity_pct: number;
+  surface_pressure_hpa: number;
+  air_density_kg_m3: number;
+  elevation_m: number | null;
+  observed_at: string;
+  source: string;
 }
 
 export interface DebugShotLog {

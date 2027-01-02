@@ -1,6 +1,7 @@
 import { memo, useState } from 'react';
-import type { DebugReading, RadarConfig, DebugShotLog } from '../types/socket';
+import type { DebugReading, RadarConfig, DebugShotLog, WeatherStatus } from '../types/socket';
 import type { TriggerDiagnostic, TriggerStatus } from '../types/shot';
+import { formatWeather } from '../utils/weather';
 import './DebugPanel.css';
 
 interface DebugPanelProps {
@@ -8,6 +9,8 @@ interface DebugPanelProps {
   readings: DebugReading[];
   shotLogs: DebugShotLog[];
   radarConfig: RadarConfig;
+  /** Outdoor conditions when the server was started with a weather location. */
+  weather?: WeatherStatus | null;
   mockMode: boolean;
   onToggle: () => void;
   onUpdateConfig: (config: Partial<RadarConfig>) => void;
@@ -47,6 +50,84 @@ function formatTime(timestamp: string): string {
     minute: '2-digit',
     second: '2-digit',
   });
+}
+
+const FT_PER_M = 3.28084;
+
+interface AltitudeControlProps {
+  altitudeM: number;
+  disabled?: boolean;
+  onChange: (metres: number) => void;
+}
+
+function AltitudeControl({ altitudeM, disabled, onChange }: AltitudeControlProps) {
+  const [useFeet, setUseFeet] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [localM, setLocalM] = useState(altitudeM);
+  const [prevM, setPrevM] = useState(altitudeM);
+
+  if (prevM !== altitudeM) {
+    setPrevM(altitudeM);
+    if (!dragging) setLocalM(altitudeM);
+  }
+
+  const displayValue = useFeet ? Math.round(localM * FT_PER_M) : localM;
+  const maxDisplay = useFeet ? 14764 : 4500; // 4500m ≈ 14,764 ft
+  const stepDisplay = useFeet ? 100 : 50;
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setDragging(true);
+    const raw = parseInt(e.target.value, 10);
+    setLocalM(useFeet ? Math.round(raw / FT_PER_M) : raw);
+  };
+
+  const handleRelease = () => {
+    setDragging(false);
+    if (localM !== altitudeM) onChange(localM);
+  };
+
+  const toggleUnit = () => setUseFeet((f) => !f);
+
+  return (
+    <div className={`slider-control ${disabled ? 'slider-control--disabled' : ''}`}>
+      <div className="slider-control__header">
+        <span className="slider-control__label">Altitude</span>
+        <span className="slider-control__value">
+          {displayValue}
+          <button
+            onClick={toggleUnit}
+            style={{
+              marginLeft: '6px',
+              fontSize: '0.75em',
+              padding: '1px 5px',
+              cursor: 'pointer',
+              borderRadius: '3px',
+              border: '1px solid currentColor',
+              background: 'transparent',
+              color: 'inherit',
+            }}
+          >
+            {useFeet ? 'ft' : 'm'}
+          </button>
+        </span>
+      </div>
+      <input
+        type="range"
+        className="slider-control__input"
+        min={0}
+        max={maxDisplay}
+        step={stepDisplay}
+        value={displayValue}
+        disabled={disabled}
+        aria-label="Altitude"
+        onChange={handleChange}
+        onMouseUp={handleRelease}
+        onTouchEnd={handleRelease}
+        onKeyUp={handleRelease}
+        onBlur={handleRelease}
+      />
+    </div>
+  );
 }
 
 interface SliderControlProps {
@@ -303,6 +384,7 @@ type DebugTab = 'status' | 'history' | 'tuning';
 
 export function DebugPanel({
   radarConfig,
+  weather = null,
   mockMode,
   onUpdateConfig,
   onReinitializeRadar,
@@ -466,11 +548,24 @@ export function DebugPanel({
                 disabled={mockMode}
                 onChange={(v) => onUpdateConfig({ transmit_power: v })}
               />
+              <AltitudeControl
+                altitudeM={radarConfig.altitude_m}
+                disabled={tuningDisabled || weather !== null}
+                onChange={(m) => onUpdateConfig({ altitude_m: m })}
+              />
             </div>
+            {weather && (
+              <p className="debug-panel__hint" role="status">
+                Outdoor air (Open-Meteo): {formatWeather(weather)}.{' '}
+                {mockMode
+                  ? 'Recorded in the session log.'
+                  : 'Carry uses this instead of the altitude setting, and it is recorded in the session log.'}
+              </p>
+            )}
             <p className="debug-panel__hint">
               {isSwingSpeed
                 ? 'Lower speed updates the OPS filter; upper speed rejects implausible high swing-speed outliers.'
-                : 'TX Power: 0 = max range, 7 = min range'}
+                : 'TX Power: 0 = max range, 7 = min range. Altitude: metres above sea level (affects carry distance).'}
             </p>
           </div>
         )}

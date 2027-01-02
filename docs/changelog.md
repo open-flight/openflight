@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Optional outdoor weather for carry and session logs.** Starting with
+  `--weather-latitude` and `--weather-longitude` fetches temperature, humidity
+  and pressure from Open-Meteo at startup and every 15 minutes. Carry uses the
+  resulting air density instead of the altitude setting, and each reading is
+  written to the session log as a `weather` entry. Off by default; the
+  location is rounded to about 1 km before it is sent and is never logged. See
+  [Air density](how-it-works/ballistics.md#air-density).
 - **Per-profile club visibility.** Each profile can now hide clubs it doesn't
   carry from the club picker, via a new clubs button (🏌) on its card in the
   Profiles panel. Pick which clubs show and save; the picker filters down to

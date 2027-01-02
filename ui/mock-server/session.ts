@@ -67,6 +67,7 @@ export class MockSession {
     max_speed: 220,
     min_magnitude: 0,
     transmit_power: 0,
+    altitude_m: 0,
   };
   triggersTotal = 0;
   triggersAccepted = 0;

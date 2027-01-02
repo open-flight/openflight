@@ -100,6 +100,7 @@ function AppContent() {
     debugReadings,
     debugShotLogs,
     radarConfig,
+    weather,
     triggerDiagnostics,
     triggerStatus,
     iwr6843Alert,
@@ -109,6 +110,7 @@ function AppContent() {
       debugReadings: state.debugReadings,
       debugShotLogs: state.debugShotLogs,
       radarConfig: state.radarConfig,
+      weather: state.weather,
       triggerDiagnostics: state.triggerDiagnostics,
       triggerStatus: state.triggerStatus,
       iwr6843Alert: state.iwr6843Alert,
@@ -432,6 +434,7 @@ function AppContent() {
                 readings={debugReadings}
                 shotLogs={debugShotLogs}
                 radarConfig={radarConfig}
+                weather={weather}
                 mockMode={mockMode}
                 onToggle={() => socketService.toggleDebug()}
                 onUpdateConfig={(config) => socketService.setRadarConfig(config)}

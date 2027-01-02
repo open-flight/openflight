@@ -1,11 +1,12 @@
 import { create } from 'zustand';
 import type { IWR6843Diagnostic, TriggerDiagnostic, TriggerDiagnosticUpdate, TriggerStatus } from '../types/shot';
-import type { DebugReading, RadarConfig, DebugShotLog } from '../types/socket';
+import type { DebugReading, RadarConfig, DebugShotLog, WeatherStatus } from '../types/socket';
 
 interface DebugState {
   debugReadings: DebugReading[];
   debugShotLogs: DebugShotLog[];
   radarConfig: RadarConfig;
+  weather: WeatherStatus | null;
   triggerDiagnostics: TriggerDiagnostic[];
   triggerStatus: TriggerStatus;
   iwr6843Alert: IWR6843Diagnostic | null;
@@ -15,6 +16,7 @@ interface DebugState {
   addDebugShotLog: (log: DebugShotLog) => void;
   clearDebugData: () => void;
   setRadarConfig: (config: RadarConfig) => void;
+  setWeather: (weather: WeatherStatus) => void;
   addTriggerDiagnostic: (diagnostic: TriggerDiagnostic) => void;
   updateTriggerDiagnostic: (update: TriggerDiagnosticUpdate) => void;
   dismissIWR6843Alert: () => void;
@@ -30,7 +32,9 @@ export const useDebugStore = create<DebugState>((set) => ({
     max_speed: 220,
     min_magnitude: 0,
     transmit_power: 0,
+    altitude_m: 0,
   },
+  weather: null,
   triggerDiagnostics: [],
   triggerStatus: {
     mode: 'rolling-buffer',
@@ -59,6 +63,8 @@ export const useDebugStore = create<DebugState>((set) => ({
   clearDebugData: () => set({ debugReadings: [], debugShotLogs: [] }),
 
   setRadarConfig: (config) => set({ radarConfig: config }),
+
+  setWeather: (weather) => set({ weather }),
 
   addTriggerDiagnostic: (diagnostic) =>
     set((state) => {

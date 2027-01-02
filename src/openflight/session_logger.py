@@ -491,6 +491,12 @@ class SessionLogger:
             return
         self._write_entry("power_status", status)
 
+    def log_weather(self, conditions: Dict[str, Any]) -> None:
+        """Log outdoor conditions fetched for the session's location."""
+        if not self.enabled:
+            return
+        self._write_entry("weather", conditions)
+
     def log_trigger_event(
         self,
         trigger_type: str,

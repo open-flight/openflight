@@ -10,7 +10,7 @@ import {
   type TriggerDiagnosticUpdate,
   type TriggerStatus,
 } from '../types/shot';
-import type { DebugReading, RadarConfig, DebugShotLog, SimShotInfo, SimStatus } from '../types/socket';
+import type { DebugReading, RadarConfig, DebugShotLog, SimShotInfo, SimStatus, WeatherStatus } from '../types/socket';
 import type { PowerStatus } from '../types/power';
 import { getServerOrigin } from '../utils/serverOrigin';
 import { handleShotMessage, handleShotUpdate, type ShotMessage, type ShotUpdateMessage } from './handleShotMessage';
@@ -144,6 +144,10 @@ class SocketService {
 
     this.socket.on('radar_config', (data: RadarConfig) => {
       useDebugStore.getState().setRadarConfig(data);
+    });
+
+    this.socket.on('weather_status', (data: WeatherStatus) => {
+      useDebugStore.getState().setWeather(data);
     });
 
     this.socket.on('camera_capture_settings', (data: CameraCaptureSettings) => {
