@@ -38,7 +38,7 @@ def test_the_shipped_rules_file_loads(rules):
     counts = {status: 0 for status in rr.STATUSES}
     for country in rules.countries.values():
         counts[country.status] += 1
-    assert counts == {"ok": 40, "unverified": 9, "pending": 4, "blocked": 8}
+    assert counts == {"ok": 41, "unverified": 8, "pending": 4, "blocked": 8}
 
 
 def test_every_country_names_a_source_and_the_date_it_was_read(rules):

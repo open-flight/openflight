@@ -124,10 +124,11 @@ note = "Binding on EU member states. CEPT lists the country as implemented."
 name = "Estonia"
 group = "srd_20dbm_10dbm"
 status = "ok"
-source = "EU Implementing Decision 2025/105, band 74a"
-url = "https://eur-lex.europa.eu/eli/dec_impl/2025/105/oj"
+rule = "57-64 GHz: 100 mW EIRP, 10 mW transmitter power, 13 dBm per MHz"
+source = "Regulation 96, annex 4, sheet 4.32"
+url = "https://www.riigiteataja.ee/aktilisa/1170/5202/4017/MKM_m15_Lisa4.pdf"
 checked = "2027-01-02"
-note = "Binding on EU member states. CEPT lists the country as implemented."
+note = "Adds a power density limit to the EU decision, like Australia."
 
 [countries.ES]
 name = "Spain"
@@ -326,7 +327,7 @@ rule = "57-64 GHz: 100 mW EIRP, 10 mW transmitter power, 13 dBm per MHz"
 source = "LIPD Class Licence 2025, item 23 and clause 3"
 url = "https://www.legislation.gov.au/F2025L01047/asmade/2025-09-05/text/original/pdf"
 checked = "2027-01-02"
-note = "Adds a power density limit; so do the United Kingdom and Bosnia and Herzegovina. See 'What the radar transmits'."
+note = "Adds a power density limit; so do the United Kingdom, Estonia and Bosnia and Herzegovina. See 'What the radar transmits'."
 
 [countries.ZA]
 name = "South Africa"
@@ -423,11 +424,11 @@ note = "Listed as 'limited implementation', with no explanation. Croatia's own t
 [countries.TR]
 name = "Türkiye"
 group = "srd_20dbm_10dbm"
-status = "unverified"
-source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
-url = "https://docdb.cept.org/document/845"
+status = "ok"
+source = "BTK technical criteria for short-range devices, table 1 row 28"
+url = "https://www.btk.gov.tr/s3/web-btk-site/7708c26c-5161-4919-8b3d-daa31d4ac8fb/2026/07/b02b513d-09b2-4035-bc04-64f59d02f707.pdf"
 checked = "2027-01-02"
-note = "Listed as implemented. National text not read."
+note = "The text ties the use to standard TS EN 305 550."
 
 [countries.AD]
 name = "Andorra"
@@ -454,7 +455,7 @@ status = "unverified"
 source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
 url = "https://docdb.cept.org/document/845"
 checked = "2027-01-02"
-note = "Listed as implemented. National text not read."
+note = "Listed as implemented. The 2014 rulebook has no such row; a draft of March 2026 has it. Not checked whether the draft has been adopted."
 
 [countries.SM]
 name = "San Marino"
@@ -463,7 +464,7 @@ status = "unverified"
 source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
 url = "https://docdb.cept.org/document/845"
 checked = "2027-01-02"
-note = "Listed as implemented. National text not read."
+note = "Listed as implemented. Decree 68/2023, on low-power radio sets for listed uses, was read and does not mention the band."
 
 [countries.VA]
 name = "Vatican City"
@@ -538,7 +539,7 @@ status = "pending"
 source = "IFT Acuerdo P/IFT/210824/297 (DOF 10 September 2024), Tabla 1"
 url = "https://dof.gob.mx/nota_detalle.php?codigo=5738654&fecha=10/09/2024"
 checked = "2027-01-02"
-note = "Names FMCW radar as a field disturbance sensor. Equipment must be homologated. Not checked against the regulator that replaced the IFT in 2025."
+note = "Names FMCW radar as a field disturbance sensor. Equipment must be homologated. The telecom law of July 2025, which replaced the IFT, keeps its acts in force."
 
 [countries.JP]
 name = "Japan"
@@ -577,10 +578,11 @@ note = "Taiwan's rule for 57-66 GHz excludes field disturbance sensors that are 
 [countries.KR]
 name = "South Korea"
 status = "blocked"
-rule = "Not read"
-source = "MSIT notice 2026-69 (in force 19 November 2026)"
+rule = "None fits"
+source = "MSIT notice 2026-70 (in force 19 November 2026), article 10(4)"
+url = "https://www.law.go.kr/행정규칙/신고하지아니하고개설할수있는무선국용무선설비의기술기준"
 checked = "2027-01-02"
-note = "We could not read South Korea's current technical standard for this band."
+note = "South Korea requires every device at 57-66 GHz to send its own identification code, and this radar does not."
 
 [countries.GE]
 name = "Georgia"
@@ -594,11 +596,11 @@ note = "CEPT lists the 57-64 GHz short-range rule as not implemented in Georgia.
 [countries.UA]
 name = "Ukraine"
 status = "blocked"
-rule = "None found"
-source = "CEPT ERC Recommendation 70-03 (October 2026), band n1"
-url = "https://docdb.cept.org/document/845"
+rule = "Not settled"
+source = "NKEK resolution 361 of 2024, entry 145"
+url = "https://nkek.gov.ua/static-objects/nkek/imported_content/66df13f5e5601.pdf"
 checked = "2027-01-02"
-note = "CEPT lists the 57-64 GHz short-range rule as not implemented in Ukraine."
+note = "The sources disagree: a national list of 2024 opens 57-64 GHz, and CEPT lists it as not implemented. An amendment of July 2026 was not read."
 
 [countries.AZ]
 name = "Azerbaijan"
