@@ -96,6 +96,8 @@ _OPS243_FIRMWARE_RE = re.compile(r"(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+
 # Only rolling-buffer dumps carry a Q array, so one arriving before a capture
 # marker is the tail of a dump that lost its head.
 _ORPHANED_DUMP_MARKER = b'{"Q"'
+# How much of the board's output before a dump is kept for the log.
+_LEAD_OUTPUT_KEPT_BYTES = 200
 
 
 def _parse_ops_clock(response: str) -> Optional[float]:
@@ -250,6 +252,9 @@ class OPS243Radar:
         self._internal_speed_trigger_config = None
         self._hardware_trigger_recovery_required = False
         self.last_hardware_trigger_first_byte_timestamp: Optional[float] = None
+        # (ms before the dump's first bytes, text) of the board's last output
+        # before a hardware-triggered dump; None when it sent nothing.
+        self.last_hardware_trigger_lead_output: Optional[tuple[float, str]] = None
         # Most recent OPS-clock -> host-epoch sync (see read_clock_sync).
         self.last_clock_sync: Optional[dict] = None
 
@@ -1622,6 +1627,10 @@ class OPS243Radar:
         recovery_required = bool(getattr(self, "_hardware_trigger_recovery_required", False))
         capture_started = False
         orphan_last_data_time = None
+        # What the board sent last before the dump, and when. Firmware 1.3.3
+        # is said to announce its own trigger; this records what it sends.
+        self.last_hardware_trigger_lead_output = None
+        lead_reads: list[tuple[float, bytes]] = []
         if recovery_required:
             logger.info(
                 "[OPS] Re-arm recovery: discarding trailing output until a fresh capture starts"
@@ -1633,9 +1642,15 @@ class OPS243Radar:
                 chunk = self.serial.read(waiting)
                 first_byte_timestamp = None
                 if not capture_started:
+                    retained = len(idle_bytes)
                     idle_bytes.extend(chunk)
                     marker_offsets = [idle_bytes.find(marker) for marker in capture_markers]
                     marker_offsets = [offset for offset in marker_offsets if offset >= 0]
+                    lead_end = min(marker_offsets) if marker_offsets else len(idle_bytes)
+                    lead = bytes(idle_bytes[retained:lead_end])
+                    if lead.strip():
+                        lead_reads.append((time.time(), lead))
+                        del lead_reads[:-8]
                     if not marker_offsets:
                         if detect_orphaned_dump and (
                             orphan_last_data_time is not None or _ORPHANED_DUMP_MARKER in idle_bytes
@@ -1651,6 +1666,14 @@ class OPS243Radar:
                         time.sleep(min(0.01, idle_poll_s))
                         continue
                     capture_start = min(marker_offsets)
+                    # A marker split across two reads left its head in the
+                    # last lead read; that is the dump, not output before it.
+                    split = retained - capture_start
+                    while split > 0 and lead_reads:
+                        read_time, read = lead_reads.pop()
+                        if len(read) > split and read[:-split].strip():
+                            lead_reads.append((read_time, read[:-split]))
+                        split -= len(read)
                     chunk = bytes(idle_bytes[capture_start:])
                     idle_bytes.clear()
                     capture_started = True
@@ -1658,6 +1681,22 @@ class OPS243Radar:
                         self._hardware_trigger_recovery_required = False
                         logger.info("[OPS] Re-arm recovery: fresh capture boundary found")
                     first_byte_timestamp = time.time()
+                    # A recovery or an orphaned tail is the last dump's output,
+                    # not something the board said about this trigger.
+                    if lead_reads and not (recovery_required or orphan_last_data_time):
+                        lead_ms = (first_byte_timestamp - lead_reads[-1][0]) * 1000.0
+                        lead_bytes = b"".join(read for _, read in lead_reads)
+                        lead_text = (
+                            lead_bytes[-_LEAD_OUTPUT_KEPT_BYTES:]
+                            .decode("ascii", errors="replace")
+                            .strip()
+                        )
+                        self.last_hardware_trigger_lead_output = (lead_ms, lead_text)
+                        logger.info(
+                            "[OPS] Output before the capture, %.1f ms before its first bytes: %r",
+                            lead_ms,
+                            lead_text,
+                        )
 
                 response_lines.append(chunk.decode("ascii", errors="ignore"))
                 bytes_received += len(chunk)

@@ -845,9 +845,11 @@ class HardwareTriggeredCapture(TriggerStrategy):
     def watch_dump_start(self, observer: Callable[[], None], poll_s: float = 0.001) -> None:
         """Call ``observer`` when the board's dump starts arriving.
 
-        The board sends nothing when it triggers: its dump follows once the
-        post-trigger part of the buffer has filled, (32 - S#n) segments of
-        4.27 ms later. ``poll_s`` is how often the port is checked while
+        The dump follows the trigger once the post-trigger part of the
+        buffer has filled, (32 - S#n) segments of 4.27 ms later. Up to
+        firmware 1.3.2 the board sends nothing before it; what 1.3.3 sends
+        when it triggers is not recorded, and the driver logs it.
+        ``poll_s`` is how often the port is checked while
         idle, so the observer runs within about that long of the first
         bytes reaching the host.
         """

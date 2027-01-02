@@ -28,10 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on a board.
 - **Experimental: the OPS243's own trigger can freeze the IWR6843 through
   the Pi (#494).** `--trigger hardware --iwr6843 --iwr6843-ops-freeze`
-  runs the IWR6843 without its own trigger. The OPS243 sends nothing when
-  it triggers, so the Pi freezes the IWR6843 when the OPS243's data starts
-  arriving, which the driver now notices within about a millisecond
-  instead of up to 20. The capture plan is rewritten to keep the frames
+  runs the IWR6843 without its own trigger. The Pi freezes the IWR6843
+  when the OPS243's data starts arriving, which the driver now notices
+  within about a millisecond instead of up to 20. Up to firmware 1.3.2
+  the OPS243 sends nothing before that; 1.3.3 is said to send a message
+  when it triggers, which the mode does not act on, and the driver now
+  logs whatever arrives before the data with how long before (`[OPS]
+  Output before the capture`). The capture plan is rewritten to keep the frames
   before the freeze (44 ms on the wide 2 ms profile, 66 ms on the 3 ms
   one), `--pre-trigger-segments` defaults to the split that ring can
   still follow (`S#25` and `S#20`, against `S#6`), and the ring is read

@@ -1676,8 +1676,10 @@ def _ops_trigger_kwargs(args) -> dict:
 
 
 # --iwr6843-ops-freeze: the OPS243's own trigger freezes the IWR6843 through the
-# Pi (#494). The OPS sends nothing when it triggers: its dump starts once the
-# post-trigger part of its buffer has filled, and the Pi freezes the IWR then.
+# Pi (#494). The OPS's dump starts once the post-trigger part of its buffer
+# has filled, and the Pi freezes the IWR then. Up to firmware 1.3.2 the OPS
+# sends nothing sooner; 1.3.3 is said to send a message when it triggers,
+# which this does not act on (the driver logs it).
 # Estimates, none measured on a board: the Pi's chain from the dump's first
 # bytes to the board stopping (the port poll, the CLI command, the frame
 # boundary), how much club approach should stay in the ring, how much ball
