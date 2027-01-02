@@ -290,13 +290,15 @@ def test_without_a_country_the_session_runs_as_an_ops_only_build(monkeypatch, ca
     assert "no IWR6843 to fire it" in caplog.text
 
 
-def test_a_session_with_its_own_ops_trigger_keeps_it(monkeypatch):
+@pytest.mark.parametrize(("self_trigger", "trigger"), [(False, "sound"), (True, "hardware")])
+def test_a_session_with_its_own_ops_trigger_keeps_it(monkeypatch, self_trigger, trigger):
     monkeypatch.setattr(server, "iwr6843_runtime_config", {"enabled": False})
-    args = session_args(iwr6843_self_trigger=False, trigger="sound", iwr6843_country="JP")
+    args = session_args(iwr6843_self_trigger=self_trigger, trigger=trigger, iwr6843_country="JP")
 
     server._run_without_iwr6843(args, server._iwr6843_radio_decision(args))
 
-    assert args.trigger == "sound" and args.iwr6843 is False
+    assert args.trigger == trigger and args.iwr6843 is False
+    assert args.iwr6843_self_trigger is False
     assert server.iwr6843_runtime_config["radio"]["notice"] == "blocked"
 
 
