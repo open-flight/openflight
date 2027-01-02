@@ -230,8 +230,19 @@ int32_t l3_angle_estimate(const l3_radar_cal_t *cal, const l3_angle_snapshot_t *
     for (tx = 0U; tx < ntx; tx++) {
         l3_cpx_t undo = l3_angle_phasor(-out->chirpPhaseRad * (float)tx);
 
+        /* Written out, not "corrected[i] = l3_angle_mul(channel[i], undo)": TI's
+         * armcl 20.2.7 compiled that loop wrong. It stepped the output pointer
+         * twice per channel, so half of corrected[] kept whatever the stack
+         * held, and every angle the board gave up to firmware 1.1.0 was off by
+         * degrees. The host build was right, so no replay showed it;
+         * tests/test_iwr6843_release_image.py looks for the bad code. */
         for (rx = 0U; rx < nrx; rx++) {
-            corrected[tx * nrx + rx] = l3_angle_mul(snapshot->channel[tx * nrx + rx], undo);
+            const l3_cpx_t *channel = &snapshot->channel[tx * nrx + rx];
+            float re = channel->re * undo.re - channel->im * undo.im;
+            float im = channel->re * undo.im + channel->im * undo.re;
+
+            corrected[tx * nrx + rx].re = re;
+            corrected[tx * nrx + rx].im = im;
         }
     }
     /* Elevation: [txA.rx0.., txB.rx0..] flipped into physical order, corrected. */
