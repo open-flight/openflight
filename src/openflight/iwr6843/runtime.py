@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
+import time
 from dataclasses import dataclass, field, replace
 
 from openflight.iwr6843.calibration import Calibration
@@ -128,9 +130,39 @@ class IWR6843Runtime:
     # vertical solution may use that prior to recover impact timing for the
     # independent experimental club search, never to publish vertical launch.
     recovery_observations: list[tuple[float, float, float]] = field(default_factory=list)
+    # Bumped by set_geometry(). A shot keeps the generation it started with,
+    # so one that ends after a geometry change cannot feed the new prior.
+    geometry_generation: int = 0
+    # Wall-clock time (as OPS impact timestamps) of the last set_geometry().
+    geometry_changed_at: float = 0.0
+    # Guards the geometry, its generation and the recovery prior together.
+    _geometry_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
+
+    def geometry_snapshot(self) -> tuple[int, Calibration, float | None]:
+        """Generation, calibration and net range, read together."""
+        with self._geometry_lock:
+            return self.geometry_generation, self.calibration, self.net_range_m
+
+    def set_geometry(self, calibration: Calibration, net_range_m: float | None) -> None:
+        """Use new per-setup geometry from the next shot on.
+
+        A shot already in ``process_shot`` keeps the calibration and net range
+        it started with. The impact-time prior was learned at the old tee, so
+        it starts again when the tee distance changes.
+        """
+        with self._geometry_lock:
+            tee_moved = calibration.tee_range_m != self.calibration.tee_range_m
+            self.calibration = calibration
+            self.net_range_m = net_range_m
+            self.geometry_generation += 1
+            self.geometry_changed_at = time.time()
+            if tee_moved:
+                self.recovery_observations.clear()
 
     def _remember_recovery_observation(
-        self, measurement: LCMFResult, ball_speed_mph: float
+        self, measurement: LCMFResult, ball_speed_mph: float, generation: int | None = None
     ) -> None:
         if (
             not getattr(measurement, "accepted", False)
@@ -139,28 +171,40 @@ class IWR6843Runtime:
             or getattr(measurement, "track_span_s", None) is None
         ):
             return
-        self.recovery_observations.append(
-            (
-                float(measurement.track_speed_mph) / ball_speed_mph,
-                float(measurement.impact_t_s),
-                float(measurement.track_span_s),
-            )
+        observation = (
+            float(measurement.track_speed_mph) / ball_speed_mph,
+            float(measurement.impact_t_s),
+            float(measurement.track_span_s),
         )
-        del self.recovery_observations[:-50]
+        with self._geometry_lock:
+            if generation is not None and generation != self.geometry_generation:
+                return
+            self.recovery_observations.append(observation)
+            del self.recovery_observations[:-50]
 
     def _recover_impact_time(
-        self, raw: bytes, calibration: Calibration, ball_speed_mph: float
+        self,
+        raw: bytes,
+        calibration: Calibration,
+        ball_speed_mph: float,
+        net_range_m: float | None = None,
+        generation: int | None = None,
     ) -> float | None:
-        if len(self.recovery_observations) < 3:
+        with self._geometry_lock:
+            if generation is not None and generation != self.geometry_generation:
+                # The prior now belongs to a newer setup than this shot's.
+                return None
+            observations = list(self.recovery_observations)
+        if len(observations) < 3:
             return None
-        ratios, impacts, spans = zip(*self.recovery_observations)
+        ratios, impacts, spans = zip(*observations)
         try:
             prior = RecoveryPrior.fit(list(ratios), list(impacts), list(spans))
             candidates = find_recovery_candidates(
                 raw,
                 calibration,
                 ball_speed_mph=ball_speed_mph,
-                net_range_m=self.net_range_m,
+                net_range_m=self.net_range_m if net_range_m is None else net_range_m,
             )
         except ValueError:
             # Older/raw-ADC firmware formats cannot run the snapshot recovery.
@@ -178,8 +222,11 @@ class IWR6843Runtime:
         club: str | None,
         baseline: LCMFResult,
         prepared: PreparedLCMFCapture,
+        net_range_m: float | None = None,
     ) -> LCMFResult:
         """Replace a suspicious TI range walk with an OPS-compatible one."""
+        if net_range_m is None:
+            net_range_m = self.net_range_m
         speed = baseline.track_speed_mph
         if baseline.accepted and speed is None:
             return replace(baseline, status="accepted_track_speed_warning")
@@ -197,7 +244,7 @@ class IWR6843Runtime:
                     raw,
                     calibration,
                     ball_speed_mph=ball_speed_mph,
-                    net_range_m=self.net_range_m,
+                    net_range_m=net_range_m,
                     prepared=prepared.vertical,
                 )
             )
@@ -213,7 +260,7 @@ class IWR6843Runtime:
                 calibration,
                 ball_speed_mph=ball_speed_mph,
                 club=club,
-                net_range_m=self.net_range_m,
+                net_range_m=net_range_m,
                 tx_order=self.tx_order,
                 tdm_sign_policy=self.tdm_sign_policy,
                 horizontal_phase_reference_rad=self.horizontal_phase_reference_rad,
@@ -252,24 +299,34 @@ class IWR6843Runtime:
         club: str | None,
         club_speed_mph: float | None = None,
         tilt_deg: float | None = None,
+        geometry: tuple[int, Calibration, float | None] | None = None,
     ) -> IWR6843ShotResult:
-        """Match one OPS shot to TI data and run LCMF-v1."""
+        """Match one OPS shot to TI data and run LCMF-v1.
+
+        ``geometry`` is a ``geometry_snapshot()`` taken when the shot was
+        admitted; without it the snapshot is taken here, before the capture
+        wait. Either way the whole shot uses one geometry.
+        """
+        if geometry is None:
+            geometry = self.geometry_snapshot()
+        generation, shot_calibration, shot_net_range_m = geometry
+        with self._geometry_lock:
+            changed_at = self.geometry_changed_at
         capture = self.capture_monitor.capture_for_shot(
             impact_timestamp,
             timeout_s=self.capture_timeout_s,
         )
         if capture is None or not capture.valid or capture.raw is None:
             return IWR6843ShotResult(capture=capture, measurement=None)
-        shot_calibration = self.calibration
         if tilt_deg is not None:
-            shot_calibration = replace(self.calibration, tilt_rad=math.radians(tilt_deg))
+            shot_calibration = replace(shot_calibration, tilt_rad=math.radians(tilt_deg))
         prepared = prepare_lcmf_capture(capture.raw)
         measurement = estimate_lcmf_v1(
             capture.raw,
             shot_calibration,
             ball_speed_mph=ball_speed_mph,
             club=club,
-            net_range_m=self.net_range_m,
+            net_range_m=shot_net_range_m,
             tx_order=self.tx_order,
             tdm_sign_policy=self.tdm_sign_policy,
             horizontal_phase_reference_rad=self.horizontal_phase_reference_rad,
@@ -283,6 +340,7 @@ class IWR6843Runtime:
                 club=club,
                 baseline=measurement,
                 prepared=prepared,
+                net_range_m=shot_net_range_m,
             )
         horizontal_deg = getattr(measurement, "horizontal_deg", None)
         if horizontal_deg is not None:
@@ -291,7 +349,13 @@ class IWR6843Runtime:
                 horizontal_deg=horizontal_deg + self.azimuth_offset_deg,
                 horizontal_raw_deg=horizontal_deg,
             )
-        self._remember_recovery_observation(measurement, ball_speed_mph)
+        # A shot hit before the last geometry change (queued, or matched to a
+        # buffered capture) belongs to the old setup: keep it out of the prior.
+        hit_before_change = (
+            impact_timestamp is not None and impact_timestamp < changed_at
+        ) or getattr(capture, "trigger_timestamp", changed_at) < changed_at
+        if not hit_before_change:
+            self._remember_recovery_observation(measurement, ball_speed_mph, generation)
         club_path = None
         # No OPS club speed means no identity gate to distinguish the club
         # track from hands, body, or the ball itself, so an estimate here
@@ -307,6 +371,8 @@ class IWR6843Runtime:
                     capture.raw,
                     shot_calibration,
                     ball_speed_mph,
+                    shot_net_range_m,
+                    generation,
                 )
                 recovered_impact = impact_t_s is not None
             if impact_t_s is not None:

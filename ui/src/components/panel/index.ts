@@ -15,6 +15,7 @@ export { LivePanel } from './LivePanel';
 export { ProfilesPanel } from './ProfilesPanel';
 export { ProfileNameDialog } from './ProfileNameDialog';
 export { ClubVisibilityDialog } from './ClubVisibilityDialog';
+export { GeometryDialog } from './GeometryDialog';
 export { ClearSessionDialog } from './ClearSessionDialog';
 export { SimulateBubble } from './SimulateBubble';
 export { StatsPanel } from './StatsPanel';

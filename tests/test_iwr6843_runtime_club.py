@@ -1,6 +1,7 @@
 """Runtime forwards per-shot geometry and club-path inputs."""
 
 import math
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -513,3 +514,126 @@ def test_azimuth_offset_corrects_horizontal_ball_launch():
 
     assert result.measurement.horizontal_deg == pytest.approx(0.3)
     assert result.measurement.horizontal_raw_deg == pytest.approx(3.3)
+
+
+def test_set_geometry_starts_the_prior_again_only_when_the_tee_moves():
+    runtime = IWR6843Runtime(
+        capture_monitor=FakeMonitor(),
+        calibration=SimpleNamespace(tee_range_m=1.5),
+        net_range_m=4.0,
+    )
+    runtime.recovery_observations.extend([(1.0, 0.01, 0.02)] * 3)
+
+    runtime.set_geometry(SimpleNamespace(tee_range_m=1.5), 6.0)
+
+    assert runtime.net_range_m == 6.0
+    assert runtime.geometry_generation == 1
+    assert len(runtime.recovery_observations) == 3
+
+    runtime.set_geometry(SimpleNamespace(tee_range_m=1.7), 6.0)
+
+    assert runtime.geometry_generation == 2
+    assert runtime.recovery_observations == []
+
+
+def test_shot_keeps_its_geometry_when_the_setup_changes_mid_shot():
+    old = SimpleNamespace(tee_range_m=1.5)
+    runtime = IWR6843Runtime(capture_monitor=FakeMonitor(), calibration=old, net_range_m=4.0)
+    accepted = LCMFResult(
+        status="accepted",
+        angle_deg=20.0,
+        track_speed_mph=100.0,
+        impact_t_s=0.012,
+        track_span_s=0.02,
+    )
+    seen = []
+
+    def estimate(_raw, calibration, **kwargs):
+        seen.append((calibration, kwargs["net_range_m"]))
+        runtime.set_geometry(SimpleNamespace(tee_range_m=1.8), 7.0)
+        return accepted
+
+    with patch("openflight.iwr6843.runtime.estimate_lcmf_v1", side_effect=estimate):
+        runtime.process_shot(impact_timestamp=1.0, ball_speed_mph=100.0, club=None)
+
+    assert seen == [(old, 4.0)]
+    # Learned at the old tee, so it must not seed the new prior.
+    assert runtime.recovery_observations == []
+
+
+def test_shot_keeps_the_geometry_it_had_before_the_capture_wait():
+    old = SimpleNamespace(tee_range_m=1.5)
+    monitor = FakeMonitor()
+    runtime = IWR6843Runtime(capture_monitor=monitor, calibration=old, net_range_m=4.0)
+    wait_for_capture = monitor.capture_for_shot
+
+    def capture_for_shot(*args, **kwargs):
+        # The operator applies new measures while the shot waits for TI data.
+        runtime.set_geometry(SimpleNamespace(tee_range_m=1.8), 7.0)
+        return wait_for_capture(*args, **kwargs)
+
+    monitor.capture_for_shot = capture_for_shot
+    seen = []
+
+    def estimate(_raw, calibration, **kwargs):
+        seen.append((calibration, kwargs["net_range_m"]))
+        return LCMFResult(
+            status="accepted",
+            angle_deg=20.0,
+            track_speed_mph=100.0,
+            impact_t_s=0.012,
+            track_span_s=0.02,
+        )
+
+    with patch("openflight.iwr6843.runtime.estimate_lcmf_v1", side_effect=estimate):
+        runtime.process_shot(impact_timestamp=1.0, ball_speed_mph=100.0, club=None)
+
+    assert seen == [(old, 4.0)]
+    assert runtime.recovery_observations == []
+
+
+def test_shot_hit_before_a_geometry_change_does_not_feed_the_new_prior():
+    runtime = IWR6843Runtime(
+        capture_monitor=FakeMonitor(), calibration=SimpleNamespace(tee_range_m=1.5), net_range_m=4.0
+    )
+    hit_at = time.time()
+    # The operator moved the tee after the shot was hit but before its worker ran.
+    runtime.set_geometry(SimpleNamespace(tee_range_m=1.8), 7.0)
+    accepted = LCMFResult(
+        status="accepted",
+        angle_deg=20.0,
+        track_speed_mph=100.0,
+        impact_t_s=0.012,
+        track_span_s=0.02,
+    )
+
+    with patch("openflight.iwr6843.runtime.estimate_lcmf_v1", return_value=accepted):
+        runtime.process_shot(impact_timestamp=hit_at, ball_speed_mph=100.0, club=None)
+
+    assert runtime.recovery_observations == []
+
+
+def test_impact_recovery_does_not_use_a_prior_from_a_newer_geometry():
+    runtime = IWR6843Runtime(
+        capture_monitor=FakeMonitor(), calibration=SimpleNamespace(tee_range_m=1.5), net_range_m=4.0
+    )
+    generation, calibration, net_range_m = runtime.geometry_snapshot()
+    # The session is cleared and the bay changed while the shot is processed.
+    runtime.set_geometry(SimpleNamespace(tee_range_m=1.8), 7.0)
+    runtime.recovery_observations.extend([(1.0, 0.012, 0.02)] * 3)
+
+    with (
+        patch("openflight.iwr6843.runtime.RecoveryPrior.fit"),
+        patch("openflight.iwr6843.runtime.find_recovery_candidates"),
+        patch(
+            "openflight.iwr6843.runtime.select_recovery_candidate",
+            return_value=SimpleNamespace(impact_s=0.012),
+        ),
+    ):
+        old = runtime._recover_impact_time(b"", calibration, 100.0, net_range_m, generation)
+        new = runtime._recover_impact_time(
+            b"", runtime.calibration, 100.0, 7.0, runtime.geometry_generation
+        )
+
+    assert old is None
+    assert new == 0.012

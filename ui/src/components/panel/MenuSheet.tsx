@@ -7,10 +7,13 @@ import { useUnitPreference } from '../../state/useUnitPreference';
 import { getUnitsLabel, UNIT_SYSTEM_IDS } from '../../utils/units';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { SimStatus } from '../SimStatus';
+import { useGeometryStore } from '../../stores/useGeometryStore';
+import { GeometrySummary } from './GeometrySummary';
 
 interface MenuSheetProps {
   onClose: () => void;
   onShutdown: () => void;
+  onEditGeometry: () => void;
 }
 
 /**
@@ -21,8 +24,9 @@ interface MenuSheetProps {
  * state had nowhere else to go. Battery lives in the footer.
  * Socket connection lives on the panel header LED.
  */
-export function MenuSheet({ onClose, onShutdown }: MenuSheetProps) {
+export function MenuSheet({ onClose, onShutdown, onEditGeometry }: MenuSheetProps) {
   const simStatuses = useSystemStore((state) => state.simStatuses);
+  const geometry = useGeometryStore((state) => state.geometry);
   const { t } = useI18n();
   const { unitSystem, setUnitSystem } = useUnitPreference();
   const { theme, setTheme } = useThemeStore();
@@ -70,6 +74,8 @@ export function MenuSheet({ onClose, onShutdown }: MenuSheetProps) {
             ))}
           </select>
         </section>
+
+        <GeometrySummary geometry={geometry} onEdit={onEditGeometry} />
 
         <section className="menu-sheet__section">
           <span className="menu-sheet__section-title">{t('menu.system')}</span>

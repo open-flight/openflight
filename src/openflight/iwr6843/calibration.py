@@ -15,11 +15,91 @@ changes, and measure installation geometry whenever the mount moves.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
 DEFAULT_CAL_PATH = "config/iwr6843_calibration_reference.json"
+
+# Antenna array behind the radar front's face, at antenna height, and above the
+# front's bottom edge. Both are the openflight-enclosure#12 radar front's CAD;
+# a front that holds the board elsewhere sets its own in the calibration JSON
+# (``array_depth_m``, ``array_above_edge_m``) or per run
+# (--iwr6843-array-depth-m, --iwr6843-array-above-edge-m).
+ARRAY_DEPTH_M = 0.027
+ARRAY_ABOVE_EDGE_M = 0.0453
+# Larger is a tape in cm or mm typed as metres.
+MAX_ARRAY_DEPTH_M = 0.100
+MAX_ARRAY_ABOVE_EDGE_M = 0.300
+
+
+def _resolve_front_measure(
+    key: str, explicit: float | None, calibration_path: str | Path, default: float, high: float
+) -> tuple[float, str]:
+    """One measure of the radar front, and where it came from.
+
+    An explicit value (the command line) wins, then ``key`` in the calibration
+    JSON, then the default. A calibration that cannot be read falls back to
+    the default: loading it reports its own error. Raises ValueError for a
+    value outside 0 to ``high`` from either source.
+    """
+    value, source = explicit, "flag"
+    if value is None:
+        source = "calibration"
+        try:
+            with open(calibration_path, encoding="utf-8") as fh:
+                raw = json.load(fh)
+        except (OSError, ValueError):
+            raw = None
+        value = raw.get(key) if isinstance(raw, dict) else None
+    if value is None:
+        return default, "default"
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{key} must be a number, got {value!r}") from None
+    if not (math.isfinite(value) and 0.0 <= value <= high):
+        raise ValueError(f"{key} must be between 0 and {high:g} m, got {value:g}")
+    return value, source
+
+
+def resolve_array_depth_m(
+    explicit: float | None, calibration_path: str | Path
+) -> tuple[float, str]:
+    """The array's depth behind the front's face, and its source."""
+    return _resolve_front_measure(
+        "array_depth_m", explicit, calibration_path, ARRAY_DEPTH_M, MAX_ARRAY_DEPTH_M
+    )
+
+
+def resolve_array_above_edge_m(
+    explicit: float | None, calibration_path: str | Path
+) -> tuple[float, str]:
+    """The array's height above the front's bottom edge, and its source."""
+    return _resolve_front_measure(
+        "array_above_edge_m",
+        explicit,
+        calibration_path,
+        ARRAY_ABOVE_EDGE_M,
+        MAX_ARRAY_ABOVE_EDGE_M,
+    )
+
+
+def front_edge_to_antenna_m(
+    tilt_deg: float,
+    array_depth_m: float = ARRAY_DEPTH_M,
+    array_above_edge_m: float = ARRAY_ABOVE_EDGE_M,
+) -> float:
+    """Horizontal distance from the radar front's bottom edge to the antenna.
+
+    The front is parallel to the antenna face, so it leans back by the same
+    tilt: over the height of the antenna the face recedes from its bottom edge
+    by ``array_above_edge_m * tan(tilt)``, and the array sits
+    ``array_depth_m`` behind the face there.
+    """
+    return array_depth_m + array_above_edge_m * math.tan(math.radians(tilt_deg))
 
 
 @dataclass
