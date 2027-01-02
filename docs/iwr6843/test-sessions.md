@@ -43,11 +43,14 @@ which is what a kiosk shot carries, is not written to
 unless you pass `--self-trigger` (see
 [Builds Without A Sound Detector](#builds-without-a-sound-detector)).
 
-Test sessions need IWR6843 firmware 1.1.0. Older firmware still runs, but
+Test sessions need IWR6843 firmware 1.1.1. Older firmware still runs, but
+everything up to 1.1.0 computes the board's own launch angle, club path and
+angle of attack wrong
+([#537](https://github.com/open-flight/openflight/issues/537)),
 1.0.7 cannot be sent back to the old fire rules from the kiosk, 1.0.5 and
 1.0.6 fire on the old rules (three club points, and a ball not seen again),
 and anything before 1.0.5 has no fire record in its dumps and keeps the
-default mount heights. The kiosk warns at startup below 1.1.0, with the file
+default mount heights. The kiosk warns at startup below 1.1.1, with the file
 to flash.
 
 A test session is the first step of the loop every change goes through:
@@ -365,11 +368,11 @@ when it can be replayed and compared, so check these first.
 
 **Before the session**
 
-- Flash firmware 1.1.0 (see [Flashing](flashing.md)). Each dump carries its
+- Flash firmware 1.1.1 (see [Flashing](flashing.md)). Each dump carries its
   fire record from 1.0.5 on; 1.0.7 brought the current fire rules and the
-  near-miss log, and 1.1.0 the flags that relax the rules
-  ([If Real Shots Do Not Fire](#if-real-shots-do-not-fire)). The kiosk warns
-  at startup when it is older.
+  near-miss log, 1.1.0 the flags that relax the rules
+  ([If Real Shots Do Not Fire](#if-real-shots-do-not-fire)), and 1.1.1 the
+  fix for the board's own angles. The kiosk warns at startup when it is older.
 - Run with `--debug` (dumps are saved) and with the trigger you are testing
   (`--iwr6843-self-trigger`, or the sound trigger).
 - Measure the setup and pass it: the tee distance from the enclosure face

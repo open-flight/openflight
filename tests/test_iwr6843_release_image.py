@@ -6,7 +6,7 @@ FIRMWARE = Path(__file__).resolve().parents[1] / "firmware"
 
 # armcl 20.2.7's wrong code for l3_angle_estimate's first loop (firmware up to
 # 1.1.0): two "ADDS R0, #8" per channel around the two stores, so half of the
-# corrected channels were never written.
+# corrected values were never written and most others went to the wrong channel.
 MISCOMPILED_LOOP = bytes.fromhex("0830 40ED010A 0830 7F1E 00ED020A")
 
 

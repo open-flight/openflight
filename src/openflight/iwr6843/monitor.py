@@ -75,8 +75,9 @@ FIRMWARE_FEATURES = (
     ),  # #491
     (
         SemVer(1, 1, 1),
-        "the board's own launch angle and club path are computed from scrambled channels",
-    ),
+        "the board's own launch angle, club path and angle of attack are computed from "
+        "scrambled channels, and its club speed can be far off",
+    ),  # #537
 )
 # The oldest firmware the kiosk is built for: the release firmware/VERSION
 # names and firmware/releases/ ships. A feature past it is not asked for yet.

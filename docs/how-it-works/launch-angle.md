@@ -5,13 +5,13 @@ icon: lucide/angle
 # Launch Angle
 
 How OpenFlight measures launch angle with the TI IWR6843. The first part
-describes today's kiosk on firmware 1.1.0. The second part is the July 2026
+describes today's kiosk on firmware 1.1.1. The second part is the July 2026
 field report, kept for its TrackMan results and the reasoning behind the
 design.
 
 | | |
 | --- | --- |
-| Angle sensor | **TI IWR6843**, firmware 1.1.0 |
+| Angle sensor | **TI IWR6843**, firmware 1.1.1 |
 | Speed sensor | **OPS243** |
 | Solver | **The board's own ball fit**, sent to the Pi as one result packet |
 | LCMF-v1 on the Pi | Logged beside the board's numbers with `--debug`; never on the shot |
@@ -104,9 +104,12 @@ Neither goes on the shot, so a debug session shows what a kiosk shows.
 The board's fit has not matched the July numbers below. In the one reference
 session on firmware 1.0.6 (25 December, 62 shots beside a TrackMan) the
 board's result was never `valid` and its launch angle was usable once, and
-firmware 1.0.7 and 1.1.0 have not been run beside a reference
-([#500](https://github.com/open-flight/openflight/issues/500)). The causes
-and the numbers are in
+no later firmware has been run beside a reference
+([#500](https://github.com/open-flight/openflight/issues/500)). One cause is
+fixed in 1.1.1, which has not run on a board yet: up to 1.1.0 the compiled
+firmware worked each point's angles out from scrambled antenna channels
+([#537](https://github.com/open-flight/openflight/issues/537)). The other
+causes and the numbers are in
 [Why launch angles are often missing](iwr6843.md#why-launch-angles-are-often-missing).
 
 ## The July 2026 field report
