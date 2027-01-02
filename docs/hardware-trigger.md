@@ -114,8 +114,10 @@ With `--iwr6843-ops-freeze` the IWR6843 runs without its own trigger and the
 Pi freezes it when the OPS243's data starts arriving
 ([#494](https://github.com/open-flight/openflight/issues/494)). Up to
 firmware 1.3.2 the OPS243 sends nothing at the moment it triggers, so that
-is the earliest the Pi can know. Firmware 1.3.3 is said to send a message
-at that moment; the mode does not act on it. Not run on a board.
+is the earliest the Pi can know. Firmware 1.3.3 sends a message when it
+triggers (`{"trigger_velocity_detected"`,
+[OmniPreSense's 1.3.3 note](https://github.com/omnipresense/OPS243-A_Firmware));
+the mode does not act on it yet. Not run on a board.
 
 - `--pre-trigger-segments` defaults to `25` on the wide 2 ms IWR profile and
   `20` on the 3 ms one, not `6`: the OPS243 sends its data 30 or 51 ms after
@@ -129,7 +131,9 @@ at that moment; the mode does not act on it. Not run on a board.
   the IWR6843's ring, or `not found`.
 - In any `--trigger hardware` run, whatever the OPS243 sends before its
   data is logged with how long before:
-  `[OPS] Output before the capture, <n> ms before its first bytes`.
+  `[OPS] Output before the capture, <n> ms before its first bytes`. On
+  firmware 1.3.3 that is its trigger message, which the driver never
+  takes for the data.
 
 It does not run with `--iwr6843-self-trigger` or an adaptive16 or compact16
 profile. [How the IWR6843 works](how-it-works/iwr6843.md#the-same-through-the-pi-without-the-wire)

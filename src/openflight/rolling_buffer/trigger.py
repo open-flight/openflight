@@ -847,8 +847,8 @@ class HardwareTriggeredCapture(TriggerStrategy):
 
         The dump follows the trigger once the post-trigger part of the
         buffer has filled, (32 - S#n) segments of 4.27 ms later. Up to
-        firmware 1.3.2 the board sends nothing before it; what 1.3.3 sends
-        when it triggers is not recorded, and the driver logs it.
+        firmware 1.3.2 the board sends nothing before it; 1.3.3 announces
+        its trigger first, which the driver skips and logs.
         ``poll_s`` is how often the port is checked while
         idle, so the observer runs within about that long of the first
         bytes reaching the host.

@@ -98,6 +98,27 @@ _OPS243_FIRMWARE_RE = re.compile(r"(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+
 _ORPHANED_DUMP_MARKER = b'{"Q"'
 # How much of the board's output before a dump is kept for the log.
 _LEAD_OUTPUT_KEPT_BYTES = 200
+# Firmware 1.3.3 announces its own speed trigger with a JSON object that
+# opens like this (read from the published 1.3.3 image; the fields inside
+# are not documented). It is not the dump, whatever its fields are called.
+_TRIGGER_ANNOUNCEMENT = b'{"trigger_velocity_detected"'
+# An announcement that has not closed after this many bytes is given up on.
+_TRIGGER_ANNOUNCEMENT_MAX_BYTES = 512
+
+
+def _json_object_end(buffer: bytearray, start: int) -> int:
+    """The index after the brace that closes the object opening at ``start``,
+    or -1 while it is still open."""
+    depth = 0
+    for index in range(start, len(buffer)):
+        byte = buffer[index]
+        if byte == 0x7B:
+            depth += 1
+        elif byte == 0x7D:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return -1
 
 
 def _parse_ops_clock(response: str) -> Optional[float]:
@@ -1628,7 +1649,7 @@ class OPS243Radar:
         capture_started = False
         orphan_last_data_time = None
         # What the board sent last before the dump, and when. Firmware 1.3.3
-        # is said to announce its own trigger; this records what it sends.
+        # announces its own trigger; this records what it sends.
         self.last_hardware_trigger_lead_output = None
         lead_reads: list[tuple[float, bytes]] = []
         if recovery_required:
@@ -1644,7 +1665,22 @@ class OPS243Radar:
                 if not capture_started:
                     retained = len(idle_bytes)
                     idle_bytes.extend(chunk)
-                    marker_offsets = [idle_bytes.find(marker) for marker in capture_markers]
+                    # A trigger announcement is searched past: a field in it
+                    # may be spelled like a capture marker.
+                    search_from = 0
+                    announced = idle_bytes.find(_TRIGGER_ANNOUNCEMENT)
+                    announcement_open = False
+                    if announced >= 0:
+                        search_from = _json_object_end(idle_bytes, announced)
+                        if search_from < 0:
+                            overdue = len(idle_bytes) - announced > _TRIGGER_ANNOUNCEMENT_MAX_BYTES
+                            announcement_open = not overdue
+                            search_from = announced + len(_TRIGGER_ANNOUNCEMENT)
+                    marker_offsets = []
+                    if not announcement_open:
+                        marker_offsets = [
+                            idle_bytes.find(marker, search_from) for marker in capture_markers
+                        ]
                     marker_offsets = [offset for offset in marker_offsets if offset >= 0]
                     lead_end = min(marker_offsets) if marker_offsets else len(idle_bytes)
                     lead = bytes(idle_bytes[retained:lead_end])
@@ -1658,8 +1694,13 @@ class OPS243Radar:
                             orphan_last_data_time = time.time()
                         # Preserve enough trailing bytes to recognize a marker split
                         # across reads, while discarding unsolicited CLI/clock noise.
-                        max_marker = max(len(marker) for marker in capture_markers)
-                        if len(idle_bytes) > max_marker:
+                        max_marker = max(
+                            len(marker) for marker in (*capture_markers, _TRIGGER_ANNOUNCEMENT)
+                        )
+                        if announcement_open:
+                            # Keep it whole until it closes.
+                            del idle_bytes[:announced]
+                        elif len(idle_bytes) > max_marker:
                             del idle_bytes[:-max_marker]
                         # A marker split across two reads completes within a
                         # millisecond at any supported baud.
